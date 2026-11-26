@@ -19,7 +19,8 @@ distributor already writes), with the machine's credential
 costs one round trip, tens of milliseconds.
 
 Services today: `agent-phone` (Twilio calls), `image-gen` (OpenAI; the model
-is chosen under Admin → Models), `stt` (speech to text, with its own provider). Admins run
+is chosen under Admin → Models), `stt` (speech to text, with its own provider),
+`postgres-query` (read-only SQL against one Postgres database). Admins run
 them from **Admin → Services**: keys, settings, which machines may use each
 one, usage and errors (`admin/`).
 

@@ -1,0 +1,73 @@
+---
+name: postgres-query
+description: Query the Postgres database this machine has been given access to, read-only — look up records, count, explore tables. Invoke as `postgres-query "<SQL>"`.
+distributed: true
+---
+
+# postgres-query
+
+Read-only SQL against the one Postgres database an admin connected for this machine. The query runs on the app's server; you never see or need the login.
+
+## Invocation
+
+The helper is `postgres-query`, on your `PATH` (`~/.local/bin/postgres-query`):
+
+```
+postgres-query "SELECT count(*) FROM orders WHERE created_at > now() - interval '7 days'"
+postgres-query --file /tmp/report.sql
+postgres-query "SELECT * FROM orders" --out ~/orders.csv
+```
+
+- One statement per call. Several statements in one query are rejected.
+- Read-only: anything that would change the database (INSERT, UPDATE, DELETE, CREATE, …) is rejected.
+- `--file <path>`: read the query from a file (handy for long queries and quoting).
+- `--out <path>`: where to put the CSV when the answer comes back as a file.
+
+## Exploring the database
+
+There are no special commands for this. Ask Postgres's own catalog:
+
+```
+postgres-query "SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema') ORDER BY 1,2"
+postgres-query "SELECT column_name, data_type, is_nullable FROM information_schema.columns WHERE table_name = 'orders' ORDER BY ordinal_position"
+postgres-query "SELECT c.relname, obj_description(c.oid) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r','v')"
+```
+
+Each call takes a few seconds to be picked up, so ask for what you need in as few queries as you can (one catalog query for every column of several tables, not one per table).
+
+## The answer
+
+Success: exit `0`, JSON on **stdout**:
+
+```
+{"columns":[{"name":"id","type":"bigint"},{"name":"amount","type":"numeric(12,2)"}],
+ "row_count":2, "truncated":false,
+ "rows":[{"id":"1","amount":"1.25"},{"id":"2","amount":"2.50"}]}
+```
+
+- Each row pairs column names with values. A column name used twice gets `_2` on the second.
+- Values keep their exact form. Booleans, small integers and floating-point numbers come back as JSON values, and json/jsonb as JSON. Everything else is Postgres's own text: bigint and numeric (no rounding), dates and timestamps (ISO, UTC), arrays, intervals and so on. Null is `null`.
+- Answers over 100 rows (or very large ones) come back as a **CSV file** instead of `rows`: the JSON has `"file": "<path>"`. In the CSV, an empty unquoted field is null and `""` is empty text, as Postgres writes it.
+- `truncated: true` means there were more rows than this instance allows per answer; you got the first ones. Narrow the query or aggregate.
+
+Failure: non-zero exit, `{reason, message?, sqlstate?, position?}` on **stderr**, nothing on stdout.
+
+## Failure handling
+
+| reason                                                    | caller action                                                                                                                                                                                       |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| query_rejected                                            | Postgres refused the query. `message` is its error and `position` (when given) is the character in your query. Fix the query and retry. Writes, and several statements in one call, also land here. |
+| timed_out                                                 | The query ran past this instance's time limit. Make it cheaper (filter, use indexed columns, aggregate) and retry.                                                                                  |
+| malformed                                                 | Empty query, or over 100,000 characters.                                                                                                                                                            |
+| connection_failed                                         | The app couldn't connect to the database. Retry once; if it persists, tell the user an admin should check the connection in Admin → Services.                                                       |
+| not_encrypted / superuser_refused / bad_connection_string | The database connection is set up in a way this service won't use. Not retriable: tell the user an admin needs to fix it in Admin → Services.                                                       |
+| not_configured                                            | No database connected on this instance yet. Tell the user an admin sets it up in Admin → Services.                                                                                                  |
+| not_enabled                                               | Not switched on for this machine. Tell the user an admin can switch it on in Admin → Services.                                                                                                      |
+| expired / queue_full                                      | Busy. Retry shortly.                                                                                                                                                                                |
+| timeout                                                   | No answer within the helper's wait (9 minutes). Retry; if it persists, escalate to the operator.                                                                                                    |
+| not_picked_up                                             | The app never picked up the request. Escalate to the operator.                                                                                                                                      |
+| internal                                                  | Escalate to the operator.                                                                                                                                                                           |
+
+## Data care
+
+The database may hold personal or health information. Answers land on this machine (in your output and in `~/fleet/postgres-query-outputs/`). Fetch only what the task needs, don't copy results to other places or people the user didn't ask for, and delete CSV files you no longer need.

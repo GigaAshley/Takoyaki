@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# postgres-query — run one read-only query against the instance's Postgres
+# database.
+#
+# Distributed to hosts where an admin switched the service on; installed at
+# ~/.local/bin/postgres-query. Do NOT hand-edit the installed copy.
+#
+# Thin wrapper over fleet-service (the shared agent-services client); the
+# backend side is src/backend/agent-services/services/postgres-query/.
+#
+# Usage:
+#   postgres-query "SELECT count(*) FROM claims"
+#   postgres-query --file query.sql
+#   postgres-query "SELECT * FROM claims" --out ~/claims.csv
+#
+# Env overrides:
+#   POSTGRES_QUERY_TIMEOUT_SEC   wait in seconds (default 540 = 9 min, under
+#                                Claude Code's 10-min Bash-tool limit)
+#
+# Exit status:
+#   0  success. Answer JSON on stdout: {columns, row_count, truncated, rows}
+#      or, for a big answer, {columns, row_count, truncated, file: <csv path>}.
+#   1  failure or timeout. {reason, message?, sqlstate?, position?} JSON on
+#      stderr; nothing on stdout.
+#   2  usage or local error.
+
+set -uo pipefail
+
+OUT_DIR="${HOME}/fleet/postgres-query-outputs"
+TIMEOUT_SEC="${POSTGRES_QUERY_TIMEOUT_SEC:-540}"
+FLEET_SERVICE="$(dirname -- "$(readlink -f -- "$0")")/fleet-service"
+[ -x "$FLEET_SERVICE" ] || FLEET_SERVICE="fleet-service"
+
+usage() {
+  cat >&2 <<'USAGE'
+usage: postgres-query <query> [--out <csv-path>]
+       postgres-query --file <query.sql> [--out <csv-path>]
+       postgres-query -h | --help
+
+Runs one read-only SQL statement and prints the answer as JSON on stdout.
+Big answers come back as a CSV file; --out says where to put it.
+
+See ~/.claude/skills/postgres-query/SKILL.md.
+USAGE
+}
+
+query=""
+file=""
+out=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --file)    file="${2:-}"; shift 2;;
+    --out)     out="${2:-}";  shift 2;;
+    -h|--help) usage; exit 0;;
+    --) shift; break;;
+    -*)
+      printf 'postgres-query: unknown flag: %s\n' "$1" >&2
+      usage
+      exit 2
+      ;;
+    *)
+      if [ -n "$query" ]; then
+        printf 'postgres-query: unexpected argument after the query: %s\n' "$1" >&2
+        usage
+        exit 2
+      fi
+      query="$1"
+      shift
+      ;;
+  esac
+done
+
+if [ -n "$file" ]; then
+  if [ -n "$query" ]; then
+    printf 'postgres-query: give the query OR --file, not both\n' >&2
+    exit 2
+  fi
+  if [ ! -f "$file" ]; then
+    printf 'postgres-query: --file not found: %s\n' "$file" >&2
+    exit 2
+  fi
+  query=$(cat -- "$file")
+fi
+if [ -z "${query//[[:space:]]/}" ]; then
+  printf 'postgres-query: a query (or --file) is required\n' >&2
+  usage
+  exit 2
+fi
+command -v jq >/dev/null 2>&1 || {
+  printf 'postgres-query: jq is required but not installed (apt install jq)\n' >&2
+  exit 2
+}
+
+response=$(
+  jq -cn --arg q "$query" '{query: $q}' |
+    "$FLEET_SERVICE" call postgres-query --input - \
+      --timeout "$TIMEOUT_SEC" --out-dir "$OUT_DIR"
+)
+status=$?
+[ "$status" -eq 2 ] && exit 2
+
+if [ "$status" -ne 0 ]; then
+  jq -c '.error | {reason: .code} + del(.code)' <<<"$response" >&2
+  exit 1
+fi
+
+csv=$(jq -r '.files[0] // empty' <<<"$response")
+if [ -n "$csv" ] && [ -n "$out" ]; then
+  mkdir -p -- "$(dirname -- "$out")" 2>/dev/null || true
+  if mv -- "$csv" "$out"; then
+    csv="$out"
+  else
+    printf 'postgres-query: failed to move %s -> %s\n' "$csv" "$out" >&2
+  fi
+fi
+
+if [ -n "$csv" ]; then
+  jq '.result + {file: $f}' --arg f "$csv" <<<"$response"
+else
+  jq '.result' <<<"$response"
+fi
+exit 0
