@@ -9,9 +9,8 @@
 # backend side is src/backend/agent-services/services/postgres-query/.
 #
 # Usage:
-#   postgres-query "SELECT count(*) FROM claims"
+#   postgres-query "SELECT count(*) FROM orders"
 #   postgres-query --file query.sql
-#   postgres-query "SELECT * FROM claims" --out ~/claims.csv
 #
 # Env overrides:
 #   POSTGRES_QUERY_TIMEOUT_SEC   wait in seconds (default 540 = 9 min, under
@@ -33,12 +32,12 @@ FLEET_SERVICE="$(dirname -- "$(readlink -f -- "$0")")/fleet-service"
 
 usage() {
   cat >&2 <<'USAGE'
-usage: postgres-query <query> [--out <csv-path>]
-       postgres-query --file <query.sql> [--out <csv-path>]
+usage: postgres-query <query>
+       postgres-query --file <query.sql>
        postgres-query -h | --help
 
 Runs one read-only SQL statement and prints the answer as JSON on stdout.
-Big answers come back as a CSV file; --out says where to put it.
+Big answers come back as a CSV file in ~/fleet/postgres-query-outputs/.
 
 See ~/.claude/skills/postgres-query/SKILL.md.
 USAGE
@@ -46,12 +45,10 @@ USAGE
 
 query=""
 file=""
-out=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --file)    file="${2:-}"; shift 2;;
-    --out)     out="${2:-}";  shift 2;;
     -h|--help) usage; exit 0;;
     --) shift; break;;
     -*)
@@ -106,14 +103,6 @@ if [ "$status" -ne 0 ]; then
 fi
 
 csv=$(jq -r '.files[0] // empty' <<<"$response")
-if [ -n "$csv" ] && [ -n "$out" ]; then
-  mkdir -p -- "$(dirname -- "$out")" 2>/dev/null || true
-  if mv -- "$csv" "$out"; then
-    csv="$out"
-  else
-    printf 'postgres-query: failed to move %s -> %s\n' "$csv" "$out" >&2
-  fi
-fi
 
 if [ -n "$csv" ]; then
   jq '.result + {file: $f}' --arg f "$csv" <<<"$response"

@@ -56,19 +56,19 @@ describe.skipIf(!live)("postgres-query against a real Postgres", () => {
   beforeAll(async () => {
     await admin(
       ADMIN,
-      `DROP TABLE IF EXISTS pq_claims;
+      `DROP TABLE IF EXISTS pq_orders;
        DO $$ BEGIN
          IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'pq_reader') THEN CREATE ROLE pq_reader LOGIN PASSWORD 'readerpw'; END IF;
          IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'pq_writer') THEN CREATE ROLE pq_writer LOGIN PASSWORD 'writerpw'; END IF;
          IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'pq_filer') THEN CREATE ROLE pq_filer LOGIN PASSWORD 'filerpw' IN ROLE pg_read_server_files; END IF;
        END $$;
-       CREATE TABLE pq_claims(id bigint PRIMARY KEY, amount numeric(12,2), note text, seen date, meta jsonb, ok boolean, ratio float8, big bigint);
-       INSERT INTO pq_claims SELECT g, g * 1.25, CASE WHEN g = 1 THEN '' WHEN g = 2 THEN NULL ELSE 'n' || g END,
+       CREATE TABLE pq_orders(id bigint PRIMARY KEY, amount numeric(12,2), note text, seen date, meta jsonb, ok boolean, ratio float8, big bigint);
+       INSERT INTO pq_orders SELECT g, g * 1.25, CASE WHEN g = 1 THEN '' WHEN g = 2 THEN NULL ELSE 'n' || g END,
          date '2026-01-01' + g, jsonb_build_object('g', g), g % 2 = 0, g / 4.0, 9007199254740993 + g
          FROM generate_series(1, 250) g;
-       GRANT SELECT ON pq_claims TO pq_reader;
-       GRANT ALL ON pq_claims TO pq_writer;
-       GRANT SELECT ON pq_claims TO pq_filer;`,
+       GRANT SELECT ON pq_orders TO pq_reader;
+       GRANT ALL ON pq_orders TO pq_writer;
+       GRANT SELECT ON pq_orders TO pq_filer;`,
     );
     reader = as(ADMIN, "pq_reader", "readerpw");
     writer = as(ADMIN, "pq_writer", "writerpw");
@@ -78,7 +78,7 @@ describe.skipIf(!live)("postgres-query against a real Postgres", () => {
   it("answers with typed rows that keep their exact values", async () => {
     const o = await run(
       reader,
-      "SELECT id, amount, note, seen, meta, ok, ratio, big FROM pq_claims WHERE id <= 3 ORDER BY id;",
+      "SELECT id, amount, note, seen, meta, ok, ratio, big FROM pq_orders WHERE id <= 3 ORDER BY id;",
     );
     if (o.ok !== true) throw new Error(JSON.stringify(o));
     expect(o.columns).toEqual([
@@ -106,18 +106,18 @@ describe.skipIf(!live)("postgres-query against a real Postgres", () => {
   });
 
   it("stops at the row cap and says so", async () => {
-    const o = await run(reader, "SELECT id FROM pq_claims ORDER BY id", 100);
+    const o = await run(reader, "SELECT id FROM pq_orders ORDER BY id", 100);
     if (o.ok !== true) throw new Error(JSON.stringify(o));
     expect(o.rows).toHaveLength(100);
     expect(o.truncated).toBe(true);
-    const all = await run(reader, "SELECT id FROM pq_claims", 250);
+    const all = await run(reader, "SELECT id FROM pq_orders", 250);
     expect(all.ok === true && all.truncated).toBe(false);
   });
 
   it("explores with the catalog and runs statements a cursor can't hold", async () => {
     const t = await run(
       reader,
-      "SELECT column_name FROM information_schema.columns WHERE table_name = 'pq_claims' ORDER BY ordinal_position",
+      "SELECT column_name FROM information_schema.columns WHERE table_name = 'pq_orders' ORDER BY ordinal_position",
     );
     expect(t.ok === true && t.rows.map((r) => r.column_name)).toEqual([
       "id",
@@ -133,7 +133,7 @@ describe.skipIf(!live)("postgres-query against a real Postgres", () => {
     expect(show.ok).toBe(true);
     const explain = await run(
       reader,
-      "EXPLAIN SELECT * FROM pq_claims WHERE id = 1",
+      "EXPLAIN SELECT * FROM pq_orders WHERE id = 1",
     );
     expect(explain.ok === true && explain.rows.length).toBeGreaterThan(0);
   });
@@ -145,14 +145,14 @@ describe.skipIf(!live)("postgres-query against a real Postgres", () => {
 
   it("can't change anything, even with a login that may write", async () => {
     for (const q of [
-      "DELETE FROM pq_claims",
-      "UPDATE pq_claims SET note = 'x'",
-      "INSERT INTO pq_claims(id) VALUES (999)",
+      "DELETE FROM pq_orders",
+      "UPDATE pq_orders SET note = 'x'",
+      "INSERT INTO pq_orders(id) VALUES (999)",
       "CREATE TABLE pq_evil(x int)",
-      "SELECT 1; DELETE FROM pq_claims",
-      "WITH d AS (DELETE FROM pq_claims RETURNING *) SELECT count(*) FROM d",
+      "SELECT 1; DELETE FROM pq_orders",
+      "WITH d AS (DELETE FROM pq_orders RETURNING *) SELECT count(*) FROM d",
       "SET TRANSACTION READ WRITE",
-      "DO $$ BEGIN DELETE FROM pq_claims; END $$",
+      "DO $$ BEGIN DELETE FROM pq_orders; END $$",
       "COMMIT",
     ]) {
       const o = await run(writer, q);
@@ -160,7 +160,7 @@ describe.skipIf(!live)("postgres-query against a real Postgres", () => {
       if (q !== "COMMIT" && q !== "SET TRANSACTION READ WRITE")
         expectFail(o, "query_rejected");
     }
-    const count = await run(reader, "SELECT count(*)::int AS n FROM pq_claims");
+    const count = await run(reader, "SELECT count(*)::int AS n FROM pq_orders");
     expect(count.ok === true && count.rows[0].n).toBe(250);
     const evil = await run(
       reader,
@@ -171,7 +171,7 @@ describe.skipIf(!live)("postgres-query against a real Postgres", () => {
 
   it("gives the agent Postgres's error and position for a bad query", async () => {
     const o = expectFail(
-      await run(reader, "SELECT nope FROM pq_claims"),
+      await run(reader, "SELECT nope FROM pq_orders"),
       "query_rejected",
     );
     expect(o.message).toContain("nope");

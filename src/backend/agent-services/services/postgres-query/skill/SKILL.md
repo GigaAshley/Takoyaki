@@ -15,13 +15,11 @@ The helper is `postgres-query`, on your `PATH` (`~/.local/bin/postgres-query`):
 ```
 postgres-query "SELECT count(*) FROM orders WHERE created_at > now() - interval '7 days'"
 postgres-query --file /tmp/report.sql
-postgres-query "SELECT * FROM orders" --out ~/orders.csv
 ```
 
 - One statement per call. Several statements in one query are rejected.
 - Read-only: anything that would change the database (INSERT, UPDATE, DELETE, CREATE, …) is rejected.
 - `--file <path>`: read the query from a file (handy for long queries and quoting).
-- `--out <path>`: where to put the CSV when the answer comes back as a file.
 
 ## Exploring the database
 
@@ -47,7 +45,7 @@ Success: exit `0`, JSON on **stdout**:
 
 - Each row pairs column names with values. A column name used twice gets `_2` on the second.
 - Values keep their exact form. Booleans, small integers and floating-point numbers come back as JSON values, and json/jsonb as JSON. Everything else is Postgres's own text: bigint and numeric (no rounding), dates and timestamps (ISO, UTC), arrays, intervals and so on. Null is `null`.
-- Answers over 100 rows (or very large ones) come back as a **CSV file** instead of `rows`: the JSON has `"file": "<path>"`. In the CSV, an empty unquoted field is null and `""` is empty text, as Postgres writes it.
+- Answers over 100 rows (or very large ones) come back as a **CSV file** in `~/fleet/postgres-query-outputs/` instead of `rows`: the JSON has `"file": "<path>"`. In the CSV, an empty unquoted field is null and `""` is empty text, as Postgres writes it.
 - `truncated: true` means there were more rows than this instance allows per answer; you got the first ones. Narrow the query or aggregate.
 
 Failure: non-zero exit, `{reason, message?, sqlstate?, position?}` on **stderr**, nothing on stdout.

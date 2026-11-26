@@ -168,7 +168,7 @@ describe("postgres-query answers", () => {
     });
     const { c, log } = ctx();
     const r = await svc.handle(
-      { query: "select * from claims where id = 'Jane Doe'" },
+      { query: "select * from orders where id = 'Jane Doe'" },
       c,
     );
     expect(r).toEqual({
@@ -190,10 +190,10 @@ describe("postgres-query answers", () => {
     });
     const { c, log } = ctx();
     await svc.handle(
-      { query: "select * from claims where name = 'Jane Doe'" },
+      { query: "select * from orders where name = 'Jane Doe'" },
       c,
     );
-    expect(kept(log)).not.toMatch(/Jane|claims|s3cret|reader/);
+    expect(kept(log)).not.toMatch(/Jane|orders|s3cret|reader/);
     expect(log.info).toHaveBeenCalledWith(
       "answered",
       expect.objectContaining({ rows: 1, truncated: false }),
