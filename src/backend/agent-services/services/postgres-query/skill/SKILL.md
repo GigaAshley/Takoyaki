@@ -17,7 +17,7 @@ postgres-query "SELECT count(*) FROM orders WHERE created_at > now() - interval 
 postgres-query --file /tmp/report.sql
 ```
 
-- One statement per call. Several statements in one query are rejected.
+- One statement per call, and it must return rows: SELECT, WITH … SELECT, VALUES, TABLE, SHOW or EXPLAIN. Several statements, COPY, CALL and the like are rejected.
 - Read-only: anything that would change the database (INSERT, UPDATE, DELETE, CREATE, …) is rejected.
 - `--file <path>`: read the query from a file (handy for long queries and quoting).
 
@@ -46,25 +46,25 @@ Success: exit `0`, JSON on **stdout**:
 - Each row pairs column names with values. A column name used twice gets `_2` on the second.
 - Values keep their exact form. Booleans, small integers and floating-point numbers come back as JSON values, and json/jsonb as JSON. Everything else is Postgres's own text: bigint and numeric (no rounding), dates and timestamps (ISO, UTC), arrays, intervals and so on. Null is `null`.
 - Answers over 100 rows (or very large ones) come back as a **CSV file** in `~/fleet/postgres-query-outputs/` instead of `rows`: the JSON has `"file": "<path>"`. In the CSV, an empty unquoted field is null and `""` is empty text, as Postgres writes it.
-- `truncated: true` means there were more rows than this instance allows per answer; you got the first ones. Narrow the query or aggregate.
+- `truncated: true` means the answer hit this instance's row limit or the 64 MB size limit; you got the first rows. Narrow the query or aggregate. A single row over 8 MB is rejected (`reason: row_too_large`): select fewer or smaller columns.
 
 Failure: non-zero exit, `{reason, message?, sqlstate?, position?}` on **stderr**, nothing on stdout.
 
 ## Failure handling
 
-| reason                                                    | caller action                                                                                                                                                                                       |
-| --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| query_rejected                                            | Postgres refused the query. `message` is its error and `position` (when given) is the character in your query. Fix the query and retry. Writes, and several statements in one call, also land here. |
-| timed_out                                                 | The query ran past this instance's time limit. Make it cheaper (filter, use indexed columns, aggregate) and retry.                                                                                  |
-| malformed                                                 | Empty query, or over 100,000 characters.                                                                                                                                                            |
-| connection_failed                                         | The app couldn't connect to the database. Retry once; if it persists, tell the user an admin should check the connection in Admin → Services.                                                       |
-| not_encrypted / superuser_refused / bad_connection_string | The database connection is set up in a way this service won't use. Not retriable: tell the user an admin needs to fix it in Admin → Services.                                                       |
-| not_configured                                            | No database connected on this instance yet. Tell the user an admin sets it up in Admin → Services.                                                                                                  |
-| not_enabled                                               | Not switched on for this machine. Tell the user an admin can switch it on in Admin → Services.                                                                                                      |
-| expired / queue_full                                      | Busy. Retry shortly.                                                                                                                                                                                |
-| timeout                                                   | No answer within the helper's wait (9 minutes). Retry; if it persists, escalate to the operator.                                                                                                    |
-| not_picked_up                                             | The app never picked up the request. Escalate to the operator.                                                                                                                                      |
-| internal                                                  | Escalate to the operator.                                                                                                                                                                           |
+| reason                                                    | caller action                                                                                                                                                                                                                                                                  |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| query_rejected                                            | Postgres refused the query. `message` is its error; `position` (when given) is the character in your query, and `detail`/`hint` carry Postgres's extra explanation. Fix the query and retry. Writes, several statements, and statements that don't return rows also land here. |
+| timed_out                                                 | The query ran past this instance's time limit (which covers the whole answer), or was cancelled on the database. Make it cheaper (filter, use indexed columns, aggregate) and retry.                                                                                           |
+| malformed                                                 | Empty query, or over 100,000 characters.                                                                                                                                                                                                                                       |
+| connection_failed                                         | The app couldn't connect to the database. Retry once; if it persists, tell the user an admin should check the connection in Admin → Services.                                                                                                                                  |
+| not_encrypted / superuser_refused / bad_connection_string | The database connection is set up in a way this service won't use. Not retriable: tell the user an admin needs to fix it in Admin → Services.                                                                                                                                  |
+| not_configured                                            | No database connected on this instance yet. Tell the user an admin sets it up in Admin → Services.                                                                                                                                                                             |
+| not_enabled                                               | Not switched on for this machine. Tell the user an admin can switch it on in Admin → Services.                                                                                                                                                                                 |
+| expired / queue_full                                      | Busy. Retry shortly.                                                                                                                                                                                                                                                           |
+| timeout                                                   | No answer within the helper's wait (9 minutes). Retry; if it persists, escalate to the operator.                                                                                                                                                                               |
+| not_picked_up                                             | The app never picked up the request. Escalate to the operator.                                                                                                                                                                                                                 |
+| internal                                                  | Escalate to the operator.                                                                                                                                                                                                                                                      |
 
 ## Data care
 

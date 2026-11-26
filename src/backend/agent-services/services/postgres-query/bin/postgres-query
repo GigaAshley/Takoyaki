@@ -46,25 +46,37 @@ USAGE
 query=""
 file=""
 
+set_query() {
+  if [ -n "$query" ]; then
+    printf 'postgres-query: unexpected argument after the query\n' >&2
+    usage
+    exit 2
+  fi
+  query="$1"
+}
+
 while [ $# -gt 0 ]; do
   case "$1" in
-    --file)    file="${2:-}"; shift 2;;
+    --file)
+      [ $# -ge 2 ] || { printf 'postgres-query: --file needs a path\n' >&2; usage; exit 2; }
+      file="$2"; shift 2;;
     -h|--help) usage; exit 0;;
-    --) shift; break;;
-    -*)
-      printf 'postgres-query: unknown flag: %s\n' "$1" >&2
-      usage
-      exit 2
+    --)
+      shift
+      [ $# -gt 0 ] && { set_query "$1"; shift; }
+      [ $# -eq 0 ] || { printf 'postgres-query: unexpected argument after the query\n' >&2; usage; exit 2; }
       ;;
-    *)
-      if [ -n "$query" ]; then
-        printf 'postgres-query: unexpected argument after the query: %s\n' "$1" >&2
+    -[A-Za-z]|--[A-Za-z-]*)
+      # A bare flag-looking word; a query starting with "-- comment" has a
+      # space or newline in it and falls through to the query below.
+      if [[ "$1" =~ ^-{1,2}[A-Za-z-]+$ ]]; then
+        printf 'postgres-query: unknown flag: %s\n' "$1" >&2
         usage
         exit 2
       fi
-      query="$1"
-      shift
-      ;;
+      set_query "$1"; shift;;
+    *)
+      set_query "$1"; shift;;
   esac
 done
 
@@ -77,9 +89,8 @@ if [ -n "$file" ]; then
     printf 'postgres-query: --file not found: %s\n' "$file" >&2
     exit 2
   fi
-  query=$(cat -- "$file")
 fi
-if [ -z "${query//[[:space:]]/}" ]; then
+if [ -z "$file" ] && [ -z "${query//[[:space:]]/}" ]; then
   printf 'postgres-query: a query (or --file) is required\n' >&2
   usage
   exit 2
@@ -89,8 +100,15 @@ command -v jq >/dev/null 2>&1 || {
   exit 2
 }
 
+# From the file directly: a long query would overflow a command-line argument.
+if [ -n "$file" ]; then
+  input=$(jq -Rs '{query: .}' < "$file") || exit 2
+else
+  input=$(jq -cn --arg q "$query" '{query: $q}')
+fi
+
 response=$(
-  jq -cn --arg q "$query" '{query: $q}' |
+  printf '%s' "$input" |
     "$FLEET_SERVICE" call postgres-query --input - \
       --timeout "$TIMEOUT_SEC" --out-dir "$OUT_DIR"
 )

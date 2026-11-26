@@ -16,7 +16,12 @@
  */
 
 import { z } from "zod";
-import { defineService, fail, ok } from "../../engine/types.js";
+import {
+  defineService,
+  fail,
+  ok,
+  type ServiceContext,
+} from "../../engine/types.js";
 import {
   runQuery,
   toCsv,
@@ -55,13 +60,13 @@ export function createPostgresQueryService(
     name: "postgres-query",
     title: "Postgres database",
     description:
-      "Read-only queries against one Postgres database. Answers land on the agent's machine, so switch it on only where that data may go.",
+      "Read-only queries against one Postgres database. Answers land on the agent's machine, so switch it on only where that data may go. Give it a login of its own: agents can see and stop other sessions using the same login.",
     input: postgresQueryInput,
     secrets: {
       POSTGRES_URL: {
         label: "Connection string",
         description:
-          "postgres://user:password@host:5432/database. Use a read-only login; superusers are refused. Encrypted unless it ends ?sslmode=disable (add ?sslmode=verify-full to check the server's certificate).",
+          "postgres://user:password@host:5432/database. Use a read-only login; superusers are refused. Encrypted unless it ends ?sslmode=disable. Add ?sslmode=verify-full to also check the server's certificate (publicly trusted certificates only).",
       },
     },
     settings: {
@@ -132,27 +137,46 @@ export function createPostgresQueryService(
         return fail(outcome.code, outcome.message, outcome.details);
       }
 
-      const { columns, rows, truncated } = outcome;
-      const meta: PostgresAnswer = {
-        columns,
-        row_count: rows.length,
-        truncated,
-      };
-      const inline =
-        rows.length <= INLINE_MAX_ROWS &&
-        Buffer.byteLength(JSON.stringify(rows)) <= INLINE_MAX_BYTES;
-      ctx.log.info("answered", {
-        rows: rows.length,
-        truncated,
-        ms,
-        file: !inline,
-      });
-      if (inline) return ok<PostgresAnswer>({ ...meta, rows });
-      return ok<PostgresAnswer>({ ...meta, file: true }, [
-        { ext: "csv", bytes: Buffer.from(toCsv(columns, rows)) },
-      ]);
+      try {
+        return answer(outcome, ms, ctx);
+      } catch (err) {
+        ctx.log.warn("answer couldn't be built", {
+          errName: err instanceof Error ? err.name : "unknown",
+          ms,
+        });
+        return fail(
+          "query_rejected",
+          "the answer was too large to send back; ask for fewer rows or columns",
+        );
+      }
     },
   });
+}
+
+function answer(
+  outcome: Extract<QueryOutcome, { ok: true }>,
+  ms: number,
+  ctx: ServiceContext,
+) {
+  const { columns, rows, truncated } = outcome;
+  const meta: PostgresAnswer = {
+    columns,
+    row_count: rows.length,
+    truncated,
+  };
+  const inline =
+    rows.length <= INLINE_MAX_ROWS &&
+    Buffer.byteLength(JSON.stringify(rows)) <= INLINE_MAX_BYTES;
+  ctx.log.info("answered", {
+    rows: rows.length,
+    truncated,
+    ms,
+    file: !inline,
+  });
+  if (inline) return ok<PostgresAnswer>({ ...meta, rows });
+  return ok<PostgresAnswer>({ ...meta, file: true }, [
+    { ext: "csv", bytes: Buffer.from(toCsv(columns, rows)) },
+  ]);
 }
 
 export default createPostgresQueryService();

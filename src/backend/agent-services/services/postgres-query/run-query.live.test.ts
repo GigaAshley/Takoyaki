@@ -60,6 +60,9 @@ describe.skipIf(!live)("postgres-query against a real Postgres", () => {
        DO $$ BEGIN
          IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'pq_reader') THEN CREATE ROLE pq_reader LOGIN PASSWORD 'readerpw'; END IF;
          IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'pq_writer') THEN CREATE ROLE pq_writer LOGIN PASSWORD 'writerpw'; END IF;
+         IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'pq_su') THEN CREATE ROLE pq_su SUPERUSER NOLOGIN; END IF;
+         IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'pq_sneaky') THEN CREATE ROLE pq_sneaky LOGIN PASSWORD 'sneakypw'; END IF;
+         IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'pq_readfile') THEN CREATE ROLE pq_readfile LOGIN PASSWORD 'readfilepw'; END IF;
          IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'pq_filer') THEN CREATE ROLE pq_filer LOGIN PASSWORD 'filerpw' IN ROLE pg_read_server_files; END IF;
        END $$;
        CREATE TABLE pq_orders(id bigint PRIMARY KEY, amount numeric(12,2), note text, seen date, meta jsonb, ok boolean, ratio float8, big bigint);
@@ -68,7 +71,9 @@ describe.skipIf(!live)("postgres-query against a real Postgres", () => {
          FROM generate_series(1, 250) g;
        GRANT SELECT ON pq_orders TO pq_reader;
        GRANT ALL ON pq_orders TO pq_writer;
-       GRANT SELECT ON pq_orders TO pq_filer;`,
+       GRANT SELECT ON pq_orders TO pq_filer;
+       GRANT pq_su TO pq_sneaky WITH INHERIT FALSE;
+       GRANT EXECUTE ON FUNCTION pg_read_file(text) TO pq_readfile;`,
     );
     reader = as(ADMIN, "pq_reader", "readerpw");
     writer = as(ADMIN, "pq_writer", "writerpw");
@@ -214,5 +219,73 @@ describe.skipIf(!live)("postgres-query against a real Postgres", () => {
       "connection_failed",
     );
     expect(JSON.stringify(down)).not.toContain(":p@");
+  });
+
+  it("refuses a login that can switch to a superuser role, or read server files through a granted function", async () => {
+    expectFail(
+      await run(as(ADMIN, "pq_sneaky", "sneakypw"), "SELECT 1"),
+      "superuser_refused",
+    );
+    expectFail(
+      await run(as(ADMIN, "pq_readfile", "readfilepw"), "SELECT 1"),
+      "superuser_refused",
+    );
+  });
+
+  it("a giant value is refused without hurting the backend", async () => {
+    const o = expectFail(
+      await run(reader, "SELECT repeat('x', 20000000) AS big"),
+      "query_rejected",
+    );
+    expect(o.details).toMatchObject({ reason: "row_too_large" });
+    expect((await run(reader, "SELECT 1 AS one")).ok).toBe(true);
+  });
+
+  it("stops a big answer at the size limit and says it was cut off", async () => {
+    const o = await run(
+      reader,
+      "SELECT g, repeat('y', 1048576) AS mb FROM generate_series(1, 100) g",
+      10_000,
+      30_000,
+    );
+    if (o.ok !== true) throw new Error(JSON.stringify(o));
+    expect(o.truncated).toBe(true);
+    expect(o.rows.length).toBeGreaterThan(50);
+    expect(o.rows.length).toBeLessThan(64);
+  }, 60_000);
+
+  it("refuses statements that don't return rows (COPY, CALL) instead of answering empty", async () => {
+    expectFail(await run(reader, "COPY pq_orders TO STDOUT"), "query_rejected");
+    expectFail(await run(reader, "CALL nothing()"), "query_rejected");
+  });
+
+  it("reads tricky values exactly", async () => {
+    const o = await run(
+      reader,
+      `SELECT NULL::int AS n, '' AS empty, 'a,"b"\\c' AS quoted, ARRAY[1,2] AS arr, ROW(1,'x') AS rec,
+              'Infinity'::float8 AS inf, '{"k":[1,2]}'::jsonb AS j -- trailing comment`,
+    );
+    if (o.ok !== true) throw new Error(JSON.stringify(o));
+    expect(o.rows[0]).toEqual({
+      n: null,
+      empty: "",
+      quoted: 'a,"b"\\c',
+      arr: "{1,2}",
+      rec: "(1,x)",
+      inf: "Infinity",
+      j: { k: [1, 2] },
+    });
+    const one = await run(reader, "SELECT NULL::text AS only");
+    expect(one.ok === true && one.rows).toEqual([{ only: null }]);
+    const none = await run(reader, "SELECT FROM pq_orders LIMIT 2");
+    expect(none.ok === true && none.rows).toEqual([{}, {}]);
+  });
+
+  it("reports a bad query's position in the agent's own text", async () => {
+    const o = expectFail(
+      await run(reader, "SELECT id FROM pq_orders WHERE nope = 1"),
+      "query_rejected",
+    );
+    expect(o.details).toMatchObject({ position: 32 });
   });
 });
