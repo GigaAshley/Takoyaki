@@ -11,9 +11,9 @@ Works in the mailbox of the person you act for, through their own Zoho account. 
 | Level | You may |
 | --- | --- |
 | Read | Look only: account, folders, labels, list, search, read, attachments, original. Reading never marks anything read. |
-| Organize | Also tidy (mark, flag, move, archive, label, spam, trash, folders, labels), write drafts, set the out-of-office reply and signatures. |
+| Organize | Also tidy (mark, flag, move, archive, label, spam, trash, folders, labels), write drafts, set signatures, and set an out-of-office reply for senders inside the organisation. |
 | Send inside | Also send, reply and forward, when every recipient is inside the organisation. |
-| Send anywhere | Also send to any address. |
+| Send anywhere | Also send to any address, and set an out-of-office reply for any sender. |
 
 `zoho-mail account` tells you their level. Asking for more than it allows gets `not_allowed`.
 
@@ -69,6 +69,8 @@ zoho-mail send '<json>' --attach report.pdf --attach photo.jpg
 | `clear_out_of_office` | — |
 | `set_signature` | `name`, `text` or `html`, `position` (`below_quote` / `above_quote`), `id` to change an existing one |
 | `delete_signature` | `id` |
+
+Out-of-office `audience`: below Send anywhere it can only be `inside` (the default there); any other audience gets `not_allowed`. At Send anywhere the default is `everyone`.
 
 `messages` is a list of message ids (up to 100). Nothing here is ever permanent: `trash` moves them to Trash, and nothing deletes for good.
 

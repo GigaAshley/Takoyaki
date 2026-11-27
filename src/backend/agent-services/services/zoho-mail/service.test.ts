@@ -337,8 +337,25 @@ describe("zoho-mail: tidying", () => {
     }
   });
 
+  it("keeps an out-of-office reply inside the organisation below Send anywhere", async () => {
+    for (const level of ["organize", "send_inside"]) {
+      const t = setup({ level });
+      const base = { action: "out_of_office", from: "2026-12-20T00:00:00Z", to: "2027-01-02T00:00:00Z", subject: "Away", text: "Back Jan 2" };
+      for (const audience of ["everyone", "outside", "outside_contacts", "outside_non_contacts"]) {
+        expect(await t.call({ ...base, audience })).toMatchObject({ ok: false, code: "not_allowed" });
+      }
+      expect(t.z.calls.some((c) => c.method === "PUT")).toBe(false);
+      const r = okResult(await t.call(base));
+      expect(r.result.out_of_office).toMatchObject({ audience: "inside" });
+      expect(bodyOf(t.z.calls.find((c) => c.method === "PUT")!)).toMatchObject({ vacationResponse: { sendToInt: 1 } });
+    }
+    const t = setup({ level: "send_anywhere" });
+    const r = okResult(await t.call({ action: "out_of_office", from: "2026-12-20T00:00:00Z", to: "2027-01-02T00:00:00Z", subject: "Away", text: "Back" }));
+    expect(r.result.out_of_office).toMatchObject({ audience: "everyone" });
+  });
+
   it("sets and clears the out-of-office reply in Zoho's terms", async () => {
-    const t = setup({ level: "organize" });
+    const t = setup({ level: "send_anywhere" });
     okResult(
       await t.call({
         action: "out_of_office",

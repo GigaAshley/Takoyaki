@@ -3,9 +3,10 @@
  * level an admin set for them allows (connected accounts, ../../accounts/).
  *
  *   read           look only; reading never changes anything
- *   organize       + tidy, drafts, out-of-office and signature
+ *   organize       + tidy, drafts, signature, and out-of-office to senders
+ *                  inside the organisation
  *   send_inside    + send, to addresses inside the organisation only
- *   send_anywhere  + send to any address
+ *   send_anywhere  + send to any address, and out-of-office to anyone
  *
  * Each level asks Zoho for what its functions need; organize already needs
  * everything sending does, so moving someone between the top three never
@@ -130,7 +131,7 @@ export function createZohoMailService(
         {
           value: "organize",
           label: "Organize",
-          description: "Read, plus tidy (mark, flag, move, label, archive, Trash), write drafts, and set the out-of-office reply and signature.",
+          description: "Read, plus tidy (mark, flag, move, label, archive, Trash), write drafts, set the signature, and set an out-of-office reply for senders inside the organisation.",
           scopes: ORGANIZE_SCOPES,
         },
         {
@@ -142,7 +143,7 @@ export function createZohoMailService(
         {
           value: "send_anywhere",
           label: "Send anywhere",
-          description: "Organize, plus send, reply and forward to any address.",
+          description: "Organize, plus send, reply and forward to any address, and an out-of-office reply for any sender.",
           scopes: ORGANIZE_SCOPES,
         },
       ],
@@ -179,6 +180,16 @@ export function createZohoMailService(
       const account = ctx.account!;
       const refused = account.require(ACTION_LEVEL[input.action]);
       if (refused) return refused;
+      if (input.action === "out_of_office") {
+        // An out-of-office reply sends agent-written text to whoever writes
+        // in, so one that reaches outside senders needs Send anywhere. Below
+        // that it goes to senders inside the organisation only.
+        if (input.audience === undefined) input.audience = account.require("send_anywhere") === null ? "everyone" : "inside";
+        if (input.audience !== "inside") {
+          const outside = account.require("send_anywhere");
+          if (outside) return outside.ok === false && outside.code === "not_allowed" ? fail("not_allowed", "an out-of-office reply to senders outside the organisation needs Send anywhere; at this level the audience can only be inside") : outside;
+        }
+      }
       const host = MAIL_HOSTS[account.region];
       if (!host) {
         ctx.log.warn("unknown region", { action: input.action });
