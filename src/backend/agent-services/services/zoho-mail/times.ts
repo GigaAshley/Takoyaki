@@ -115,3 +115,16 @@ export function zohoZoneLabel(ms: number, zone: string): string {
   const abs = Math.abs(off);
   return `GMT ${sign}${Math.floor(abs / 60)}:${pad(abs % 60)} (${zone})`;
 }
+
+/**
+ * A time Zoho wrote on its own clock (MM/DD/YYYY, maybe with HH:MM:SS), as
+ * an instant: read in `zohoZone`, the account's zone in Zoho. Null when it
+ * can't be read.
+ */
+export function fromZohoClock(value: unknown, zohoZone: string): number | null {
+  if (typeof value !== "string") return null;
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})(?: (\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(value.trim());
+  if (!m) return null;
+  const t = parseTimeIn(`${m[3]}-${m[1]}-${m[2]}T${m[4] ?? "00"}:${m[5] ?? "00"}:${m[6] ?? "00"}`, zohoZone, "time");
+  return t.ok ? t.ms : null;
+}

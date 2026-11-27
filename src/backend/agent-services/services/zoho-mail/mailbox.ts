@@ -6,7 +6,7 @@
 import { fail, type ServiceResult } from "../../engine/types.js";
 import type { ZohoMailInput } from "./input.js";
 import { decodeEntities, htmlToText, looksLikeHtml, lower, parseAddressList, type Mailbox } from "./mail-text.js";
-import { formatTime, parseTimeIn, zohoClock, zohoTime, zoneOk } from "./times.js";
+import { formatTime, fromZohoClock, parseTimeIn, zohoClock, zohoTime, zoneOk } from "./times.js";
 import { zid, type ZohoMailApi } from "./zoho-api.js";
 
 /** The person's Zoho Mail account, as Zoho describes it. */
@@ -132,6 +132,12 @@ const timesNote = (m: MailCtx) => ({ time_zone: m.zone, ...(m.zoneNote ? { time_
 
 type In<A extends ZohoMailInput["action"]> = Extract<ZohoMailInput, { action: A }>;
 
+function outOfOfficeTime(v: unknown, m: MailCtx): string | null {
+  const zz = m.acct.zohoTimeZone && zoneOk(m.acct.zohoTimeZone) ? m.acct.zohoTimeZone : "UTC";
+  const ms = fromZohoClock(v, zz);
+  return ms === null ? null : formatTime(ms, m.zone);
+}
+
 export async function accountAction(m: MailCtx, level: string): Promise<Outcome> {
   const signatures = await m.api
     .call<Raw[] | Raw>({ method: "GET", path: "/accounts/signature" })
@@ -146,8 +152,9 @@ export async function accountAction(m: MailCtx, level: string): Promise<Outcome>
       ? {
           on: true,
           subject: typeof vac.subject === "string" ? decodeEntities(vac.subject) : null,
-          from: str(vac.fromDate),
-          to: str(vac.toDate),
+          // Zoho writes these on the account's own clock; shown like every other time.
+          from: outOfOfficeTime(vac.fromDate, m),
+          to: outOfOfficeTime(vac.toDate, m),
           until_further_notice: vac.infiniteDate === true,
         }
       : { on: false },

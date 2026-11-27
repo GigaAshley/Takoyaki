@@ -358,6 +358,22 @@ describe("zoho-mail: tidying", () => {
     expect(r.result.changed).toBe(false);
   });
 
+  it("shows the out-of-office dates in the person's zone, not Zoho's clock", async () => {
+    const t = setup({
+      zone: "America/Los_Angeles",
+      routes: {
+        "GET /api/accounts": () => ({
+          json: {
+            status: { code: 200 },
+            data: [{ accountId: ACCT, primaryEmailAddress: "pat@aither.example", timeZone: "America/New_York", vacationResponse: [{ fromDate: "12/20/2026", toDate: "01/02/2027 09:00:00", subject: "Away" }] }],
+          },
+        }),
+      },
+    });
+    const r = okResult(await t.call({ action: "account" }));
+    expect(r.result.out_of_office).toMatchObject({ on: true, from: "2026-12-19T21:00:00-08:00", to: "2027-01-02T06:00:00-08:00" });
+  });
+
   it("adds a signature only for the person", async () => {
     const t = setup({ level: "organize", routes: { "POST /api/accounts/signature": () => ({ json: { status: { code: 201 }, data: { id: "88" } } }) } });
     okResult(await t.call({ action: "set_signature", name: "Short", text: "Pat\nAither" }));
