@@ -733,6 +733,55 @@ async function initializeCompleteDatabase(): Promise<void> {
     CREATE INDEX IF NOT EXISTS agent_service_usage_service_at
         ON agent_service_usage (service, at);
 
+    -- Connected accounts (agent-services/accounts/): each person's level for
+    -- a service that acts on their own account at an outside provider. No
+    -- row = not allowed.
+    CREATE TABLE IF NOT EXISTS agent_service_account_levels (
+        user_id TEXT NOT NULL,
+        service TEXT NOT NULL,
+        level TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT,
+        PRIMARY KEY (user_id, service)
+    );
+
+    -- A person's connection for a service. token is the provider's
+    -- long-lived refresh token, FieldCrypto ciphertext under the system
+    -- ENCRYPTION_KEY; null once cancelled (status needs_reconnect / revoked).
+    -- Never returned by any route. No foreign key on purpose: a deleted
+    -- user's connections must be cancelled at the provider, not dropped.
+    CREATE TABLE IF NOT EXISTS agent_service_connections (
+        user_id TEXT NOT NULL,
+        service TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        app_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        token TEXT,
+        region TEXT NOT NULL,
+        accounts_server TEXT NOT NULL,
+        api_domain TEXT,
+        address TEXT,
+        account_id TEXT,
+        scopes TEXT NOT NULL,
+        connected_at TEXT NOT NULL,
+        last_used_at TEXT,
+        status_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, service)
+    );
+
+    -- Tokens waiting to be cancelled at their provider (it couldn't be
+    -- reached when they were cut off). Retried until the provider confirms.
+    CREATE TABLE IF NOT EXISTS agent_service_pending_revokes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        provider TEXT NOT NULL,
+        accounts_server TEXT NOT NULL,
+        token TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT
+    );
+
     -- Each machine's credential for calling agent services directly
     -- (agent-services/machine-credentials/store.ts). token is FieldCrypto
     -- ciphertext under the system ENCRYPTION_KEY, kept so the backend can

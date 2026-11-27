@@ -1041,3 +1041,57 @@ export const agentServiceMachineCredentials = sqliteTable("agent_service_machine
   /** User id of the admin who revoked it. */
   revokedBy: text("revoked_by"),
 });
+
+/** Each person's level for a connected-account service; no row = not allowed. */
+export const agentServiceAccountLevels = sqliteTable(
+  "agent_service_account_levels",
+  {
+    userId: text("user_id").notNull(),
+    service: text("service").notNull(),
+    level: text("level").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    updatedBy: text("updated_by"),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.userId, t.service] }) }),
+);
+
+/**
+ * A person's connected account for a service (agent-services/accounts/).
+ * `token` is ciphertext of the provider's refresh token, never returned by a
+ * route; null once cancelled.
+ */
+export const agentServiceConnections = sqliteTable(
+  "agent_service_connections",
+  {
+    userId: text("user_id").notNull(),
+    service: text("service").notNull(),
+    provider: text("provider").notNull(),
+    appId: text("app_id").notNull(),
+    /** connected | needs_reconnect | revoked */
+    status: text("status").notNull(),
+    token: text("token"),
+    region: text("region").notNull(),
+    accountsServer: text("accounts_server").notNull(),
+    apiDomain: text("api_domain"),
+    address: text("address"),
+    accountId: text("account_id"),
+    /** JSON list of the permissions the provider granted. */
+    scopes: text("scopes").notNull(),
+    connectedAt: text("connected_at").notNull(),
+    lastUsedAt: text("last_used_at"),
+    statusAt: text("status_at").notNull(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.userId, t.service] }) }),
+);
+
+/** Tokens still to be cancelled at their provider (ciphertext). */
+export const agentServicePendingRevokes = sqliteTable("agent_service_pending_revokes", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  provider: text("provider").notNull(),
+  accountsServer: text("accounts_server").notNull(),
+  token: text("token").notNull(),
+  reason: text("reason").notNull(),
+  createdAt: text("created_at").notNull(),
+  attempts: integer("attempts").notNull().default(0),
+  lastError: text("last_error"),
+});

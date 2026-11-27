@@ -16,6 +16,7 @@ import type { ServiceDefinition } from "../engine/types.js";
 import type { InstanceKeyStore } from "./key-store.js";
 import type { ServiceHealth, UsageSummary } from "./usage.js";
 import type { MachineCredentialStatus } from "../machine-credentials/store.js";
+import type { AccountView } from "../accounts/status.js";
 
 export type ServiceState = "not_set_up" | "ready" | "failing";
 
@@ -40,6 +41,10 @@ export interface OverviewDeps {
   listMachineCredentialStatus(): Promise<MachineCredentialStatus[]>;
   listUsers(): Promise<Array<{ id: string; username: string }>>;
   listPersonKeyStatus(service: string): Promise<Array<{ userId: string; name: string; updatedAt: string }>>;
+  /** Connected-account services: their provider app's missing pieces. */
+  providerAppMissing?(def: ServiceDefinition): Promise<string[]>;
+  /** Connected-account services: provider app, levels and people. */
+  accountView?(def: ServiceDefinition): Promise<AccountView | null>;
 }
 
 export interface KeyView {
@@ -110,6 +115,8 @@ export interface ServiceDetail extends ServiceSummary {
     keys: Array<{ name: string; label: string; description: string | null; hasFallback: boolean }>;
     people: Array<{ userId: string; username: string; set: Record<string, string | null> }>;
   };
+  /** Null unless the service acts on people's own accounts (connected accounts). */
+  account: AccountView | null;
 }
 
 async function keysAndSettings(def: ServiceDefinition, deps: OverviewDeps) {
@@ -165,6 +172,7 @@ export async function summarize(
   machines: AgentMachine[],
 ): Promise<ServiceSummary & { keys: KeyView[]; settings: SettingView[]; lastFault: ServiceHealth["lastFault"] }> {
   const { keys, settings, missing, keyProblem } = await keysAndSettings(def, deps);
+  if (def.account && deps.providerAppMissing) missing.push(...(await deps.providerAppMissing(def)));
   for (const name of def.uses ?? []) {
     const used = deps.services().find((s) => s.name === name);
     if (used && (await keysAndSettings(used, deps)).missing.length > 0) missing.push(used.title);
@@ -261,6 +269,7 @@ export async function serviceDetail(def: ServiceDefinition, deps: OverviewDeps):
       recentErrors: usage.recentErrors.map((e) => ({ ...e, name: machineName(e.machineId) })),
     },
     personKeys,
+    account: def.account && deps.accountView ? await deps.accountView(def) : null,
   };
 }
 

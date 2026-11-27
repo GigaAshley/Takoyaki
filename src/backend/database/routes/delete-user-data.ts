@@ -4,6 +4,7 @@ import { db, DatabaseSaveTrigger } from "../db/index.js";
 import { unlinkUserAvatar } from "./user-avatar-storage.js";
 import { deactivateUser } from "../../matrix/matrix-admin-client.js";
 import { assertAdminErr } from "../../matrix/matrix-admin-narrow.js";
+import { cancelForUser as cancelConnectedAccounts } from "../../agent-services/accounts/connections.js";
 import {
   agentServiceUserSecrets,
   auditLogs,
@@ -132,6 +133,16 @@ export async function deleteUserAndRelatedData(userId: string): Promise<void> {
         );
       }
     }
+
+    // Cancel their connected accounts at the providers (queued if one can't
+    // be reached) before the account goes.
+    await cancelConnectedAccounts(userId).catch((err) =>
+      authLogger.warn("Connected accounts couldn't all be cancelled; the sweep retries", {
+        operation: "delete_user_and_related_data_connected_accounts_failed",
+        userId,
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
 
     await db.delete(users).where(eq(users.id, userId));
 

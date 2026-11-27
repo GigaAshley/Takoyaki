@@ -48,6 +48,7 @@ still have their own scanner.
 | `distribution.ts`             | Turns each service's `skill/` and `bin/` into distributor rows               |
 | `services/<name>/`            | One service each: everything about it lives in its folder                    |
 | `user-secrets/`               | Per-person keys: encrypted store, acting-user resolution                     |
+| `accounts/`                   | Connected accounts: providers, people's levels, connect/return, tokens       |
 | `admin/key-store.ts`          | The key store contract, and the encrypted database store                     |
 | `admin/parameter-store.ts`    | The AWS Parameter Store key store: cache, outage fallback, refusals          |
 | `admin/choose-store.ts`       | Picks the store from the server settings at start                            |
@@ -205,6 +206,7 @@ drive a real wrapper script against the real engine.
 | `uses`               | Other services whose setup this one relies on (agent-phone: `["stt"]`, to transcribe replies). Admin → Services lists one that isn't set up as missing. Requests aren't refused over it. |
 | `faultCodes`         | Failure codes that mean the service itself is at fault (rejected key, provider down), so Admin → Services shows it failing until the next success. `internal` always counts.   |
 | `userSecrets`        | Per-person keys (see below). The handler gets `ctx.user` and `ctx.userSecrets`.                                                                                                  |
+| `account`            | Acts on each person's own account at an outside provider (see "Connected accounts"). The handler gets `ctx.user` and `ctx.account`.                                              |
 | `ttlMs`              | Requests older than this when they reach the front of the queue → `expired`. Keep it at or under the wrapper's timeout so the backend never does work for a caller that gave up. |
 | `concurrency`        | Max simultaneous requests for this service (default 1).                                                                                                                          |
 | `serializeBy`        | Requests with the same key never overlap (agent-phone: one call per recipient).                                                                                                  |
@@ -257,10 +259,76 @@ That's all the service does. The rest is automatic:
 - **Missing value.** The agent gets `no_user_secret`, with a message saying
   an admin can set it in Admin → Services.
 
+## Connected accounts
+
+Many providers (Zoho, Google, Microsoft, ...) let an organisation register
+one app, which each person approves once on the provider's own site; the app
+then keeps a long-lived token for them. A service that works on each
+person's own account declares its provider and its permission levels:
+
+```ts
+export default defineService({
+  name: "zoho-mail",
+  title: "Zoho Mail",
+  description: "Read and send the person's own mail",
+  input: z.strictObject({ ... }),
+  account: {
+    provider: "zoho", // described in accounts/providers.ts
+    levels: [
+      // lowest first; "not allowed" is implied below the first
+      { value: "read", label: "Read mail", scopes: ["ZohoMail.messages.READ"] },
+      { value: "send", label: "Send mail", scopes: ["ZohoMail.messages.READ", "ZohoMail.messages.CREATE"] },
+    ],
+  },
+  ttlMs: 2 * 60 * 1000,
+  async handle(input, ctx) {
+    const refused = ctx.account!.require("send"); // null when allowed now
+    if (refused) return refused;
+    // ctx.account.accessToken, .region, .accountsServer, .apiDomain, .address
+    // On a 401 from the provider: ctx.account.rejected(), then fail.
+  },
+});
+```
+
+The rest is the system's (`accounts/`):
+
+- **The provider app** is entered once per instance in Admin → Services
+  (its ID and secret, kept in the key store as `provider-<name>`), and shared
+  by every service using that provider. The page shows the return address
+  to register with the provider: `<SKYNET_PUBLIC_URL>/users/services/connect/return`.
+  A different app ID cancels every connection (the admin is warned first);
+  a new secret for the same app keeps them.
+- **Levels** are set per person by an admin, on the service's page. People
+  registered on a machine the service is switched on for are listed.
+- **Connecting** is the person's: Preferences → Services (shown only once
+  they have a level) → "confirm it's you" → the provider's approval page,
+  asking for exactly the level's permissions → back to the return address,
+  which checks a one-time marker bound to that sign-in, exchanges the code
+  with PKCE at the account's own region server (only servers the
+  provider's description lists), stores the token encrypted under the
+  system key, and redirects at once to a clean page.
+- **The token always matches the level.** Lowering to a level needing
+  fewer permissions, "not allowed", a disconnect, a deleted account or a new
+  app ID cancels the token at the provider; one that can't be reached is
+  retried every 10 minutes. Raising keeps the old token working at the old
+  level until the person reconnects.
+- **Agents' answers**, from the engine: `not_allowed`, `not_connected`,
+  `needs_reconnect` (each saying where to go, never who changed what) and
+  `account_unavailable` (the provider is down or refused the app; counts
+  against the service).
+
+The return address carries a short-lived code: the app's web server keeps
+it out of its access log, and nothing in the backend logs it. An edge proxy
+in front of the instance (Caddy) logs it unless told not to; filter the
+`code` query parameter from that log for the return path.
+
+A new provider is a description in `accounts/providers.ts`: its addresses,
+regions, cancel paths, how to read which account a connection is, and quirks.
+
 ### Whose request is it?
 
 A request comes from a host, not a person, so for services with
-`userSecrets` the engine works out who it acts for. The candidates are the
+`userSecrets` or `account` the engine works out who it acts for. The candidates are the
 host's registrants: everyone with a host row for the same machine.
 
 - `fleet-service call zoho --as alice ...` acts for `alice` if she
@@ -339,7 +407,8 @@ Error codes any service can return, from the engine: `malformed`,
 `expired`, `queue_full`, `not_configured` (a key or required setting
 missing), `internal`;
 for services with `userSecrets`, also `ambiguous_user`, `unknown_user`,
-`not_permitted` and `no_user_secret`.
+`not_permitted` and `no_user_secret`; for services with `account`, also
+`not_allowed`, `not_connected`, `needs_reconnect` and `account_unavailable`.
 From the door: `unauthorized` (a credential the backend didn't issue, or a
 replaced one past its grace), `revoked`, `lost`, `starting`.
 From the client: `unreachable` (couldn't reach the backend), `not_set_up`

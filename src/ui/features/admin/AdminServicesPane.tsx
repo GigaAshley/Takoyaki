@@ -7,7 +7,9 @@
  *   - switches it on or off per machine (a machine switched off loses the
  *     service's skill and has its requests refused);
  *   - sees its usage and recent errors over the last 30 days;
- *   - sets each person's key, for services that need one per person.
+ *   - sets each person's key, for services that need one per person;
+ *   - for services that act on people's own accounts: the provider app,
+ *     and each person's level and connection (ServiceAccountSections).
  * Backing routes: src/backend/agent-services/admin/routes.ts.
  */
 
@@ -44,6 +46,7 @@ import {
 import { AdminBack, adminErrorMessage, formatAdminDate, relativeAdminTime, useEscBack } from "./admin-ui";
 import { ServiceKeyRow } from "./ServiceKeyRow";
 import { CurrentModels } from "./AdminModelsPane";
+import { ServiceAccountSections } from "./ServiceAccountSections";
 
 const STATE_CHIP: Record<ServiceState, { text: string; tone: "warn" | "ok" | "danger" }> = {
   not_set_up: { text: "Not set up", tone: "warn" },
@@ -75,6 +78,10 @@ const CODE_WORDS: Record<string, string> = {
   placement_error: "the call couldn't be placed",
   queue_error: "the call couldn't be connected",
   timeout: "took too long",
+  account_unavailable: "the provider couldn't be reached, or refused the app",
+  not_allowed: "the person isn't allowed",
+  not_connected: "the person hasn't connected",
+  needs_reconnect: "the person needs to reconnect",
 };
 const codeWords = (code: string | null) => (code ? (CODE_WORDS[code] ?? code) : "unknown");
 
@@ -420,6 +427,10 @@ function AdminServiceView({
             ))}
           </div>
         </KitSettingsGroup>
+      )}
+
+      {s.account && (
+        <ServiceAccountSections service={s.name} serviceTitle={s.title} account={s.account} act={act} reload={load} />
       )}
 
       <KitSettingsGroup

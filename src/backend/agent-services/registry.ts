@@ -23,7 +23,8 @@ import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { systemLogger } from "../utils/logger.js";
-import type { ServiceDefinition } from "./engine/types.js";
+import type { AccountSpec, ServiceDefinition } from "./engine/types.js";
+import { getProvider } from "./accounts/providers.js";
 
 export interface DiscoveredService {
   def: ServiceDefinition;
@@ -111,9 +112,36 @@ function definitionProblem(def: unknown, folder: string): string | null {
   if (d.faultCodes !== undefined && !(Array.isArray(d.faultCodes) && d.faultCodes.every((c) => typeof c === "string"))) {
     return "faultCodes must be a list of failure codes";
   }
+  if (d.account !== undefined) {
+    const problem = accountProblem(d.account);
+    if (problem) return problem;
+  }
   for (const [name, spec] of Object.entries(d.userSecrets ?? {})) {
     if (spec?.fallbackKey !== undefined && !(d.secrets && spec.fallbackKey in d.secrets)) {
       return `per-person key ${name}: its fallbackKey isn't one of the service's keys`;
+    }
+  }
+  return null;
+}
+
+/** Why a service's connected-account declaration can't be used, or null. */
+function accountProblem(account: unknown): string | null {
+  const a = account as Partial<AccountSpec> | null;
+  if (!a || typeof a !== "object") return "account must name a provider and its levels";
+  if (typeof a.provider !== "string" || !getProvider(a.provider)) {
+    return `account names provider "${String(a.provider)}", which isn't described in accounts/providers.ts`;
+  }
+  if (!Array.isArray(a.levels) || a.levels.length === 0) return "account needs at least one level";
+  const seen = new Set<string>();
+  for (const l of a.levels) {
+    if (!l || typeof l.value !== "string" || !SETTING_NAME_RE.test(l.value) || l.value === "none") {
+      return `account level "${String(l?.value)}" must be lower_snake and not "none"`;
+    }
+    if (seen.has(l.value)) return `account level ${l.value} is declared twice`;
+    seen.add(l.value);
+    if (typeof l.label !== "string" || !l.label) return `account level ${l.value} needs a label`;
+    if (!Array.isArray(l.scopes) || l.scopes.length === 0 || !l.scopes.every((sc) => typeof sc === "string" && sc)) {
+      return `account level ${l.value} needs the provider permissions it asks for`;
     }
   }
   return null;

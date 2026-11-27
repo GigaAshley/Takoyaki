@@ -118,6 +118,19 @@ vi.mock("@/features/notifications/telegram-setup-api", async (importOriginal) =>
   };
 });
 
+// Services section gating — the modal lists the person's connected-account
+// services on open; an empty list (or a failed fetch) hides it.
+const svc = vi.hoisted(() => ({
+  list: vi.fn<() => Promise<import("@/api/user-services-api").MyService[]>>(),
+  start: vi.fn<(service: string) => Promise<string>>(),
+  disconnect: vi.fn<(service: string) => Promise<void>>(),
+}));
+vi.mock("@/api/user-services-api", () => ({
+  listMyServices: () => svc.list(),
+  startConnect: (s: string) => svc.start(s),
+  disconnectService: (s: string) => svc.disconnect(s),
+}));
+
 vi.mock("@/main-axios", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/main-axios")>();
   return { ...actual, logoutUser: vi.fn().mockResolvedValue(undefined) };
@@ -173,6 +186,7 @@ describe("PreferencesModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getMyPhoneMock.mockResolvedValue(null);
+    svc.list.mockResolvedValue([]);
     getTelegramStatusMock.mockResolvedValue({ setUp: false, linked: false });
     listGlobalFilesMock.mockResolvedValue({
       files: [{ path: "~/.claude/CLAUDE.md" }],
@@ -325,10 +339,87 @@ describe("PreferencesModal", () => {
     ).toBe("+17165550100");
   });
 
-  it("(j) has no Services section: service keys are set by admins only", async () => {
+  it("(j) has no Services section until an admin gives the person a level somewhere", async () => {
     render(<PreferencesModal {...defaultProps} open={true} />);
-    await screen.findByTestId("preferences-nav-voice");
+    await waitFor(() => expect(svc.list).toHaveBeenCalled());
     expect(screen.queryByTestId("preferences-nav-services")).toBeNull();
+  });
+
+  const mail = (over: Partial<import("@/api/user-services-api").MyService> = {}) => ({
+    service: "zoho-mail",
+    title: "Zoho Mail",
+    provider: "zoho",
+    providerTitle: "Zoho",
+    level: "read",
+    levelLabel: "Read",
+    ready: true,
+    state: "not_connected" as const,
+    address: null,
+    connectedAt: null,
+    ...over,
+  });
+
+  it("(j) Connect sends the person to the provider's approval page", async () => {
+    svc.list.mockResolvedValue([mail()]);
+    svc.start.mockResolvedValue("https://accounts.zoho.com/oauth/v2/auth?state=x");
+    const assign = vi.fn();
+    const realLocation = window.location;
+    Object.defineProperty(window, "location", { configurable: true, value: { ...realLocation, assign } });
+    try {
+      const user = userEvent.setup();
+      render(<PreferencesModal {...defaultProps} open={true} />);
+      await user.click(await screen.findByTestId("preferences-nav-services"));
+      expect(screen.getByTestId("preferences-service-zoho-mail").textContent).toContain("Read · not connected");
+      await user.click(screen.getByTestId("preferences-service-connect-zoho-mail"));
+      expect(svc.start).toHaveBeenCalledWith("zoho-mail");
+      await waitFor(() => expect(assign).toHaveBeenCalledWith("https://accounts.zoho.com/oauth/v2/auth?state=x"));
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: realLocation });
+    }
+  });
+
+  it("(j) a refusal to start shows the server's reason", async () => {
+    svc.list.mockResolvedValue([mail()]);
+    svc.start.mockRejectedValue(new Error("Connect from https://tako.example.com: that's where you'll come back to."));
+    const user = userEvent.setup();
+    render(<PreferencesModal {...defaultProps} open={true} />);
+    await user.click(await screen.findByTestId("preferences-nav-services"));
+    await user.click(screen.getByTestId("preferences-service-connect-zoho-mail"));
+    expect((await screen.findByTestId("preferences-services-error")).textContent).toContain("tako.example.com");
+  });
+
+  it("(j) a connected service shows the account, and disconnects after asking", async () => {
+    svc.list.mockResolvedValue([mail({ state: "connected", address: "robin@example.com" })]);
+    svc.disconnect.mockImplementation(async () => {
+      svc.list.mockResolvedValue([mail()]);
+    });
+    const dialogs = autoAnswerKitDialogs({ confirm: true });
+    const user = userEvent.setup();
+    render(<PreferencesModal {...defaultProps} open={true} />);
+    await user.click(await screen.findByTestId("preferences-nav-services"));
+    expect(screen.getByTestId("preferences-service-zoho-mail").textContent).toContain("connected as robin@example.com");
+    expect(screen.queryByTestId("preferences-service-connect-zoho-mail")).toBeNull();
+    await user.click(screen.getByTestId("preferences-service-disconnect-zoho-mail"));
+    expect(dialogs.calls[0].opts.title).toBe("Disconnect Zoho Mail?");
+    expect(svc.disconnect).toHaveBeenCalledWith("zoho-mail");
+    await screen.findByTestId("preferences-service-connect-zoho-mail");
+  });
+
+  it("(j) raised past what was approved: Reconnect, and Disconnect still there", async () => {
+    svc.list.mockResolvedValue([mail({ state: "reconnect_for_more", level: "send", levelLabel: "Send" })]);
+    const user = userEvent.setup();
+    render(<PreferencesModal {...defaultProps} open={true} />);
+    await user.click(await screen.findByTestId("preferences-nav-services"));
+    expect(screen.getByTestId("preferences-service-connect-zoho-mail").textContent).toBe("Reconnect");
+    expect(screen.getByTestId("preferences-service-disconnect-zoho-mail")).toBeTruthy();
+  });
+
+  it("(j) not set up yet: Connect is unavailable", async () => {
+    svc.list.mockResolvedValue([mail({ ready: false })]);
+    const user = userEvent.setup();
+    render(<PreferencesModal {...defaultProps} open={true} />);
+    await user.click(await screen.findByTestId("preferences-nav-services"));
+    expect((screen.getByTestId("preferences-service-connect-zoho-mail") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("(h) removing the number hides the Phone section and returns to the account", async () => {

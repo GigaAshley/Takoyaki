@@ -69,6 +69,7 @@ function setup(
     now?: () => number;
     resolveActingUser?: EngineDeps["resolveActingUser"];
     loadUserSecret?: EngineDeps["loadUserSecret"];
+    openAccount?: EngineDeps["openAccount"];
   } = {},
 ) {
   const engine = createAgentServiceEngine({
@@ -79,6 +80,7 @@ function setup(
     now: opts.now ?? (() => NOW),
     resolveActingUser: opts.resolveActingUser,
     loadUserSecret: opts.loadUserSecret,
+    openAccount: opts.openAccount,
   });
   /** Submit one request and wait for its answer. */
   const submit = async (
@@ -539,6 +541,94 @@ describe("agent-services engine", () => {
 
   it("refuses duplicate service names", () => {
     expect(() => setup([echo, echo])).toThrow(/duplicate/);
+  });
+
+  describe("connected accounts", () => {
+    const mail = defineService({
+      ...echo,
+      name: "mail",
+      account: {
+        provider: "zoho",
+        levels: [
+          { value: "read", label: "Read", scopes: ["M.READ"] },
+          { value: "send", label: "Send", scopes: ["M.READ", "M.CREATE"] },
+        ],
+      },
+      handle: async (_i, ctx) =>
+        ctx.account!.require("send") ??
+        ok({ user: ctx.user!.username, token: ctx.account!.accessToken }),
+    });
+    const alice = { id: "u-alice", username: "alice" };
+    const account = (level: string) => ({
+      level,
+      allowedLevel: "send",
+      accessToken: "at-1",
+      region: "eu",
+      accountsServer: "https://accounts.zoho.eu",
+      apiDomain: null,
+      address: "alice@example.com",
+      require: (needed: string) =>
+        needed === "send" && level !== "send"
+          ? { ok: false as const, code: "needs_reconnect", message: "reconnect" }
+          : null,
+      rejected: () => {},
+    });
+    const resolveActingUser = vi.fn(async () => ({ ok: true as const, user: alice }));
+
+    it("hands the handler the acting person's account", async () => {
+      const openAccount = vi.fn(async () => ({ ok: true as const, account: account("send") }));
+      const w = await setup([mail], { resolveActingUser, openAccount }).submit({
+        ...envelope({ text: "x" }),
+        service: "mail",
+        as_user: "alice",
+      });
+      expect(openAccount).toHaveBeenCalledWith(alice, mail);
+      expect(w.response.result).toEqual({ user: "alice", token: "at-1" });
+    });
+
+    it("lets the handler refuse an action above what the connection allows", async () => {
+      const openAccount = vi.fn(async () => ({ ok: true as const, account: account("read") }));
+      const w = await setup([mail], { resolveActingUser, openAccount }).submit({
+        ...envelope({ text: "x" }),
+        service: "mail",
+      });
+      expect(w.response.error).toEqual({ code: "needs_reconnect", message: "reconnect" });
+    });
+
+    it("passes a refusal through; only a provider outage counts against the service", async () => {
+      const usage: Array<{ code: string | null; fault: boolean }> = [];
+      const recordUsage = vi.fn(async (r: { code: string | null; fault: boolean }) => {
+        usage.push({ code: r.code, fault: r.fault });
+      });
+      for (const code of ["not_connected", "account_unavailable"] as const) {
+        const openAccount = vi.fn(async () => ({ ok: false as const, code, message: `m-${code}` }));
+        const w = await setup([mail], { resolveActingUser, openAccount, recordUsage }).submit({
+          ...envelope({ text: "x" }),
+          service: "mail",
+        });
+        expect(w.response.error).toEqual({ code, message: `m-${code}` });
+      }
+      expect(usage).toEqual([
+        { code: "not_connected", fault: false },
+        { code: "account_unavailable", fault: true },
+      ]);
+    });
+
+    it("answers internal, without the reason, when the lookup throws", async () => {
+      const openAccount = vi.fn(async () => {
+        throw new Error("token store exploded: secret-ish detail");
+      });
+      const w = await setup([mail], { resolveActingUser, openAccount }).submit({
+        ...envelope({ text: "x" }),
+        service: "mail",
+      });
+      expect(w.response.error.code).toBe("internal");
+      expect(JSON.stringify(w.response)).not.toContain("secret-ish");
+    });
+
+    it("refuses to start without connected accounts wired in", () => {
+      expect(() => setup([mail], { resolveActingUser })).toThrow(/declares account/);
+    });
   });
 
   describe("per-user secrets", () => {

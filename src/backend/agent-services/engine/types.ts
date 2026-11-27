@@ -83,6 +83,68 @@ export interface UserSecretSpec {
   fallbackKey?: string;
 }
 
+/**
+ * One permission level a connected-account service offers (e.g. Zoho Mail's
+ * read, drafts, send), lowest first. "none" (not allowed) is implied below
+ * the first and is every person's default.
+ */
+export interface AccountLevelSpec {
+  /** lower_snake, e.g. "read". Never "none". */
+  value: string;
+  /** What an admin and the person see, e.g. "Read mail". */
+  label: string;
+  description?: string;
+  /**
+   * Everything the provider must grant for this level, in the provider's own
+   * permission names. A person is asked for exactly these when they connect.
+   */
+  scopes: readonly string[];
+}
+
+/** A service acting on each person's own account at an outside provider. */
+export interface AccountSpec {
+  /** A provider described in agent-services/accounts/providers.ts, e.g. "zoho". */
+  provider: string;
+  /** Lowest first. */
+  levels: readonly AccountLevelSpec[];
+}
+
+/**
+ * The person's connected account, ready to use. Present when the service
+ * declares `account`; the engine has already refused requests from people
+ * who aren't allowed or haven't connected.
+ */
+export interface ConnectedAccount {
+  /**
+   * The highest level the person may use now: what the admin set, limited
+   * to what their connection was granted.
+   */
+  level: string;
+  /** The level the admin set. Higher than `level` until they reconnect. */
+  allowedLevel: string;
+  /** Short-lived access for the provider's API. */
+  accessToken: string;
+  /** The provider's region code for the account (e.g. Zoho's "us", "eu"). */
+  region: string;
+  /** The region's sign-in server, e.g. https://accounts.zoho.eu. */
+  accountsServer: string;
+  /** The API base the provider named for this account, when it names one. */
+  apiDomain: string | null;
+  /** The account's address (e.g. its email), when the provider tells. */
+  address: string | null;
+  /**
+   * Null when the person may use `level` (and anything below) now; else the
+   * failure to return: `not_allowed` above the admin's level,
+   * `needs_reconnect` above what the connection was granted.
+   */
+  require(level: string): ServiceResult<never> | null;
+  /**
+   * The provider refused the access token: drop it, so the next request
+   * fetches a fresh one (and finds out if the connection was cancelled).
+   */
+  rejected(): void;
+}
+
 /** The Skynet user a request is acting for. */
 export interface ActingUser {
   id: string;
@@ -116,6 +178,8 @@ export interface ServiceContext {
   user?: ActingUser;
   /** Values of the `userSecrets` for `user`, all guaranteed non-empty. */
   userSecrets: Record<string, string>;
+  /** `user`'s connected account, for services that declare `account`. */
+  account?: ConnectedAccount;
   log: ServiceLogger;
   now(): number;
 }
@@ -186,6 +250,16 @@ export interface ServiceDefinition<
    */
   userSecrets?: Record<string, UserSecretSpec>;
   /**
+   * Acts on each person's own account at an outside provider (connected
+   * accounts, agent-services/accounts/). An admin sets each person's level
+   * in Admin → Services; the person connects once in Preferences → Services.
+   * Like userSecrets, the engine works out who the request acts for; it then
+   * hands the handler ctx.account, or answers `not_allowed`,
+   * `not_connected`, `needs_reconnect` or `account_unavailable` itself.
+   * The handler checks the level an action needs with ctx.account.require().
+   */
+  account?: AccountSpec;
+  /**
    * How long a request stays worth answering, measured from the envelope's
    * `requested_at`. Requests dequeued after this get `expired`. Keep it at or
    * under the host-side helper's own timeout so the backend never does work
@@ -248,8 +322,13 @@ export type EngineErrorCode =
   | "not_configured"
   | "not_enabled"
   | "internal"
-  // acting-user resolution (services with userSecrets)
+  // acting-user resolution (services with userSecrets or account)
   | "ambiguous_user"
   | "unknown_user"
   | "not_permitted"
-  | "no_user_secret";
+  | "no_user_secret"
+  // connected accounts (services with account)
+  | "not_allowed"
+  | "not_connected"
+  | "needs_reconnect"
+  | "account_unavailable";

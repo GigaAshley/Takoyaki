@@ -18,6 +18,8 @@ const server = vi.hoisted(() => ({
   keyStore: {} as KeyStoreInfo,
   refuseSaves: null as string | null,
   creds: [] as MachineCredential[],
+  /** Connections bound to the app ID, for the "disconnects N people" check. */
+  appId: "1000.OLD",
 }));
 
 vi.mock("@/api/agent-services-admin-api", () => {
@@ -79,6 +81,35 @@ vi.mock("@/api/agent-services-admin-api", () => {
       find(service).personKeys!.people.find((p) => p.userId === userId)!.set[key] = "2026-11-26T00:00:00Z";
     }),
     removePersonKey: vi.fn(),
+    DisconnectsPeopleError: class DisconnectsPeopleError extends Error {
+      constructor(message: string, public count: number) {
+        super(message);
+      }
+    },
+    setProviderKey: vi.fn(async (provider: string, key: string, value: string, confirm = false) => {
+      if (key === "CLIENT_ID" && value !== server.appId && !confirm) {
+        const mod = (await import("@/api/agent-services-admin-api")) as unknown as {
+          DisconnectsPeopleError: new (m: string, n: number) => Error;
+        };
+        throw new mod.DisconnectsPeopleError("A different app ID disconnects 1 person; they'll each need to connect again.", 1);
+      }
+      if (key === "CLIENT_ID") server.appId = value;
+      const app = find("zoho-mail").account!.provider;
+      app.keys.find((k) => k.name === key)!.isSet = true;
+    }),
+    removeProviderKey: vi.fn(async (_provider: string, _key: string, confirm = false) => {
+      if (!confirm) {
+        const mod = (await import("@/api/agent-services-admin-api")) as unknown as {
+          DisconnectsPeopleError: new (m: string, n: number) => Error;
+        };
+        throw new mod.DisconnectsPeopleError("Removing it disconnects 3 people; they'll each need to connect again once it's back.", 3);
+      }
+    }),
+    setPersonLevel: vi.fn(async (service: string, userId: string, level: string) => {
+      const p = find(service).account!.people.find((x) => x.userId === userId)!;
+      p.level = level;
+      if (level === "none") p.state = "not_connected";
+    }),
   };
 });
 
@@ -113,6 +144,7 @@ function seed() {
       keys: [{ name: "TWILIO_AUTH_TOKEN", label: "Twilio auth token", description: "Twilio console", needed: true, isSet: true, updatedAt: null }],
       settings: [],
       machines: machines(),
+      account: null,
       lastFault: { at: "2026-11-25T00:00:00Z", code: "placement_error" },
       usage: {
         ...usage,
@@ -152,6 +184,7 @@ function seed() {
         },
       ],
       machines: machines(),
+      account: null,
       lastFault: null,
       usage,
       personKeys: null,
@@ -169,11 +202,70 @@ function seed() {
       keys: [],
       settings: [],
       machines: machines(),
+      account: null,
       lastFault: null,
       usage,
       personKeys: {
         keys: [{ name: "ZOHO_TOKEN", label: "Zoho token", description: null, hasFallback: false }],
         people: [{ userId: "u-zoey", username: "zoey", set: { ZOHO_TOKEN: null } }],
+      },
+    },
+    {
+      name: "zoho-mail",
+      title: "Zoho Mail",
+      description: "Read and send mail",
+      state: "ready",
+      missing: [],
+      keyProblem: null,
+      lastUsedAt: null,
+      machinesOn: 0,
+      machinesTotal: 0,
+      keys: [],
+      settings: [],
+      machines: machines(),
+      lastFault: null,
+      usage,
+      personKeys: null,
+      account: {
+        provider: {
+          name: "zoho",
+          title: "Zoho",
+          setupHint: "In Zoho's API console, add a Server-based Application.",
+          returnAddress: "https://tako.example.com/users/services/connect/return",
+          keys: [
+            { name: "CLIENT_ID", label: "App ID", description: "Client ID", isSet: true, updatedAt: null },
+            { name: "CLIENT_SECRET", label: "App secret", description: "Client Secret", isSet: false, updatedAt: null },
+          ],
+          pendingCancels: 0,
+        },
+        levels: [
+          { value: "read", label: "Read", description: null },
+          { value: "send", label: "Send", description: null },
+        ],
+        people: [
+          {
+            userId: "u-zoey",
+            username: "zoey",
+            level: "send",
+            state: "connected",
+            address: "zoey@example.com",
+            region: "us",
+            connectedAt: "2026-11-26T00:00:00Z",
+            lastUsedAt: null,
+            statusAt: null,
+          },
+          {
+            userId: "u-pat",
+            username: "pat",
+            level: "none",
+            state: "not_connected",
+            address: null,
+            region: null,
+            connectedAt: null,
+            lastUsedAt: null,
+            statusAt: null,
+          },
+        ],
       },
     },
   ];
@@ -309,6 +401,55 @@ describe("Admin → Services", () => {
     await waitFor(() =>
       expect(screen.getByTestId("service-key-zoho-u-zoey-ZOHO_TOKEN-status").textContent).toMatch(/^Set/),
     );
+  });
+
+  it("a connected-account service shows the provider app's return address and each person's level", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await screen.findByTestId("admin-service-row-zoho-mail"));
+    expect((await screen.findByTestId("admin-service-return-address")).textContent).toBe(
+      "https://tako.example.com/users/services/connect/return",
+    );
+    const people = screen.getByTestId("admin-service-account-people");
+    expect(within(people).getByTestId("admin-service-person-u-zoey").textContent).toContain("Connected · zoey@example.com");
+    expect(screen.queryByTestId("admin-service-people")).toBeNull();
+
+    await user.selectOptions(screen.getByTestId("admin-service-person-level-u-pat"), "read");
+    expect(api.setPersonLevel).toHaveBeenCalledWith("zoho-mail", "u-pat", "read");
+  });
+
+  it("cutting off a connected person asks first", async () => {
+    const dialogs = autoAnswerKitDialogs({ confirm: false });
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await screen.findByTestId("admin-service-row-zoho-mail"));
+    await user.selectOptions(await screen.findByTestId("admin-service-person-level-u-zoey"), "none");
+    expect(dialogs.calls[0].opts.title).toBe("Stop zoey using Zoho Mail?");
+    expect(api.setPersonLevel).not.toHaveBeenCalled();
+  });
+
+  it("a different app ID warns that it disconnects people, and saves once confirmed", async () => {
+    const dialogs = autoAnswerKitDialogs({ confirm: true });
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await screen.findByTestId("admin-service-row-zoho-mail"));
+    await user.type(await screen.findByTestId("service-key-provider-zoho-CLIENT_ID-input"), "1000.NEW");
+    await user.click(screen.getByTestId("service-key-provider-zoho-CLIENT_ID-save"));
+    await waitFor(() => expect(api.setProviderKey).toHaveBeenLastCalledWith("zoho", "CLIENT_ID", "1000.NEW", true));
+    expect(dialogs.calls[0].opts.title).toBe("Use a different Zoho app?");
+    expect(String(dialogs.calls[0].opts.body)).toContain("disconnects 1 person");
+  });
+
+  it("removing the app's ID says who it disconnects, then removes it", async () => {
+    const dialogs = autoAnswerKitDialogs({ confirm: true });
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await screen.findByTestId("admin-service-row-zoho-mail"));
+    await user.click(await screen.findByTestId("service-key-provider-zoho-CLIENT_ID-remove"));
+    // First "remove it?", then the server's own count across every Zoho service.
+    await waitFor(() => expect(dialogs.calls).toHaveLength(2));
+    expect(String(dialogs.calls[1].opts.body)).toContain("disconnects 3 people");
+    await waitFor(() => expect(api.removeProviderKey).toHaveBeenLastCalledWith("zoho", "CLIENT_ID", true));
   });
 
   it("says where keys live, and when AWS can't be reached", async () => {

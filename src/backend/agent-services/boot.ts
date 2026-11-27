@@ -37,6 +37,7 @@ import { isEnabled } from "./admin/grants.js";
 import { recordUsage } from "./admin/usage.js";
 import { warnOrphanedGrants } from "./admin/orphaned-grants.js";
 import { listAgentMachines } from "./admin/machines.js";
+import { openAccount, sweep as sweepConnectedAccounts } from "./accounts/connections.js";
 import { currentCredential, forgetOtherMachines } from "./machine-credentials/store.js";
 import {
   CREDENTIAL_REL_PATH,
@@ -47,6 +48,8 @@ import {
 } from "./machine-credentials/delivery.js";
 
 const JOB_SWEEP_INTERVAL_MS = 60_000;
+/** Retry cancellations a provider didn't answer, and cancel deleted people's connections. */
+const ACCOUNT_SWEEP_INTERVAL_MS = 10 * 60 * 1000;
 const DELIVERY_SSH_CONNECT_TIMEOUT_MS = 10_000;
 const DELIVERY_EXEC_TIMEOUT_MS = 30_000;
 
@@ -116,6 +119,7 @@ export async function startAgentServices(): Promise<void> {
     recordUsage: (r) => recordUsage(r),
     resolveActingUser,
     loadUserSecret: getUserSecret,
+    openAccount,
   });
   const jobs = createJobStore();
   const sweepTimer = setInterval(() => jobs.sweep(), JOB_SWEEP_INTERVAL_MS);
@@ -135,6 +139,17 @@ export async function startAgentServices(): Promise<void> {
   setActiveDelivery(delivery);
   delivery.start();
 
+  const accountSweep = () =>
+    sweepConnectedAccounts().catch((err) =>
+      systemLogger.warn("Connected accounts sweep failed", {
+        operation: "agent_service_account_sweep_failed",
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
+  void accountSweep();
+  const accountSweepTimer = setInterval(() => void accountSweep(), ACCOUNT_SWEEP_INTERVAL_MS);
+  accountSweepTimer.unref?.();
+
   systemLogger.info("Agent services started", {
     operation: "agent_services_started",
     services: AGENT_SERVICES.map((s) => s.name),
@@ -145,6 +160,7 @@ export async function startAgentServices(): Promise<void> {
     delivery?.stop();
     setActiveDelivery(null);
     clearInterval(sweepTimer);
+    clearInterval(accountSweepTimer);
     engine.stop();
     setServiceRuntime(null);
   });

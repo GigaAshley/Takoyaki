@@ -46,6 +46,7 @@ import { getKeyStore, KeyStoreRefusedError } from "./key-store.js";
 import { ParameterStoreUnreachableError } from "./parameter-store.js";
 import { clearSetting, effectiveSettings, setSetting, storedSettings } from "./settings-store.js";
 import { enabledMachines, setEnabled } from "./grants.js";
+import { accountView, providerAppMissing } from "../accounts/status.js";
 import { serviceHealth, usageSummary } from "./usage.js";
 import {
   listServices,
@@ -107,6 +108,8 @@ export const defaultServicesRouteDeps: ServicesRouteDeps = {
     return getDb().select({ id: users.id, username: users.username }).from(users);
   },
   listPersonKeyStatus: listServiceUserSecretStatus,
+  providerAppMissing: (def) => providerAppMissing(def, getKeyStore()),
+  accountView: (def) => accountView(def, { keyStore: getKeyStore(), enabledMachines }),
   setSetting,
   clearSetting,
   setEnabled,

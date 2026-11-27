@@ -42,6 +42,8 @@ import { registerUserTimeZoneRoutes } from "./user-time-zone-routes.js";
 import { getSessionTimeoutHours } from "../../utils/session-timeout.js";
 import { registerServicesAdminRoutes } from "../../agent-services/admin/routes.js";
 import { registerModelsAdminRoutes } from "../../models/routes.js";
+import { registerAccountRoutes } from "../../agent-services/accounts/routes.js";
+import { cancelForUser as cancelConnectedAccounts } from "../../agent-services/accounts/connections.js";
 import { registerUserDataAccessRoutes } from "./user-data-access-routes.js";
 import {
   userAvatarUpload,
@@ -2496,6 +2498,16 @@ router.delete("/delete-account", authenticateJWT, async (req, res) => {
       }
     }
 
+    // Cancel their connected accounts at the providers (queued if one
+    // can't be reached) before the account goes.
+    await cancelConnectedAccounts(userId).catch((err) =>
+      authLogger.warn("Connected accounts couldn't all be cancelled on delete-account; the sweep retries", {
+        operation: "delete_account_connected_accounts_failed",
+        userId,
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
+
     await db.delete(users).where(eq(users.id, userId));
 
     // M5: forceSave after row deletion — crown-jewel invariant (matches the
@@ -2668,6 +2680,7 @@ registerUserAdminRoutes(router, authenticateJWT);
 registerAdminHostsRoutes(router, requireAdmin);
 registerServicesAdminRoutes(router, requireAdmin);
 registerModelsAdminRoutes(router, requireAdmin);
+registerAccountRoutes(router, authenticateJWT, requireAdmin);
 
 registerUserTotpRoutes(router, {
   authenticateJWT,

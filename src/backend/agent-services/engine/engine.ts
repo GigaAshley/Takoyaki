@@ -11,7 +11,8 @@
  * Queued job, per request:
  *   TTL → settings and keys from the stores (not_configured when a required
  *   one is missing) → acting user + their keys (services with userSecrets)
- *   → rate limit → handle() → write response
+ *   and their connected account (services with account) → rate limit →
+ *   handle() → write response
  *
  * Core handlers (identity-reactivate) ride the same requests but are the
  * app's own machinery, not services: never switched, never recorded. Every
@@ -34,6 +35,8 @@ import { JobQueue } from "./queue.js";
 import { createTokenBucket, type TokenBucket } from "./token-bucket.js";
 import type {
   ActingUser,
+  ConnectedAccount,
+  EngineErrorCode,
   ServiceAttachment,
   ServiceContext,
   ServiceDefinition,
@@ -91,6 +94,18 @@ export interface EngineDeps {
     service: string,
     name: string,
   ) => Promise<string | null>;
+  /**
+   * The acting user's connected account for a service that declares
+   * `account` (agent-services/accounts/), or why it can't be used. Required
+   * if any service declares account.
+   */
+  openAccount?: (
+    user: ActingUser,
+    def: ServiceDefinition,
+  ) => Promise<
+    | { ok: true; account: ConnectedAccount }
+    | { ok: false; code: EngineErrorCode; message: string }
+  >;
   now?: () => number;
   createTokenBucket?: (rpm: number) => TokenBucket;
   /**
@@ -128,6 +143,9 @@ interface ServiceRuntime {
   bucket: TokenBucket | null;
 }
 
+/** Engine-produced codes that mean the service's own setup or provider is at fault. */
+const ENGINE_FAULT_CODES = new Set(["internal", "account_unavailable"]);
+
 /** What an admin does to fix a missing key or setting. */
 const ADMIN_FIX = "an admin can set it up in Admin → Services";
 
@@ -156,6 +174,11 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
           `${def.name} declares userSecrets but the engine has no user secret store`,
         );
       }
+    }
+    if (def.account && (!deps.resolveActingUser || !deps.openAccount)) {
+      throw new Error(
+        `${def.name} declares account but the engine has no connected accounts`,
+      );
     }
     const rpm = def.rateLimitPerMinute?.();
     runtimes.set(def.name, {
@@ -192,7 +215,7 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
         code,
         fault:
           code !== null &&
-          (code === "internal" || (rt.def.faultCodes ?? []).includes(code)),
+          (ENGINE_FAULT_CODES.has(code) || (rt.def.faultCodes ?? []).includes(code)),
       });
     }
     const files = result.ok === true ? (result.files ?? []) : [];
@@ -335,7 +358,8 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
     let user: ActingUser | undefined;
     const userSecrets: Record<string, string> = {};
     const userSecretSpecs = Object.entries(def.userSecrets ?? {});
-    if (userSecretSpecs.length > 0) {
+    let account: ConnectedAccount | undefined;
+    if (userSecretSpecs.length > 0 || def.account) {
       let resolution: ActingUserResolution;
       try {
         resolution = await deps.resolveActingUser!(host.idNum, asUser);
@@ -371,6 +395,25 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
         }
         userSecrets[name] = value;
       }
+      if (def.account) {
+        let opened: Awaited<ReturnType<NonNullable<EngineDeps["openAccount"]>>>;
+        try {
+          opened = await deps.openAccount!(user, def);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          systemLogger.warn("agent-services: connected account lookup failed", {
+            operation: "agent_services_account_lookup_failed",
+            service: def.name,
+            requestId: id,
+            error: message,
+          });
+          return answer(engineFailure("internal", "the connected account couldn't be read"));
+        }
+        if (opened.ok === false) {
+          return answer(engineFailure(opened.code, opened.message));
+        }
+        account = opened.account;
+      }
     }
 
     if (rt.bucket) await rt.bucket.acquire();
@@ -389,6 +432,7 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
       settings,
       user,
       userSecrets,
+      account,
       now,
       log: {
         info: (m, c) =>

@@ -89,6 +89,36 @@ export interface ServiceDetail extends ServiceSummary {
     keys: Array<{ name: string; label: string; description: string | null; hasFallback: boolean }>;
     people: Array<{ userId: string; username: string; set: Record<string, string | null> }>;
   };
+  /** Null unless the service acts on people's own accounts (connected accounts). */
+  account: ServiceAccount | null;
+}
+
+/** Where a person stands with a connected-account service. */
+export type AccountPersonState = "not_connected" | "connected" | "needs_reconnect" | "reconnect_for_more" | "revoked";
+
+export interface ServiceAccount {
+  provider: {
+    name: string;
+    title: string;
+    setupHint: string;
+    /** Paste into the provider's console. Null without an https address. */
+    returnAddress: string | null;
+    keys: Array<{ name: string; label: string; description: string; isSet: boolean | null; updatedAt: string | null }>;
+    pendingCancels: number;
+  };
+  levels: Array<{ value: string; label: string; description: string | null }>;
+  people: Array<{
+    userId: string;
+    username: string;
+    /** "none" = not allowed. */
+    level: string;
+    state: AccountPersonState;
+    address: string | null;
+    region: string | null;
+    connectedAt: string | null;
+    lastUsedAt: string | null;
+    statusAt: string | null;
+  }>;
 }
 
 const BASE = "/users/admin/services";
@@ -192,5 +222,51 @@ export async function issueMachineCredential(machineId: string): Promise<void> {
     await authApi.post(`/users/admin/service-machines/${enc(machineId)}/issue`);
   } catch (error) {
     handleApiError(error, "issue host credential");
+  }
+}
+
+/** Thrown when a new app ID would disconnect people; save again with confirm. */
+export class DisconnectsPeopleError extends Error {
+  constructor(message: string, public count: number) {
+    super(message);
+    this.name = "DisconnectsPeopleError";
+  }
+}
+
+/** The provider app's ID or secret (shared by every service using that provider). */
+export async function setProviderKey(provider: string, key: string, value: string, confirm = false): Promise<void> {
+  try {
+    await authApi.put(`${BASE}/providers/${enc(provider)}/keys/${enc(key)}`, { value, confirm });
+  } catch (error) {
+    if (axios.isAxiosError(error) && error.response?.status === 409) {
+      const data = error.response.data as { code?: string; error?: string; count?: number } | undefined;
+      if (data?.code === "DISCONNECTS") throw new DisconnectsPeopleError(data.error ?? "This disconnects people.", data.count ?? 0);
+    }
+    keyStoreError(error, "save the app's details");
+  }
+}
+
+/**
+ * Removing either detail cancels everyone's connections: without `confirm`
+ * the server answers DisconnectsPeopleError with how many, when any.
+ */
+export async function removeProviderKey(provider: string, key: string, confirm = false): Promise<void> {
+  try {
+    await authApi.delete(`${BASE}/providers/${enc(provider)}/keys/${enc(key)}${confirm ? "?confirm=true" : ""}`);
+  } catch (error) {
+    if (axios.isAxiosError(error) && error.response?.status === 409) {
+      const data = error.response.data as { code?: string; error?: string; count?: number } | undefined;
+      if (data?.code === "DISCONNECTS") throw new DisconnectsPeopleError(data.error ?? "This disconnects people.", data.count ?? 0);
+    }
+    keyStoreError(error, "remove the app's details");
+  }
+}
+
+/** "none" = not allowed. */
+export async function setPersonLevel(service: string, userId: string, level: string): Promise<void> {
+  try {
+    await authApi.put(`${BASE}/${enc(service)}/people/${enc(userId)}/level`, { level });
+  } catch (error) {
+    handleApiError(error, "set the person's level");
   }
 }
