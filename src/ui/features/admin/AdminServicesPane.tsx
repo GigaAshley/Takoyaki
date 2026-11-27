@@ -36,6 +36,7 @@ import {
   KitButton,
   KitChip,
   KitEmpty,
+  KitInput,
   KitLoading,
   KitSelect,
   KitSettingsGroup,
@@ -372,6 +373,16 @@ function AdminServiceView({
               label={setting.label}
               description={setting.description}
               control={
+                setting.text ? (
+                  <TextSettingControl
+                    key={setting.value}
+                    name={setting.name}
+                    label={setting.label}
+                    value={setting.value}
+                    placeholder={setting.text.placeholder}
+                    onSave={(value) => act(() => setServiceSetting(s.name, setting.name, value), "save the setting")}
+                  />
+                ) : (
                 <KitSelect
                   size="sm"
                   aria-label={setting.label}
@@ -388,6 +399,7 @@ function AdminServiceView({
                     </option>
                   ))}
                 </KitSelect>
+                )
               }
             />
           ))}
@@ -522,5 +534,50 @@ function AdminServiceView({
         </KitSettingsGroup>
       )}
     </div>
+  );
+}
+
+/** A setting the admin types (e.g. a list of domains): Save appears once it's changed. */
+function TextSettingControl({
+  name,
+  label,
+  value,
+  placeholder,
+  onSave,
+}: {
+  name: string;
+  label: string;
+  value: string;
+  placeholder: string | null;
+  onSave(value: string): Promise<void>;
+}) {
+  const [draft, setDraft] = useState(value);
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      className="flex gap-2 items-center"
+      onSubmit={(e) => {
+        e.preventDefault();
+        setBusy(true);
+        void onSave(draft.trim()).finally(() => setBusy(false));
+      }}
+    >
+      <KitInput
+        size="sm"
+        aria-label={label}
+        data-testid={`admin-service-setting-${name}`}
+        value={draft}
+        disabled={busy}
+        spellCheck={false}
+        placeholder={placeholder ?? undefined}
+        onChange={(e) => setDraft(e.target.value)}
+        className="min-w-[200px] w-auto"
+      />
+      {draft.trim() !== value && (
+        <KitButton size="sm" variant="primary" type="submit" disabled={busy} data-testid={`admin-service-setting-${name}-save`}>
+          Save
+        </KitButton>
+      )}
+    </form>
   );
 }

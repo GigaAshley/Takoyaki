@@ -240,6 +240,11 @@ export function registerServicesAdminRoutes(
       if (typeof value !== "string") return res.status(400).json({ error: "value must be a string" });
       if (value === "") {
         await deps.clearSetting(def.name, name);
+      } else if (spec.text) {
+        const checked = spec.text.check(value);
+        if (checked.ok === false) return res.status(400).json({ error: checked.error });
+        if (checked.value === "") await deps.clearSetting(def.name, name);
+        else await deps.setSetting(def.name, name, checked.value, actor(req));
       } else if (spec.options.some((o) => o.value === value)) {
         await deps.setSetting(def.name, name, value, actor(req));
       } else {

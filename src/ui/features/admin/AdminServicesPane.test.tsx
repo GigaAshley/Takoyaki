@@ -179,6 +179,7 @@ function seed() {
             { value: "groq", label: "Groq" },
             { value: "mistral", label: "Mistral" },
           ],
+          text: null,
           required: true,
           value: "",
         },
@@ -291,6 +292,31 @@ describe("Admin → Services", () => {
     expect(screen.getByTestId("admin-service-state-stt").textContent).toBe("Not set up");
     expect(screen.getByTestId("admin-service-row-stt").textContent).toContain("Needs Provider");
     expect(screen.getByTestId("admin-service-row-agent-phone").textContent).toContain("On for 0 of 2 hosts");
+  });
+
+  it("a typed setting saves what was typed, and Save shows only once it's changed", async () => {
+    server.services.find((x) => x.name === "agent-phone")!.settings.push({
+      name: "domains",
+      label: "Also inside",
+      description: "Domains",
+      options: [],
+      text: { placeholder: "example.org" },
+      required: false,
+      value: "",
+    });
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await screen.findByTestId("admin-service-row-agent-phone"));
+    const input = (await screen.findByTestId("admin-service-setting-domains")) as HTMLInputElement;
+    expect(input.placeholder).toBe("example.org");
+    expect(screen.queryByTestId("admin-service-setting-domains-save")).toBeNull();
+    await user.type(input, " partner.org ");
+    await user.click(screen.getByTestId("admin-service-setting-domains-save"));
+    expect(api.setServiceSetting).toHaveBeenCalledWith("agent-phone", "domains", "partner.org");
+    await waitFor(() =>
+      expect((screen.getByTestId("admin-service-setting-domains") as HTMLInputElement).value).toBe("partner.org"),
+    );
+    expect(screen.queryByTestId("admin-service-setting-domains-save")).toBeNull();
   });
 
   it("sets speech to text up: pick a provider, its key is asked for, save it, and it's ready", async () => {

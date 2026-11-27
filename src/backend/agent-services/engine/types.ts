@@ -24,7 +24,7 @@ export interface ServiceAttachment {
 
 /** Limits for one named attachment slot a service accepts. */
 export interface AttachmentSpec {
-  /** Allowed lower-case extensions, without the dot. */
+  /** Allowed lower-case extensions, without the dot; `"*"` allows any. */
   extensions: readonly string[];
   /** Largest accepted file. Larger files fail the request as `malformed`. */
   maxBytes: number;
@@ -57,8 +57,17 @@ export interface ServiceSettingSpec {
   label: string;
   /** One line on what it changes. */
   description: string;
-  /** The values an admin picks from. */
+  /** The values an admin picks from. Empty for a typed setting (`text`). */
   options: readonly { value: string; label: string }[];
+  /**
+   * A setting the admin types instead of picking (e.g. a list of domains):
+   * `check` tidies a value, or says what's wrong with it. The stored value is
+   * the tidied one; one that no longer passes counts as unset.
+   */
+  text?: {
+    placeholder?: string;
+    check(value: string): { ok: true; value: string } | { ok: false; error: string };
+  };
   /** Used when nothing is stored. Absent = unset until an admin picks. */
   default?: string;
   /** The service isn't set up until this has a value. */

@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# zoho-mail — work in a person's own Zoho mailbox, as far as their level allows.
+#
+# Distributed to hosts where an admin switched the service on; installed at
+# ~/.local/bin/zoho-mail. Do NOT hand-edit the installed copy.
+#
+# Thin wrapper over fleet-service (the shared agent-services client); the
+# backend side is src/backend/agent-services/services/zoho-mail/.
+#
+# Usage:
+#   zoho-mail <action> ['<json fields>' | --input-file <path> | -]
+#             [--attach <path>]... [--as <username>]
+#
+#   zoho-mail list '{"folder":"Inbox","unread":true}'
+#   zoho-mail send '{"kind":"new","to":["a@x.org"],"subject":"Hi","text":"..."}' --attach report.pdf
+#
+# Env overrides:
+#   ZOHO_MAIL_TIMEOUT_SEC   wait in seconds (default 540 = 9 min, under
+#                           Claude Code's 10-min Bash-tool limit)
+#
+# Exit status:
+#   0  success. Answer JSON on stdout; any "file" in it is a path under
+#      ~/fleet/zoho-mail-outputs/.
+#   1  failure or timeout. {reason, message?, ...} JSON on stderr; nothing on stdout.
+#   2  usage or local error.
+
+set -uo pipefail
+
+OUT_DIR="${HOME}/fleet/zoho-mail-outputs"
+TIMEOUT_SEC="${ZOHO_MAIL_TIMEOUT_SEC:-540}"
+FLEET_SERVICE="$(dirname -- "$(readlink -f -- "$0")")/fleet-service"
+[ -x "$FLEET_SERVICE" ] || FLEET_SERVICE="fleet-service"
+
+usage() {
+  cat >&2 <<'USAGE'
+usage: zoho-mail <action> ['<json fields>' | --input-file <path> | -]
+                 [--attach <path>]... [--as <username>]
+
+Actions: account folders labels list search read attachments original
+         mark flag move archive unarchive label spam not_spam trash
+         create_folder rename_folder move_folder create_label update_label
+         delete_label out_of_office clear_out_of_office set_signature
+         delete_signature draft send
+
+See ~/.claude/skills/zoho-mail/SKILL.md.
+USAGE
+}
+
+die() { printf 'zoho-mail: %s\n' "$1" >&2; exit 2; }
+
+[ $# -ge 1 ] || { usage; exit 2; }
+case "$1" in -h|--help) usage; exit 0;; esac
+action="$1"; shift
+[[ "$action" =~ ^[a-z_]+$ ]] || die "bad action: $action"
+
+fields=""
+fields_file=""
+as_user=""
+attach=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --attach)
+      [ $# -ge 2 ] || die "--attach needs a path"
+      [ -f "$2" ] || die "attachment not found: $2"
+      attach+=("$2"); shift 2;;
+    --as)
+      [ $# -ge 2 ] || die "--as needs a username"
+      as_user="$2"; shift 2;;
+    --input-file)
+      [ $# -ge 2 ] || die "--input-file needs a path"
+      [ -f "$2" ] || die "--input-file not found: $2"
+      fields_file="$2"; shift 2;;
+    -)
+      fields_file="/dev/stdin"; shift;;
+    -h|--help) usage; exit 0;;
+    -*) die "unknown flag: $1";;
+    *)
+      [ -z "$fields" ] || die "unexpected argument: $1"
+      fields="$1"; shift;;
+  esac
+done
+[ -z "$fields" ] || [ -z "$fields_file" ] || die "give the fields inline OR from a file, not both"
+[ "${#attach[@]}" -le 8 ] || die "at most 8 attachments per message"
+
+command -v jq >/dev/null 2>&1 || die "jq is required but not installed (apt install jq)"
+
+if [ -n "$fields_file" ]; then
+  body=$(cat -- "$fields_file") || die "couldn't read $fields_file"
+else
+  body="$fields"
+  [ -n "$body" ] || body='{}'
+fi
+input=$(jq -ce --arg a "$action" 'if type == "object" then {action: $a} + . else error("the fields must be a JSON object") end' <<<"$body" 2>/dev/null) ||
+  die "the fields must be one JSON object, e.g. '{\"folder\":\"Inbox\"}'"
+
+work=$(mktemp -d) || die "couldn't make a temp folder"
+trap 'rm -rf -- "$work"' EXIT
+
+args=(call zoho-mail --input - --timeout "$TIMEOUT_SEC" --out-dir "$OUT_DIR")
+[ -n "$as_user" ] && args+=(--as "$as_user")
+names='[]'
+i=0
+for path in "${attach[@]}"; do
+  i=$((i + 1))
+  name=$(basename -- "$path")
+  ext="${name##*.}"
+  ext="${ext,,}"
+  # The service takes any file, its real name sent alongside; the client
+  # needs a plain path with a plain extension, so link one up.
+  [ "$ext" != "${name,,}" ] && [[ "$ext" =~ ^[a-z0-9]{1,8}$ ]] || ext="bin"
+  send_path="$work/file$i.$ext"
+  ln -s -- "$(readlink -f -- "$path")" "$send_path" || die "couldn't read $path"
+  args+=(--attach "file$i=$send_path")
+  names=$(jq -c --arg s "file$i" --arg n "$name" '. + [{slot: $s, name: $n}]' <<<"$names")
+done
+if [ "$i" -gt 0 ]; then
+  input=$(jq -c --argjson n "$names" '. + {attachments: $n}' <<<"$input")
+fi
+
+response=$(printf '%s' "$input" | "$FLEET_SERVICE" "${args[@]}")
+status=$?
+[ "$status" -eq 2 ] && exit 2
+
+if [ "$status" -ne 0 ]; then
+  jq -c '.error | {reason: .code} + del(.code)' <<<"$response" >&2
+  exit 1
+fi
+
+# The answer names output files by their place in `files`; give their paths.
+jq '.files as $f | .result | walk(if type == "object" and (.file | type) == "number" then .file = $f[.file] else . end)' <<<"$response"
+exit 0

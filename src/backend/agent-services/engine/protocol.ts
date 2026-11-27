@@ -127,7 +127,7 @@ export function attachmentError(
   spec: AttachmentSpec,
 ): string | null {
   if (!EXT_RE.test(file.ext)) return `attachment ${slot} has a bad extension`;
-  if (!spec.extensions.includes(file.ext)) {
+  if (!spec.extensions.includes("*") && !spec.extensions.includes(file.ext)) {
     return `attachment ${slot} must be one of: ${spec.extensions.join(", ")}`;
   }
   if (file.bytes.byteLength === 0) return `attachment ${slot} is missing or empty`;

@@ -63,6 +63,8 @@ export interface SettingView {
   label: string;
   description: string;
   options: Array<{ value: string; label: string }>;
+  /** Set for a setting the admin types instead of picking. */
+  text: { placeholder: string | null } | null;
   required: boolean;
   /** Current value, default applied; "" when unset. */
   value: string;
@@ -156,6 +158,7 @@ async function keysAndSettings(def: ServiceDefinition, deps: OverviewDeps) {
     label: spec.label,
     description: spec.description,
     options: spec.options.map((o) => ({ value: o.value, label: o.label })),
+    text: spec.text ? { placeholder: spec.text.placeholder ?? null } : null,
     required: spec.required ?? false,
     value: settings[name] ?? "",
   }));

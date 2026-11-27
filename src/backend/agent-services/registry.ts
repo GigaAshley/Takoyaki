@@ -101,11 +101,24 @@ function definitionProblem(def: unknown, folder: string): string | null {
       if (!spec || typeof spec.label !== "string" || !spec.label || typeof spec.description !== "string" || !spec.description) {
         return `setting ${name} needs a label and a description`;
       }
-      if (!Array.isArray(spec.options) || spec.options.length === 0) {
-        return `setting ${name} needs options to pick from`;
-      }
-      if (spec.default !== undefined && !spec.options.some((o) => o.value === spec.default)) {
-        return `setting ${name}: its default isn't one of its options`;
+      if (spec.text !== undefined) {
+        if (typeof spec.text !== "object" || spec.text === null || typeof spec.text.check !== "function") {
+          return `setting ${name}: a typed setting needs a check`;
+        }
+        if (!Array.isArray(spec.options) || spec.options.length > 0) {
+          return `setting ${name}: a typed setting has no options`;
+        }
+        if (spec.default !== undefined) {
+          const checked = spec.text.check(spec.default);
+          if (!checked.ok || checked.value !== spec.default) return `setting ${name}: its default doesn't pass its check`;
+        }
+      } else {
+        if (!Array.isArray(spec.options) || spec.options.length === 0) {
+          return `setting ${name} needs options to pick from`;
+        }
+        if (spec.default !== undefined && !spec.options.some((o) => o.value === spec.default)) {
+          return `setting ${name}: its default isn't one of its options`;
+        }
       }
     }
   }

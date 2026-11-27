@@ -20,7 +20,8 @@ costs one round trip, tens of milliseconds.
 
 Services today: `agent-phone` (Twilio calls), `image-gen` (OpenAI; the model
 is chosen under Admin → Models), `stt` (speech to text, with its own provider),
-`postgres-query` (read-only SQL against one Postgres database). Admins run
+`postgres-query` (read-only SQL against one Postgres database), `zoho-mail`
+(the person's own Zoho mailbox, by level). Admins run
 them from **Admin → Services**: keys, settings, which machines may use each
 one, usage and errors (`admin/`).
 
@@ -199,10 +200,10 @@ drive a real wrapper script against the real engine.
 | Field                | Effect                                                                                                                                                                           |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `input`              | Zod schema. Failures go back as `malformed` with the field path. Use `z.strictObject` so typos are caught.                                                                       |
-| `attachments`        | Named file slots (`{ ref: { extensions, maxBytes, required? } }`). The agent sends them with `--attach ref=path`; the handler gets `ctx.attachments.ref.bytes`.                  |
+| `attachments`        | Named file slots (`{ ref: { extensions, maxBytes, required? } }`; `extensions: ["*"]` takes any). The agent sends them with `--attach ref=path`; the handler gets `ctx.attachments.ref.bytes`. |
 | `title`              | What an admin calls it in Admin → Services ("Text messages").                                                                                                                     |
 | `secrets`            | Instance keys, `{ NAME: { label, description, neededWhen? } }`: the label an admin recognises and one line on where to get it. Set in Admin → Services, never read from the environment. A needed one unset → `not_configured`, handler not called. `neededWhen(settings)` makes a key needed only for some settings (stt: only the chosen provider's). |
-| `settings`           | Admin choices, `{ name: { label, description, options, default?, required? } }`. The handler gets `ctx.settings`; a required one unset → `not_configured`.                       |
+| `settings`           | Admin choices, `{ name: { label, description, options, default?, required? } }`. A typed one has `options: []` and `text: { placeholder?, check }`, where `check` tidies a value or says what's wrong. The handler gets `ctx.settings`; a required one unset → `not_configured`. |
 | `uses`               | Other services whose setup this one relies on (agent-phone: `["stt"]`, to transcribe replies). Admin → Services lists one that isn't set up as missing. Requests aren't refused over it. |
 | `faultCodes`         | Failure codes that mean the service itself is at fault (rejected key, provider down), so Admin → Services shows it failing until the next success. `internal` always counts.   |
 | `userSecrets`        | Per-person keys (see below). The handler gets `ctx.user` and `ctx.userSecrets`.                                                                                                  |
@@ -267,6 +268,7 @@ then keeps a long-lived token for them. A service that works on each
 person's own account declares its provider and its permission levels:
 
 ```ts
+// services/zoho-mail/ is the real one; in short:
 export default defineService({
   name: "zoho-mail",
   title: "Zoho Mail",

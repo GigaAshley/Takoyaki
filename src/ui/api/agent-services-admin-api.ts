@@ -50,6 +50,8 @@ export interface ServiceSetting {
   label: string;
   description: string;
   options: Array<{ value: string; label: string }>;
+  /** Set for a setting the admin types instead of picking. */
+  text: { placeholder: string | null } | null;
   required: boolean;
   value: string;
 }

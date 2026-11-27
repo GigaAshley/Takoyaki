@@ -122,6 +122,9 @@ describe("adding a service is one folder", () => {
       getKey: async (service, name) => (service === "sample" && name === "SAMPLE_API_KEY" ? "abcd" : null),
       getSettings: async () => ({}),
       isEnabled: async () => true,
+      // Shipped services acting on people's own accounts need these to start.
+      resolveActingUser: async () => ({ ok: false, code: "unknown_user", message: "none" }),
+      openAccount: async () => ({ ok: false, code: "not_connected", message: "none" }),
     });
     const answered = (
       await engine.submit(

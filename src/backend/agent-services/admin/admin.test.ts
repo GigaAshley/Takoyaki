@@ -148,6 +148,20 @@ const zoho = defineService({
   input: z.strictObject({}),
   secrets: { ZOHO_DEFAULT: { label: "Company default token", description: "Zoho", neededWhen: () => false } },
   userSecrets: { ZOHO_TOKEN: { label: "Zoho token", fallbackKey: "ZOHO_DEFAULT" } },
+  settings: {
+    domains: {
+      label: "Domains",
+      description: "Typed, not picked",
+      options: [],
+      text: {
+        placeholder: "a.org",
+        check: (v: string) =>
+          /^[a-z.]*$/i.test(v.replace(/[\s,]+/g, ""))
+            ? { ok: true as const, value: v.toLowerCase().split(/[\s,]+/).filter(Boolean).join(", ") }
+            : { ok: false as const, error: "letters and dots only" },
+      },
+    },
+  },
   ttlMs: 1000,
   handle: async () => ok({}),
 });
@@ -418,6 +432,19 @@ describe("Admin → Services routes", () => {
     // Back to unset.
     await call("PUT", "/admin/services/stt/settings/provider", { value: "" });
     expect((await call("GET", "/admin/services/stt")).body.service.state).toBe("not_set_up");
+  });
+
+  it("a typed setting is checked and tidied, shown back, and cleared when emptied", async () => {
+    const view = async () =>
+      (await call("GET", "/admin/services/zoho")).body.service.settings.find((x: { name: string }) => x.name === "domains");
+    expect(await view()).toMatchObject({ options: [], text: { placeholder: "a.org" }, value: "" });
+    const bad = await call("PUT", "/admin/services/zoho/settings/domains", { value: "a.org; 1" });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toBe("letters and dots only");
+    await call("PUT", "/admin/services/zoho/settings/domains", { value: "A.org  b.org" });
+    expect((await view()).value).toBe("a.org, b.org");
+    await call("PUT", "/admin/services/zoho/settings/domains", { value: "" });
+    expect((await view()).value).toBe("");
   });
 
   it("phone lists speech to text as missing until speech to text is set up", async () => {

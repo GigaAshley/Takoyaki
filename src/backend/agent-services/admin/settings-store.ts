@@ -1,7 +1,7 @@
 /**
  * agent-services/admin/settings-store.ts — services' settings (e.g. which
- * provider speech to text uses). Plain values: a setting is a choice, not a
- * secret.
+ * provider speech to text uses). Plain values: a setting is a choice or a
+ * typed value, not a secret.
  */
 
 import { and, eq } from "drizzle-orm";
@@ -31,10 +31,19 @@ export async function effectiveSettings(
   const out: Record<string, string> = {};
   for (const [name, spec] of Object.entries(specs ?? {})) {
     const value = stored[name];
-    const valid = value !== undefined && spec.options.some((o) => o.value === value);
+    const valid = value !== undefined && settingValueOk(spec, value);
     out[name] = valid ? value : (spec.default ?? "");
   }
   return out;
+}
+
+/** Whether a stored value is one the setting accepts as it is. */
+export function settingValueOk(spec: ServiceSettingSpec, value: string): boolean {
+  if (spec.text) {
+    const r = spec.text.check(value);
+    return r.ok && r.value === value;
+  }
+  return spec.options.some((o) => o.value === value);
 }
 
 export async function setSetting(
