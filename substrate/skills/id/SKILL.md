@@ -1444,6 +1444,12 @@ crown, then gear.
   - **Phone** (only when the user has a number on file) — the number,
     editable in place (**Save** appears once it's changed), and **Remove
     phone number**.
+  - **Services** (only once an admin has let the user's agents use one of
+    the user's own outside accounts, e.g. their Zoho mail; services that
+    don't use the user's own account, like phone calls, never appear
+    here) — each such account with the level the admin set; **Connect**
+    (after "confirm it's you") goes to the provider's own approval page and
+    back, then **Reconnect** or **Disconnect**.
   - **About** — pinned at the bottom: the instance's own name and logo,
     its version, a **Source code** link, and **Licence** / **Included
     components**, each one level deeper.
