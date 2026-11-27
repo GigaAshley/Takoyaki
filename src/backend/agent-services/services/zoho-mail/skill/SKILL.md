@@ -58,7 +58,7 @@ zoho-mail send '<json>' --attach report.pdf --attach photo.jpg
 | `move` | `messages`, `to_folder` |
 | `archive`, `unarchive`, `spam`, `not_spam` | `messages` |
 | `label` | `messages`, `add` / `remove` (label ids), `remove_all` |
-| `trash` | `messages`, `folder` (where they are now) |
+| `trash` | `messages` |
 | `create_folder` | `name`, `parent` |
 | `rename_folder` | `folder`, `name` |
 | `move_folder` | `folder`, `parent` |
@@ -70,7 +70,7 @@ zoho-mail send '<json>' --attach report.pdf --attach photo.jpg
 | `set_signature` | `name`, `text` or `html`, `position` (`below_quote` / `above_quote`), `id` to change an existing one |
 | `delete_signature` | `id` |
 
-`messages` is a list of message ids (up to 100). Nothing here is ever permanent: `trash` moves to Trash, and messages already in Trash can't be deleted.
+`messages` is a list of message ids (up to 100). Nothing here is ever permanent: `trash` moves them to Trash, and nothing deletes for good.
 
 ## Writing
 
@@ -80,7 +80,7 @@ zoho-mail send '<json>' --attach report.pdf --attach photo.jpg
 | --- | --- |
 | `kind` | `new`, `reply`, `reply_all`, `forward` |
 | `message`, `folder` | the message being answered or forwarded (not for `new`) |
-| `to`, `cc`, `bcc` | lists of bare addresses (`jane@example.org`). For replies they're added to the usual recipients. |
+| `to`, `cc`, `bcc` | lists of bare addresses (`jane@example.org`). For replies they're added to the usual recipients. Mail goes out to bare addresses, without display names. |
 | `subject` | default for replies "Re: …", forwards "Fwd: …" |
 | `text` or `html` | the message (one of them). Replies and forwards quote the earlier message below it. |
 | `from` | one of the person's own addresses (see below) |
@@ -105,7 +105,7 @@ The answer says what happened: `sent`, `scheduled` or `drafted`, with `from`, `t
 
 ## Times
 
-Times you get back are in the person's own time zone with the offset, e.g. `2026-11-27T09:30:00-05:00`. If they haven't set one in Takoyaki, times are UTC and the answer says so in `time_zone_note`. Tell them they can set it in Preferences → Account → Time zone.
+Times you get back are in the person's own time zone with the offset, e.g. `2026-11-27T09:30:00-05:00`. If they haven't set one yet, times are UTC and the answer says so in `time_zone_note`. Tell them they can set it in Preferences → Account → Time zone.
 
 Times you give (`since`, `before`, `send_at`, `from`/`to` for out-of-office) need either an offset (`2026-11-27T09:30:00-05:00`, or `Z`) or a plain `2026-11-27T09:30:00` plus `"time_zone": "America/New_York"`. Words like "yesterday" are refused. Work out the actual date-time first.
 
@@ -122,7 +122,6 @@ Failure: non-zero exit, `{reason, message?, ...}` on **stderr**.
 | choose_from_address | See above. Retry with `from`. |
 | from_not_theirs | `from` isn't one of their addresses (`your_addresses` lists them). |
 | send_limit | Wait until `next_free`, or save a draft. |
-| permanent_refused | Those are already in Trash; there's nothing more to do. |
 | unknown_folder | Check `zoho-mail folders`. |
 | bad_time | Fix the time as described under Times. |
 | invalid_request / malformed | Fix the fields (the message says which). |
@@ -131,7 +130,9 @@ Failure: non-zero exit, `{reason, message?, ...}` on **stderr**.
 | too_large | Attachments over 40 MB together. |
 | rate_limited | Wait a minute and retry. |
 | zoho_refused | Retry once shortly; if it repeats, they reconnect in Preferences → Services. |
-| zoho_unavailable / account_unavailable | Zoho is down or not answering. Retry later. |
+| send_outcome_unknown | A send may or may not have gone out. Never resend: `list` the Sent folder first, and only send again if it isn't there. |
+| unreadable_recipients | The earlier message has recipients that couldn't be read, so a reply can't include them. Write a new message to the addresses you want. |
+| zoho_unavailable / account_unavailable | Zoho is down or not answering. Retry later (for a send that was refused this way, nothing was sent). |
 | zoho_forbidden | Their Zoho plan or admin policy doesn't allow it. Tell the user. |
 | no_mailbox | Their Zoho account has no mailbox. Tell the user. |
 | ambiguous_user | Several people registered this machine; retry with `--as <username>` for the one you act for. |

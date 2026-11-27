@@ -90,7 +90,7 @@ else
   body="$fields"
   [ -n "$body" ] || body='{}'
 fi
-input=$(jq -ce --arg a "$action" 'if type == "object" then {action: $a} + . else error("the fields must be a JSON object") end' <<<"$body" 2>/dev/null) ||
+input=$(jq -ce --arg a "$action" 'if type == "object" then . + {action: $a} else error("the fields must be a JSON object") end' <<<"$body" 2>/dev/null) ||
   die "the fields must be one JSON object, e.g. '{\"folder\":\"Inbox\"}'"
 
 work=$(mktemp -d) || die "couldn't make a temp folder"

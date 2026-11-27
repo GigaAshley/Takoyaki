@@ -80,6 +80,11 @@ export interface ZohoMailDeps {
 }
 
 const ACCOUNT_TTL_MS = 5 * 60 * 1000;
+/**
+ * Actions that read the account's addresses or out-of-office state to act
+ * on them: always asked of Zoho, never from the five-minute cache.
+ */
+const FRESH_ACCOUNT = new Set(["account", "out_of_office", "clear_out_of_office", "draft", "send"]);
 
 export function createZohoMailService(
   deps: ZohoMailDeps = {
@@ -93,9 +98,15 @@ export function createZohoMailService(
   const sends = new SendLog();
   const accounts = new Map<string, { at: number; token: string; acct: MailAccount }>();
 
-  async function mailAccount(api: ZohoMailApi, userId: string, account: ConnectedAccount, now: number): Promise<MailAccount | null> {
+  async function mailAccount(
+    api: ZohoMailApi,
+    userId: string,
+    account: ConnectedAccount,
+    now: number,
+    fresh: boolean,
+  ): Promise<MailAccount | null> {
     const hit = accounts.get(userId);
-    if (hit && hit.token === account.accessToken && now - hit.at < ACCOUNT_TTL_MS) return hit.acct;
+    if (!fresh && hit && hit.token === account.accessToken && now - hit.at < ACCOUNT_TTL_MS) return hit.acct;
     const acct = pickAccount(await api.call({ method: "GET", path: "/accounts" }), account.address);
     if (acct) accounts.set(userId, { at: now, token: account.accessToken, acct });
     return acct;
@@ -176,21 +187,28 @@ export function createZohoMailService(
       const api = new ZohoMailApi(deps.fetch, host, account.accessToken);
       const files: ServiceOutputFile[] = [];
       try {
-        const acct = await mailAccount(api, ctx.user!.id, account, started);
+        const acct = await mailAccount(api, ctx.user!.id, account, started, FRESH_ACCOUNT.has(input.action));
         if (!acct) return fail("no_mailbox", "this person's Zoho account has no Zoho Mail mailbox");
-        const own = await deps.personTimeZone(ctx.user!.id).catch(() => null);
+        let own: string | null = null;
+        let zoneUnread = false;
+        try {
+          own = await deps.personTimeZone(ctx.user!.id);
+        } catch {
+          zoneUnread = true;
+        }
         const m: MailCtx = {
           api,
           acct,
           zone: own ?? "UTC",
           zoneNote: own
             ? null
-            : "This person hasn't set a time zone in Takoyaki, so times are in UTC. They can set one in Preferences → Account → Time zone.",
+            : zoneUnread
+              ? "Their time zone couldn't be read just now, so times are in UTC."
+              : "This person hasn't set a time zone yet, so times are in UTC. They can set one in Preferences → Account → Time zone.",
           now: () => ctx.now(),
           addFile: (ext, bytes) => files.push({ ext, bytes }) - 1,
         };
         const outcome = await run(m, input, ctx, account.level);
-        if (input.action === "out_of_office" || input.action === "clear_out_of_office") accounts.delete(ctx.user!.id);
         ctx.log.info(outcome.ok ? "done" : "refused", {
           action: input.action,
           ...(outcome.ok === false ? { code: outcome.code } : {}),

@@ -108,12 +108,23 @@ export function zohoClock(ms: number, zone: string): string {
   return `${p.month}/${p.day}/${p.year} ${p.hour}:${p.minute}:${p.second}`;
 }
 
-/** Zoho's schedule time zone label, e.g. "GMT -5:00 (America/New_York)". */
+/**
+ * Zoho's schedule time zone label, as its docs write one:
+ * "GMT 5:30 (India Standard Time - Asia/Calcutta)", "GMT -5:00 (Eastern Standard Time - America/New_York)".
+ */
 export function zohoZoneLabel(ms: number, zone: string): string {
   const off = offsetMinutes(ms, zone);
-  const sign = off < 0 ? "-" : "+";
   const abs = Math.abs(off);
-  return `GMT ${sign}${Math.floor(abs / 60)}:${pad(abs % 60)} (${zone})`;
+  let name = zone;
+  try {
+    name =
+      new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "long" })
+        .formatToParts(new Date(ms))
+        .find((p) => p.type === "timeZoneName")?.value ?? zone;
+  } catch {
+    // keep the zone's own name
+  }
+  return `GMT ${off < 0 ? "-" : ""}${Math.floor(abs / 60)}:${pad(abs % 60)} (${name} - ${zone})`;
 }
 
 /**

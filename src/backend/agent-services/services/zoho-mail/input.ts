@@ -94,7 +94,7 @@ export const zohoMailInput = z.discriminatedUnion("action", [
   }),
   z.strictObject({ action: z.literal("spam"), messages: ids }),
   z.strictObject({ action: z.literal("not_spam"), messages: ids }),
-  z.strictObject({ action: z.literal("trash"), messages: ids, folder: id }),
+  z.strictObject({ action: z.literal("trash"), messages: ids }),
   z.strictObject({ action: z.literal("create_folder"), name: z.string().min(1).max(200), parent: folderRef.optional() }),
   z.strictObject({ action: z.literal("rename_folder"), folder: folderRef, name: z.string().min(1).max(200) }),
   z.strictObject({ action: z.literal("move_folder"), folder: folderRef, parent: folderRef }),

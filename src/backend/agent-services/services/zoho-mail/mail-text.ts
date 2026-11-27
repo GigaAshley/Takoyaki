@@ -37,9 +37,19 @@ export interface Mailbox {
  * an address are dropped.
  */
 export function parseAddressList(raw: unknown): Mailbox[] {
-  if (typeof raw !== "string") return [];
+  return splitAddressList(raw).boxes;
+}
+
+/** The entries of an address list that aren't a readable address. */
+export function unreadableAddresses(raw: unknown): string[] {
+  return splitAddressList(raw).unreadable;
+}
+
+function splitAddressList(raw: unknown): { boxes: Mailbox[]; unreadable: string[] } {
+  const unreadable: string[] = [];
+  if (typeof raw !== "string") return { boxes: [], unreadable };
   const s = decodeEntities(raw).trim();
-  if (!s || s === "Not Provided") return [];
+  if (!s || s === "Not Provided") return { boxes: [], unreadable };
   const out: Mailbox[] = [];
   // Split on commas outside quotes and angle brackets.
   let cur = "";
@@ -61,11 +71,14 @@ export function parseAddressList(raw: unknown): Mailbox[] {
     if (!t) continue;
     const m = /^(.*?)<([^<>]+)>\s*$/.exec(t);
     const address = (m ? m[2] : t).trim();
-    if (!isAddress(address)) continue;
+    if (!isAddress(address)) {
+      unreadable.push(t.slice(0, 200));
+      continue;
+    }
     const name = m ? m[1].trim().replace(/^"(.*)"$/, "$1").trim() : "";
     out.push({ name: name || null, address });
   }
-  return out;
+  return { boxes: out, unreadable };
 }
 
 export const formatMailbox = (m: Mailbox) => (m.name ? `${m.name} <${m.address}>` : m.address);

@@ -121,7 +121,8 @@ export class ZohoMailApi {
       body = c.bytes;
     }
     try {
-      return await this.fetch(url, { method: c.method, headers, body, signal: AbortSignal.timeout(TIMEOUT_MS) });
+      // Never followed: only Zoho's own mail host is ever talked to.
+      return await this.fetch(url, { method: c.method, headers, body, redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS) });
     } catch (err) {
       throw new ZohoError("unavailable", err instanceof Error && err.name === "TimeoutError" ? "Zoho took too long to answer" : null, null);
     }
@@ -147,6 +148,7 @@ export interface RequestInitLike {
   method: string;
   headers?: Record<string, string>;
   body?: string | Buffer;
+  redirect?: "error";
   signal?: AbortSignal;
 }
 export interface ResponseLike {

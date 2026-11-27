@@ -25,11 +25,15 @@ import {
   quoteHtml,
   quoteText,
   textToHtml,
+  unreadableAddresses,
   type Mailbox,
 } from "./mail-text.js";
-import { addressesOf, done, extOf, fetchMessage, type MailCtx, type MessageFacts, type Outcome } from "./mailbox.js";
+import { addressesOf, done, extOf, fetchMessage, rawAddresses, type MailCtx, type MessageFacts, type Outcome } from "./mailbox.js";
 import { formatTime, parseTimeIn, zohoClock, zohoTime, zohoZoneLabel } from "./times.js";
-import { zid } from "./zoho-api.js";
+import { zid, ZohoError } from "./zoho-api.js";
+
+/** Zoho's answers that mean the message surely wasn't sent. */
+const SURELY_NOT_SENT = new Set(["refused", "forbidden", "not_found", "rejected", "rate_limited"]);
 
 /** Zoho's limit for all of a message's attachments together. */
 export const MAX_ATTACHMENT_BYTES = 40 * 1024 * 1024;
@@ -165,11 +169,26 @@ export async function compose(m: MailCtx, input: ComposeInput, env: ComposeEnv, 
         autoCc = origCc;
       }
     }
-    // The person's own addresses come off, unless that leaves nobody (a note to self).
-    const all = uniqByAddress([...auto, ...toList]);
-    const others = all.filter((r) => !isMine(r.address));
-    toList = others.length > 0 ? others : all;
-    ccList = uniqByAddress([...autoCc, ...ccList].filter((r) => !isMine(r.address) && !toList.some((t) => lower(t.address) === lower(r.address))));
+    // Recipients that couldn't be read are never quietly left off.
+    const sources: Array<"from" | "to" | "cc" | "reply-to"> = sentByThem
+      ? ["to", ...(input.kind === "reply_all" ? (["cc"] as const) : [])]
+      : [replyTo.length > 0 ? "reply-to" : "from", ...(input.kind === "reply_all" ? (["to", "cc"] as const) : [])];
+    const unreadable = sources.flatMap((f) => unreadableAddresses(rawAddresses(orig!, f)));
+    if (unreadable.length > 0) {
+      return fail(
+        "unreadable_recipients",
+        "some of the earlier message's recipients couldn't be read, so this reply can't include them; write a new message to the addresses you want instead",
+        { unreadable: [...new Set(unreadable)] },
+      );
+    }
+    // The person's own addresses come off what the reply adds by itself
+    // (unless that leaves nobody: a note to self); ones the agent gave stay.
+    const autoTo = uniqByAddress(auto);
+    const autoOthers = autoTo.filter((r) => !isMine(r.address));
+    toList = uniqByAddress([...(autoOthers.length > 0 || toList.length > 0 ? autoOthers : autoTo), ...toList]);
+    ccList = uniqByAddress([...autoCc.filter((r) => !isMine(r.address)), ...ccList]).filter(
+      (r) => !toList.some((t) => lower(t.address) === lower(r.address)),
+    );
   }
   if (toList.length === 0) {
     return fail("invalid_request", input.kind === "new" || input.kind === "forward" ? "give at least one address in to" : "this message has nobody to reply to; give to");
@@ -240,8 +259,14 @@ export async function compose(m: MailCtx, input: ComposeInput, env: ComposeEnv, 
   if (unnamed.length > 0) return fail("invalid_request", `attachments sent but not named: ${unnamed.join(", ")}`);
   if (orig && input.kind === "forward" && input.include_attachments !== false) {
     const base = `/accounts/${m.acct.accountId}/folders/${input.folder}/messages/${input.message}`;
-    for (const a of orig.attachments.filter((x) => !x.inline)) {
-      files.push({ name: a.name, size: a.size, bytes: () => m.api.bytes({ method: "GET", path: `${base}/attachments/${a.id}` }) });
+    // Inline pictures go along as attachments: their places in the quoted
+    // text don't survive the trip.
+    for (const a of orig.attachments) {
+      const get =
+        a.inline && a.cid
+          ? () => m.api.bytes({ method: "GET", path: `${base}/inline`, query: { contentId: a.cid, fileName: a.name } })
+          : () => m.api.bytes({ method: "GET", path: `${base}/attachments/${a.id}` });
+      files.push({ name: a.name, size: a.size, bytes: get });
     }
   }
   if (files.reduce((n, f) => n + f.size, 0) > MAX_ATTACHMENT_BYTES) {
@@ -258,6 +283,7 @@ export async function compose(m: MailCtx, input: ComposeInput, env: ComposeEnv, 
     });
   }
 
+  let finalPost = false;
   try {
     const uploaded: Array<Record<string, unknown>> = [];
     let total = 0;
@@ -280,8 +306,10 @@ export async function compose(m: MailCtx, input: ComposeInput, env: ComposeEnv, 
 
     const body: Record<string, unknown> = {
       fromAddress: from,
-      toAddress: toList.map(formatMailbox).join(","),
-      ...(ccList.length ? { ccAddress: ccList.map(formatMailbox).join(",") } : {}),
+      // Bare addresses only: a display name could carry more addresses past
+      // the inside check once Zoho splits the list.
+      toAddress: toList.map((r) => r.address).join(","),
+      ...(ccList.length ? { ccAddress: ccList.map((r) => r.address).join(",") } : {}),
       ...(bccList.length ? { bccAddress: bccList.map((b) => b.address).join(",") } : {}),
       subject: subject ?? "",
       content,
@@ -293,6 +321,7 @@ export async function compose(m: MailCtx, input: ComposeInput, env: ComposeEnv, 
     }
 
     let data: Record<string, unknown> | undefined;
+    finalPost = true;
     const replying = orig && (input.kind === "reply" || input.kind === "reply_all");
     if (!sending) {
       if (replying && orig!.headers["message-id"]) {
@@ -325,6 +354,15 @@ export async function compose(m: MailCtx, input: ComposeInput, env: ComposeEnv, 
       ...(m.zoneNote ? { time_zone_note: m.zoneNote } : {}),
     });
   } catch (err) {
+    // A send that may have gone out keeps its place under the cap, and the
+    // agent is told not to resend; anything that surely sent nothing gives it back.
+    const maybeSent = sending && finalPost && !(err instanceof ZohoError && SURELY_NOT_SENT.has(err.kind));
+    if (maybeSent) {
+      return fail(
+        "send_outcome_unknown",
+        "Zoho didn't answer clearly, so this may or may not have been sent. Don't send it again: look in the Sent folder (list with folder Sent) first.",
+      );
+    }
     if (sending) env.sends.release(userId, reservedAt);
     throw err;
   }

@@ -5,7 +5,7 @@
 
 import { fail, type ServiceResult } from "../../engine/types.js";
 import type { ZohoMailInput } from "./input.js";
-import { decodeEntities, htmlToText, looksLikeHtml, lower, parseAddressList, type Mailbox } from "./mail-text.js";
+import { decodeEntities, htmlToText, looksLikeHtml, lower, parseAddressList, textToHtml, type Mailbox } from "./mail-text.js";
 import { formatTime, fromZohoClock, parseTimeIn, zohoClock, zohoTime, zoneOk } from "./times.js";
 import { zid, type ZohoMailApi } from "./zoho-api.js";
 
@@ -335,8 +335,13 @@ export async function fetchMessage(m: MailCtx, folder: string, message: string):
  * absent Cc header means no Cc), else from its summary.
  */
 export function addressesOf(f: MessageFacts, which: "from" | "to" | "cc"): Mailbox[] {
-  if (Object.keys(f.headers).length > 0) return parseAddressList(f.headers[which]);
-  return parseAddressList(which === "from" ? f.details.fromAddress : which === "to" ? f.details.toAddress : f.details.ccAddress);
+  return parseAddressList(rawAddresses(f, which));
+}
+
+/** The list as written, for the same choice of source. */
+export function rawAddresses(f: MessageFacts, which: "from" | "to" | "cc" | "reply-to"): unknown {
+  if (Object.keys(f.headers).length > 0 || which === "reply-to") return f.headers[which];
+  return which === "from" ? f.details.fromAddress : which === "to" ? f.details.toAddress : f.details.ccAddress;
 }
 
 export async function readAction(m: MailCtx, input: In<"read">): Promise<Outcome> {
@@ -452,19 +457,11 @@ export async function organizeAction(m: MailCtx, input: ZohoMailInput): Promise<
       return done({ messages: input.messages.length, added: input.add ?? [], removed: input.remove_all ? "all" : (input.remove ?? []) });
     }
     case "trash": {
-      const folder = (await listFolders(m)).find((f) => f.id === input.folder);
-      if (!folder) return noFolder(input.folder);
-      // Deleting from Trash is permanent; that's never done.
-      if (folder.type === "Trash") {
-        return fail("permanent_refused", "these are already in Trash; deleting them from there would be permanent, which this service never does");
-      }
-      for (const id of input.messages) {
-        await m.api.call({
-          method: "DELETE",
-          path: `/accounts/${m.acct.accountId}/folders/${folder.id}/messages/${id}`,
-          query: { expunge: false },
-        });
-      }
+      // A move into Trash, never a delete: it can't be permanent, wherever
+      // the messages are now.
+      const trash = (await listFolders(m)).find((f) => f.type === "Trash");
+      if (!trash) return fail("unknown_folder", "this mailbox has no Trash folder");
+      await update(m, { mode: "moveMessage", destfolderId: zid(trash.id), messageId: idList(input.messages) });
       return done({ moved_to_trash: input.messages.length });
     }
     case "create_folder": {
@@ -554,7 +551,7 @@ async function outOfOffice(m: MailCtx, input: In<"out_of_office">): Promise<Outc
   const existing = m.acct.vacation[0];
   const vacationResponse: Record<string, unknown> = {
     subject: input.subject,
-    content: input.text,
+    content: textToHtml(input.text),
     fromDate: zohoClock(from.ms, zz),
     toDate: zohoClock(to.ms, zz),
     sendingInt: 0,

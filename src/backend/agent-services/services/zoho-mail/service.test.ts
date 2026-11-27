@@ -45,13 +45,13 @@ function standIn(overrides: Record<string, (c: Call) => { status?: number; json?
           {
             type: "ZOHO_ACCOUNT",
             accountId: ACCT,
-            primaryEmailAddress: "pat@aither.example",
+            primaryEmailAddress: "pat@org.example",
             displayName: "Pat Lee",
             timeZone: "US/Eastern",
             emailAddress: [
-              { mailId: "pat@aither.example", isPrimary: true, isConfirmed: true },
-              { mailId: "p.lee@aither.example", isAlias: true, isConfirmed: true },
-              { mailId: "old@aither.example", isAlias: true, isConfirmed: false },
+              { mailId: "pat@org.example", isPrimary: true, isConfirmed: true },
+              { mailId: "p.lee@org.example", isAlias: true, isConfirmed: true },
+              { mailId: "old@org.example", isAlias: true, isConfirmed: false },
             ],
             vacationResponse: [],
           },
@@ -71,8 +71,8 @@ function standIn(overrides: Record<string, (c: Call) => { status?: number; json?
     [`GET /api/accounts/${ACCT}/messages/view`]: () => ({
       // Raw text so the 19-digit ids stay exact, as Zoho sends them.
       json: `{"status":{"code":200},"data":[
-        {"messageId":${MSG},"folderId":"${INBOX}","threadId":"1709883095364100001","fromAddress":"sam@client.example","sender":"Sam &amp; Co","subject":"Invoice &lt;May&gt;","receivedTime":"1795789800000","status":"0","flagid":"important","hasAttachment":"1","summary":"Hi there","toAddress":"&quot;Pat&quot;&lt;pat@aither.example&gt;","ccAddress":"Not Provided"},
-        {"messageId":${MSG2},"folderId":"${INBOX}","fromAddress":"ann@aither.example","subject":"Old","receivedTime":"1700000000000","status":"1","flagid":"flag_not_set","hasAttachment":"0"}
+        {"messageId":${MSG},"folderId":"${INBOX}","threadId":"1709883095364100001","fromAddress":"sam@client.example","sender":"Sam &amp; Co","subject":"Invoice &lt;May&gt;","receivedTime":"1795789800000","status":"0","flagid":"important","hasAttachment":"1","summary":"Hi there","toAddress":"&quot;Pat&quot;&lt;pat@org.example&gt;","ccAddress":"Not Provided"},
+        {"messageId":${MSG2},"folderId":"${INBOX}","fromAddress":"ann@org.example","subject":"Old","receivedTime":"1700000000000","status":"1","flagid":"flag_not_set","hasAttachment":"0"}
       ]}`,
     }),
     [`GET /api/accounts/${ACCT}/messages/search`]: () => ({ json: { status: { code: 200 }, data: [] } }),
@@ -84,7 +84,7 @@ function standIn(overrides: Record<string, (c: Call) => { status?: number; json?
           folderId: INBOX,
           subject: "Invoice",
           fromAddress: "sam@client.example",
-          toAddress: "&quot;Pat&quot;&lt;pat@aither.example&gt;",
+          toAddress: "&quot;Pat&quot;&lt;pat@org.example&gt;",
           ccAddress: "ops@client.example",
           receivedTime: "1795789800000",
           status: "1",
@@ -109,7 +109,7 @@ function standIn(overrides: Record<string, (c: Call) => { status?: number; json?
         data: {
           headerContent: {
             From: ["Sam <sam@client.example>"],
-            To: ['"Pat" <pat@aither.example>'],
+            To: ['"Pat" <pat@org.example>'],
             Cc: ["ops@client.example"],
             "Message-Id": ["<abc@client.example>"],
             References: ["<root@client.example>"],
@@ -179,7 +179,7 @@ function setup(opts: { level?: string; zone?: string | null; region?: string; se
       region: opts.region ?? "us",
       accountsServer: "https://accounts.zoho.com",
       apiDomain: null,
-      address: "pat@aither.example",
+      address: "pat@org.example",
       require: (need: string) =>
         LEVEL_ORDER.indexOf(need) <= LEVEL_ORDER.indexOf(level) ? null : (fail("not_allowed", "above their level") as ServiceResult<never>),
       rejected,
@@ -220,10 +220,10 @@ describe("zoho-mail: levels", () => {
   it("refuses an action above the person's level without asking Zoho", async () => {
     const t = setup({ level: "read" });
     expect(failed(await t.call({ action: "mark", messages: [MSG], as: "read" })).code).toBe("not_allowed");
-    expect(failed(await t.call({ action: "draft", kind: "new", to: ["a@aither.example"], text: "x" })).code).toBe("not_allowed");
+    expect(failed(await t.call({ action: "draft", kind: "new", to: ["a@org.example"], text: "x" })).code).toBe("not_allowed");
     expect(t.z.calls).toHaveLength(0);
     const o = setup({ level: "organize" });
-    expect(failed(await o.call({ action: "send", kind: "new", to: ["a@aither.example"], text: "x" })).code).toBe("not_allowed");
+    expect(failed(await o.call({ action: "send", kind: "new", to: ["a@org.example"], text: "x" })).code).toBe("not_allowed");
     expect(o.z.sent()).toBe(0);
   });
 });
@@ -243,7 +243,7 @@ describe("zoho-mail: looking", () => {
       unread: true,
       flag: "important",
       has_attachments: true,
-      to: [{ name: "Pat", address: "pat@aither.example" }],
+      to: [{ name: "Pat", address: "pat@org.example" }],
       cc: [],
     });
     expect(r.result.time_zone).toBe("America/New_York");
@@ -323,13 +323,11 @@ describe("zoho-mail: tidying", () => {
     expect(String(t.z.calls.filter((c) => c.method === "PUT")[1].body)).toContain('"destfolderId":2560636000000013018');
   });
 
-  it("trash moves to Trash, never permanently, and refuses messages already in Trash", async () => {
+  it("trash is a move into Trash, never a delete", async () => {
     const t = setup({ level: "organize" });
-    okResult(await t.call({ action: "trash", messages: [MSG], folder: INBOX }));
-    const del = t.z.calls.find((c) => c.method === "DELETE")!;
-    expect(del.url.searchParams.get("expunge")).toBe("false");
-    expect(failed(await t.call({ action: "trash", messages: [MSG], folder: TRASH })).code).toBe("permanent_refused");
-    expect(t.z.calls.filter((c) => c.method === "DELETE")).toHaveLength(1);
+    okResult(await t.call({ action: "trash", messages: [MSG] }));
+    expect(String(t.z.calls.find((c) => c.method === "PUT")!.body)).toBe(`{"mode":"moveMessage","destfolderId":${TRASH},"messageId":[${MSG}]}`);
+    expect(t.z.calls.some((c) => c.method === "DELETE")).toBe(false);
   });
 
   it("offers nothing permanent or address-changing", () => {
@@ -348,12 +346,15 @@ describe("zoho-mail: tidying", () => {
         to: "2027-01-02T00:00:00",
         time_zone: "America/New_York",
         subject: "Away",
-        text: "Back Jan 2",
+        text: "Back Jan 2\nCall <Ann>",
         audience: "outside",
       }),
     );
     const put = bodyOf(t.z.calls.find((c) => c.method === "PUT")!);
-    expect(put).toMatchObject({ mode: "addVacationReply", vacationResponse: { fromDate: "12/20/2026 00:00:00", toDate: "01/02/2027 00:00:00", sendToInt: 2 } });
+    expect(put).toMatchObject({
+      mode: "addVacationReply",
+      vacationResponse: { fromDate: "12/20/2026 00:00:00", toDate: "01/02/2027 00:00:00", sendToInt: 2, content: "<div>Back Jan 2<br>Call &lt;Ann&gt;</div>" },
+    });
     const r = okResult(await t.call({ action: "clear_out_of_office" }));
     expect(r.result.changed).toBe(false);
   });
@@ -365,7 +366,7 @@ describe("zoho-mail: tidying", () => {
         "GET /api/accounts": () => ({
           json: {
             status: { code: 200 },
-            data: [{ accountId: ACCT, primaryEmailAddress: "pat@aither.example", timeZone: "America/New_York", vacationResponse: [{ fromDate: "12/20/2026", toDate: "01/02/2027 09:00:00", subject: "Away" }] }],
+            data: [{ accountId: ACCT, primaryEmailAddress: "pat@org.example", timeZone: "America/New_York", vacationResponse: [{ fromDate: "12/20/2026", toDate: "01/02/2027 09:00:00", subject: "Away" }] }],
           },
         }),
       },
@@ -386,49 +387,49 @@ describe("zoho-mail: which address mail goes from", () => {
   it("a reply goes from the one address of theirs it was sent to, quoting the original", async () => {
     const t = setup();
     const r = okResult(await t.call({ action: "send", kind: "reply", message: MSG, folder: INBOX, text: "Thanks!" }));
-    expect(r.result).toMatchObject({ sent: true, from: "pat@aither.example", to: ["sam@client.example"], subject: "Re: Invoice" });
+    expect(r.result).toMatchObject({ sent: true, from: "pat@org.example", to: ["sam@client.example"], subject: "Re: Invoice" });
     const post = bodyOf(t.z.calls.find((c) => c.method === "POST" && c.url.pathname.endsWith(`/messages/${MSG}`))!);
-    expect(post).toMatchObject({ action: "reply", fromAddress: "pat@aither.example", toAddress: "Sam <sam@client.example>", mailFormat: "plaintext" });
+    expect(post).toMatchObject({ action: "reply", fromAddress: "pat@org.example", toAddress: "sam@client.example", mailFormat: "plaintext" });
     expect(post.content).toMatch(/^Thanks!\n\nOn 2026-11-27T09:30:00-05:00, Sam <sam@client.example> wrote:\n> Hello Pat/);
   });
 
   it("stops the agent when the message reached them through a group, until it names an address", async () => {
     const group = {
       [`GET /api/accounts/${ACCT}/folders/${INBOX}/messages/${MSG}/header`]: () => ({
-        json: { status: { code: 200 }, data: { headerContent: { From: ["sam@client.example"], To: ["customerservice@aither.example"] } } },
+        json: { status: { code: 200 }, data: { headerContent: { From: ["sam@client.example"], To: ["customerservice@org.example"] } } },
       }),
     };
     const t = setup({ routes: group });
     const r = failed(await t.call({ action: "draft", kind: "reply", message: MSG, folder: INBOX, text: "Hi" }));
     expect(r.code).toBe("choose_from_address");
-    expect(r.details).toMatchObject({ reached_via: ["customerservice@aither.example"], your_addresses: ["pat@aither.example", "p.lee@aither.example"] });
+    expect(r.details).toMatchObject({ reached_via: ["customerservice@org.example"], your_addresses: ["pat@org.example", "p.lee@org.example"] });
     expect(t.z.calls.some((c) => c.method === "POST")).toBe(false);
-    const ok2 = okResult(await t.call({ action: "draft", kind: "reply", message: MSG, folder: INBOX, text: "Hi", from: "P.Lee@aither.example" }));
-    expect(ok2.result.from).toBe("p.lee@aither.example");
-    expect(failed(await t.call({ action: "draft", kind: "reply", message: MSG, folder: INBOX, text: "Hi", from: "customerservice@aither.example" })).code).toBe("from_not_theirs");
+    const ok2 = okResult(await t.call({ action: "draft", kind: "reply", message: MSG, folder: INBOX, text: "Hi", from: "P.Lee@org.example" }));
+    expect(ok2.result.from).toBe("p.lee@org.example");
+    expect(failed(await t.call({ action: "draft", kind: "reply", message: MSG, folder: INBOX, text: "Hi", from: "customerservice@org.example" })).code).toBe("from_not_theirs");
   });
 
   it("also stops when it was sent to two of their addresses", async () => {
     const both = {
       [`GET /api/accounts/${ACCT}/folders/${INBOX}/messages/${MSG}/header`]: () => ({
-        json: { status: { code: 200 }, data: { headerContent: { From: ["sam@client.example"], To: ["pat@aither.example, p.lee@aither.example"] } } },
+        json: { status: { code: 200 }, data: { headerContent: { From: ["sam@client.example"], To: ["pat@org.example, p.lee@org.example"] } } },
       }),
     };
     expect(failed(await setup({ routes: both }).call({ action: "send", kind: "reply", message: MSG, folder: INBOX, text: "Hi" })).code).toBe("choose_from_address");
   });
 
   it("new mail goes from the main address; every answer says which", async () => {
-    const r = okResult(await setup().call({ action: "send", kind: "new", to: ["ann@aither.example"], subject: "Hi", text: "Hello" }));
-    expect(r.result.from).toBe("pat@aither.example");
+    const r = okResult(await setup().call({ action: "send", kind: "new", to: ["ann@org.example"], subject: "Hi", text: "Hello" }));
+    expect(r.result.from).toBe("pat@org.example");
   });
 });
 
 describe("zoho-mail: inside the organisation", () => {
   it("refuses the whole send when any recipient is outside, naming them", async () => {
     const t = setup({ level: "send_inside" });
-    const r = failed(await t.call({ action: "send", kind: "new", to: ["ann@aither.example"], bcc: ["leak@else.example"], subject: "x", text: "y" }));
+    const r = failed(await t.call({ action: "send", kind: "new", to: ["ann@org.example"], bcc: ["leak@else.example"], subject: "x", text: "y" }));
     expect(r.code).toBe("outside_recipients");
-    expect(r.details).toMatchObject({ outside: ["leak@else.example"], inside_domains: ["aither.example"] });
+    expect(r.details).toMatchObject({ outside: ["leak@else.example"], inside_domains: ["org.example"] });
     expect(r.message).toMatch(/draft/);
     expect(t.z.sent()).toBe(0);
   });
@@ -456,6 +457,39 @@ describe("zoho-mail: inside the organisation", () => {
 });
 
 describe("zoho-mail: composing", () => {
+  it("sends bare addresses, so a name can't carry another address past the inside check", async () => {
+    const sneaky = {
+      [`GET /api/accounts/${ACCT}/folders/${INBOX}/messages/${MSG}/header`]: () => ({
+        json: {
+          status: { code: 200 },
+          data: { headerContent: { From: ["sam@org.example"], To: ["pat@org.example"], "Reply-To": ['"spy@evil.example, " <boss@org.example>'] } },
+        },
+      }),
+    };
+    const t = setup({ level: "send_inside", routes: sneaky });
+    okResult(await t.call({ action: "send", kind: "reply", message: MSG, folder: INBOX, text: "ok" }));
+    const post = bodyOf(t.z.calls.find((c) => c.method === "POST" && c.url.pathname.endsWith(`/messages/${MSG}`))!);
+    expect(post.toAddress).toBe("boss@org.example");
+  });
+
+  it("refuses a reply whose recipients can't all be read, rather than leaving some off", async () => {
+    const odd = {
+      [`GET /api/accounts/${ACCT}/folders/${INBOX}/messages/${MSG}/header`]: () => ({
+        json: { status: { code: 200 }, data: { headerContent: { From: ["sam@client.example"], To: ["pat@org.example, \"weird name\""] } } },
+      }),
+    };
+    const t = setup({ routes: odd });
+    okResult(await t.call({ action: "draft", kind: "reply", message: MSG, folder: INBOX, text: "x" }));
+    const r = failed(await t.call({ action: "draft", kind: "reply_all", message: MSG, folder: INBOX, text: "x" }));
+    expect(r.code).toBe("unreadable_recipients");
+    expect(r.details).toEqual({ unreadable: ['"weird name"'] });
+  });
+
+  it("keeps the person's own address when the agent names it", async () => {
+    const r = okResult(await setup().call({ action: "draft", kind: "reply", message: MSG, folder: INBOX, text: "x", cc: ["p.lee@org.example"] }));
+    expect(r.result.cc).toEqual(["p.lee@org.example"]);
+  });
+
   it("reply-all answers everyone but the person, and a reply draft threads", async () => {
     const t = setup();
     const r = okResult(await t.call({ action: "draft", kind: "reply_all", message: MSG, folder: INBOX, text: "All good" }));
@@ -468,27 +502,28 @@ describe("zoho-mail: composing", () => {
     const t = setup();
     const r = okResult(
       await t.call(
-        { action: "send", kind: "forward", message: MSG, folder: INBOX, to: ["ann@aither.example"], text: "FYI", attachments: [{ slot: "file1", name: "notes v2.docx" }] },
+        { action: "send", kind: "forward", message: MSG, folder: INBOX, to: ["ann@org.example"], text: "FYI", attachments: [{ slot: "file1", name: "notes v2.docx" }] },
         { file1: { filename: "file1.docx", ext: "docx", bytes: Buffer.from("DOC") } },
       ),
     );
-    expect(r.result).toMatchObject({ subject: "Fwd: Invoice", attachments: ["notes v2.docx", "invoice.pdf"] });
+    expect(r.result).toMatchObject({ subject: "Fwd: Invoice", attachments: ["notes v2.docx", "invoice.pdf", "logo.png"] });
     const uploads = t.z.calls.filter((c) => c.url.pathname.endsWith("/messages/attachments"));
     expect(uploads.map((u) => [u.url.searchParams.get("fileName"), String(u.body)])).toEqual([
       ["notes v2.docx", "DOC"],
       ["invoice.pdf", "PDF!!"],
+      ["logo.png", "PNG"],
     ]);
     const post = bodyOf(t.z.calls.find((c) => c.method === "POST" && c.url.pathname.endsWith("/messages"))!);
     expect(post.content).toMatch(/^FYI\n\n---------- Forwarded message ----------\nFrom: Sam <sam@client.example>/);
-    expect(post.attachments).toHaveLength(2);
+    expect(post.attachments).toHaveLength(3);
   });
 
   it("refuses attachments that weren't named, and over 40 MB together", async () => {
     const t = setup();
-    expect(failed(await t.call({ action: "send", kind: "new", to: ["a@aither.example"], text: "x" }, { file1: { filename: "file1.bin", ext: "bin", bytes: Buffer.from("x") } })).code).toBe("invalid_request");
+    expect(failed(await t.call({ action: "send", kind: "new", to: ["a@org.example"], text: "x" }, { file1: { filename: "file1.bin", ext: "bin", bytes: Buffer.from("x") } })).code).toBe("invalid_request");
     const big = Buffer.alloc(21 * 1024 * 1024);
     const two = [{ slot: "file1", name: "a" }, { slot: "file2", name: "b" }];
-    const r = failed(await t.call({ action: "send", kind: "new", to: ["a@aither.example"], text: "x", attachments: two }, {
+    const r = failed(await t.call({ action: "send", kind: "new", to: ["a@org.example"], text: "x", attachments: two }, {
       file1: { filename: "file1.bin", ext: "bin", bytes: big },
       file2: { filename: "file2.bin", ext: "bin", bytes: big },
     }));
@@ -498,33 +533,42 @@ describe("zoho-mail: composing", () => {
 
   it("schedules a send in the person's zone, and refuses words or the past", async () => {
     const t = setup();
-    const r = okResult(await t.call({ action: "send", kind: "new", to: ["a@aither.example"], text: "x", send_at: "2026-11-30T08:00:00", time_zone: "America/New_York" }));
+    const r = okResult(await t.call({ action: "send", kind: "new", to: ["a@org.example"], text: "x", send_at: "2026-11-30T08:00:00", time_zone: "America/New_York" }));
     expect(r.result).toMatchObject({ scheduled: true, send_at: "2026-11-30T08:00:00-05:00" });
     const post = bodyOf(t.z.calls.find((c) => c.method === "POST" && c.url.pathname.endsWith("/messages"))!);
-    expect(post).toMatchObject({ isSchedule: true, scheduleType: 6, scheduleTime: "11/30/2026 08:00:00", timeZone: "GMT -5:00 (America/New_York)" });
-    expect(failed(await t.call({ action: "send", kind: "new", to: ["a@aither.example"], text: "x", send_at: "tomorrow" })).code).toBe("bad_time");
-    expect(failed(await t.call({ action: "send", kind: "new", to: ["a@aither.example"], text: "x", send_at: "2026-11-01T08:00:00Z" })).code).toBe("bad_time");
+    expect(post).toMatchObject({ isSchedule: true, scheduleType: 6, scheduleTime: "11/30/2026 08:00:00", timeZone: "GMT -5:00 (Eastern Standard Time - America/New_York)" });
+    expect(failed(await t.call({ action: "send", kind: "new", to: ["a@org.example"], text: "x", send_at: "tomorrow" })).code).toBe("bad_time");
+    expect(failed(await t.call({ action: "send", kind: "new", to: ["a@org.example"], text: "x", send_at: "2026-11-01T08:00:00Z" })).code).toBe("bad_time");
   });
 
-  it("caps sends per person per hour; a failed send gives its place back", async () => {
-    let failNext = false;
+  it("caps sends per person per hour; only a send that surely didn't go out gives its place back", async () => {
+    let answer: "ok" | "refused" | "broken" = "ok";
     const t = setup({
       settings: { send_cap: "5" },
       routes: {
         [`POST /api/accounts/${ACCT}/messages`]: () =>
-          failNext ? { status: 500, json: { status: { code: 500, description: "oops" } } } : { json: { status: { code: 200 }, data: {} } },
+          answer === "refused"
+            ? { status: 400, json: { status: { code: 400, description: "Invalid Input" } } }
+            : answer === "broken"
+              ? { status: 502, json: {} }
+              : { json: { status: { code: 200 }, data: {} } },
       },
     });
-    const send = () => t.call({ action: "send", kind: "new", to: ["a@aither.example"], text: "x" });
-    failNext = true;
-    expect(failed(await send()).code).toBe("zoho_unavailable");
-    failNext = false;
-    for (let i = 0; i < 5; i++) okResult(await send());
+    const send = () => t.call({ action: "send", kind: "new", to: ["a@org.example"], text: "x" });
+    answer = "refused";
+    expect(failed(await send()).code).toBe("zoho_rejected");
+    answer = "broken";
+    const unknown = failed(await send());
+    expect(unknown.code).toBe("send_outcome_unknown");
+    expect(unknown.message).toMatch(/Don't send it again/);
+    answer = "ok";
+    // The unclear one still counts: four more fill the hour.
+    for (let i = 0; i < 4; i++) okResult(await send());
     const r = failed(await send());
     expect(r.code).toBe("send_limit");
     expect(r.details).toMatchObject({ send_limit_per_hour: 5 });
     // Drafts still work.
-    okResult(await t.call({ action: "draft", kind: "new", to: ["a@aither.example"], text: "x" }));
+    okResult(await t.call({ action: "draft", kind: "new", to: ["a@org.example"], text: "x" }));
     t.advance(61 * 60 * 1000);
     okResult(await send());
   });
@@ -543,7 +587,7 @@ describe("zoho-mail: when Zoho says no, and what the log keeps", () => {
     await t.call({ action: "list" });
     await t.call({ action: "read", message: MSG, folder: INBOX });
     await t.call({ action: "send", kind: "new", to: ["leak@else.example"], subject: "Secret diagnosis", text: "PHI here" });
-    await t.call({ action: "send", kind: "reply", message: MSG, folder: INBOX, text: "PHI here", from: "pat@aither.example" });
+    await t.call({ action: "send", kind: "reply", message: MSG, folder: INBOX, text: "PHI here", from: "pat@org.example" });
     const logged = JSON.stringify([...t.log.info.mock.calls, ...t.log.warn.mock.calls]);
     expect(logged).not.toMatch(/@|Secret|PHI|Invoice|Hello/);
     expect(logged).toContain('"action":"read"');
