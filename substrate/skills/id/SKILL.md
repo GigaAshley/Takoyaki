@@ -765,9 +765,11 @@ menu in the header and no "new group conversation" control in the app.
     A roleless agent is visible only to the user who made it and is
     suggested just the word as its name (e.g. "duet", "duet-2").
   - **Send** in the compose box starts it, once roles or **No roles**
-    are picked; anything typed goes to the new agent as the user's first
-    message. The pane becomes the new conversation in place. If it can't
-    be made, the pane stays with its picks and says so.
+    are picked and something is typed (a shell opens with nothing
+    typed); the words go to the new agent as the user's first message and
+    show as their bubble while it's made. The pane becomes the new
+    conversation in place. If it can't be made, the pane comes back with
+    its picks and words and says so.
   *Agent-side:* see § Spawning another agent — the same mechanism; the
   agent-side lets you seed the newborn's own first instructions, which
   arrive with its load rather than as a user message. User-gated.
