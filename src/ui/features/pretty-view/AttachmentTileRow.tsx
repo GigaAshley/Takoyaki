@@ -65,6 +65,10 @@ export function AttachmentTileRow({ attachments, onRemove }: AttachmentTileRowPr
     isPicture(a) && !undrawable.has(a.tempId) ? PHOTO_TILE_PX : FILE_TILE_PX;
   const widthsKey = attachments.map(tileWidth).join(",");
 
+  // Whether the row is showing its end — kept there when tiles change
+  // width afterwards (a photo that can't be drawn widens to a file tile).
+  const atEnd = useRef(false);
+
   const updateFade = () => {
     const el = rowRef.current;
     if (!el) return;
@@ -89,7 +93,11 @@ export function AttachmentTileRow({ attachments, onRemove }: AttachmentTileRowPr
     return () => ro.disconnect();
   }, [widthsKey]);
 
-  useLayoutEffect(updateFade, [gap]);
+  useLayoutEffect(() => {
+    const el = rowRef.current;
+    if (el && atEnd.current) el.scrollLeft = el.scrollWidth;
+    updateFade();
+  }, [gap, widthsKey]);
 
   // New picks go on the end — bring them into view before paint.
   useLayoutEffect(() => {
@@ -100,7 +108,10 @@ export function AttachmentTileRow({ attachments, onRemove }: AttachmentTileRowPr
         `[attach-row] count ${prevCount.current}->${attachments.length} photos=${attachments.filter(isPicture).length}`,
       );
     }
-    if (el && added > 0) el.scrollLeft = el.scrollWidth;
+    if (el && added > 0) {
+      el.scrollLeft = el.scrollWidth;
+      atEnd.current = true;
+    }
     prevCount.current = attachments.length;
   }, [attachments]);
 
@@ -154,7 +165,11 @@ export function AttachmentTileRow({ attachments, onRemove }: AttachmentTileRowPr
         ref={rowRef}
         role="list"
         aria-label="Staged attachments"
-        onScroll={updateFade}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          atEnd.current = el.scrollLeft >= el.scrollWidth - el.clientWidth - 2;
+          updateFade();
+        }}
         data-fade-left={fade.left || undefined}
         data-fade-right={fade.right || undefined}
         className="flex overflow-x-auto overflow-y-hidden overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"

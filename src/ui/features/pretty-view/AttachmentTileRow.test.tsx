@@ -231,4 +231,15 @@ describe("AttachmentTileRow", () => {
     rerender(<AttachmentTileRow attachments={[photo("a"), photo("b")]} onRemove={vi.fn()} />);
     expect(row.scrollLeft).toBe(900);
   });
+
+  it("stays at the end when a just-added photo turns into a wider file tile", async () => {
+    const { rerender } = render(<AttachmentTileRow attachments={[]} onRemove={vi.fn()} />);
+    rerender(<AttachmentTileRow attachments={[photo("a"), photo("broken")]} onRemove={vi.fn()} />);
+    const row = screen.getByRole("list");
+    expect(row.scrollLeft).toBeGreaterThanOrEqual(0);
+    Object.defineProperty(row, "scrollWidth", { configurable: true, value: 1200 });
+    await flush();
+    expect(screen.getAllByTestId("attachment-chip")[1].getAttribute("data-kind")).toBe("file");
+    expect(row.scrollLeft).toBe(1200);
+  });
 });
