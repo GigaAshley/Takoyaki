@@ -1423,17 +1423,17 @@ export function ComposeBox({
   // Quick 260802-wxy: measure the overlaid chip strip's rendered height so
   // the textarea's paddingTop can grow to accommodate it (the row is one
   // line, but the failure-reason line under it comes and goes — a static
-  // padding value would clip it). AttachmentTileRow returns null when the list is
-  // empty, so chipStripRef.current transitions null↔element as the user
-  // stages/unstages files; we key the effect on stagedAttachments.length so
-  // the observer is (re)attached when the strip mounts and torn down when
-  // it unmounts.
+  // padding value would clip it). Keyed on stagedAttachments.length so the
+  // observer is attached while something is staged and torn down when
+  // nothing is.
   const stagedAttachmentsCount = stagedAttachments?.length ?? 0;
   useLayoutEffect(() => {
     const el = chipStripRef.current;
-    if (!el) {
-      // Strip not mounted (empty state) — reset padding to zero so the
-      // textarea reverts to its base `py-3` inline-style-free height.
+    // The wrapper stays mounted when nothing is attached (only the row
+    // inside it goes away), and its own top padding still measures — so
+    // key off the count, not the element, or the empty composer gets
+    // that padding as extra space above the text.
+    if (!el || stagedAttachmentsCount === 0) {
       setChipStripHeight(0);
       return;
     }

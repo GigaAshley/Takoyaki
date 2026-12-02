@@ -108,6 +108,30 @@ describe("ComposeBox — Phase 05 upload wiring", () => {
     expect(screen.queryByTestId("attachment-chip-strip")).toBeNull();
   });
 
+  it("Test 1b: nothing staged adds no extra space above the text (the strip wrapper's own padding doesn't count)", () => {
+    // The wrapper around the row stays mounted and has top padding; a real
+    // browser measures it as non-zero even with no row inside.
+    const spy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue({ height: 8, width: 300, top: 0, left: 0, right: 300, bottom: 8, x: 0, y: 0, toJSON: () => ({}) } as DOMRect);
+    try {
+      render(
+        <ComposeBox
+          {...baseProps({
+            stagedAttachments: [],
+            onRemoveAttachment: vi.fn(),
+            showPaperclip: false,
+            onAttachFiles: vi.fn(),
+          })}
+        />,
+      );
+      const textarea = screen.getByPlaceholderText(/message/i) as HTMLTextAreaElement;
+      expect(textarea.style.paddingTop).toBe("");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("Test 2: chip strip mounts INSIDE the textarea wrapper (still document-precedes the textarea, but as a sibling of it, not a parent-container sibling)", () => {
     // Quick 260802-wxy: the chip strip was relocated from a Row-3 sibling
     // above Row 1 to an absolutely-positioned child at the TOP of the
