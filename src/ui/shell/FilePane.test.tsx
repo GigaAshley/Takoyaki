@@ -186,9 +186,18 @@ describe("FilePane — can't show the file", () => {
   it("renders a URL-sourced view straight from the URL when the file serves", async () => {
     renderPane({ path: "/home/ubuntu/shot.png" });
     const img = (await screen.findByAltText("shot.png")) as HTMLImageElement;
-    expect(img.src).toBe(`${origin}/file/Skynet/home/ubuntu/shot.png`);
+    expect(img.src.startsWith(`${origin}/file/Skynet/home/ubuntu/shot.png?v=`)).toBe(true);
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
     expect(screen.queryByTestId("file-pane-unavailable")).toBeNull();
+  });
+
+  it("reload gives the media a new source, so the current bytes show", async () => {
+    renderPane({ path: "/home/ubuntu/shot.png" });
+    const before = ((await screen.findByAltText("shot.png")) as HTMLImageElement).src;
+    fireEvent.click(screen.getByTestId("file-pane-reload"));
+    await waitFor(() =>
+      expect((screen.getByAltText("shot.png") as HTMLImageElement).src).not.toBe(before),
+    );
   });
 });
 

@@ -17,7 +17,7 @@ import {
   useKeepScroll,
   useMarkdownSwitchHost,
 } from "./file-viewers/FileWindowHead";
-import { parseSkynetFileUrl } from "./file-url";
+import { parseSkynetFileUrl, withFileVersion } from "./file-url";
 import { isSpeakableFile } from "./file-viewers/file-speak";
 import { MarkdownSwitchHostContext } from "./markdown-mode-switch";
 import { describeFileUrlError, useFileUrlContent } from "./file-url-content";
@@ -81,7 +81,7 @@ export interface EditableFileModalProps {
 export default function EditableFileModal({
   open,
   onOpenChange,
-  messageEventId: _messageEventId,
+  messageEventId,
   url,
   filename,
   agentIdentityName: _agentIdentityName,
@@ -218,13 +218,21 @@ export default function EditableFileModal({
   // Copy path in the ⋯ menu — the head shows the name only.
   const parsed = parseSkynetFileUrl(url);
 
+  // Media source unique to this showing (withFileVersion): the message's id,
+  // else each opening — so an overwritten, re-sent file shows its new bytes.
+  const mediaUrl = useMemo(
+    () => withFileVersion(url, messageEventId || `open-${Date.now()}`),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [url, messageEventId, open],
+  );
+
   const fileView = (
     <MarkdownSwitchHostContext.Provider value={markdownHost}>
       <FileView
         key={editing.draftKey}
         filename={filename}
         state={fetchState}
-        mediaUrl={url}
+        mediaUrl={mediaUrl}
         downloadUrl={url}
         onSave={onFileViewSave}
         onDraftChange={setIsDirty}

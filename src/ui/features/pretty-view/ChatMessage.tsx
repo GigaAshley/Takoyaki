@@ -299,6 +299,7 @@ export const ChatMessage = React.memo(function ChatMessage({
             <FileChip
               dragOrigin={fileDragOrigin}
               url={href}
+              version={eventId}
               filename={displayName}
               onOpen={() =>
                 onOpenEditor({
@@ -482,6 +483,7 @@ export const ChatMessage = React.memo(function ChatMessage({
                     <FileChip
                       dragOrigin={fileDragOrigin}
                       url={chipUrl}
+                      version={eventId}
                       filename={f.filename}
                       size={f.size}
                       onOpen={() =>

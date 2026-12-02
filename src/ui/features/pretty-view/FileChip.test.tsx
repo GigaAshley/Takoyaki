@@ -174,6 +174,16 @@ describe("FileChip — media variant", () => {
     expect(img.src).toBe(url);
   });
 
+  it("versions the preview source per message but keeps the link plain", () => {
+    const url = `${window.location.origin}/file/harbor/home/ubuntu/photo.png`;
+    const { container } = render(
+      <FileChip url={url} filename="photo.png" version="$evt1" onOpen={vi.fn()} />,
+    );
+    const img = screen.getByRole("img", { name: "photo.png" }) as HTMLImageElement;
+    expect(img.src).toBe(`${url}?v=%24evt1`);
+    expect(container.querySelector("a")!.getAttribute("href")).toBe(url);
+  });
+
   it("renders an <img> for svg kinds pointing at the URL", () => {
     const url = "https://term.example.com/file/harbor/home/ubuntu/logo.svg";
     render(<FileChip url={url} filename="logo.svg" onOpen={vi.fn()} />);

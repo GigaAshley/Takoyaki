@@ -10,6 +10,7 @@ import {
   isValidFileAddress,
   parseFileChipPayload,
   parseSkynetFileUrl,
+  withFileVersion,
 } from "./file-url";
 
 const origin = window.location.origin;
@@ -149,5 +150,25 @@ describe("encodeFileLinkSpaces", () => {
     expect(encodeFileLinkSpaces(text)).toBe(text.replace("a b.md", "a%20b.md"));
     const long = ["````", "```", `[x](${base}/a b.md)`, "````", `[y](${base}/c d.md)`].join("\n");
     expect(encodeFileLinkSpaces(long)).toBe(long.replace("c d.md", "c%20d.md"));
+  });
+});
+
+describe("withFileVersion", () => {
+  const url = `${origin}/file/harbor/home/ubuntu/my%20pic.png`;
+
+  it("adds a v query unique to the showing", () => {
+    expect(withFileVersion(url, "$evt:1")).toBe(`${url}?v=%24evt%3A1`);
+    expect(withFileVersion(url, "a")).not.toBe(withFileVersion(url, "b"));
+  });
+
+  it("still parses to the same file address", () => {
+    expect(parseSkynetFileUrl(withFileVersion(url, "x"))).toEqual(parseSkynetFileUrl(url));
+  });
+
+  it("passes through without a version or for other origins", () => {
+    expect(withFileVersion(url, undefined)).toBe(url);
+    expect(withFileVersion(url, "")).toBe(url);
+    const foreign = "https://attacker.tld/file/x/a.png";
+    expect(withFileVersion(foreign, "v")).toBe(foreign);
   });
 });

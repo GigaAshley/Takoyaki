@@ -5,7 +5,12 @@ import { formatHumanSize } from "@/api/pretty-view-upload-protocol";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { systemLogger } from "@/lib/frontend-logger";
 import { resolveFileViewer } from "./file-viewers/registry";
-import { FILE_CHIP_MIME, parseSkynetFileUrl, type FileChipDragPayload } from "./file-url";
+import {
+  FILE_CHIP_MIME,
+  parseSkynetFileUrl,
+  withFileVersion,
+  type FileChipDragPayload,
+} from "./file-url";
 
 /**
  * Interactive file chip — one canonical rendering for every file URL the
@@ -81,6 +86,12 @@ export interface FileChipProps {
    * payload so a file pane knows which conversation the file came from.
    */
   dragOrigin?: string | null;
+  /**
+   * What makes this showing of the file unique (the message's event id).
+   * Rides the inline preview's source only (see withFileVersion), so a
+   * re-sent overwritten file previews its new bytes. Links stay plain.
+   */
+  version?: string | null;
   className?: string;
 }
 
@@ -91,6 +102,7 @@ export function FileChip({
   onOpen,
   onDownload,
   dragOrigin,
+  version,
   className,
 }: FileChipProps): JSX.Element {
   const isMobile = useIsMobile();
@@ -222,7 +234,7 @@ export function FileChip({
   const title = sizeLabel ? `${filename} (${sizeLabel})` : filename;
   const preview = (
     <div className="block bg-black/60">
-      <Preview url={url} filename={filename} onError={() => setMediaBroken(true)} />
+      <Preview url={withFileVersion(url, version)} filename={filename} onError={() => setMediaBroken(true)} />
     </div>
   );
   const caption = (

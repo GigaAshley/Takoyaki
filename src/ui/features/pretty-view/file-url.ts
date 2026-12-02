@@ -40,6 +40,27 @@ export function buildSkynetFileUrl(hostName: string, landingPath: string): strin
   return `${window.location.origin}/file/${encodedHost}/${encodedPath}`;
 }
 
+/**
+ * A Skynet file URL made unique to one showing of the file, for media
+ * sources (`<img>` / `<audio>` / `<video>` / URL-loaded viewers). Browsers
+ * keep images already shown on the page keyed by URL alone, ignoring the
+ * route's no-store — so an agent that overwrites a file and re-sends the
+ * same link would show the old picture. A `v` query (ignored by the route)
+ * per message gives each showing its own bytes. Other URLs, and a missing
+ * version, pass through unchanged.
+ */
+export function withFileVersion(url: string, version: string | number | null | undefined): string {
+  if (version === null || version === undefined || version === "") return url;
+  if (!isSkynetFileUrl(url)) return url;
+  try {
+    const u = new URL(url);
+    u.searchParams.set("v", String(version));
+    return u.toString();
+  } catch {
+    return url;
+  }
+}
+
 /** True when (host, path) is a well-formed file-pane address. */
 export function isValidFileAddress(host: unknown, path: unknown): host is string {
   return (

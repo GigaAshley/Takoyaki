@@ -16,6 +16,7 @@ import {
   OPEN_FILE_IN_CONVERSATION_EVENT,
   buildSkynetFileUrl,
   fileNameOfPath,
+  withFileVersion,
   type OpenFileInConversationDetail,
 } from "@/features/pretty-view/file-url";
 import {
@@ -92,6 +93,13 @@ export function FilePane({
 
   const [viewMode, setViewMode] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  // Media source unique to this pane and each reload (withFileVersion), so
+  // reload shows the file's current bytes rather than the page's cached image.
+  const [openedAt] = useState(() => Date.now());
+  const mediaUrl = useMemo(
+    () => withFileVersion(url, `${openedAt}.${reloadToken}`),
+    [url, openedAt, reloadToken],
+  );
   const needsContent = fileViewNeedsContent(filename, viewMode, true);
   const content = useFileUrlContent({ url, enabled: needsContent, reloadToken });
 
@@ -347,7 +355,7 @@ export function FilePane({
             key={reloadToken}
             filename={filename}
             state={content}
-            mediaUrl={url}
+            mediaUrl={mediaUrl}
             downloadUrl={url}
             mode={viewMode ?? undefined}
             onModeChange={setViewMode}

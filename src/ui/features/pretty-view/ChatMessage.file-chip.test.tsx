@@ -111,6 +111,7 @@ describe("ChatMessage — file-chip a-override", () => {
     // Media chip renders — <audio> element inside the chip's frame.
     const audio = document.querySelector("audio");
     expect(audio).not.toBeNull();
-    expect(audio!.getAttribute("src")).toBe(url);
+    // The media source carries the message id (fresh bytes per message).
+    expect(audio!.getAttribute("src")).toBe(`${url}?v=e3`);
   });
 });
