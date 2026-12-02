@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { postSpeakStream } from "@/api/voice-api";
+import { noteAppSound } from "@/audio/app-sound-log";
 import { notifySpeakFailed, speakErrorStatus } from "./speak-errors";
 import { createWebAudioStreamPlayer } from "./webAudioStreamPlayer";
 import {
@@ -208,6 +209,7 @@ export function useSpeakPlayback(opts: {
         }
         const start = () => {
           console.info(`[tts] play-attempt owner=${tag} src=stream`);
+          noteAppSound("tts");
           // Fire-and-forget: play() drives its own read loop; we hear back via callbacks.
           void player
             .play(response)

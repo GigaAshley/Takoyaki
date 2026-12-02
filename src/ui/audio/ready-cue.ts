@@ -64,6 +64,7 @@
  * on `document`. Mirrors src/ui/state/session-working-store.ts:1151's shape.
  */
 
+import { noteAppSound } from "./app-sound-log";
 import tinkUrl from "../assets/sounds/ready-cue/tink.mp3?url";
 
 // ─── Module state ────────────────────────────────────────────────────────────
@@ -116,6 +117,7 @@ function playFromBuffer(): void {
   src.buffer = tinkBuffer;
   src.connect(audioCtx.destination);
   src.start(0);
+  noteAppSound("ready-tink");
 }
 
 // ─── Public API ──────────────────────────────────────────────────────────────

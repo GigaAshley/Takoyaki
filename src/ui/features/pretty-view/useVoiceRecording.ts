@@ -52,6 +52,7 @@ import stopUrl from "../../assets/sounds/mic/stop.mp3?url";
 import cancelUrl from "../../assets/sounds/mic/cancel.mp3?url";
 import errorUrl from "../../assets/sounds/mic/error.mp3?url";
 import { stampedFetch } from "@/lib/stamped-fetch";
+import { appSoundsSince, noteAppSound } from "@/audio/app-sound-log";
 import {
   closeLevelContext,
   createLevelContext,
@@ -197,6 +198,7 @@ export function useVoiceRecording(
     // the Audio mock (fixes 5 pre-existing ComposeBox.voice.test.tsx failures
     // in #209's ship; see patch #211).
     Promise.resolve(audio.play()).catch(() => {});
+    noteAppSound("dictation-cue");
   }
 
   // ---------------------------------------------------------------------------
@@ -213,6 +215,14 @@ export function useVoiceRecording(
     const line = `[voice] mic-level-summary silent=${summary.silent === null ? "unknown" : summary.silent} peakDb=${summary.peakDb.toFixed(1)} heardMs=${summary.heardMs} allZero=${summary.allZero} measuredMs=${summary.measuredMs} ctxState=${summary.ctxState} ${ctxSuffix}`;
     if (summary.silent === true) console.warn(line);
     else console.info(line);
+    // Gaps in the feed and the app sounds that overlapped the recording, as
+    // offsets from its start — lines a dropout up against a sound that may
+    // have triggered the browser's echo cancellation.
+    const dropouts = summary.dropouts.map((d) => `${d.atMs}+${d.durationMs}ms@${d.minDb.toFixed(1)}dB`).join(",") || "none";
+    const sounds = appSoundsSince(summary.startedAt - 1000).map((s) => `${s.kind}@${s.at - summary.startedAt}`).join(",") || "none";
+    const dropLine = `[voice] mic-dropouts count=${summary.dropoutCount} measuredMs=${summary.measuredMs} dropouts=${dropouts} appSounds=${sounds} ${ctxSuffix}`;
+    if (summary.dropoutCount > 0) console.warn(dropLine);
+    else console.info(dropLine);
   }
 
   function stopRecording(): Promise<Blob | null> {

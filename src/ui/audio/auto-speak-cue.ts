@@ -11,6 +11,7 @@
  * See src/ui/assets/sounds/auto-speak/CREDITS.md for attribution.
  */
 
+import { noteAppSound } from "./app-sound-log";
 import onUrl from "../assets/sounds/auto-speak/on.mp3?url";
 import offUrl from "../assets/sounds/auto-speak/off.mp3?url";
 
@@ -23,6 +24,7 @@ function play(audio: HTMLAudioElement): void {
   // returns undefined, so a bare .catch() throws in tests. Mirrors the pattern
   // at src/ui/features/pretty-view/useVoiceRecording.ts:191.
   Promise.resolve(audio.play()).catch(() => {});
+  noteAppSound("auto-speak-cue");
 }
 
 export function playAutoSpeakOn(): void {

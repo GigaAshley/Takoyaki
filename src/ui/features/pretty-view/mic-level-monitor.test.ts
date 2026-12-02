@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   createMicLevelMonitor,
   describeMicTrack,
+  DROPOUT_MIN_MS,
   HEARD_MIN_MS,
   SILENT_WARN_AFTER_MS,
 } from "./mic-level-monitor";
@@ -172,5 +173,74 @@ describe("describeMicTrack", () => {
 
   it("tolerates streams without getAudioTracks", () => {
     expect(describeMicTrack({} as MediaStream)).toBe("tracks=0");
+  });
+});
+
+describe("createMicLevelMonitor dropouts", () => {
+  it("records a stretch below the noise floor after speech as a dropout", () => {
+    const ctx = new FakeAudioContext();
+    ctx.level = 0.1;
+    const monitor = createMicLevelMonitor(asCtx(ctx), stream, vi.fn());
+    vi.advanceTimersByTime(1000);
+    ctx.level = 0; // processing cut the feed
+    vi.advanceTimersByTime(800);
+    ctx.level = 0.1;
+    vi.advanceTimersByTime(500);
+    const summary = monitor.stop();
+    expect(summary.dropoutCount).toBe(1);
+    expect(summary.dropouts).toHaveLength(1);
+    expect(summary.dropouts[0].atMs).toBeGreaterThanOrEqual(1000);
+    expect(summary.dropouts[0].durationMs).toBeGreaterThanOrEqual(700);
+    expect(summary.dropouts[0].minDb).toBe(-Infinity);
+  });
+
+  it("ignores an ordinary pause in speech (room noise stays above the floor)", () => {
+    const ctx = new FakeAudioContext();
+    ctx.level = 0.1;
+    const monitor = createMicLevelMonitor(asCtx(ctx), stream, vi.fn());
+    vi.advanceTimersByTime(1000);
+    ctx.level = 0.0003; // ≈ −70 dBFS, a quiet room
+    vi.advanceTimersByTime(2000);
+    expect(monitor.stop().dropoutCount).toBe(0);
+  });
+
+  it("ignores gaps shorter than DROPOUT_MIN_MS and silence before any speech", () => {
+    const ctx = new FakeAudioContext();
+    ctx.level = 0;
+    const monitor = createMicLevelMonitor(asCtx(ctx), stream, vi.fn());
+    vi.advanceTimersByTime(2000);
+    ctx.level = 0.1;
+    vi.advanceTimersByTime(1000);
+    ctx.level = 0;
+    vi.advanceTimersByTime(DROPOUT_MIN_MS - 100);
+    ctx.level = 0.1;
+    vi.advanceTimersByTime(500);
+    expect(monitor.stop().dropoutCount).toBe(0);
+  });
+
+  it("closes a dropout still open when recording stops", () => {
+    const ctx = new FakeAudioContext();
+    ctx.level = 0.1;
+    const monitor = createMicLevelMonitor(asCtx(ctx), stream, vi.fn());
+    vi.advanceTimersByTime(1000);
+    ctx.level = 0;
+    vi.advanceTimersByTime(600);
+    expect(monitor.stop().dropoutCount).toBe(1);
+  });
+
+  it("does not count a paused stretch (tracks disabled) as a dropout", () => {
+    const ctx = new FakeAudioContext();
+    const track = { enabled: true } as MediaStreamTrack;
+    const pausable = { getAudioTracks: () => [track] } as unknown as MediaStream;
+    ctx.level = 0.1;
+    const monitor = createMicLevelMonitor(asCtx(ctx), pausable, vi.fn());
+    vi.advanceTimersByTime(1000);
+    track.enabled = false;
+    ctx.level = 0;
+    vi.advanceTimersByTime(2000);
+    track.enabled = true;
+    ctx.level = 0.1;
+    vi.advanceTimersByTime(500);
+    expect(monitor.stop().dropoutCount).toBe(0);
   });
 });

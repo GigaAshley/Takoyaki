@@ -31,6 +31,25 @@ export const HEARD_MIN_MS = 300;
 /** Less measured audio than this and the end-of-recording verdict is "unknown". */
 const MIN_VERDICT_MS = 1000;
 const SAMPLE_INTERVAL_MS = 100;
+/**
+ * Windowed RMS below this (−80 dBFS) is quieter than any live mic's noise
+ * floor — once the speaker has been heard, a stretch this quiet means the
+ * browser's audio processing (echo cancellation / noise suppression) cut the
+ * feed, not that the room went quiet.
+ */
+export const DROPOUT_RMS = 0.0001;
+/** A dropout must last at least this long to be recorded. */
+export const DROPOUT_MIN_MS = 300;
+/** Cap on dropouts kept per recording; the count keeps going past it. */
+const MAX_DROPOUTS = 20;
+
+export interface MicDropout {
+  /** Start, in ms from when sampling began. */
+  atMs: number;
+  durationMs: number;
+  /** Quietest window during the dropout, as dBFS. */
+  minDb: number;
+}
 
 export interface MicLevelSummary {
   /** Milliseconds of audio actually sampled (context running). */
@@ -44,6 +63,11 @@ export interface MicLevelSummary {
   /** Every measured sample was exactly 0 — the analyser never saw the stream. */
   allZero: boolean;
   ctxState: string;
+  /** Sampling start time (epoch ms); dropout offsets count from here. */
+  startedAt: number;
+  /** Total dropouts seen (may exceed `dropouts.length`, which is capped). */
+  dropoutCount: number;
+  dropouts: MicDropout[];
 }
 
 export interface MicLevelMonitor {
@@ -93,6 +117,20 @@ export function createMicLevelMonitor(
   let heardMs = 0;
   let warned = false;
   let stopped = false;
+  const startedAt = Date.now();
+  const dropouts: MicDropout[] = [];
+  let dropoutCount = 0;
+  // The stretch currently below DROPOUT_RMS, if any (offset ms, length, quietest RMS).
+  let quiet: { atMs: number; durationMs: number; minRms: number } | null = null;
+  const closeQuiet = () => {
+    if (quiet && quiet.durationMs >= DROPOUT_MIN_MS) {
+      dropoutCount++;
+      if (dropouts.length < MAX_DROPOUTS) {
+        dropouts.push({ atMs: quiet.atMs, durationMs: quiet.durationMs, minDb: rmsToDb(quiet.minRms) });
+      }
+    }
+    quiet = null;
+  };
   let source: MediaStreamAudioSourceNode | null = null;
   let analyser: AnalyserNode | null = null;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -129,6 +167,21 @@ export function createMicLevelMonitor(
       measuredMs += elapsed;
       if (rms > peakRms) peakRms = rms;
       if (rms >= SILENT_RMS) heardMs += elapsed;
+      // Dropouts only count once speech has been heard (before that, a feed
+      // of zeros is the "analyser can't see the stream" case — allZero) and
+      // while some track is enabled (pause disables them, flattening the feed).
+      const tracks = micTracks(stream);
+      const live = tracks.length === 0 || tracks.some((t) => t.enabled);
+      if (live && heardMs >= HEARD_MIN_MS && rms < DROPOUT_RMS) {
+        if (quiet) {
+          quiet.durationMs += elapsed;
+          if (rms < quiet.minRms) quiet.minRms = rms;
+        } else {
+          quiet = { atMs: now - startedAt, durationMs: elapsed, minRms: rms };
+        }
+      } else if (quiet) {
+        closeQuiet();
+      }
       if (!warned && measuredMs >= SILENT_WARN_AFTER_MS && peakRms > 0 && heardMs < HEARD_MIN_MS) {
         warned = true;
         onSilentChange(true);
@@ -146,6 +199,7 @@ export function createMicLevelMonitor(
       if (!stopped) {
         stopped = true;
         if (timer) clearInterval(timer);
+        closeQuiet();
         try {
           source?.disconnect();
         } catch {
@@ -161,6 +215,9 @@ export function createMicLevelMonitor(
         silent: measuredMs >= MIN_VERDICT_MS && !allZero ? heardMs < HEARD_MIN_MS : null,
         allZero,
         ctxState,
+        startedAt,
+        dropoutCount,
+        dropouts: [...dropouts],
       };
     },
   };
@@ -187,7 +244,8 @@ export function describeMicTrack(stream: MediaStream): string {
       return (
         `label="${t.label}" deviceId=${deviceId} readyState=${t.readyState} muted=${t.muted} enabled=${t.enabled} ` +
         `sampleRate=${settings.sampleRate ?? "n/a"} channels=${settings.channelCount ?? "n/a"} ` +
-        `agc=${settings.autoGainControl ?? "n/a"} ns=${settings.noiseSuppression ?? "n/a"}`
+        `agc=${settings.autoGainControl ?? "n/a"} ns=${settings.noiseSuppression ?? "n/a"} ` +
+        `ec=${settings.echoCancellation ?? "n/a"}`
       );
     })
     .join(" | ");
