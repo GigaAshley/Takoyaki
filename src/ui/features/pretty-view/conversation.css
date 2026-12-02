@@ -141,6 +141,7 @@ button.pv-float:focus-visible { outline: 2px solid var(--k-acc); outline-offset:
   line-height: 1.5;
 }
 .pv-compose-text::placeholder { color: var(--k-t3); }
+.pv-compose-text:disabled { color: var(--k-t3); cursor: not-allowed; }
 .pv-compose-row {
   display: flex;
   align-items: center;

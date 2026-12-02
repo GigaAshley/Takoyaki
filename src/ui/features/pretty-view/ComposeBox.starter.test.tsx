@@ -97,6 +97,37 @@ describe("ComposeBox starter", () => {
     expect(busy.onStart).not.toHaveBeenCalled();
   });
 
+  it("while busy the box and the mic are locked, keeping the words; unlocked again after", () => {
+    // Stub navigator.mediaDevices so the mic renders (jsdom has none).
+    const originalNavigator = globalThis.navigator;
+    Object.defineProperty(globalThis, "navigator", {
+      value: { mediaDevices: { getUserMedia: vi.fn(() => new Promise(() => {})) } },
+      writable: true,
+      configurable: true,
+    });
+    try {
+      const idle = props();
+      const { container, rerender } = render(<ComposeBox {...idle.p} />);
+      fireEvent.change(textarea(container), { target: { value: "Sketch three ideas" } });
+      const mic = () => container.querySelector('button[aria-label="Record voice"]') as HTMLButtonElement;
+      expect(mic().disabled).toBe(false);
+
+      const busy = props({ busy: true });
+      rerender(<ComposeBox {...busy.p} />);
+      expect(textarea(container).disabled).toBe(true);
+      expect(textarea(container).value).toBe("Sketch three ideas");
+      expect(mic().disabled).toBe(true);
+
+      // Starting failed: everything is usable again, words intact.
+      rerender(<ComposeBox {...idle.p} />);
+      expect(textarea(container).disabled).toBe(false);
+      expect(textarea(container).value).toBe("Sketch three ideas");
+      expect(mic().disabled).toBe(false);
+    } finally {
+      Object.defineProperty(globalThis, "navigator", { value: originalNavigator, writable: true, configurable: true });
+    }
+  });
+
   it("refuses a blocked command typed in the box, as a conversation does", () => {
     const { p, onStart } = props();
     const { container } = render(<ComposeBox {...p} />);

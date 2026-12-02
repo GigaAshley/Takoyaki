@@ -417,6 +417,7 @@ export interface ComposeBoxProps {
    * empty is fine — and the text stays in the box (the pane goes away on
    * success, and keeps it for a retry on failure). Send is the main button
    * throughout; it waits for `canStart` and shows a spinner while `busy`.
+   * While `busy` the text box, the mic and skills are locked too.
    * Nothing is saved as a draft.
    */
   starter?: {
@@ -1807,6 +1808,9 @@ export function ComposeBox({
   //     as "not sendable" would over-disable. Matches every other button in
   //     this file (see `disabled={canSend === false}` on the aux-row buttons).
   //   - text.trim() === "" && !hasAttachments → disabled (nothing to send).
+  // A conversation being made: the words already went with Send, so the
+  // box, the mic and skills wait — anything added now would go nowhere.
+  const starting = starter?.busy === true;
   const sendDisabled = starter
     ? !starter.canStart || starter.busy
     : relaySendBlocked ||
@@ -2039,7 +2043,7 @@ export function ComposeBox({
           onPaste={handlePaste}
           enterKeyHint={isTouchDevice === true ? "enter" : "send"}
           placeholder={starter?.placeholder ?? "Write a message…"}
-          disabled={starter?.allowText === false}
+          disabled={starter?.allowText === false || starting}
           rows={1}
           style={chipStripHeight > 0 ? { paddingTop: `${chipStripHeight + 12}px` } : undefined}
           className="pv-compose-text"
@@ -2079,7 +2083,7 @@ export function ComposeBox({
         <SkillActionsButton
           hostId={hostId}
           enabled={harness && skillsHere}
-          disabled={quickDisabled}
+          disabled={quickDisabled || starting}
           onFire={(skillName) => { onGoodToGo?.(); handleQuickSend(`/${skillName}`); }}
           buttonClassName="pv-cbtn"
         />
@@ -2129,7 +2133,7 @@ export function ComposeBox({
             onClick={beginRecord}
             // manualRecordingAnywhere: another mic (the question tray's
             // Something-else mic, another pane) already has the microphone.
-            disabled={voice.state !== "idle" || voiceModeAnywhere || manualRecordingAnywhere}
+            disabled={voice.state !== "idle" || voiceModeAnywhere || manualRecordingAnywhere || starting}
             title={voiceModeAnywhere ? VOICE_MODE_ON_TITLE : manualRecordingAnywhere && voice.state === "idle" ? MIC_RECORDING_TITLE : undefined}
           />
         )}
