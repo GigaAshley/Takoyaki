@@ -219,11 +219,11 @@ export default function EditableFileModal({
   const parsed = parseSkynetFileUrl(url);
 
   // Media source unique to this showing (withFileVersion): the message's id,
-  // else each opening — so an overwritten, re-sent file shows its new bytes.
+  // else each opening (callers mount the modal only while open) — so an
+  // overwritten, re-sent file shows its new bytes.
   const mediaUrl = useMemo(
     () => withFileVersion(url, messageEventId || `open-${Date.now()}`),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [url, messageEventId, open],
+    [url, messageEventId],
   );
 
   const fileView = (
