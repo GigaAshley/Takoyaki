@@ -9,7 +9,8 @@ import {
 } from "@/api/compose-drafts-api";
 import { stampIdentitySendLog } from "@/api/identity-send-log-api";
 import { seedSessionLastMessageAt } from "@/state/session-working-store";
-import { AttachmentChipStrip, type StagedAttachmentLike } from "./AttachmentChipStrip";
+import type { StagedAttachmentLike } from "./AttachmentChipStrip";
+import { AttachmentTileRow } from "./AttachmentTileRow";
 // Quick 260823-8ji: attachment-path awaits the batch outcome to gate the
 // compose textarea + attachment-chip clear on a genuine success signal.
 import type { BatchOutcome } from "./use-pretty-view-uploads";
@@ -1420,9 +1421,9 @@ export function ComposeBox({
   }, [text, chipStripHeight]);
 
   // Quick 260802-wxy: measure the overlaid chip strip's rendered height so
-  // the textarea's paddingTop can grow to accommodate it (chips wrap, so the
-  // height is content-dependent — a static padding value would clip long
-  // filename lists). AttachmentChipStrip returns null when the list is
+  // the textarea's paddingTop can grow to accommodate it (the row is one
+  // line, but the failure-reason line under it comes and goes — a static
+  // padding value would clip it). AttachmentTileRow returns null when the list is
   // empty, so chipStripRef.current transitions null↔element as the user
   // stages/unstages files; we key the effect on stagedAttachments.length so
   // the observer is (re)attached when the strip mounts and torn down when
@@ -2020,7 +2021,7 @@ export function ComposeBox({
             (stagedAttachments?.length ?? 0) === 0 ? "pointer-events-none" : "pointer-events-auto",
           )}
         >
-          <AttachmentChipStrip
+          <AttachmentTileRow
             attachments={stagedAttachments ?? []}
             onRemove={onRemoveAttachment ?? (() => {})}
           />
