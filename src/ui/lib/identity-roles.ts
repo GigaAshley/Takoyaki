@@ -68,6 +68,14 @@ export function hasNeutralLook(
  */
 export const NEUTRAL_HUE = 220;
 
+/** The gold a multi-role identity with no colorHue of its own paints in —
+ *  the backend's MULTI_ROLE_GOLD_HUE (identity-appearance.ts). */
+export const MULTI_ROLE_GOLD_HUE = 44;
+
+/** The hue a conversation paints in when its identity has neither a colour
+ *  of its own nor a neutral look. */
+export const DEFAULT_IDENTITY_HUE = 35;
+
 /**
  * hsla() for an identity tint at the given saturation / lightness / alpha —
  * the same lightness and alpha in grey when `neutral`.

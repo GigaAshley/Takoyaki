@@ -15,7 +15,8 @@
 // is stubbed with buttons for its three outcomes.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, fireEvent, waitFor, screen } from "@testing-library/react";
+import { act, fireEvent, waitFor, screen, render } from "@testing-library/react";
+import type React from "react";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -698,6 +699,9 @@ describe("NewConversationPane: kept while it's being created", () => {
     expect(sent.querySelector('[data-testid="pv-wip"]')?.textContent).toContain("Working");
     // No name, no picture — just what any working conversation shows.
     expect(sent.querySelector("img")).toBeNull();
+    // One role: that role's own colour, no gold sheen or neutral grey.
+    expect(sent.classList.contains("pv-multi-role")).toBe(false);
+    expect(sent.classList.contains("pv-neutral")).toBe(false);
     expect(sent.textContent).not.toMatch(/alicia/i);
     expect((screen.getByTestId("new-conversation-choices") as HTMLElement).style.display).toBe("none");
     expect(composeText().value).toBe("");
@@ -778,6 +782,11 @@ describe("NewConversationPane: kept while it's being created", () => {
     fireEvent.click(startButton());
     await waitFor(() => expect(screen.getByTestId("new-conversation-failure")).toBeTruthy());
     expect(alertSpy).toHaveBeenCalledWith(expect.objectContaining({ title: "Couldn't create the agent" }));
+    // The words ("hi", typed by the test renderer) come along in the alert:
+    // the out-of-sight pane, and its box, may go now.
+    const { body } = alertSpy.mock.calls[alertSpy.mock.calls.length - 1][0] as { body: React.ReactElement };
+    const { getByTestId } = render(body);
+    expect(getByTestId("new-conversation-failed-words").textContent).toBe("hi");
     // No longer starting — nothing keeps the out-of-sight pane now.
     expect(pane.setStarting).toHaveBeenLastCalledWith(TAB_ID, false);
   });

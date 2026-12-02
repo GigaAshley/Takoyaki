@@ -69,7 +69,7 @@ import { useIsTouchDevice } from "@/hooks/use-is-touch-device";
 import { ComposeBox } from "@/features/pretty-view/ComposeBox";
 import { ChatMessage } from "@/features/pretty-view/ChatMessage";
 import { WipBubble } from "@/features/pretty-view/WipBubble";
-import { NEUTRAL_HUE } from "@/lib/identity-roles";
+import { DEFAULT_IDENTITY_HUE, MULTI_ROLE_GOLD_HUE, NEUTRAL_HUE } from "@/lib/identity-roles";
 import { PillFrame } from "@/features/pretty-view/PillFrame";
 import { RolesWindow } from "@/features/pretty-view/roles-window/RolesWindow";
 import type { RowKebabMenuItem } from "@/features/pretty-conversations/RowKebabMenu";
@@ -82,9 +82,6 @@ import { useNewConversationHost, type NewConversationStarted } from "./new-conve
 // Client-side session-name pattern — defense-in-depth. Word characters and
 // dashes, 0-64 chars. Empty is allowed (the server names the session).
 export const SESSION_NAME_PATTERN = /^[\w-]{0,64}$/;
-
-// What the server paints an identity with several roles (identity-appearance).
-const MULTI_ROLE_GOLD_HUE = 44;
 
 /**
  * Stand-in written to a new identity's `task:` frontmatter at birth. The agent
@@ -707,7 +704,22 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
     // field says so before the next try.
     if (name.trim() !== "") runCollisionPrecheck(name);
     if (!isVisibleRef.current) {
-      void kitAlert({ title: "Couldn't create the agent", body: "Something went wrong while setting it up. Try again in a moment." });
+      // Out of sight, the pane (and the words back in its box) may go once
+      // nothing keeps it: the words come along here so they aren't lost.
+      void kitAlert({
+        title: "Couldn't create the agent",
+        body:
+          firstMessage === "" ? (
+            "Something went wrong while setting it up. Try again in a moment."
+          ) : (
+            <>
+              <p>Something went wrong while setting it up. Here's what you wrote, to send again in a moment:</p>
+              <p className="mt-2 whitespace-pre-wrap text-[var(--k-t1)]" data-testid="new-conversation-failed-words">
+                {firstMessage}
+              </p>
+            </>
+          ),
+      });
     }
   }
 
@@ -747,10 +759,15 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
   // ── The pill ────────────────────────────────────────────────────────
   const firstRole = !shellOnly && selectedHost ? rolesForHost.find((r) => r.name === selectedRoles[0]) : undefined;
   const ringHue = firstRole?.colorHue ?? 220;
-  // The hue the conversation will paint in, so the orb doesn't change colour
-  // when it arrives: one role's own, gold for several, grey for none.
-  const sentHue =
-    selectedRoles.length > 1 ? MULTI_ROLE_GOLD_HUE : selectedRoles.length === 1 ? (firstRole?.colorHue ?? 35) : NEUTRAL_HUE;
+  // The look the conversation will have, so nothing changes colour when it
+  // arrives: one role's own hue, gold (with its sheen) for several, the
+  // neutral grey for none.
+  const sentLook =
+    selectedRoles.length > 1
+      ? { hue: MULTI_ROLE_GOLD_HUE, className: "pv-multi-role" }
+      : selectedRoles.length === 1
+        ? { hue: firstRole?.colorHue ?? DEFAULT_IDENTITY_HUE, className: "" }
+        : { hue: NEUTRAL_HUE, className: "pv-neutral" };
   const shownName = name.trim() !== "" ? name.trim().charAt(0).toUpperCase() + name.trim().slice(1) : "";
   // The pill is where a conversation's task shows, so it names the kind of
   // thing being started, not the agent; the name has its own field.
@@ -876,8 +893,8 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
             <div
               data-pv-root=""
               data-testid="new-conversation-sent"
-              className="flex flex-col"
-              style={{ "--pv-id-hue": String(sentHue) } as CSSProperties}
+              className={`flex flex-col ${sentLook.className}`}
+              style={{ "--pv-id-hue": String(sentLook.hue) } as CSSProperties}
             >
               {sentMessage !== "" && <ChatMessage role="user" content={sentMessage} askTray={false} />}
               <WipBubble label="Working" />

@@ -61,7 +61,7 @@ import {
   type NewConversationStarted,
 } from "@/features/new-conversation/new-conversation-context";
 import { picksFromWire, samePicks } from "@/lib/new-conversation-picks";
-import { decideNewConversationOpen, viewAfterStartingPaneSteppedAside } from "@/lib/new-conversation-open";
+import { decideNewConversationOpen, lastShowableTab, viewAfterStartingPaneSteppedAside } from "@/lib/new-conversation-open";
 import { findAppPaneTab } from "@/lib/sidebar-app-open";
 import { decideSearchResultPlacement, findOpenResultTab, type SearchResultPlacement } from "@/lib/search-result-open";
 import { NEW_CONVERSATION_DRAG_MIME, hasNewConversationDragMime } from "@/shell/new-conversation-drag";
@@ -2773,6 +2773,8 @@ export function AppShell({
       stepAsideStartingNewConversationRef.current(id);
       return;
     }
+    const hidden = steppedAsideNewConversationsRef.current;
+    hidden.delete(id);
     if (
       tabToClose?.instanceId &&
       PERSISTENT_TAB_TYPES.includes(tabToClose.type)
@@ -2797,8 +2799,10 @@ export function AppShell({
     startTransition(() => {
       if (id === activeTabId) {
         const remaining = tabs.filter((t) => t.id !== id);
-        const nextId =
-          remaining.length > 0 ? remaining[remaining.length - 1].id : "dashboard";
+        const nextId = lastShowableTab(
+          remaining.map((t) => t.id),
+          hidden,
+        );
         setActiveTabId(nextId);
         // Patch #180: keep selectedConversationId in lockstep with activeTabId
         // when a close forces the switch. Otherwise `.pv-row.selected` (the
@@ -2828,8 +2832,10 @@ export function AppShell({
       setFocusedTabId((prev) => (prev === id ? null : prev));
       setTabs((prev) => {
         const next = prev.filter((t) => t.id !== id);
-        if (next.length === 0)
+        // Nothing left but panes waiting out of sight: the dashboard shows.
+        if (next.every((t) => hidden.has(t.id)) && !next.some((t) => t.id === "dashboard"))
           return [
+            ...next,
             {
               id: "dashboard",
               instanceId: "dashboard",
@@ -3350,6 +3356,9 @@ export function AppShell({
   );
   const startingNewConversationsRef = useRef(startingNewConversations);
   startingNewConversationsRef.current = startingNewConversations;
+  // Of those, the ones closed while being made: out of sight for good — never
+  // picked as the next thing to show — until they're made or fail.
+  const steppedAsideNewConversationsRef = useRef(new Set<string>());
 
   // A file or desktop pane has no sidebar row to bring it back: once it has
   // left the layout (replaced by a center drop, or the user moved on from it
@@ -4027,13 +4036,15 @@ export function AppShell({
   stepAsideStartingNewConversationRef.current = (id: string) => {
     const shownNow = effectiveSelectedForNewConversationRef.current === id;
     const prev = newConversationPrevRef.current.get(id) ?? null;
-    const others = tabsForNewConversationRef.current.filter((t) => t.id !== id);
+    const hidden = steppedAsideNewConversationsRef.current;
     const next = viewAfterStartingPaneSteppedAside({
       tabId: id,
       shownNow,
       prev,
       openTabIds: tabsForNewConversationRef.current.map((t) => t.id),
+      hidden,
     });
+    hidden.add(id);
     systemLogger.info("[new-conversation] closed while starting — finishing out of sight", {
       operation: "new_conversation_close_while_starting",
       tabId: id,
@@ -4043,7 +4054,7 @@ export function AppShell({
     setSplitTree((p) => removeLeaf(p, id));
     setFocusedTabId((p) => (p === id ? null : p));
     if (next === null) return;
-    if (next === "dashboard" && !others.some((t) => t.id === "dashboard")) {
+    if (next === "dashboard") {
       setTabs((p) =>
         p.some((t) => t.id === "dashboard")
           ? p
@@ -4135,6 +4146,7 @@ export function AppShell({
           next.delete(tabId);
           return next;
         });
+        steppedAsideNewConversationsRef.current.delete(tabId);
         removeNewConversationTab(tabId, wasShown ? newTabId : null);
         // Born into a project: the birth filed it (at its turn on the machine);
         // refresh the store so the row lands under its project at once.

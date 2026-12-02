@@ -30,11 +30,23 @@ export function decideNewConversationOpen(input: {
 }
 
 /**
+ * The tab to show when the one on screen goes: the last of the others, skipping
+ * new-conversation panes that were closed while being made (they wait out of
+ * sight and must never come back on screen) — the dashboard when none is left.
+ */
+export function lastShowableTab(otherTabIds: readonly string[], hidden: ReadonlySet<string>): string {
+  for (let i = otherTabIds.length - 1; i >= 0; i--) {
+    if (!hidden.has(otherTabIds[i])) return otherTabIds[i];
+  }
+  return "dashboard";
+}
+
+/**
  * A new-conversation pane closed while its conversation is being made steps
  * out of sight rather than going (it finishes there). If it was on screen,
  * the view moves on: to what was showing before it opened, if that's still
- * open, else the last other tab, else the dashboard. Off screen: nothing to
- * move (null).
+ * open and showable, else the last showable other tab, else the dashboard.
+ * Off screen: nothing to move (null).
  */
 export function viewAfterStartingPaneSteppedAside(input: {
   tabId: string;
@@ -43,9 +55,11 @@ export function viewAfterStartingPaneSteppedAside(input: {
   prev: string | null;
   /** Every open tab's id, the pane's own included. */
   openTabIds: readonly string[];
+  /** Panes already closed while being made. */
+  hidden: ReadonlySet<string>;
 }): string | null {
   if (!input.shownNow) return null;
   const others = input.openTabIds.filter((id) => id !== input.tabId);
-  if (input.prev !== null && others.includes(input.prev)) return input.prev;
-  return others.length > 0 ? others[others.length - 1] : "dashboard";
+  if (input.prev !== null && others.includes(input.prev) && !input.hidden.has(input.prev)) return input.prev;
+  return lastShowableTab(others, input.hidden);
 }

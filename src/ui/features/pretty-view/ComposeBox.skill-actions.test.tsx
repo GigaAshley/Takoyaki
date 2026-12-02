@@ -107,6 +107,42 @@ describe("ComposeBox — skill-actions menu", () => {
     await waitFor(() => expect(screen.queryByTestId("skill-actions-menu")).toBeNull());
   });
 
+  it("a conversation not started yet: a skill starts it, carrying the typed words after it", async () => {
+    const onStart = vi.fn();
+    const onSend = vi.fn(() => true);
+    render(
+      <ComposeBox
+        {...baseProps({
+          onSend,
+          tmuxSession: null,
+          starter: { placeholder: "What should Alicia do first?", canStart: true, busy: false, onStart },
+        })}
+      />,
+    );
+    const textarea = screen.getByPlaceholderText("What should Alicia do first?") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "  look at the login bug  " } });
+    openMenu(await findButton());
+    fireEvent.click(await screen.findByTestId("skill-actions-item-light-review"));
+    await waitFor(() => expect(onStart).toHaveBeenCalledTimes(1));
+    expect(onStart).toHaveBeenCalledWith("/light-review look at the login bug");
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("a conversation not started yet: a skill with nothing typed starts it with the skill alone", async () => {
+    const onStart = vi.fn();
+    render(
+      <ComposeBox
+        {...baseProps({
+          tmuxSession: null,
+          starter: { placeholder: "What should Alicia do first?", canStart: true, busy: false, onStart },
+        })}
+      />,
+    );
+    openMenu(await findButton());
+    fireEvent.click(await screen.findByTestId("skill-actions-item-recap"));
+    await waitFor(() => expect(onStart).toHaveBeenCalledWith("/recap"));
+  });
+
   it("search ranks name matches first, the same order as the slash list", async () => {
     const onSend = vi.fn(() => true);
     render(<ComposeBox {...baseProps({ onSend })} />);

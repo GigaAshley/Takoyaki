@@ -1765,12 +1765,16 @@ export function ComposeBox({
   // dispatch leaves both intact.
   function handleQuickSend(rawQuickText: string, options?: { bubbleTextOverride?: string }) {
     setErrorMessage(null);
-    // Not started yet: a skill starts the conversation with it.
+    // Not started yet: a skill starts the conversation with it. Words already
+    // in the box go along after it, as the skill's words — the box is about
+    // to be emptied and the pane replaced, so they'd be lost otherwise.
     if (starter) {
       if (!starter.canStart || starter.busy) return;
-      console.info(`[compose] start hostId=${hostId} quick=${rawQuickText.split(/\s/, 1)[0]}`);
+      const typed = normalizeNewlinesForSend(text.trim());
+      const startWith = typed !== "" && rawQuickText.startsWith("/") ? `${rawQuickText} ${typed}` : rawQuickText;
+      console.info(`[compose] start hostId=${hostId} quick=${rawQuickText.split(/\s/, 1)[0]} withTyped=${typed !== ""}`);
       startedTextRef.current = text;
-      starter.onStart(rawQuickText);
+      starter.onStart(startWith);
       return;
     }
     const quickText = rawQuickText;

@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { decideNewConversationOpen, viewAfterStartingPaneSteppedAside } from "./new-conversation-open";
+import { decideNewConversationOpen, lastShowableTab, viewAfterStartingPaneSteppedAside } from "./new-conversation-open";
 import type { SplitNode } from "./split-tree";
 
 const split = (a: string, b: string): SplitNode =>
@@ -77,7 +77,8 @@ describe("decideNewConversationOpen", () => {
 });
 
 describe("viewAfterStartingPaneSteppedAside — closing a pane whose conversation is being made", () => {
-  const base = { tabId: "nc", prev: "a", openTabIds: ["a", "b", "nc"] };
+  const none = new Set<string>();
+  const base = { tabId: "nc", prev: "a", openTabIds: ["a", "b", "nc"], hidden: none };
 
   it("off screen: the view stays where it is", () => {
     expect(viewAfterStartingPaneSteppedAside({ ...base, shownNow: false })).toBeNull();
@@ -93,6 +94,31 @@ describe("viewAfterStartingPaneSteppedAside — closing a pane whose conversatio
   });
 
   it("on screen and nothing else open: the dashboard", () => {
-    expect(viewAfterStartingPaneSteppedAside({ tabId: "nc", prev: null, openTabIds: ["nc"], shownNow: true })).toBe("dashboard");
+    expect(viewAfterStartingPaneSteppedAside({ tabId: "nc", prev: null, openTabIds: ["nc"], shownNow: true, hidden: none })).toBe("dashboard");
+  });
+
+  it("never lands on another pane already waiting out of sight", () => {
+    const hidden = new Set(["nc1"]);
+    expect(
+      viewAfterStartingPaneSteppedAside({ tabId: "nc2", prev: "nc1", openTabIds: ["a", "nc1", "nc2"], shownNow: true, hidden }),
+    ).toBe("a");
+    expect(
+      viewAfterStartingPaneSteppedAside({ tabId: "nc2", prev: null, openTabIds: ["nc1", "nc2"], shownNow: true, hidden }),
+    ).toBe("dashboard");
+  });
+});
+
+describe("lastShowableTab — what shows when the tab on screen goes", () => {
+  it("the last of the others", () => {
+    expect(lastShowableTab(["a", "b"], new Set())).toBe("b");
+  });
+
+  it("skips panes waiting out of sight", () => {
+    expect(lastShowableTab(["a", "nc"], new Set(["nc"]))).toBe("a");
+  });
+
+  it("the dashboard when nothing else is showable", () => {
+    expect(lastShowableTab([], new Set())).toBe("dashboard");
+    expect(lastShowableTab(["nc"], new Set(["nc"]))).toBe("dashboard");
   });
 });
