@@ -19,7 +19,7 @@ distributor already writes), with the machine's credential
 costs one round trip, tens of milliseconds.
 
 Services today: `agent-phone` (Twilio calls), `image-gen` (OpenAI
-gpt-image-1.5), `stt` (speech to text, with its own provider). Admins run
+gpt-image-2.6-flare), `stt` (speech to text, with its own provider). Admins run
 them from **Admin → Services**: keys, settings, which machines may use each
 one, usage and errors (`admin/`).
 

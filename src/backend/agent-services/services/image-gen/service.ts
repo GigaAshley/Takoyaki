@@ -1,6 +1,6 @@
 /**
  * image-gen — generate images from a prompt (optionally editing a reference
- * image) with OpenAI gpt-image-1.5, and hand the PNGs back to the agent.
+ * image) with OpenAI gpt-image-2.6-flare, and hand the PNGs back to the agent.
  *
  * Agent side: bin/image-gen (wrapper over fleet-service) and
  * skill/SKILL.md, both in this folder.
@@ -48,7 +48,7 @@ export function createImageGenService(
   return defineService({
     name: "image-gen",
     title: "Image generation",
-    description: "Generate images from a prompt with OpenAI gpt-image-1.5",
+    description: "Generate images from a prompt with OpenAI gpt-image-2.6-flare",
     input: imageGenInput,
     attachments: {
       ref: {

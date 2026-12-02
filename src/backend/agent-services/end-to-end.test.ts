@@ -278,7 +278,7 @@ describe("agent services end to end", () => {
         true,
       );
     expect(JSON.parse(r.stderr.trim())).toMatchObject({
-      model: "gpt-image-1.5",
+      model: "gpt-image-2.6-flare",
       n: 2,
     });
   }, 30_000);

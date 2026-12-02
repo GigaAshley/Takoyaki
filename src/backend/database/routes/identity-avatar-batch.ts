@@ -4,7 +4,7 @@
  *
  * Mounts on /identities/avatar (in database.ts) and provides:
  *   POST /batch   — LLM archetype draft of 3 DISTINCT prompts + 3 parallel
- *                   gpt-image-1.5 calls (one per prompt) + gamma correction
+ *                   gpt-image calls (one per prompt) + gamma correction
  *                   + in-memory candidate cache
  *   GET  /candidate/:id — serves cached candidate PNG bytes
  *
@@ -34,6 +34,7 @@ import { nanoid } from "nanoid";
 import sharp from "sharp";
 import { normalizeAvatar, normalizeUploadedAvatar } from "../../utils/avatar-normalize.js";
 import { AuthManager } from "../../utils/auth-manager.js";
+import { systemLogger } from "../../utils/logger.js";
 // Phase 103 D-10: multipart-origin-guard — CORS-simple content types don't preflight
 import { multipartOriginGuard } from "../../utils/multipart-origin-guard.js";
 import { loadBrandingConfig } from "../../branding/branding-config-loader.js";
@@ -319,6 +320,19 @@ const GENERATION_FAILED: GenerateAvatarImagesResult = {
   error: "avatar generation failed",
 };
 
+/** Logs why a step failed (callers only see GENERATION_FAILED), then returns it. */
+function generationFailed(step: "draft" | "render" | "gamma", detail: string): GenerateAvatarImagesResult {
+  systemLogger.warn("avatar generation: step failed", {
+    operation: "avatar_generation_step_failed",
+    step,
+    model: step === "render" ? IMAGE_GEN_MODEL : step === "draft" ? "gpt-4o-mini" : undefined,
+    detail: detail.slice(0, 500),
+  });
+  return GENERATION_FAILED;
+}
+
+const errMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
 export async function generateAvatarImages(
   seed: AvatarSeed,
   count: number = BATCH_SIZE,
@@ -379,7 +393,8 @@ export async function generateAvatarImages(
       });
 
       if (!archRes.ok) {
-        return GENERATION_FAILED;
+        const body = await archRes.text().catch(() => "");
+        return generationFailed("draft", `HTTP ${archRes.status}: ${body}`);
       }
 
       const archData = (await archRes.json()) as {
@@ -392,8 +407,8 @@ export async function generateAvatarImages(
     } finally {
       clearTimeout(archTimeout);
     }
-  } catch {
-    return GENERATION_FAILED;
+  } catch (err) {
+    return generationFailed("draft", errMessage(err));
   }
 
   // ------------------------------------------------------------------
@@ -427,7 +442,8 @@ export async function generateAvatarImages(
 
         try {
           if (!imgRes.ok) {
-            throw new Error(`image-gen non-2xx: ${imgRes.status}`);
+            const body = await imgRes.text().catch(() => "");
+            throw new Error(`image-gen non-2xx: ${imgRes.status}: ${body}`);
           }
           const imgData = (await imgRes.json()) as { data: Array<{ b64_json: string }> };
           return imgData.data[0].b64_json;
@@ -437,8 +453,8 @@ export async function generateAvatarImages(
       }),
     );
     b64Results = imageGenResults;
-  } catch {
-    return GENERATION_FAILED;
+  } catch (err) {
+    return generationFailed("render", errMessage(err));
   }
 
   // ------------------------------------------------------------------
@@ -457,8 +473,8 @@ export async function generateAvatarImages(
         return normalizeAvatar(corrected, "image/png");
       }),
     );
-  } catch {
-    return GENERATION_FAILED;
+  } catch (err) {
+    return generationFailed("gamma", errMessage(err));
   }
 
   return { ok: true, images: gammaCorrected };

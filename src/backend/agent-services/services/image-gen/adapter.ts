@@ -56,12 +56,12 @@ const OPENAI_EDITS_URL = "https://api.openai.com/v1/images/edits";
  * OpenAI model. Locked to IMAGE_GEN_MODEL per D-26 — do NOT accept a
  * caller-supplied model.
  */
-// gpt-image-1 was retired for image requests by OpenAI (Oct 2026: 400
-// "The model 'gpt-image-1' does not exist."). gpt-image-1.5 is the
-// like-for-like successor: same generations + edits parameters, and a
-// high-quality 1024px render takes ~17s. (gpt-image-2 also works but took
-// ~74s at high quality — past the 60s timeout.)
-export const IMAGE_GEN_MODEL = "gpt-image-1.5";
+// gpt-image-1 and gpt-image-1.5 are both retired for image requests by
+// OpenAI (400 "The model '…' does not exist."). gpt-image-2.6-flare takes
+// the same generations + edits parameters and renders a high-quality 1024px
+// image in ~6s. (gpt-image-2 took ~78s at high quality — past the 60s
+// timeout; gpt-image-2.6-sunburst ~30s.)
+export const IMAGE_GEN_MODEL = "gpt-image-2.6-flare";
 const OPENAI_MODEL = IMAGE_GEN_MODEL;
 
 /**
