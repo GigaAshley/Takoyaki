@@ -132,6 +132,7 @@ import {
   pressEnterInCompose,
   lastReportedPicks,
   createMockStream,
+  hangingStream,
   TAB_ID,
   NO_ROLES_VALUE,
 } from "./NewConversationPane.roles-test-helpers";
@@ -361,16 +362,32 @@ describe("NewConversationPane: the first message", () => {
     expect((mockOpenBirthStream.mock.calls[0][0] as Record<string, unknown>).firstMessage).toBe("hello there");
   });
 
-  it("nothing typed → no firstMessage key at all", async () => {
-    await ready();
+  it("nothing typed → Send waits for words, like any conversation; Enter doesn't start either", async () => {
+    renderPane({ hostTree: oneHostTree, firstMessage: "" });
+    await waitFor(() => expect(pickedRoleValues()).toEqual([NO_ROLES_VALUE]));
+    typeName("alicia");
+    await waitFor(() => expect(composeText().placeholder).toBe("What should Alicia do first?"));
+    expect(startButton().disabled).toBe(true);
+    pressEnterInCompose();
     fireEvent.click(startButton());
-    await waitFor(() => expect(mockOpenBirthStream).toHaveBeenCalledTimes(1));
-    expect("firstMessage" in (mockOpenBirthStream.mock.calls[0][0] as Record<string, unknown>)).toBe(false);
+    expect(mockOpenBirthStream).not.toHaveBeenCalled();
+    typeFirstMessage("hi");
+    await waitFor(() => expect(startButton().disabled).toBe(false));
+  });
+
+  it("words typed before the machine is known survive picking a role", async () => {
+    renderPane({ hostTree: twoHostTree, firstMessage: "" });
+    typeFirstMessage("Tidy up the logs please");
+    await waitFor(() => expect(roleOptionValues().length).toBeGreaterThan(0));
+    toggleRole(roleOptionValues()[0]);
+    typeName("alicia");
+    await waitFor(() => expect(startButton().disabled).toBe(false));
+    expect(composeText().value).toBe("Tidy up the logs please");
   });
 
   it("the compose box's placeholder follows the picks and the name", async () => {
     await ready();
-    expect(composeText().placeholder).toBe("What should Alicia do first? (optional)");
+    expect(composeText().placeholder).toBe("What should Alicia do first?");
   });
 });
 
@@ -660,6 +677,80 @@ describe("NewConversationPane: the pill's ⋯ menu", () => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 describe("NewConversationPane: kept while it's being created", () => {
+  async function startHanging(words = "Tidy up the logs please") {
+    const hanging = hangingStream();
+    mockOpenBirthStream.mockReturnValueOnce(hanging.stream);
+    const pane = renderPane({ hostTree: twoHostTree, firstMessage: "" });
+    await waitFor(() => expect(roleOptionValues()).toHaveLength(3));
+    toggleRole("tina", "1");
+    typeName("alicia");
+    typeFirstMessage(words);
+    await waitFor(() => expect(startButton().disabled).toBe(false));
+    fireEvent.click(startButton());
+    await waitFor(() => expect(screen.queryByTestId("new-conversation-sent")).not.toBeNull());
+    return { pane, hanging };
+  }
+
+  it("looks like a conversation already working: the words as the user's bubble, the usual orb saying Working; the choices fold away; the box is emptied and locked", async () => {
+    const { hanging } = await startHanging();
+    const sent = screen.getByTestId("new-conversation-sent");
+    expect(sent.querySelector(".pv-bubble-user")?.textContent).toContain("Tidy up the logs please");
+    expect(sent.querySelector('[data-testid="pv-wip"]')?.textContent).toContain("Working");
+    // No name, no picture — just what any working conversation shows.
+    expect(sent.querySelector("img")).toBeNull();
+    expect(sent.textContent).not.toMatch(/alicia/i);
+    expect((screen.getByTestId("new-conversation-choices") as HTMLElement).style.display).toBe("none");
+    expect(composeText().value).toBe("");
+    expect(composeText().disabled).toBe(true);
+    hanging.release();
+  });
+
+  it("a failure puts it back as it was before Send: choices back, no bubble, words in the box", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const hanging = hangingStream();
+    async function* failing(): AsyncGenerator<{ type: string; ok: boolean; reason: string }> {
+      for await (const _ of hanging.stream) { /* wait */ }
+      yield { type: "ended", ok: false, reason: "boom" };
+    }
+    mockOpenBirthStream.mockReturnValueOnce(failing());
+    renderPane({ hostTree: twoHostTree, firstMessage: "" });
+    await waitFor(() => expect(roleOptionValues()).toHaveLength(3));
+    toggleRole("tina", "1");
+    typeName("alicia");
+    typeFirstMessage("Do the thing");
+    await waitFor(() => expect(startButton().disabled).toBe(false));
+    fireEvent.click(startButton());
+    await waitFor(() => expect(screen.queryByTestId("new-conversation-sent")).not.toBeNull());
+    hanging.release();
+    await waitFor(() => expect(screen.getByTestId("new-conversation-failure")).toBeTruthy());
+    expect(screen.queryByTestId("new-conversation-sent")).toBeNull();
+    expect((screen.getByTestId("new-conversation-choices") as HTMLElement).style.display).toBe("");
+    expect(composeText().value).toBe("Do the thing");
+    expect(composeText().disabled).toBe(false);
+  });
+
+  it("Close stays usable while it's being made (the content area keeps it out of sight); Move to new tab doesn't", async () => {
+    const { pane, hanging } = await startHanging();
+    openPillMenu();
+    const move = (await screen.findByTestId("new-conversation-menu-move-new-window")) as HTMLButtonElement;
+    expect(move.disabled || move.getAttribute("aria-disabled") === "true" || move.hasAttribute("data-disabled")).toBe(true);
+    fireEvent.click(await screen.findByTestId("new-conversation-menu-close"));
+    expect(pane.close).toHaveBeenCalledWith(TAB_ID);
+    hanging.release();
+  });
+
+  it("can be dragged while it's being made, carrying nothing another window could open", async () => {
+    const { hanging } = await startHanging();
+    const pill = screen.getByTestId("pv-task-pill");
+    expect(pill.getAttribute("draggable")).toBe("true");
+    const data: Record<string, string> = {};
+    const dataTransfer = { setData: (k: string, v: string) => { data[k] = v; }, effectAllowed: "" };
+    fireEvent.dragStart(pill, { dataTransfer });
+    expect(data["text/plain"]).toBe(TAB_ID);
+    expect(JSON.parse(data["application/x-skynet-badge"]).descriptor).toBeNull();
+    hanging.release();
+  });
+
   it("tells the content area it's starting, then that it's done", async () => {
     mockOpenBirthStream.mockReturnValueOnce(
       createMockStream([{ type: "ended", ok: true, identityId: "alicia-x", sessionName: "alicia-x" }]),

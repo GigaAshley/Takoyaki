@@ -61,7 +61,7 @@ import {
   type NewConversationStarted,
 } from "@/features/new-conversation/new-conversation-context";
 import { picksFromWire, samePicks } from "@/lib/new-conversation-picks";
-import { decideNewConversationOpen } from "@/lib/new-conversation-open";
+import { decideNewConversationOpen, viewAfterStartingPaneSteppedAside } from "@/lib/new-conversation-open";
 import { findAppPaneTab } from "@/lib/sidebar-app-open";
 import { decideSearchResultPlacement, findOpenResultTab, type SearchResultPlacement } from "@/lib/search-result-open";
 import { NEW_CONVERSATION_DRAG_MIME, hasNewConversationDragMime } from "@/shell/new-conversation-drag";
@@ -2767,6 +2767,12 @@ export function AppShell({
 
   function doCloseTab(id: string) {
     const tabToClose = tabs.find((t) => t.id === id);
+    // A new conversation still being made only steps out of sight: it
+    // finishes there and goes once it's made (or fails).
+    if (tabToClose?.type === "new-conversation" && startingNewConversationsRef.current.has(id)) {
+      stepAsideStartingNewConversationRef.current(id);
+      return;
+    }
     if (
       tabToClose?.instanceId &&
       PERSISTENT_TAB_TYPES.includes(tabToClose.type)
@@ -3342,6 +3348,8 @@ export function AppShell({
   const [startingNewConversations, setStartingNewConversations] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const startingNewConversationsRef = useRef(startingNewConversations);
+  startingNewConversationsRef.current = startingNewConversations;
 
   // A file or desktop pane has no sidebar row to bring it back: once it has
   // left the layout (replaced by a center drop, or the user moved on from it
@@ -4009,6 +4017,51 @@ export function AppShell({
 
   const tabsForNewConversationRef = useRef(tabs);
   tabsForNewConversationRef.current = tabs;
+
+  // Closing a new conversation while it's being made: the pane leaves the
+  // layout and the view moves on, but it stays mounted out of sight (the
+  // unreachable-pane sweep spares it while it's starting) so the agent is
+  // finished properly — first message, project — and its conversation never
+  // pulls the view to itself.
+  const stepAsideStartingNewConversationRef = useRef<(id: string) => void>(() => {});
+  stepAsideStartingNewConversationRef.current = (id: string) => {
+    const shownNow = effectiveSelectedForNewConversationRef.current === id;
+    const prev = newConversationPrevRef.current.get(id) ?? null;
+    const others = tabsForNewConversationRef.current.filter((t) => t.id !== id);
+    const next = viewAfterStartingPaneSteppedAside({
+      tabId: id,
+      shownNow,
+      prev,
+      openTabIds: tabsForNewConversationRef.current.map((t) => t.id),
+    });
+    systemLogger.info("[new-conversation] closed while starting — finishing out of sight", {
+      operation: "new_conversation_close_while_starting",
+      tabId: id,
+      shownNow,
+      next,
+    });
+    setSplitTree((p) => removeLeaf(p, id));
+    setFocusedTabId((p) => (p === id ? null : p));
+    if (next === null) return;
+    if (next === "dashboard" && !others.some((t) => t.id === "dashboard")) {
+      setTabs((p) =>
+        p.some((t) => t.id === "dashboard")
+          ? p
+          : [
+              ...p,
+              {
+                id: "dashboard",
+                instanceId: "dashboard",
+                type: "dashboard",
+                label: brandingConfig.appName,
+                openedAt: Date.now(),
+              },
+            ],
+      );
+    }
+    setActiveTabId(next);
+    selectConversation(next === "dashboard" ? null : next);
+  };
   const effectiveSelectedForNewConversationRef = useRef(effectiveSelectedTabId);
   effectiveSelectedForNewConversationRef.current = effectiveSelectedTabId;
   const activeTabIdForNewConversationRef = useRef(activeTabId);
@@ -4100,6 +4153,10 @@ export function AppShell({
         }
       },
       close: (tabId) => {
+        if (startingNewConversationsRef.current.has(tabId)) {
+          stepAsideStartingNewConversationRef.current(tabId);
+          return;
+        }
         const prev = newConversationPrevRef.current.get(tabId) ?? null;
         const shownNow = effectiveSelectedForNewConversationRef.current === tabId;
         const prevStillOpen = prev !== null && tabsForNewConversationRef.current.some((t) => t.id === prev);

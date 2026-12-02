@@ -28,3 +28,24 @@ export function decideNewConversationOpen(input: {
   const alone = isMobile || splitTree === null || findLeaf(splitTree, shown.id) === null;
   return alone ? { kind: "reuse", tabId: shown.id } : { kind: "open" };
 }
+
+/**
+ * A new-conversation pane closed while its conversation is being made steps
+ * out of sight rather than going (it finishes there). If it was on screen,
+ * the view moves on: to what was showing before it opened, if that's still
+ * open, else the last other tab, else the dashboard. Off screen: nothing to
+ * move (null).
+ */
+export function viewAfterStartingPaneSteppedAside(input: {
+  tabId: string;
+  shownNow: boolean;
+  /** What was showing when the pane opened, if anything. */
+  prev: string | null;
+  /** Every open tab's id, the pane's own included. */
+  openTabIds: readonly string[];
+}): string | null {
+  if (!input.shownNow) return null;
+  const others = input.openTabIds.filter((id) => id !== input.tabId);
+  if (input.prev !== null && others.includes(input.prev)) return input.prev;
+  return others.length > 0 ? others[others.length - 1] : "dashboard";
+}

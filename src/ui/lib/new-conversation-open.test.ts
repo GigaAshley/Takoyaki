@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { decideNewConversationOpen } from "./new-conversation-open";
+import { decideNewConversationOpen, viewAfterStartingPaneSteppedAside } from "./new-conversation-open";
 import type { SplitNode } from "./split-tree";
 
 const split = (a: string, b: string): SplitNode =>
@@ -73,5 +73,26 @@ describe("decideNewConversationOpen", () => {
         shownIsStarting: true,
       }),
     ).toEqual({ kind: "open" });
+  });
+});
+
+describe("viewAfterStartingPaneSteppedAside — closing a pane whose conversation is being made", () => {
+  const base = { tabId: "nc", prev: "a", openTabIds: ["a", "b", "nc"] };
+
+  it("off screen: the view stays where it is", () => {
+    expect(viewAfterStartingPaneSteppedAside({ ...base, shownNow: false })).toBeNull();
+  });
+
+  it("on screen: back to what was showing before it opened", () => {
+    expect(viewAfterStartingPaneSteppedAside({ ...base, shownNow: true })).toBe("a");
+  });
+
+  it("on screen, that one since closed: the last other tab", () => {
+    expect(viewAfterStartingPaneSteppedAside({ ...base, shownNow: true, prev: "gone" })).toBe("b");
+    expect(viewAfterStartingPaneSteppedAside({ ...base, shownNow: true, prev: null })).toBe("b");
+  });
+
+  it("on screen and nothing else open: the dashboard", () => {
+    expect(viewAfterStartingPaneSteppedAside({ tabId: "nc", prev: null, openTabIds: ["nc"], shownNow: true })).toBe("dashboard");
   });
 });

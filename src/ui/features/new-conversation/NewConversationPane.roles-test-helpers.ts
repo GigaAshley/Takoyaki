@@ -321,6 +321,12 @@ export function renderPane(
     isVisible?: boolean;
     /** Has isAdmin been answered yet (default yes). */
     adminKnown?: boolean;
+    /**
+     * Words put in the compose box once it's up (default "hi"): an agent's
+     * Send waits for some, so most tests want the box filled and Send then
+     * follows the picks alone. "" leaves it empty.
+     */
+    firstMessage?: string;
   } = {},
 ) {
   const spies: PaneSpies = { setStarting: vi.fn(), updatePicks: vi.fn(), started: vi.fn(), close: vi.fn() };
@@ -347,6 +353,8 @@ export function renderPane(
     );
   };
   const utils = render(tree());
+  const firstMessage = opts.firstMessage ?? "hi";
+  if (firstMessage !== "") typeFirstMessage(firstMessage);
   return {
     ...utils,
     ...spies,

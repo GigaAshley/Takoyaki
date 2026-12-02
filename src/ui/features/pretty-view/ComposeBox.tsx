@@ -413,12 +413,13 @@ export interface ComposeBoxProps {
   /**
    * A conversation that hasn't started yet (the new-conversation pane). The
    * box then starts the conversation instead of sending into one: Send (or
-   * Enter, a dictation, a skill) calls `onStart` with whatever is typed —
-   * empty is fine — and the text stays in the box (the pane goes away on
-   * success, and keeps it for a retry on failure). Send is the main button
-   * throughout; it waits for `canStart` and shows a spinner while `busy`.
-   * While `busy` the text box, the mic and skills are locked too.
-   * Nothing is saved as a draft.
+   * Enter, a dictation, a skill) calls `onStart` with what's typed. Where
+   * words can be typed, Send waits for some, as in any conversation; where
+   * they can't (`allowText` false), Send starts it with nothing. Send is the
+   * main button throughout and waits for `canStart`. While `busy` the box is
+   * cleared (the words show as the pane's bubble) and locked — text, mic,
+   * skills and Send; when `busy` ends without the pane going (it failed),
+   * the words come back for a retry. Nothing is saved as a draft.
    */
   starter?: {
     placeholder: string;
@@ -666,6 +667,7 @@ export function ComposeBox({
   // Drafts are kept per conversation; a relay room or a conversation that
   // hasn't started yet has none to keep them under.
   const keepsDraft = mode !== "relay" && starter === undefined;
+  const hasStarter = starter !== undefined;
   // Phase 05 — hidden file input driven by the paperclip button. When the
   // input's change event fires, we normalize the FileList to a plain array
   // and hand it to onAttachFiles (which the parent hook's stageAttachments
@@ -795,6 +797,27 @@ export function ComposeBox({
     setSlashTypedText(null);
     setSlashDismissedText(null);
   }
+
+  // Not started yet: what the box held when it started the conversation.
+  // Starting clears the box (the words show as the pane's bubble); if it
+  // ends without the pane going — it failed — they come back for a retry.
+  const startedTextRef = useRef<string | null>(null);
+  const starterBusy = starter?.busy === true;
+  // Layout effect: the box empties / refills in the same paint as the
+  // pane's bubble / failure line, never a frame apart.
+  useLayoutEffect(() => {
+    if (starterBusy) {
+      if (startedTextRef.current !== null) setTextProgrammatic("");
+      return;
+    }
+    const back = startedTextRef.current;
+    startedTextRef.current = null;
+    if (back !== null) {
+      console.info(`[compose] start ended without starting — words back in the box len=${back.length}`);
+      setTextProgrammatic(back);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [starterBusy]);
 
   function noteSlashCaret(el: HTMLTextAreaElement) {
     const start = el.selectionStart ?? 0;
@@ -1064,11 +1087,15 @@ export function ComposeBox({
   useEffect(() => {
     let cancelled = false;
 
-    // Reset per-key local state.
-    setTextProgrammatic("");
+    // Reset per-key local state. A conversation not started yet keeps its
+    // words: its machine changes as roles are picked, and what was typed
+    // before that is still the first message.
+    if (!hasStarter) {
+      setTextProgrammatic("");
+      latestBodyRef.current = "";
+    }
     clearDebounce();
     dirtyBodyRef.current = null;
-    latestBodyRef.current = "";
     quotesBeforeLoadRef.current = keepsDraft ? [] : null;
 
     // Phase 97 UAT follow-up (2026-09-10): relay-source panes have no
@@ -1546,11 +1573,14 @@ export function ComposeBox({
       }
     }
 
-    // Not started yet: the words start the conversation (empty is fine).
+    // Not started yet: the words start the conversation. Empty only where
+    // nothing can be typed (a shell).
     if (starter) {
       if (!starter.canStart || starter.busy) return;
+      if (trimmed === "" && starter.allowText !== false) return;
       setErrorMessage(null);
       console.info(`[compose] start hostId=${hostId} bodyLen=${trimmed.length} trigger=${trigger}`);
+      startedTextRef.current = overridePayload ?? text;
       starter.onStart(normalizeNewlinesForSend(trimmed));
       return;
     }
@@ -1739,6 +1769,7 @@ export function ComposeBox({
     if (starter) {
       if (!starter.canStart || starter.busy) return;
       console.info(`[compose] start hostId=${hostId} quick=${rawQuickText.split(/\s/, 1)[0]}`);
+      startedTextRef.current = text;
       starter.onStart(rawQuickText);
       return;
     }
@@ -1812,7 +1843,7 @@ export function ComposeBox({
   // box, the mic and skills wait — anything added now would go nowhere.
   const starting = starter?.busy === true;
   const sendDisabled = starter
-    ? !starter.canStart || starter.busy
+    ? !starter.canStart || starter.busy || (starter.allowText !== false && text.trim() === "")
     : relaySendBlocked ||
     reconnectingActive === true ||
     (canSend === false && !hasAttachments) ||

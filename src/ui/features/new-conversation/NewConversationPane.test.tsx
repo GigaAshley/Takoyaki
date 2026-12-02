@@ -335,7 +335,7 @@ describe("NewConversationPane: Test D — Agent / Shell switch defaults to Agent
     renderDefault({ isAdmin: true });
     expect(pillLabel()).toBe("New conversation");
     expect(screen.getByTestId("new-conversation-hello").textContent).toBe(
-      "Pick who you'd like to talk to, then say what you'd like done — or just press send.",
+      "Pick who you'd like to talk to, then say what you'd like done.",
     );
     chooseShell();
     expect(shellChosen()).toBe(true);

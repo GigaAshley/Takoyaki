@@ -13,11 +13,16 @@
 // suggested name (picked to be free on that machine); clicking the name
 // renames it in place.
 //
-// Send (or Enter, a skill, a dictation) starts it. The words typed, if any,
-// go along as the agent's first message (the server drops them into the
-// newborn's inbox). On success the content area puts the new conversation
-// where this pane was; on failure the pane stays, with its picks and words,
-// and says so.
+// Send (or Enter, a skill, a dictation) starts it, once there are words — an
+// agent starts the way any conversation does, with a message (a shell has
+// nothing to type, so Send opens it as is). The words go along as the agent's
+// first message (the server drops them into the newborn's inbox). While it's
+// being made the pane looks like a conversation already working: the choices
+// fold away, the words show as the user's bubble, the usual orb says
+// "Working", and the compose box is locked. It can still be moved within the
+// window, or closed (it then finishes out of sight). On success the content
+// area puts the new conversation where this pane is; on failure the pane comes
+// back as it was before Send, words in the box, and says so.
 //
 // Picks are reported up as they change (they live on the pane's tab, so a
 // reload or a move to another window brings them back). A starting point
@@ -29,7 +34,7 @@
 // one, the collision check never reporting on birth's own folder) are the
 // dialog's, carried over unchanged.
 
-import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Bot, CircleDashed, Terminal } from "lucide-react";
 
@@ -62,6 +67,9 @@ import { useBrandingConfig } from "@/branding/branding-store";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useIsTouchDevice } from "@/hooks/use-is-touch-device";
 import { ComposeBox } from "@/features/pretty-view/ComposeBox";
+import { ChatMessage } from "@/features/pretty-view/ChatMessage";
+import { WipBubble } from "@/features/pretty-view/WipBubble";
+import { NEUTRAL_HUE } from "@/lib/identity-roles";
 import { PillFrame } from "@/features/pretty-view/PillFrame";
 import { RolesWindow } from "@/features/pretty-view/roles-window/RolesWindow";
 import type { RowKebabMenuItem } from "@/features/pretty-conversations/RowKebabMenu";
@@ -74,6 +82,9 @@ import { useNewConversationHost, type NewConversationStarted } from "./new-conve
 // Client-side session-name pattern — defense-in-depth. Word characters and
 // dashes, 0-64 chars. Empty is allowed (the server names the session).
 export const SESSION_NAME_PATTERN = /^[\w-]{0,64}$/;
+
+// What the server paints an identity with several roles (identity-appearance).
+const MULTI_ROLE_GOLD_HUE = 44;
 
 /**
  * Stand-in written to a new identity's `task:` frontmatter at birth. The agent
@@ -197,6 +208,8 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
   const [rolesShown, setRolesShown] = useState(false);
 
   const [birthing, setBirthing] = useState(false);
+  // The first message, shown as the user's bubble while it's being made.
+  const [sentMessage, setSentMessage] = useState("");
   const [failure, setFailure] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   useEffect(() => () => abortControllerRef.current?.abort(), []);
@@ -619,6 +632,7 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
       collisionTimerRef.current = null;
     }
     setFailure(null);
+    setSentMessage(firstMessage);
     setBirthing(true);
     abortControllerRef.current = new AbortController();
     const hostIdNum = parseInt(String(selectedHost.id), 10);
@@ -687,6 +701,7 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
     // once nothing keeps it.
     birthStartedRef.current = false;
     setBirthing(false);
+    setSentMessage("");
     setFailure(BIRTH_FAILED);
     // The name may have been taken a moment ago (two made at once): check it again, so the
     // field says so before the next try.
@@ -732,6 +747,10 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
   // ── The pill ────────────────────────────────────────────────────────
   const firstRole = !shellOnly && selectedHost ? rolesForHost.find((r) => r.name === selectedRoles[0]) : undefined;
   const ringHue = firstRole?.colorHue ?? 220;
+  // The hue the conversation will paint in, so the orb doesn't change colour
+  // when it arrives: one role's own, gold for several, grey for none.
+  const sentHue =
+    selectedRoles.length > 1 ? MULTI_ROLE_GOLD_HUE : selectedRoles.length === 1 ? (firstRole?.colorHue ?? 35) : NEUTRAL_HUE;
   const shownName = name.trim() !== "" ? name.trim().charAt(0).toUpperCase() + name.trim().slice(1) : "";
   // The pill is where a conversation's task shows, so it names the kind of
   // thing being started, not the agent; the name has its own field.
@@ -777,24 +796,30 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
         if (w !== null) host.close(tabId);
       },
     });
+    // Closing while it's being made only puts it out of sight; it finishes
+    // there (the shell keeps it until then).
     items.push({
       label: "Close",
       testId: "new-conversation-menu-close",
-      disabled: birthing,
       onClick: () => host.close(tabId),
     });
     return items;
   }, [isMobile, host, birthing, currentPicks, tabId]);
-  const isDragSource = !isMobile && !isCoarsePointer() && !birthing;
+  const isDragSource = !isMobile && !isCoarsePointer();
   const onDragStart = isDragSource
     ? (e: ReactDragEvent<HTMLElement>) => {
+        // While it's being made it moves within this window only: another
+        // window would start a fresh pane and lose track of the agent being
+        // made, so it gets nothing to open from.
         const dragId = writeBadgeDragData(e.dataTransfer, {
           tabId,
           identityKey: null,
           hostId: null,
-          descriptor: { tabType: "new-conversation", newConversation: picksToWire(currentPicks), label: pillLabel },
+          descriptor: birthing
+            ? null
+            : { tabType: "new-conversation", newConversation: picksToWire(currentPicks), label: pillLabel },
         });
-        console.info(`[new-conversation-drag] tabId=${tabId} dragId=${dragId}`);
+        console.info(`[new-conversation-drag] tabId=${tabId} dragId=${dragId} starting=${birthing}`);
       }
     : undefined;
 
@@ -814,13 +839,13 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
   const composePlaceholder = shellOnly
     ? "Press send to open the shell"
     : noRoles || selectedRoles.length > 0
-      ? `What should ${shownName || "it"} do first? (optional)`
+      ? `What should ${shownName || "it"} do first?`
       : "Pick a role above first…";
 
   const hello = shellOnly
     ? t("nav.newSessionShellDescription", { defaultValue: "A terminal on one of your machines, with no agent in it." })
     : t("nav.newConversationHello", {
-        defaultValue: "Pick who you'd like to talk to, then say what you'd like done — or just press send.",
+        defaultValue: "Pick who you'd like to talk to, then say what you'd like done.",
       });
 
   return (
@@ -845,6 +870,22 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
       <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-3">
         <div className="mx-auto max-w-[780px] flex flex-col gap-4" style={{ paddingBottom: 190 }}>
           <div aria-hidden="true" style={{ height: 52 }} />
+          {birthing && (
+            // Being made: what the conversation will look like once it's
+            // here — the first message as the user's bubble, the usual orb.
+            <div
+              data-pv-root=""
+              data-testid="new-conversation-sent"
+              className="flex flex-col"
+              style={{ "--pv-id-hue": String(sentHue) } as CSSProperties}
+            >
+              {sentMessage !== "" && <ChatMessage role="user" content={sentMessage} askTray={false} />}
+              <WipBubble label="Working" />
+            </div>
+          )}
+          {/* The choices fold away while it's being made; kept mounted so a
+              failure brings them back exactly as they were. */}
+          <div className="flex flex-col gap-4" style={birthing ? { display: "none" } : undefined} data-testid="new-conversation-choices">
           <div className="flex flex-row items-center gap-3 flex-wrap">
             <p className="flex-1 min-w-[200px] text-[15px] leading-relaxed text-[var(--k-t2)]" data-testid="new-conversation-hello">
               {hello}
@@ -978,6 +1019,7 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
               />
             </div>
           )}
+          </div>
         </div>
       </div>
 

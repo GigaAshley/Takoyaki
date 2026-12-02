@@ -1,7 +1,9 @@
 // ComposeBox `starter` — the compose box of a conversation that hasn't
 // started yet (the new-conversation pane). Send starts the conversation with
-// whatever is typed (empty is fine), the main button is Send throughout,
-// nothing is saved as a draft, and nothing goes down the usual send path.
+// what's typed — it waits for words, unless nothing can be typed (a shell) —
+// the main button is Send throughout, nothing is saved as a draft, and
+// nothing goes down the usual send path. While starting the box is cleared and
+// locked; if starting ends without the pane going, the words come back.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import "@testing-library/jest-dom/vitest";
@@ -24,7 +26,7 @@ function props(starter: Partial<NonNullable<ComposeBoxProps["starter"]>> = {}, e
     hostId: 3,
     tmuxSession: null,
     showPaperclip: false,
-    starter: { placeholder: "What should Alicia do first? (optional)", canStart: true, busy: false, onStart, ...starter },
+    starter: { placeholder: "What should Alicia do first?", canStart: true, busy: false, onStart, ...starter },
     ...extra,
   };
   return { p, onStart, onSend };
@@ -41,25 +43,51 @@ describe("ComposeBox starter", () => {
     localStorage.clear();
   });
 
-  it("shows the starter's placeholder and a Send-shaped main button even with nothing typed", () => {
+  it("shows the starter's placeholder and a Send-shaped main button, waiting for words", () => {
     const { p } = props();
     const { container } = render(<ComposeBox {...p} />);
-    expect(textarea(container).placeholder).toBe("What should Alicia do first? (optional)");
+    expect(textarea(container).placeholder).toBe("What should Alicia do first?");
     const btn = startButton(container);
     expect(btn).toHaveAttribute("data-action", "send");
     expect(btn).toHaveAttribute("aria-label", "Start the conversation");
-    expect(btn.disabled).toBe(false);
+    expect(btn.disabled).toBe(true);
+    fireEvent.change(textarea(container), { target: { value: "hi" } });
+    expect(startButton(container).disabled).toBe(false);
     // No thumbs-up, no voice mode (none was fed).
     expect(container.querySelector('button[aria-label="Send \'thumbs up\'"]')).toBeNull();
     expect(container.querySelector('[data-testid="voice-mode-button"]')).toBeNull();
   });
 
-  it("Send with nothing typed starts with an empty first message", () => {
-    const { p, onStart, onSend } = props();
+  it("nothing typed: neither Send nor Enter starts it", () => {
+    const { p, onStart, onSend } = props({}, { isTouchDevice: false });
     const { container } = render(<ComposeBox {...p} />);
     fireEvent.click(startButton(container));
-    expect(onStart).toHaveBeenCalledWith("");
+    fireEvent.change(textarea(container), { target: { value: "   " } });
+    fireEvent.keyDown(textarea(container), { key: "Enter" });
+    expect(onStart).not.toHaveBeenCalled();
     expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("starting clears the box; ending without the pane going (a failure) brings the words back", () => {
+    const idle = props();
+    const { container, rerender } = render(<ComposeBox {...idle.p} />);
+    fireEvent.change(textarea(container), { target: { value: "Sketch three ideas" } });
+    fireEvent.click(startButton(container));
+    expect(idle.onStart).toHaveBeenCalledWith("Sketch three ideas");
+    rerender(<ComposeBox {...props({ busy: true }).p} />);
+    expect(textarea(container).value).toBe("");
+    expect(textarea(container).disabled).toBe(true);
+    rerender(<ComposeBox {...idle.p} />);
+    expect(textarea(container).value).toBe("Sketch three ideas");
+    expect(textarea(container).disabled).toBe(false);
+  });
+
+  it("the machine changing before it starts keeps the words", () => {
+    const { p } = props();
+    const { container, rerender } = render(<ComposeBox {...p} hostId={0} />);
+    fireEvent.change(textarea(container), { target: { value: "Tidy the logs" } });
+    rerender(<ComposeBox {...p} hostId={7} />);
+    expect(textarea(container).value).toBe("Tidy the logs");
   });
 
   it("Send carries the typed words and leaves them in the box", () => {
@@ -97,7 +125,7 @@ describe("ComposeBox starter", () => {
     expect(busy.onStart).not.toHaveBeenCalled();
   });
 
-  it("while busy the box and the mic are locked, keeping the words; unlocked again after", () => {
+  it("while busy the box and the mic are locked; unlocked again after", () => {
     // Stub navigator.mediaDevices so the mic renders (jsdom has none).
     const originalNavigator = globalThis.navigator;
     Object.defineProperty(globalThis, "navigator", {
@@ -115,7 +143,6 @@ describe("ComposeBox starter", () => {
       const busy = props({ busy: true });
       rerender(<ComposeBox {...busy.p} />);
       expect(textarea(container).disabled).toBe(true);
-      expect(textarea(container).value).toBe("Sketch three ideas");
       expect(mic().disabled).toBe(true);
 
       // Starting failed: everything is usable again, words intact.
