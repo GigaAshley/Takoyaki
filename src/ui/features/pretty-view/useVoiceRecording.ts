@@ -23,7 +23,7 @@
  *
  * CRITICAL iOS Safari constraint (D-16-02, Nelly warning):
  *   `start()` is a PLAIN FUNCTION (NOT async). Its first non-conditional statement
- *   is `navigator.mediaDevices.getUserMedia({ audio: true })`. Any `await` before
+ *   is `navigator.mediaDevices.getUserMedia(DICTATION_AUDIO)`. Any `await` before
  *   getUserMedia queues a microtask that iOS Safari uses to detect the call is not
  *   from a direct user gesture, silently killing the mic permission prompt.
  *   The hook's `start` calls getUserMedia as its first action, then wires `.then/.catch`
@@ -62,6 +62,9 @@ import {
   type MicLevelMonitor,
   type MicLevelSummary,
 } from "./mic-level-monitor";
+
+/** Mic constraints for dictation — see start(). */
+export const DICTATION_AUDIO: MediaStreamConstraints = { audio: { echoCancellation: false } };
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -394,7 +397,7 @@ export function useVoiceRecording(
    * start(opts?) — initiates recording.
    *
    * MUST be a plain function (NOT async). Its FIRST non-conditional statement
-   * is navigator.mediaDevices.getUserMedia({ audio: true }) — called
+   * is navigator.mediaDevices.getUserMedia(DICTATION_AUDIO) — called
    * synchronously inside the user-gesture handler so iOS Safari presents
    * the mic permission prompt (D-16-02 lock, Nelly warning 2026-07-27).
    *
@@ -424,7 +427,10 @@ export function useVoiceRecording(
     // ⚠️ MUST be the first non-conditional statement — NO await before this.
     // iOS Safari requires getUserMedia to be called synchronously in the tap
     // handler. Any microtask (await) before this line kills the permission prompt.
-    const streamPromise = navigator.mediaDevices.getUserMedia({ audio: true });
+    // Echo cancellation off: dictation plays nothing that needs cancelling, and
+    // Chrome's canceller treats any sound the browser plays (other tabs too)
+    // as echo, turning the speaker's voice down or cutting it mid-word.
+    const streamPromise = navigator.mediaDevices.getUserMedia(DICTATION_AUDIO);
     acquiringRef.current = true;
     // The mic is opening: the UI shows the recording on its way at once.
     stateRef.current = "starting";

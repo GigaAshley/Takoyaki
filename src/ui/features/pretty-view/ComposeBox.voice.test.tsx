@@ -220,14 +220,14 @@ describe("ComposeBox — Phase 16 voice flow", () => {
     expect(screen.queryByRole("button", { name: "Record voice" })).toBeNull();
   });
 
-  it("Test 4: Tapping the MicButton calls navigator.mediaDevices.getUserMedia with {audio: true}", () => {
+  it("Test 4: Tapping the MicButton calls navigator.mediaDevices.getUserMedia with echo cancellation off", () => {
     render(<ComposeBox {...baseProps()} />);
     const micBtn = screen.getByRole("button", { name: "Record voice" });
     fireEvent.click(micBtn);
     // getUserMedia must have been called synchronously inside the tap handler
     // (D-16-02 iOS Safari sync-getUserMedia constraint).
     expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(1);
-    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledWith({ audio: true });
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledWith({ audio: { echoCancellation: false } });
   });
 
   it("Test 5: After getUserMedia + MediaRecorder resolve, the mic grows into the dictation pill and Send stays", async () => {

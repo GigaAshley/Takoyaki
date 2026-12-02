@@ -171,7 +171,7 @@ describe("useVoiceRecording", () => {
     // If start() were async and had an `await` before getUserMedia, this assertion
     // would fail because getUserMedia would not yet have been called at this point.
     expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(1);
-    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledWith({ audio: true });
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledWith({ audio: { echoCancellation: false } });
 
     // Now await until state transitions to recording (the promise resolves).
     // With autoCommit:true the "starting" intermediate is skipped.
