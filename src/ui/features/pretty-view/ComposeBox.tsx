@@ -1444,11 +1444,10 @@ export function ComposeBox({
     setChipStripHeight(Math.ceil(el.getBoundingClientRect().height));
     // JSDOM does not implement ResizeObserver — guard so tests don't crash.
     if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      const h = entry.contentRect?.height ?? 0;
-      setChipStripHeight(Math.ceil(h));
+    // Measure the same box as the priming read (padding included) so the
+    // textarea's padding doesn't settle a few pixels after the row appears.
+    const observer = new ResizeObserver(() => {
+      setChipStripHeight(Math.ceil(el.getBoundingClientRect().height));
     });
     observer.observe(el);
     return () => {

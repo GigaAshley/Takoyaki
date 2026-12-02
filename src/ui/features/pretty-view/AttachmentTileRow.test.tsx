@@ -1,7 +1,27 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
-import { AttachmentTileRow, pickPeekGap, PHOTO_TILE_PX, FILE_TILE_PX } from "./AttachmentTileRow";
+import { render, screen, fireEvent, act } from "@testing-library/react";
+import {
+  AttachmentTileRow,
+  pickPeekGap,
+  PHOTO_TILE_PX,
+  FILE_TILE_PX,
+  FADE_PX,
+  PEEK_MIN,
+  PEEK_MAX,
+} from "./AttachmentTileRow";
 import type { StagedAttachmentLike } from "./AttachmentChipStrip";
+
+// jsdom has no image decoding — previews resolve to a fake thumbnail URL,
+// or fail for files named "broken.*".
+let thumbN = 0;
+vi.mock("./attachment-thumbnail", () => ({
+  makeThumbnail: vi.fn((file: File, stillWanted: () => boolean) => {
+    if (!stillWanted()) return Promise.resolve(null);
+    if (file.name.startsWith("broken")) return Promise.reject(new Error("undecodable"));
+    return Promise.resolve(`blob:thumb/${++thumbN}`);
+  }),
+}));
+const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
 const photo = (tempId: string, over: Partial<StagedAttachmentLike> = {}): StagedAttachmentLike => ({
   tempId,
@@ -21,16 +41,18 @@ const doc = (tempId: string, over: Partial<StagedAttachmentLike> = {}): StagedAt
 });
 
 describe("pickPeekGap", () => {
-  it("leaves the tile at the edge between a quarter and three quarters shown", () => {
+  it("leaves the tile at the edge partly shown, wider than the fade", () => {
     const widths = Array(17).fill(PHOTO_TILE_PX);
-    for (let viewport = 280; viewport <= 1000; viewport++) {
+    for (let viewport = 300; viewport <= 1000; viewport++) {
       const gap = pickPeekGap(widths, viewport);
       let x = 0;
       for (const w of widths) {
         if (x < viewport && x + w > viewport) {
           const shown = (viewport - x) / w;
-          expect(shown).toBeGreaterThanOrEqual(0.25);
-          expect(shown).toBeLessThanOrEqual(0.75);
+          expect(shown).toBeGreaterThanOrEqual(PEEK_MIN);
+          expect(shown).toBeLessThanOrEqual(PEEK_MAX);
+          // The visible sliver is wider than the fade over it.
+          expect(viewport - x).toBeGreaterThan(FADE_PX);
           break;
         }
         x += w + gap;
@@ -47,8 +69,8 @@ describe("pickPeekGap", () => {
     for (const w of widths) {
       if (x < 358 && x + w > 358) {
         const shown = (358 - x) / w;
-        expect(shown).toBeGreaterThanOrEqual(0.25);
-        expect(shown).toBeLessThanOrEqual(0.75);
+        expect(shown).toBeGreaterThanOrEqual(PEEK_MIN);
+        expect(shown).toBeLessThanOrEqual(PEEK_MAX);
         break;
       }
       x += w + gap;
@@ -63,8 +85,7 @@ describe("pickPeekGap", () => {
 
 describe("AttachmentTileRow", () => {
   beforeEach(() => {
-    let n = 0;
-    URL.createObjectURL = vi.fn(() => `blob:test/${++n}`);
+    thumbN = 0;
     URL.revokeObjectURL = vi.fn();
   });
   afterEach(() => vi.restoreAllMocks());
@@ -74,22 +95,23 @@ describe("AttachmentTileRow", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("shows pictures as previews and other files as file tiles, in one row", () => {
+  it("shows pictures as small previews and other files as file tiles, in one row", async () => {
     render(<AttachmentTileRow attachments={[photo("a"), doc("b"), photo("c")]} onRemove={vi.fn()} />);
+    await flush();
     const tiles = screen.getAllByTestId("attachment-chip");
     expect(tiles.map((t) => t.getAttribute("data-kind"))).toEqual(["photo", "file", "photo"]);
-    expect(screen.getByAltText("a.jpeg").getAttribute("src")).toMatch(/^blob:/);
+    expect(screen.getByAltText("a.jpeg").getAttribute("src")).toMatch(/^blob:thumb\//);
     expect(screen.getByText("b.pdf")).toBeTruthy();
     expect(screen.getByTestId("attachment-chip-strip").getAttribute("data-layout")).toBe("row");
   });
 
-  it("a picture that can't be drawn becomes a file tile", () => {
-    render(<AttachmentTileRow attachments={[photo("a")]} onRemove={vi.fn()} />);
-    fireEvent.error(screen.getByAltText("a.jpeg"));
+  it("a picture that can't be drawn becomes a file tile", async () => {
+    render(<AttachmentTileRow attachments={[photo("broken")]} onRemove={vi.fn()} />);
+    await flush();
     const tile = screen.getByTestId("attachment-chip");
     expect(tile.getAttribute("data-kind")).toBe("file");
-    expect(screen.getByText("a.jpeg")).toBeTruthy();
-    expect(URL.revokeObjectURL).toHaveBeenCalled();
+    expect(screen.getByText("broken.jpeg")).toBeTruthy();
+    expect(screen.queryByRole("img", { name: "broken.jpeg" })).toBeNull();
   });
 
   it("each tile removes only itself", () => {
@@ -100,10 +122,25 @@ describe("AttachmentTileRow", () => {
     expect(onRemove).toHaveBeenCalledTimes(1);
   });
 
-  it("releases a preview when its tile goes away", () => {
-    const { rerender } = render(<AttachmentTileRow attachments={[photo("a"), photo("b")]} onRemove={vi.fn()} />);
-    rerender(<AttachmentTileRow attachments={[photo("b")]} onRemove={vi.fn()} />);
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:test/1");
+  it("releases a preview when its tile goes away", async () => {
+    const a = photo("a");
+    const b = photo("b");
+    const { rerender } = render(<AttachmentTileRow attachments={[a, b]} onRemove={vi.fn()} />);
+    await flush();
+    const aSrc = screen.getByAltText("a.jpeg").getAttribute("src");
+    rerender(<AttachmentTileRow attachments={[b]} onRemove={vi.fn()} />);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith(aSrc);
+  });
+
+  it("keeps the same preview while upload status changes", async () => {
+    const a = photo("a");
+    const { rerender } = render(<AttachmentTileRow attachments={[a]} onRemove={vi.fn()} />);
+    await flush();
+    const src = screen.getByAltText("a.jpeg").getAttribute("src");
+    rerender(<AttachmentTileRow attachments={[{ ...a, status: "uploading", bytesUploaded: 10 }]} onRemove={vi.fn()} />);
+    await flush();
+    expect(screen.getByAltText("a.jpeg").getAttribute("src")).toBe(src);
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
   });
 
   it("shows per-tile upload progress, done tick, and failure with a reason on tap", () => {
@@ -120,24 +157,39 @@ describe("AttachmentTileRow", () => {
     const bar = screen.getByRole("progressbar");
     expect(bar.getAttribute("aria-label")).toBe("Upload progress for a.jpeg");
     expect(bar.getAttribute("aria-valuenow")).toBe("50");
-    expect(screen.getByLabelText("Upload complete")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Upload complete" })).toBeTruthy();
 
-    expect(screen.queryByTestId("attachment-error-reason")).toBeNull();
+    const reason = screen.getByTestId("attachment-error-reason");
+    expect(reason.textContent).toBe("");
     fireEvent.click(screen.getByLabelText(/Upload failed: c\.pdf/));
-    expect(screen.getByTestId("attachment-error-reason").textContent).toBe("c.pdf: connection dropped");
+    expect(reason.textContent).toBe("c.pdf: connection dropped");
     fireEvent.click(screen.getByLabelText(/Upload failed: c\.pdf/));
-    expect(screen.queryByTestId("attachment-error-reason")).toBeNull();
+    expect(reason.textContent).toBe("");
     // A failed file can still be removed on its own.
     expect(screen.getByLabelText("Remove attachment c.pdf")).toBeTruthy();
+  });
+
+  it("hovering the failure mark with a mouse shows the reason; leaving hides it", () => {
+    render(<AttachmentTileRow attachments={[doc("c", { status: "error", error: "too big" })]} onRemove={vi.fn()} />);
+    const mark = screen.getByLabelText(/Upload failed: c\.pdf/);
+    const reason = screen.getByTestId("attachment-error-reason");
+    fireEvent.pointerEnter(mark, { pointerType: "mouse" });
+    expect(reason.textContent).toBe("c.pdf: too big");
+    fireEvent.pointerLeave(mark, { pointerType: "mouse" });
+    expect(reason.textContent).toBe("");
+    // A tap-opened reason survives the pointer leaving.
+    fireEvent.click(mark);
+    fireEvent.pointerLeave(mark, { pointerType: "mouse" });
+    expect(reason.textContent).toBe("c.pdf: too big");
   });
 
   it("drops the reason line when the failed file is removed", () => {
     const failed = doc("c", { status: "error", error: "nope" });
     const { rerender } = render(<AttachmentTileRow attachments={[photo("a"), failed]} onRemove={vi.fn()} />);
     fireEvent.click(screen.getByLabelText(/Upload failed: c\.pdf/));
-    expect(screen.getByTestId("attachment-error-reason")).toBeTruthy();
+    expect(screen.getByTestId("attachment-error-reason").textContent).not.toBe("");
     rerender(<AttachmentTileRow attachments={[photo("a")]} onRemove={vi.fn()} />);
-    expect(screen.queryByTestId("attachment-error-reason")).toBeNull();
+    expect(screen.getByTestId("attachment-error-reason").textContent).toBe("");
   });
 
   it("a plain mouse wheel scrolls the row sideways and never passes through", () => {
@@ -152,6 +204,16 @@ describe("AttachmentTileRow", () => {
     const zoom = new WheelEvent("wheel", { deltaY: 40, ctrlKey: true, cancelable: true, bubbles: true });
     row.dispatchEvent(zoom);
     expect(zoom.defaultPrevented).toBe(false);
+  });
+
+  it("sideways trackpad swipes are left to the browser", () => {
+    render(<AttachmentTileRow attachments={[photo("a"), photo("b")]} onRemove={vi.fn()} />);
+    const row = screen.getByRole("list");
+    row.scrollLeft = 0;
+    const ev = new WheelEvent("wheel", { deltaX: 30, deltaY: 2, cancelable: true, bubbles: true });
+    row.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false);
+    expect(row.scrollLeft).toBe(0);
   });
 
   it("the wheel works when the first attachment arrives after mount", () => {
