@@ -60,14 +60,16 @@
  *     disabled), replies wait and the ticks go quiet. Sending and the agent's
  *     work carry on. Resume carries on where it was; back into listening
  *     plays "your turn".
- *   - The phone taking the audio (a call: the mic is muted or ended, or the
- *     AudioContext goes "interrupted"; or exact-zero sound for DEAD_SOUND_MS)
- *     is the same pause, and the mic is let go. When the phone gives the
- *     sound back (the interrupted context runs again — the call watch nudges
- *     it), voice mode carries on by itself: iOS hands the mic back without a
- *     tap then. The play tap does the same at any time, inside the gesture.
- *     If taking the mic back fails, it stays paused and says so. A pause the
- *     user made never carries on by itself.
+ *   - The phone taking the audio (a call: the mic ends, or the AudioContext
+ *     goes "interrupted"; or exact-zero sound for DEAD_SOUND_MS) is the same
+ *     pause, and the mic is let go. Only the play tap carries on — it takes
+ *     the mic back inside the gesture (a page taking it back by itself after
+ *     a call got only silence). If taking the mic back fails, it stays paused
+ *     and says so.
+ *   - The mic muted on its own (a headset or OS mute button) is not a pause:
+ *     listening holds — words so far kept, the turn-end clock stopped — and
+ *     carries on when it's unmuted. Replies are still read meanwhile. A call
+ *     mutes the mic too, but also interrupts the AudioContext, which pauses.
  *   - Holds a screen wake lock: mobile browsers suspend the page (and kill the
  *     mic) when the screen locks, so "phone in pocket" needs the screen kept on.
  *
@@ -162,8 +164,6 @@ export const RECOVER_MIC_TIMEOUT_MS = 6000;
 /** Call watch (while paused by the phone): how often it looks, and for how long. */
 export const CALL_WATCH_TICK_MS = 2000;
 export const CALL_WATCH_MAX_MS = 15 * 60_000;
-/** Carrying on by itself: how long a fresh sound context may take to start. */
-const FRESH_CONTEXT_WAIT_MS = 1000;
 
 /** Why the mic is being asked for: voice mode starting, after the manual mic, or the play tap after an interruption. */
 type MicRequestKind = "start" | "reacquire" | "recover";
@@ -514,8 +514,9 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
   const acquiringRef = useRef(false); // getUserMedia in flight
   /** The phone took the audio: the mic was let go, and the play tap takes it back. */
   const micLostRef = useRef(false);
-  /** The current pause was made by the phone taking the audio, not by the user. */
-  const pausedByPhoneRef = useRef(false);
+  /** The mic is muted (headset / OS mute): listening holds until it unmutes. */
+  const micMutedRef = useRef(false);
+  const mutedAtRef = useRef(0);
   /** Set by that tap until real sound arrives — failing again now gets a note. */
   const recoveringRef = useRef(false);
   const interruptRef = useRef<(reason: string, failedRetake?: boolean) => void>(() => {});
@@ -983,9 +984,8 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
    * the phone reports during and after the call (sound context state, page
    * visible/focused, devices) and nudges the sound context the way coming
    * back to the page does; the phone refuses that while the call holds the
-   * audio. Once a context the phone interrupted has run again for a tick
-   * (the call is over), voice mode carries on by itself — unless the user
-   * paused it themselves.
+   * audio. Ends once a context the phone interrupted runs again (the call
+   * is over); voice mode stays paused until the play tap.
    */
   const callWatchRef = useRef<{
     timer: ReturnType<typeof setInterval>;
@@ -1051,23 +1051,9 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
     }
     // The phone gave the sound back: the call is likely over.
     if (state === "running" && w.sawNotRunning) {
-      if (w.backAt === null) {
-        w.backAt = now;
-        log(`call-watch-context-back afterMs=${Math.round(now - w.startedAt)} ${describePage()}`);
-      }
-      // One more tick of running before carrying on: the phone may still be
-      // moving the audio back (e.g. to earbuds).
-      if (now - w.backAt < CALL_WATCH_TICK_MS) return;
-      if (!pausedRef.current || !micLostRef.current) {
-        stopCallWatch("not-paused");
-        return;
-      }
-      if (!pausedByPhoneRef.current) {
-        stopCallWatch("user-paused");
-        return;
-      }
+      w.backAt = now;
+      log(`call-watch-context-back afterMs=${Math.round(now - w.startedAt)} ${describePage()}`);
       stopCallWatch("context-back");
-      resumeRef.current("auto");
     }
   };
 
@@ -1528,6 +1514,15 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
       if (!acquiringRef.current) acquireStreamRef.current();
       return;
     }
+    // Mic muted (headset / OS mute): hold listening, keeping what was said.
+    if (micMutedRef.current) {
+      if (vadTimerRef.current !== null) {
+        if (pieceSpeechRef.current) closePieceRef.current();
+        stopListening();
+      }
+      updateTickingRef.current();
+      return;
+    }
     if (vadTimerRef.current === null) beginListening();
     else refreshListeningPhase();
     updateTickingRef.current();
@@ -1569,6 +1564,7 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
 
   /** Forget the current stream (and its recorder/VAD) without leaving voice mode. */
   function dropStream() {
+    micMutedRef.current = false;
     stopListening();
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
@@ -1593,15 +1589,29 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
     for (const track of stream.getAudioTracks()) {
       // A stream re-acquired while paused stays silent.
       track.enabled = !pausedRef.current;
-      // The phone muting or ending the mic (a call, Siri, another app taking
-      // audio) is an interruption: pause, keep everything, let go of the mic.
-      // The manual mic taking it over is not — it is re-acquired once released.
+      // The mic muted on its own (headset / OS mute button) holds listening
+      // until it unmutes; a call also interrupts the sound context, which
+      // pauses. The manual mic taking it over is neither — it is re-acquired
+      // once released.
       track.onmute = () => {
         console.warn(`[voice-mode] mic-track-muted suspended=${argsRef.current.suspended} ${tagRef.current}`);
         if (!activeRef.current || streamRef.current !== stream || argsRef.current.suspended) return;
-        interruptRef.current("mic-muted");
+        if (micMutedRef.current) return;
+        micMutedRef.current = true;
+        mutedAtRef.current = performance.now();
+        log(`mic-muted-hold paused=${pausedRef.current} midSpeech=${pieceSpeechRef.current} draftPieces=${piecesRef.current.length}`);
+        pumpRef.current();
       };
-      track.onunmute = () => console.info(`[voice-mode] mic-track-unmuted ${tagRef.current}`);
+      track.onunmute = () => {
+        console.info(`[voice-mode] mic-track-unmuted ${tagRef.current}`);
+        if (!activeRef.current || streamRef.current !== stream || !micMutedRef.current) return;
+        micMutedRef.current = false;
+        const mutedMs = performance.now() - mutedAtRef.current;
+        // The timed turn end picks up where it was when the mute began.
+        lastSpeechAtRef.current += mutedMs;
+        log(`mic-unmuted-carry-on mutedMs=${Math.round(mutedMs)} paused=${pausedRef.current}`);
+        pumpRef.current();
+      };
       track.onended = () => {
         if (!activeRef.current || streamRef.current !== stream) return;
         console.warn(`[voice-mode] mic-track-ended suspended=${argsRef.current.suspended} ${tagRef.current}`);
@@ -1626,6 +1636,12 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
       interruptRef.current("mic-muted");
       return;
     }
+    // Arrived already muted (headset / OS mute): hold until it unmutes.
+    if (stream.getAudioTracks().some((t) => t.muted)) {
+      micMutedRef.current = true;
+      mutedAtRef.current = performance.now();
+      log("mic-muted-hold at=attach");
+    }
     const wasListening = vadTimerRef.current !== null;
     pumpRef.current();
     // Carried on after an interruption: tell the user it's their turn again.
@@ -1636,10 +1652,7 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
     if (!activeRef.current || failingRef.current) return;
     recoveringRef.current = false;
     log(`interrupted reason=${reason} wasPaused=${pausedRef.current} failedRetake=${failedRetake} ${describeTracks(streamRef.current)}`);
-    if (!pausedRef.current) {
-      pauseRef.current();
-      pausedByPhoneRef.current = true;
-    }
+    if (!pausedRef.current) pauseRef.current();
     // Let go of the mic while the phone holds it, including one still being
     // asked for; the play tap takes it back.
     cancelMicRequest();
@@ -1726,6 +1739,7 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
     heldRef.current = null;
     setHeldReply(false);
     micLostRef.current = false;
+    micMutedRef.current = false;
     recoveringRef.current = false;
     setPaused(false);
     setErrorMessage(null);
@@ -1765,7 +1779,6 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
       micLostRef.current = true;
     }
     recoveringRef.current = false;
-    pausedByPhoneRef.current = false;
     pausedRef.current = true;
     pausedAtRef.current = performance.now();
     setPaused(true);
@@ -1794,109 +1807,27 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
     );
   };
 
-  /** "tap" = the play tap (a user gesture); "auto" = the phone gave the sound back after a call. */
-  const resume = (by: "tap" | "auto" = "tap") => {
+  const resume = () => {
     pausedRef.current = false;
-    pausedByPhoneRef.current = false;
     setPaused(false);
     const pausedMs = performance.now() - pausedAtRef.current;
     // The timed turn end picks up where it was when the pause began.
     lastSpeechAtRef.current += pausedMs;
     for (const track of streamRef.current?.getAudioTracks() ?? []) track.enabled = true;
-    // After an interruption: take the mic (and, from a tap, the sound) back.
+    // After an interruption: take the mic and the sound back, inside the tap.
     if (micLostRef.current) {
-      stopCallWatch(by === "tap" ? "play" : "auto");
+      stopCallWatch("play");
       micLostRef.current = false;
       recoveringRef.current = true;
       setErrorMessage(null);
       dropStream();
       // A fresh sound context too: the one the phone interrupted gives only
-      // silence from a new mic, even once it runs again (seen on a real
-      // call). From a tap the fresh one always starts.
-      const oldCues = cuesRef.current;
-      const oldCtx = ctxRef.current;
-      const dropOld = () => {
-        oldCues?.stopTicking();
-        oldCues?.dispose();
-        void oldCtx?.close().catch(() => {});
-      };
-      if (by === "tap") {
-        dropOld();
-        openAudioRef.current();
-        requestMicRef.current("recover");
-      } else {
-        // Carrying on by itself, outside a tap: the phone won't start a fresh
-        // context on its own (seen on a real call), but a page that is
-        // capturing gets looser rules — so take the mic first, then try a
-        // fresh context, and keep the old one if it won't run. The mic
-        // counts as being asked for meanwhile, so listening doesn't ask on
-        // its own.
-        acquiringRef.current = true;
-        const gen = acquireGenRef.current;
-        const micP = navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        });
-        const releaseMic = () => {
-          micP.then((st) => st.getTracks().forEach((t) => t.stop()), () => {});
-        };
-        // Off, overtaken (a pause dropped the request, or a tap took over) or
-        // paused again: let the mic go and leave it for the next resume.
-        const bailed = () => {
-          if (!activeRef.current) {
-            releaseMic();
-            return true;
-          }
-          const overtaken = gen !== acquireGenRef.current;
-          if (!overtaken && !pausedRef.current) return false;
-          releaseMic();
-          if (!overtaken) acquiringRef.current = false;
-          if (pausedRef.current) {
-            micLostRef.current = true;
-            recoveringRef.current = false;
-          }
-          return true;
-        };
-        void micP
-          .then(
-            () => true,
-            () => false,
-          )
-          .then((gotMic) => {
-            if (bailed()) return;
-            // No mic: the request's own failure handling says so.
-            if (!gotMic) {
-              requestMicRef.current("recover", micP);
-              return;
-            }
-            openAudioRef.current();
-            const fresh = ctxRef.current;
-            const freshCues = cuesRef.current;
-            const settled =
-              fresh && fresh !== oldCtx
-                ? Promise.race([
-                    fresh.resume().catch(() => {}),
-                    new Promise<void>((r) => setTimeout(r, FRESH_CONTEXT_WAIT_MS)),
-                  ])
-                : Promise.resolve();
-            void settled.then(() => {
-              // Turned off meanwhile: the teardown closed the fresh one.
-              if (!activeRef.current) dropOld();
-              else {
-                const running = !!fresh && fresh !== oldCtx && fresh.state === "running";
-                log(`auto-resume-context fresh=${fresh?.state ?? "none"} using=${running ? "fresh" : "old"}`);
-                if (running) dropOld();
-                else if (fresh && fresh !== oldCtx && ctxRef.current === fresh) {
-                  freshCues?.dispose();
-                  void fresh.close().catch(() => {});
-                  ctxRef.current = oldCtx;
-                  cuesRef.current = oldCues;
-                }
-              }
-              if (bailed()) return;
-              requestMicRef.current("recover", micP);
-            });
-          });
-      }
+      // silence from a new mic, even once it runs again (seen on a real call).
+      cuesRef.current?.stopTicking();
+      cuesRef.current?.dispose();
+      void ctxRef.current?.close().catch(() => {});
+      openAudioRef.current();
+      requestMicRef.current("recover");
     }
     const held = heldRef.current;
     heldRef.current = null;
@@ -1909,7 +1840,7 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
     } else if (held?.kind === "button" && resumeButtonSpeech(held.owner)) {
       carried = "button"; // the button's state change re-runs the pump
     }
-    log(`resumed by=${by} carried=${carried} pausedMs=${Math.round(pausedMs)} queued=${queueRef.current.length}`);
+    log(`resumed carried=${carried} pausedMs=${Math.round(pausedMs)} queued=${queueRef.current.length}`);
     if (carried !== "none") return;
     const wasListening = vadTimerRef.current !== null;
     pumpRef.current();

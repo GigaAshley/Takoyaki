@@ -156,10 +156,11 @@ type MockTrack = {
   stop: ReturnType<typeof vi.fn>;
   onended: null | (() => void);
   onmute?: null | (() => void);
+  onunmute?: null | (() => void);
   enabled: boolean;
   muted?: boolean;
 };
-const track: MockTrack = { stop: vi.fn(), onended: null, onmute: null, enabled: true, muted: false };
+const track: MockTrack = { stop: vi.fn(), onended: null, onmute: null, onunmute: null, enabled: true, muted: false };
 const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
 const getUserMedia = vi.fn();
 const wakeLockRelease = vi.fn().mockResolvedValue(undefined);
@@ -1524,7 +1525,7 @@ describe("useVoiceMode — interruptions", () => {
     setVoiceModeSettings({ endOfTurn: "phrase", sendPhrase: "over" });
     const send = vi.fn(() => true);
     const { result } = await startVoiceMode(baseArgs({ send }));
-    act(() => track.onmute?.());
+    act(() => track.onended?.());
     await flush();
     expect(result.current.phase).toBe("paused");
     freshMic();
@@ -1617,7 +1618,7 @@ describe("useVoiceMode — interruptions", () => {
   it("an interruption while already paused keeps the pause and takes the mic back on play", async () => {
     const { result } = await startVoiceMode();
     act(() => result.current.togglePause());
-    act(() => track.onmute?.());
+    act(() => track.onended?.());
     await flush();
     expect(result.current.paused).toBe(true);
     expect(track.stop).toHaveBeenCalled();
@@ -1692,7 +1693,7 @@ describe("useVoiceMode — interruptions", () => {
 
   it("play after an interruption starts a fresh sound context", async () => {
     const { result } = await startVoiceMode();
-    act(() => track.onmute?.());
+    act(() => track.onended?.());
     await flush();
     freshMic();
     act(() => result.current.togglePause());
@@ -1711,122 +1712,43 @@ describe("useVoiceMode — interruptions", () => {
     expect(result.current.paused).toBe(false);
   });
 
-  it("after a call, voice mode carries on by itself once the phone gives the sound back", async () => {
+  it("after a call, voice mode stays paused when the phone gives the sound back; play carries on", async () => {
     const send = vi.fn(() => true);
     const { result } = await startVoiceMode(baseArgs({ send }));
     transcribeReturns("before the call");
     setLevel(0.2);
     await flush(600);
     const ctx = MockAudioContext.instances[0];
+    // A call on iOS: the mic mutes, then the sound context is interrupted.
+    track.muted = true;
+    act(() => track.onmute?.());
     ctx.state = "interrupted";
     act(() => ctx.onstatechange?.());
     setLevel(0);
     await flush();
     expect(result.current.paused).toBe(true);
-    ctx.resume.mockClear();
-    // During the call: the context is only nudged; the mic is left to the phone.
-    await flush(CALL_WATCH_TICK_MS * 3);
-    expect(ctx.resume).toHaveBeenCalled();
-    expect(getUserMedia).toHaveBeenCalledTimes(1);
-    expect(result.current.paused).toBe(true);
+    expect(track.stop).toHaveBeenCalled();
 
-    // The call ends: the phone gives the sound back.
-    cuesPlayed.length = 0;
+    // The call ends: nothing carries on, and the mic isn't asked for.
     ctx.state = "running";
-    const mic = freshMic();
-    await flush(CALL_WATCH_TICK_MS * 2);
-    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    await flush(CALL_WATCH_TICK_MS * 10);
+    expect(result.current.paused).toBe(true);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
+
+    freshMic();
+    act(() => result.current.togglePause());
+    await flush();
     expect(result.current.paused).toBe(false);
-    expect(result.current.errorMessage).toBeNull();
-    expect(mic.stop).not.toHaveBeenCalled();
-    expect(mic.enabled).toBe(true);
-    // A fresh sound context replaces the one the call interrupted.
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
     expect(MockAudioContext.instances).toHaveLength(2);
-    expect(MockAudioContext.instances[0].close).toHaveBeenCalled();
-    expect(MockAudioContext.instances[1].close).not.toHaveBeenCalled();
-    expect(cuesPlayed).toContain("yourTurn");
+    expect(ctx.close).toHaveBeenCalled();
     transcribeReturns("after the call");
     await sayUtterance();
     expect(send).toHaveBeenCalledWith("before the call after the call", expect.any(String));
-    // Nothing more is asked of the mic.
-    await flush(CALL_WATCH_TICK_MS * 10);
-    expect(getUserMedia).toHaveBeenCalledTimes(2);
   });
 
-  it("a reply held mid-sentence by a call carries on by itself when the call ends", async () => {
-    const { result, rerender } = await startVoiceMode();
-    rerender(baseArgs({ messages: [reply("first", "a1")] }));
-    await flush();
-    act(() => players[0].opts.onCanPlay?.());
-    const ctx = MockAudioContext.instances[0];
-    ctx.state = "interrupted";
-    act(() => ctx.onstatechange?.());
-    await flush();
-    expect(players[0].pause).toHaveBeenCalledTimes(1);
-    ctx.state = "running";
-    freshMic();
-    await flush(CALL_WATCH_TICK_MS * 2);
-    expect(result.current.paused).toBe(false);
-    expect(players[0].resume).toHaveBeenCalledTimes(1);
-    expect(players[0].stop).not.toHaveBeenCalled();
-    expect(result.current.phase).toBe("speaking");
-  });
-
-  it("carrying on by itself keeps the old sound context when a fresh one won't start", async () => {
-    const { result } = await startVoiceMode();
-    const ctx = MockAudioContext.instances[0];
-    ctx.state = "interrupted";
-    act(() => ctx.onstatechange?.());
-    await flush();
-    ctx.state = "running";
-    freshMic();
-    // The next context made stays suspended.
-    const origPush = MockAudioContext.instances.push.bind(MockAudioContext.instances);
-    MockAudioContext.instances.push = (c: MockAudioContext) => {
-      c.state = "suspended";
-      c.resume = vi.fn(() => new Promise<undefined>(() => {}));
-      return origPush(c);
-    };
-    try {
-      await flush(CALL_WATCH_TICK_MS * 2);
-      await flush(1100);
-    } finally {
-      MockAudioContext.instances.push = origPush;
-    }
-    expect(MockAudioContext.instances).toHaveLength(2);
-    expect(MockAudioContext.instances[1].close).toHaveBeenCalled();
-    expect(ctx.close).not.toHaveBeenCalled();
-    expect(result.current.paused).toBe(false);
-    expect(getUserMedia).toHaveBeenCalledTimes(2);
-  });
-
-  it("turning voice mode off while it carries on by itself leaves nothing open", async () => {
-    const { result } = await startVoiceMode();
-    const ctx = MockAudioContext.instances[0];
-    ctx.state = "interrupted";
-    act(() => ctx.onstatechange?.());
-    await flush();
-    ctx.state = "running";
-    const mic = freshMic();
-    const origPush = MockAudioContext.instances.push.bind(MockAudioContext.instances);
-    MockAudioContext.instances.push = (c: MockAudioContext) => {
-      c.resume = vi.fn(() => new Promise<undefined>(() => {}));
-      return origPush(c);
-    };
-    try {
-      await flush(CALL_WATCH_TICK_MS * 2);
-      act(() => result.current.stop());
-      await flush(1100);
-    } finally {
-      MockAudioContext.instances.push = origPush;
-    }
-    expect(ctx.close).toHaveBeenCalled();
-    // The mic taken first is let go.
-    expect(getUserMedia).toHaveBeenCalledTimes(2);
-    expect(mic.stop).toHaveBeenCalled();
-  });
-
-  it("a pause the user made before the call does not carry on by itself", async () => {
+  it("a pause the user made before the call stays paused after it", async () => {
     const { result } = await startVoiceMode();
     act(() => result.current.togglePause());
     await flush();
@@ -1846,33 +1768,58 @@ describe("useVoiceMode — interruptions", () => {
     expect(getUserMedia).toHaveBeenCalledTimes(2);
   });
 
-  it("if the mic is still taken when it carries on by itself, it stays paused and says so", async () => {
-    const { result } = await startVoiceMode();
-    const ctx = MockAudioContext.instances[0];
-    ctx.state = "interrupted";
-    act(() => ctx.onstatechange?.());
-    await flush();
-    ctx.state = "running";
-    freshMic({ muted: true });
-    await flush(CALL_WATCH_TICK_MS * 2);
-    expect(result.current.paused).toBe(true);
-    expect(result.current.errorMessage).toMatch(/still in use/);
-    // It doesn't keep retrying by itself; play does.
-    await flush(CALL_WATCH_TICK_MS * 10);
-    expect(getUserMedia).toHaveBeenCalledTimes(2);
-    freshMic();
-    act(() => result.current.togglePause());
-    await flush();
+  it("muting the mic holds listening with the words kept; unmuting carries on", async () => {
+    const send = vi.fn(() => true);
+    const { result } = await startVoiceMode(baseArgs({ send }));
+    transcribeReturns("before the mute");
+    setLevel(0.2);
+    await flush(600);
+    track.stop.mockClear();
+    track.muted = true;
+    act(() => track.onmute?.());
+    setLevel(0);
+    await flush(TIMED_END_MS * 3);
+    // Not a pause: the mic is kept and nothing is sent while muted.
     expect(result.current.paused).toBe(false);
     expect(result.current.errorMessage).toBeNull();
+    expect(track.stop).not.toHaveBeenCalled();
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
+    // The words from before the mute were kept as a piece.
+    expect(stampedFetch).toHaveBeenCalledTimes(1);
+
+    track.muted = false;
+    act(() => track.onunmute?.());
+    await flush();
+    expect(result.current.phase).toBe("hearing");
+    transcribeReturns("after the mute");
+    await sayUtterance();
+    expect(send).toHaveBeenCalledWith("before the mute after the mute", expect.any(String));
   });
 
-  it("a call that only mutes the mic (the sound context never interrupted) waits for play", async () => {
-    const { result } = await startVoiceMode();
+  it("a reply that arrives while the mic is muted is still read", async () => {
+    const { result, rerender } = await startVoiceMode();
+    track.muted = true;
     act(() => track.onmute?.());
-    await flush(CALL_WATCH_TICK_MS * 10);
-    expect(result.current.paused).toBe(true);
-    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    await flush();
+    rerender(baseArgs({ messages: [reply("first", "a1")] }));
+    await flush();
+    act(() => players[0].opts.onCanPlay?.());
+    expect(result.current.phase).toBe("speaking");
+    expect(result.current.paused).toBe(false);
+  });
+
+  it("a mic that arrives already muted holds until it unmutes", async () => {
+    track.muted = true;
+    const { result } = await startVoiceMode();
+    await flush(DEAD_SOUND_MS * 3);
+    expect(result.current.paused).toBe(false);
+    expect(MockMediaRecorder.instances).toHaveLength(0);
+    track.muted = false;
+    act(() => track.onunmute?.());
+    await flush();
+    expect(result.current.phase).toBe("listening");
+    expect(MockMediaRecorder.instances).toHaveLength(1);
   });
 
   it("call watch: turning voice mode off ends it", async () => {
