@@ -43,6 +43,10 @@ export const WHATS_NEW_NOTES: readonly WhatsNewNote[] = [
     id: "new-conversation-pane",
     text: "New conversations now open in place, as a conversation that hasn't started yet: pick roles, check the name, type what you'd like done and press send. You can also drag the ✏️ pencil into a split.",
   },
+  {
+    id: "ios-home-screen-downloads",
+    text: "On iPhone and iPad, when the app is on your home screen, download buttons now open the share sheet (Save Image, Save to Files, and more) instead of a preview you couldn't get out of.",
+  },
 ];
 
 // Ids of withdrawn notes. Never reuse one: people who saw the old note would
