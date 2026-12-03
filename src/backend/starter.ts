@@ -1589,27 +1589,48 @@ if (process.env.VITEST !== "true") {
       }
 
       // Keeps every substrate host on the pinned Claude Code harness
-      // (distributor/harness-pin.ts). Shares the substrate SSH channels; the
-      // co-located host goes through its systemd --user manager instead.
+      // (distributor/harness-pin.ts) and the pinned Node (distributor/
+      // node-pin.ts) — one job per tool, so neither waits on the other.
+      // Shares the substrate SSH channels; the co-located host goes through
+      // its systemd --user manager instead.
+      const { combinePinReconcilers } = await import(
+        "./distributor/pin-reconciler.js"
+      );
       const { createHarnessReconciler } = await import(
         "./distributor/harness-reconciler.js"
       );
       const { runLocalHarnessReconcile } = await import(
         "./distributor/harness-local.js"
       );
-      const harnessReconciler = createHarnessReconciler<{
+      const { createNodeReconciler } = await import(
+        "./distributor/node-reconciler.js"
+      );
+      const { runLocalNodeReconcile } = await import(
+        "./distributor/node-local.js"
+      );
+      type PinHostRecord = {
         id: string;
         name: string;
         _connDetails: Record<string, unknown>;
-      }>({
+      };
+      const pinDeps = {
         acquireChannel: substrateAcquireChannel as Parameters<
-          typeof createHarnessReconciler
+          typeof createHarnessReconciler<PinHostRecord>
         >[0]["acquireChannel"],
         releaseChannel: substrateReleaseChannel,
-        isLocalHost: (host) => isLocalHostId(parseInt(host.id, 10)),
-        runLocal: (pin) => runLocalHarnessReconcile(pin),
+        isLocalHost: (host: PinHostRecord) => isLocalHostId(parseInt(host.id, 10)),
         now: () => Date.now(),
-      });
+      };
+      const pinReconciler = combinePinReconcilers<PinHostRecord>([
+        createHarnessReconciler<PinHostRecord>({
+          ...pinDeps,
+          runLocal: (pin) => runLocalHarnessReconcile(pin),
+        }),
+        createNodeReconciler<PinHostRecord>({
+          ...pinDeps,
+          runLocal: (pin) => runLocalNodeReconcile(pin),
+        }),
+      ]);
 
       const { catalogForMachine } = await import("./distributor/full-catalog.js");
       const { enabledServices } = await import("./agent-services/admin/grants.js");
@@ -1627,7 +1648,7 @@ if (process.env.VITEST !== "true") {
         now: () => Date.now(),
         retryIntervalMs: 30000,
         persistentFailureThreshold: 3,
-        harnessReconciler,
+        pinReconciler,
         machinePeopleFile: machinePeopleFileFor,
         // Agent services install only where they're switched on.
         catalogFor: async (host) =>

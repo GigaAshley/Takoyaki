@@ -230,13 +230,27 @@ fi
 # supervisor stuck 20h on a hanging `tmux send-keys deco cd`, blocking every identity's
 # matrix_peek/schedule_peek so no dormant agent could wake. 10s bounded, SIGKILL 5s after.
 
+# ---- node: needed by the three settings helpers below ----
+# The fleet's server keeps a pinned Node in ~/.local/bin (first on this service's PATH). If it is
+# missing anyway, say so instead of silently skipping what needs it — once, and again only after
+# node has come back and gone again.
+NODE_MISSING_LOGGED=0
+have_node() {
+  if command -v node >/dev/null 2>&1; then NODE_MISSING_LOGGED=0; return 0; fi
+  if [ "$NODE_MISSING_LOGGED" = 0 ]; then
+    NODE_MISSING_LOGGED=1
+    log "node not found on PATH — skipping $1 (and other steps that need node until it is back; the fleet's pinned Node belongs in ~/.local/bin)"
+  fi
+  return 1
+}
+
 # ---- fleet baseline: ensure Agent Teams (resumable sub-agents) is on for every future session ----
 # CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 must be set user-wide so sub-agents are resumable everywhere.
 # We assert it in ~/.claude/settings.json (read at each claude launch). Idempotent + best-effort:
 # a safe merge that preserves every existing key, and never fails the supervisor. Runs once at start;
 # a session already running won't pick it up until relaunched, but every new session will.
 ensure_agent_teams_env() {
-  command -v node >/dev/null 2>&1 || return 0
+  have_node "the resumable sub-agents setting" || return 0
   node -e '
     const fs=require("fs"),os=require("os"),p=require("path");
     const f=p.join(os.homedir(),".claude","settings.json");
@@ -651,7 +665,7 @@ resolve_memory_wrapper() {
 accept_trust_for_workdir() {
   local wd="$1"
   [ -n "$wd" ] || return 0
-  command -v node >/dev/null 2>&1 || return 0
+  have_node "folder-trust acceptance" || return 0
   node -e '
     const fs=require("fs"),os=require("os"),p=require("path");
     const f=p.join(os.homedir(),".claude.json");
@@ -674,7 +688,7 @@ accept_trust_for_workdir() {
 # via temp file + rename so a failed write can't truncate the file. Called before every launch so a
 # harness rewrite of the file that drops the key is repaired on the next wake.
 dismiss_resume_return_dialog() {
-  command -v node >/dev/null 2>&1 || return 0
+  have_node "the resume usage-limit dialog setting" || return 0
   node -e '
     const fs=require("fs"),os=require("os"),p=require("path");
     const f=p.join(os.homedir(),".claude.json");

@@ -880,7 +880,7 @@ describe("Harness reconciler wiring", () => {
   it("HR1: queues the harness reconcile for every host after its startup sweep", async () => {
     const h = makeDeps({ hosts: [{ id: "h1", name: "one" }, { id: "h2", name: "two" }] });
     const harness = makeHarness();
-    const orch = createServerSubstrateOrchestrator({ ...h.deps, harnessReconciler: harness });
+    const orch = createServerSubstrateOrchestrator({ ...h.deps, pinReconciler: harness });
     await orch.start();
     expect(harness.queue.mock.calls.map((c) => c[0].id)).toEqual(["h1", "h2"]);
     // Queued with the full host record (connDetails) for channel acquisition.
@@ -891,7 +891,7 @@ describe("Harness reconciler wiring", () => {
   it("HR2: queues it for EVERY host on each retry tick, including already-swept ones", async () => {
     const h = makeDeps({ hosts: [{ id: "h1", name: "one" }] });
     const harness = makeHarness();
-    const orch = createServerSubstrateOrchestrator({ ...h.deps, harnessReconciler: harness });
+    const orch = createServerSubstrateOrchestrator({ ...h.deps, pinReconciler: harness });
     await orch.start();
     harness.queue.mockClear();
     vi.mocked(runSweepForHost).mockClear();
@@ -906,7 +906,7 @@ describe("Harness reconciler wiring", () => {
   it("HR3: queues it after an on-add sweepOneHost", async () => {
     const h = makeDeps({ hosts: [{ id: "h9", name: "new" }] });
     const harness = makeHarness();
-    const orch = createServerSubstrateOrchestrator({ ...h.deps, harnessReconciler: harness });
+    const orch = createServerSubstrateOrchestrator({ ...h.deps, pinReconciler: harness });
     await orch.sweepOneHost({ id: "h9", name: "new" });
     for (let i = 0; i < 10; i++) await Promise.resolve();
     expect(harness.queue).toHaveBeenCalledWith(expect.objectContaining({ id: "h9" }));
@@ -915,7 +915,7 @@ describe("Harness reconciler wiring", () => {
   it("HR4: stop() stops the harness reconciler", async () => {
     const h = makeDeps();
     const harness = makeHarness();
-    const orch = createServerSubstrateOrchestrator({ ...h.deps, harnessReconciler: harness });
+    const orch = createServerSubstrateOrchestrator({ ...h.deps, pinReconciler: harness });
     await orch.start();
     orch.stop();
     expect(harness.stop).toHaveBeenCalledTimes(1);
@@ -928,7 +928,7 @@ describe("Harness reconciler wiring — ordering", () => {
     const harness = { queue: vi.fn(), stop: vi.fn() };
     // First sweep fails so the host stays un-swept for the retry tick.
     vi.mocked(runSweepForHost).mockResolvedValueOnce({ itemsChecked: 1, itemsChanged: 0, itemsFailed: 1 });
-    const orch = createServerSubstrateOrchestrator({ ...h.deps, harnessReconciler: harness });
+    const orch = createServerSubstrateOrchestrator({ ...h.deps, pinReconciler: harness });
     await orch.start();
     harness.queue.mockClear();
 
@@ -1169,18 +1169,18 @@ describe("Per-host sweep deadline", () => {
           finishSweep = () => resolve({ itemsChecked: 1, itemsChanged: 0, itemsFailed: 0 });
         }),
     );
-    const harnessReconciler = { queue: vi.fn(), stop: vi.fn() };
+    const pinReconciler = { queue: vi.fn(), stop: vi.fn() };
     const orch = createServerSubstrateOrchestrator({
       ...deps,
-      harnessReconciler: harnessReconciler as never,
+      pinReconciler: pinReconciler as never,
     });
     const p = orch.start();
     await vi.advanceTimersByTimeAsync(HOST_SWEEP_DEADLINE_MS);
     await p;
-    expect(harnessReconciler.queue).not.toHaveBeenCalled();
+    expect(pinReconciler.queue).not.toHaveBeenCalled();
     finishSweep();
     await vi.advanceTimersByTimeAsync(0);
-    expect(harnessReconciler.queue).toHaveBeenCalledTimes(1);
+    expect(pinReconciler.queue).toHaveBeenCalledTimes(1);
     orch.stop();
   });
 

@@ -40,7 +40,14 @@
  * than detail never contain spaces.
  */
 
-import { HARNESS_PIN_PATTERN } from "./harness-pin.js";
+import {
+  buildRemotePinCommand,
+  parsePinResult,
+  type PinAction,
+  type PinResult,
+} from "./pin-result.js";
+
+export const HARNESS_RESULT_PREFIX = "HARNESS_RESULT";
 
 /** Refuse to install below this much free space in $HOME (KiB). The
  *  installer downloads the latest build (~240 MB) as a bootstrapper AND the
@@ -273,84 +280,15 @@ fi
 emit "action=failed wanted=$PIN found=$FOUND reason=verify-failed detail=installer exited 0 but $BIN does not run $PIN"
 `;
 
-export type HarnessAction =
-  | "none"
-  | "relinked"
-  | "installed"
-  | "skipped"
-  | "failed";
+export type HarnessAction = PinAction;
+export type HarnessResult = PinResult;
 
-export interface HarnessResult {
-  action: HarnessAction;
-  wanted: string;
-  found: string;
-  reason?: string;
-  pruned?: string[];
-  detail?: string;
-}
-
-const ACTIONS: ReadonlySet<string> = new Set([
-  "none",
-  "relinked",
-  "installed",
-  "skipped",
-  "failed",
-]);
-
-/**
- * Find the LAST `HARNESS_RESULT` line in the output and parse it. Returns
- * null when there is no well-formed line (the caller treats that as a
- * failed attempt with reason "no-result").
- */
+/** The last `HARNESS_RESULT` line in the output, parsed (null if none). */
 export function parseHarnessResult(output: string | null): HarnessResult | null {
-  if (!output) return null;
-  const lines = output.split("\n").filter((l) => l.startsWith("HARNESS_RESULT "));
-  const line = lines[lines.length - 1];
-  if (!line) return null;
-
-  let body = line.slice("HARNESS_RESULT ".length);
-  let detail: string | undefined;
-  const d = body.indexOf("detail=");
-  if (d >= 0) {
-    detail = body.slice(d + "detail=".length).trim();
-    body = body.slice(0, d);
-  }
-  const kv = new Map<string, string>();
-  for (const tok of body.trim().split(/\s+/)) {
-    const eq = tok.indexOf("=");
-    if (eq > 0) kv.set(tok.slice(0, eq), tok.slice(eq + 1));
-  }
-  const action = kv.get("action");
-  if (!action || !ACTIONS.has(action)) return null;
-
-  const prunedRaw = kv.get("pruned");
-  return {
-    action: action as HarnessAction,
-    wanted: kv.get("wanted") ?? "unknown",
-    found: kv.get("found") ?? "unknown",
-    ...(kv.has("reason") ? { reason: kv.get("reason") } : {}),
-    ...(prunedRaw && prunedRaw !== "none"
-      ? { pruned: prunedRaw.split(",").filter(Boolean) }
-      : {}),
-    ...(detail ? { detail } : {}),
-  };
+  return parsePinResult(HARNESS_RESULT_PREFIX, output);
 }
 
-/**
- * The one-line remote command for the SSH path. The script travels base64'd
- * inside the command (well under the argv cap) and runs from a temp file with
- * stdin closed — NOT `bash -s`, because the installer's children would
- * otherwise inherit (and eat) the script on stdin.
- */
+/** The one-line remote command for the SSH path (see buildRemotePinCommand). */
 export function buildRemoteHarnessCommand(pin: string): string {
-  // The pin is pasted into single quotes below — never accept anything but
-  // an exact version, regardless of what the caller validated.
-  if (!HARNESS_PIN_PATTERN.test(pin)) {
-    throw new Error(`harness pin must be MAJOR.MINOR.PATCH, got "${pin}"`);
-  }
-  const b64 = Buffer.from(HARNESS_RECONCILE_SCRIPT, "utf-8").toString("base64");
-  return (
-    `S=$(mktemp) && printf '%s' '${b64}' | base64 -d > "$S" && ` +
-    `bash "$S" '${pin}' </dev/null; rc=$?; rm -f "$S"; echo "HARNESS_EXIT:$rc"`
-  );
+  return buildRemotePinCommand(HARNESS_RECONCILE_SCRIPT, pin, "HARNESS_EXIT");
 }

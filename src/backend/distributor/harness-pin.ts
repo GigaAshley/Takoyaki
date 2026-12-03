@@ -22,4 +22,4 @@
 export const HARNESS_PIN = "2.1.310";
 
 /** Exact `MAJOR.MINOR.PATCH` — the only pin shape the reconciler accepts. */
-export const HARNESS_PIN_PATTERN = /^\d+\.\d+\.\d+$/;
+export { PIN_PATTERN as HARNESS_PIN_PATTERN } from "./pin-result.js";

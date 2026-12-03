@@ -47,8 +47,6 @@ const ALLOWED: string[] = [
   'description: "Skynet Backend API Reference",',
   // Header line of the server's generated settings file.
   "# Skynet Auto-generated Configuration",
-  // Systemd unit description on the host.
-  "`Skynet harness reconcile (pin ${pin})`",
   // Log field (multi-line log call).
   "a bot can only serve one Skynet account",
   // Startup error for whoever runs the server.

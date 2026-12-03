@@ -47,7 +47,7 @@ import { bundledReaderFromDisk } from "./bundled-reader.js";
 import { readInstanceFileBytes } from "../instance-file/store.js";
 import { systemLogger } from "../utils/logger.js";
 import type { SshChannel } from "../fleet-status/ssh-poll-orchestrator.js";
-import type { HarnessReconciler } from "./harness-reconciler.js";
+import type { PinReconciler } from "./pin-reconciler.js";
 import { isLocalHostId } from "../claude-session/identity-artifact-reader.js";
 import {
   installFleetSubstrateLocally,
@@ -117,12 +117,13 @@ export interface ServerSubstrateOrchestratorDeps {
   persistentFailureThreshold?: number;
 
   /**
-   * Keeps each host on the pinned Claude Code harness (harness-reconciler.ts).
+   * Keeps each host on the pinned tool versions — Claude Code harness and
+   * Node (pin-reconciler.ts; one combined reconciler, each tool its own job).
    * Queued after every host sweep and on every retry tick; it gates itself
    * (converged / in-flight / backoff) and never blocks the sweep. Optional so
    * tests that don't exercise it stay unaffected.
    */
-  harnessReconciler?: HarnessReconciler<SubstrateHostRecord>;
+  pinReconciler?: PinReconciler<SubstrateHostRecord>;
 
   /**
    * How long the serial startup pass waits on one host before moving to the
@@ -156,7 +157,7 @@ export const HOST_SWEEP_DEADLINE_MS = 10 * 60 * 1000;
  * INTO execCommand so a wedged exec closes its channel and frees its
  * per-host semaphore slot. Half the host sweep's deadline, so one slow exec
  * still leaves the sweep room to finish; the one long-running exception
- * (harness install) passes HARNESS_ATTEMPT_TIMEOUT_MS explicitly.
+ * (pinned-tool install) passes its own attempt timeout explicitly.
  */
 export const SUBSTRATE_EXEC_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -650,7 +651,7 @@ export function createServerSubstrateOrchestrator(
 
   /**
    * Startup-pass wrapper: waits for the host's sweep or the deadline,
-   * whichever comes first, then queues the host's harness reconcile — for a
+   * whichever comes first, then queues the host's pinned-tool reconcile — for a
    * sweep that passed its deadline, only once it finally settles, so the two
    * never race to open the host's first SSH client. Never rejects
    * (executeSweeForHost never does).
@@ -665,7 +666,7 @@ export function createServerSubstrateOrchestrator(
     const winner = await Promise.race([sweep, deadline]);
     clearTimeout(timer);
     if (winner === "done") {
-      deps.harnessReconciler?.queue(host);
+      deps.pinReconciler?.queue(host);
       return;
     }
     {
@@ -683,7 +684,7 @@ export function createServerSubstrateOrchestrator(
           hostName: host.name,
           durationMs: deps.now() - startedAt,
         });
-        deps.harnessReconciler?.queue(host);
+        deps.pinReconciler?.queue(host);
       });
     }
   }
@@ -701,7 +702,7 @@ export function createServerSubstrateOrchestrator(
     sweepInFlight.add(host.id);
     queueMicrotask(async () => {
       await executeSweeForHost(host);
-      deps.harnessReconciler?.queue(host);
+      deps.pinReconciler?.queue(host);
     });
   }
 
@@ -734,7 +735,7 @@ export function createServerSubstrateOrchestrator(
         // Await directly in the startup pass (not fire-and-forget) so start()
         // resolves only after all startup sweeps complete (S1/S2/S3 requirements),
         // or a host passes its deadline.
-        // sweepWithDeadline also queues the harness reconcile, which runs
+        // sweepWithDeadline also queues the pinned-tool reconcile, which runs
         // alongside, never inside, the serial pass — queue() is
         // fire-and-forget so a slow install can't hold up the next host.
         await sweepWithDeadline(host);
@@ -750,14 +751,14 @@ export function createServerSubstrateOrchestrator(
         const retryHosts = await deps.listSubstrateHosts();
         for (const h of retryHosts) {
           if (!sweepedThisInstance.has(h.id)) {
-            // The harness reconcile is queued when this sweep finishes rather
+            // The pinned-tool reconcile is queued when this sweep finishes rather
             // than alongside it, so the two don't both try to open the host's
             // first SSH client in the same tick. (A later sweep CAN overlap a
             // long install — harmless once the client is cached.)
             queueSweepForHost(h);
           } else {
             // Self-gating: no-op for converged / in-flight / backing-off hosts.
-            deps.harnessReconciler?.queue(h);
+            deps.pinReconciler?.queue(h);
             void refreshPeopleFile(h);
           }
         }
@@ -782,7 +783,7 @@ export function createServerSubstrateOrchestrator(
       lastPeopleWritten.clear();
       peopleRefreshInFlight.clear();
       peopleRefreshFailing.clear();
-      deps.harnessReconciler?.stop();
+      deps.pinReconciler?.stop();
     },
 
     /**
@@ -820,7 +821,7 @@ export function createServerSubstrateOrchestrator(
       // Pass the resolved hostRecord (with _connDetails), NOT the narrowed input.
       queueMicrotask(async () => {
         await executeSweeForHost(hostRecord);
-        deps.harnessReconciler?.queue(hostRecord);
+        deps.pinReconciler?.queue(hostRecord);
       });
     },
 
