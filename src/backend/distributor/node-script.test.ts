@@ -40,6 +40,7 @@ function publish(v: string, opts: { reports?: string; badSum?: boolean; noSum?: 
   writeExec(path.join(build, "bin", "node"), `#!/bin/bash\necho "${opts.reports ?? `v${v}`}"\n`);
   writeExec(path.join(build, "bin", "npm"), `#!/bin/bash\necho "npm for ${v}"\n`);
   writeExec(path.join(build, "bin", "npx"), `#!/bin/bash\necho "npx for ${v}"\n`);
+  fs.mkdirSync(path.join(build, "lib", "node_modules", "npm"), { recursive: true });
   const rel = path.join(dist, `v${v}`);
   fs.mkdirSync(rel, { recursive: true });
   const lines: string[] = [];
@@ -74,6 +75,7 @@ const binDir = () => path.join(home, ".local", "bin");
 const vdir = () => path.join(home, ".local", "share", "node", "versions");
 const linkOf = (t: string) => fs.readlinkSync(path.join(binDir(), t));
 const versionsOnDisk = () => fs.readdirSync(vdir()).sort();
+const builtinNpmrc = (v: string) => path.join(vdir(), v, "lib", "node_modules", "npm", "npmrc");
 const runNode = () =>
   spawnSync(path.join(binDir(), "node"), ["--version"], { encoding: "utf-8" }).stdout.trim();
 
@@ -102,9 +104,8 @@ describe("node reconcile script", () => {
       expect(linkOf(t)).toBe(path.join(vdir(), "2.0.0", "bin", t));
     }
     expect(runNode()).toBe("v2.0.0");
-    expect(fs.readFileSync(path.join(home, ".npmrc"), "utf-8")).toContain(
-      `prefix=${path.join(home, ".local")}\n`,
-    );
+    expect(fs.readFileSync(builtinNpmrc("2.0.0"), "utf-8")).toBe(`prefix=${path.join(home, ".local")}\n`);
+    expect(fs.existsSync(path.join(home, ".npmrc"))).toBe(false);
     expect(versionsOnDisk()).toEqual(["2.0.0"]);
     // No download or staging leftovers.
     expect(fs.readdirSync(path.join(home, ".cache", "fleet-node")).filter((f) => /node-v|SHASUMS/.test(f))).toEqual([]);
@@ -200,15 +201,16 @@ describe("node reconcile script", () => {
     expect(fs.readdirSync(vdir())).toEqual([]);
   });
 
-  it.each([
-    ["not-linux", "uname", `#!/bin/bash\n[ "$1" = "-s" ] && echo Darwin || echo arm64\n`],
-    ["unsupported-arch", "uname", `#!/bin/bash\n[ "$1" = "-m" ] && echo riscv64 || echo Linux\n`],
-    ["musl", "ldd", `#!/bin/bash\necho "musl libc (x86_64)" >&2\n`],
-    ["no-glibc", "getconf", `#!/bin/bash\nexit 1\n`],
-    ["old-glibc", "getconf", `#!/bin/bash\necho "glibc 2.17"\n`],
-  ])("skips a machine the official build can't serve: %s", (reason, tool, body) => {
+  const noGlibc: [string, string] = ["getconf", `#!/bin/bash\nexit 1\n`];
+  it.each<[string, Array<[string, string]>]>([
+    ["not-linux", [["uname", `#!/bin/bash\n[ "$1" = "-s" ] && echo Darwin || echo arm64\n`]]],
+    ["unsupported-arch", [["uname", `#!/bin/bash\n[ "$1" = "-m" ] && echo riscv64 || echo Linux\n`]]],
+    ["musl", [["ldd", `#!/bin/bash\necho "musl libc (x86_64)" >&2\n`], noGlibc]],
+    ["no-glibc", [noGlibc]],
+    ["old-glibc", [["getconf", `#!/bin/bash\necho "glibc 2.17"\n`]]],
+  ])("skips a machine the official build can't serve: %s", (reason, fakes) => {
     publish("2.0.0");
-    writeExec(path.join(fakeBin, tool), body);
+    for (const [tool, body] of fakes) writeExec(path.join(fakeBin, tool), body);
     const { result } = run(["2.0.0"]);
     expect(result).toMatchObject({ action: "skipped", reason });
     expect(fs.existsSync(path.join(home, ".local"))).toBe(false);
@@ -223,30 +225,69 @@ describe("node reconcile script", () => {
     expect(runNode()).toBe("v2.0.0");
   });
 
-  it("keeps the user's own npm prefix and the rest of ~/.npmrc", () => {
+  it("never touches the user's ~/.npmrc", () => {
     publish("2.0.0");
-    fs.writeFileSync(path.join(home, ".npmrc"), "//registry.npmjs.org/:_authToken=secret\nprefix=/opt/mine\n");
+    const mine = "//registry.npmjs.org/:_authToken=secret\nprefix=/opt/mine\n";
+    fs.writeFileSync(path.join(home, ".npmrc"), mine);
     run(["2.0.0"]);
-    expect(fs.readFileSync(path.join(home, ".npmrc"), "utf-8")).toBe(
-      "//registry.npmjs.org/:_authToken=secret\nprefix=/opt/mine\n",
-    );
+    expect(fs.readFileSync(path.join(home, ".npmrc"), "utf-8")).toBe(mine);
   });
 
-  it("adds the prefix to an existing ~/.npmrc without touching its lines", () => {
-    publish("2.0.0");
-    fs.writeFileSync(path.join(home, ".npmrc"), "//registry.npmjs.org/:_authToken=secret");
-    run(["2.0.0"]);
-    const rc = fs.readFileSync(path.join(home, ".npmrc"), "utf-8");
-    expect(rc.startsWith("//registry.npmjs.org/:_authToken=secret\n")).toBe(true);
-    expect(rc).toMatch(/^prefix=.*\/\.local$/m);
-  });
-
-  it("restores a missing npm prefix on a converged host", () => {
+  it("restores a missing npm prefix in the pinned build on a converged host", () => {
     publish("2.0.0");
     run(["2.0.0"]);
-    fs.rmSync(path.join(home, ".npmrc"));
+    fs.rmSync(builtinNpmrc("2.0.0"));
     expect(run(["2.0.0"]).result).toMatchObject({ action: "none", detail: "already on pin, npm prefix set" });
-    expect(fs.readFileSync(path.join(home, ".npmrc"), "utf-8")).toMatch(/^prefix=/m);
+    expect(fs.readFileSync(builtinNpmrc("2.0.0"), "utf-8")).toBe(`prefix=${path.join(home, ".local")}\n`);
+  });
+
+  it("moves a second hand-placed node aside under a new name instead of overwriting it", () => {
+    publish("2.0.0");
+    writeExec(path.join(binDir(), "node.pre-pin"), "#!/bin/bash\necho first\n");
+    writeExec(path.join(binDir(), "node"), "#!/bin/bash\necho second\n");
+    expect(run(["2.0.0"]).result?.action).toBe("installed");
+    const asides = fs.readdirSync(binDir()).filter((f) => f.startsWith("node.pre-pin")).sort();
+    expect(asides).toHaveLength(2);
+    const bodies = asides.map((f) => fs.readFileSync(path.join(binDir(), f), "utf-8"));
+    expect(bodies.join("")).toContain("echo first");
+    expect(bodies.join("")).toContain("echo second");
+  });
+
+  it("installs on a glibc machine even when a musl loader is also installed", () => {
+    publish("2.0.0");
+    writeExec(path.join(fakeBin, "ldd"), `#!/bin/bash\necho "musl libc (x86_64)" >&2\n`);
+    writeExec(path.join(fakeBin, "getconf"), `#!/bin/bash\necho "glibc 2.39"\n`);
+    expect(run(["2.0.0"]).result?.action).toBe("installed");
+  });
+
+  it("replaces a broken pinned folder that nothing is running", () => {
+    publish("2.0.0");
+    writeExec(path.join(vdir(), "2.0.0", "bin", "node"), "#!/bin/bash\nexit 1\n");
+    expect(run(["2.0.0"]).result?.action).toBe("installed");
+    expect(runNode()).toBe("v2.0.0");
+  });
+
+  it("leaves a broken pinned folder alone while something is running from it", async () => {
+    publish("2.0.0");
+    const node = path.join(vdir(), "2.0.0", "bin", "node");
+    fs.mkdirSync(path.dirname(node), { recursive: true });
+    fs.copyFileSync("/bin/sleep", node); // runs, but doesn't report v2.0.0
+    fs.chmodSync(node, 0o755);
+    const child = spawn(node, ["30"], { stdio: "ignore" });
+    try {
+      await new Promise((r) => setTimeout(r, 200));
+      expect(run(["2.0.0"]).result).toMatchObject({ action: "failed", reason: "verify-failed" });
+      expect(fs.existsSync(node)).toBe(true);
+    } finally {
+      child.kill("SIGKILL");
+    }
+  });
+
+  it("clears staging left by an interrupted run", () => {
+    publish("2.0.0");
+    fs.mkdirSync(path.join(vdir(), ".partial-2.0.0-99999", "bin"), { recursive: true });
+    run(["2.0.0"]);
+    expect(fs.readdirSync(vdir())).toEqual(["2.0.0"]);
   });
 
   it("writes the result line to the result file when given one", () => {

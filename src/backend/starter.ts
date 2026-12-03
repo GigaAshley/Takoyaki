@@ -1511,6 +1511,10 @@ if (process.env.VITEST !== "true") {
       // producers running on the same hostId share ONE pool. Cap history
       // in host-semaphore-registry.ts docblock (48 slots as of 2026-09-24).
 
+      const substratePendingConnects = new Map<
+        string,
+        ReturnType<typeof connectOneShotSub>
+      >();
       async function substrateAcquireChannel(host: {
         id: string;
         name: string;
@@ -1519,11 +1523,29 @@ if (process.env.VITEST !== "true") {
         try {
           // Lazy-init client: reuse existing or open a fresh one-shot connection.
           let client = substrateHostClients.get(host.id);
+          let opened = false;
           if (!client) {
-            client = await connectOneShotSub(
-              host._connDetails as Parameters<typeof connectOneShotSub>[0],
-              10000,
-            );
+            // One connect per host at a time: callers that find no client
+            // while a connect is pending (the sweep and each pinned-tool job
+            // can ask in the same tick) share it instead of opening — and
+            // leaking — a second connection.
+            let pending = substratePendingConnects.get(host.id);
+            const opener = !pending;
+            if (!pending) {
+              pending = connectOneShotSub(
+                host._connDetails as Parameters<typeof connectOneShotSub>[0],
+                10000,
+              );
+              substratePendingConnects.set(host.id, pending);
+            }
+            try {
+              client = await pending;
+            } finally {
+              if (opener) substratePendingConnects.delete(host.id);
+            }
+            opened = opener;
+          }
+          if (opened) {
             substrateHostClients.set(host.id, client);
             enableHostdSubstrate(client);
             // Auto-evict on disconnect so the next acquire creates a fresh client.

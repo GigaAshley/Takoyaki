@@ -1,6 +1,6 @@
 /**
  * node-local.test.ts — Co-located-host Node reconcile: the cheap bind-mount
- * check (all three links + npm prefix), and the shared transient-unit launch
+ * check (all three links + the build's npm prefix), and the shared transient-unit launch
  * carrying the Node script, its own work dir and result prefix.
  */
 import { describe, it, expect, vi } from "vitest";
@@ -16,7 +16,9 @@ const VERSIONS = ".local/share/node/versions";
 function makeDeps(opts: { links?: Record<string, string>; npmrc?: string } = {}) {
   let clock = 0;
   const files = new Map<string, string>();
-  if (opts.npmrc !== undefined) files.set(`${LOCAL}/.npmrc`, opts.npmrc);
+  if (opts.npmrc !== undefined) {
+    files.set(`${LOCAL}/${VERSIONS}/${PIN}/lib/node_modules/npm/npmrc`, opts.npmrc);
+  }
   const links = opts.links ?? {};
   const deps: LocalPinDeps = {
     localHomeRoot: LOCAL,
@@ -58,7 +60,7 @@ const pinnedLinks = (pin: string) =>
 
 describe("runLocalNodeReconcile", () => {
   it("reports none from the bind mount when all three links and the npm prefix are in place", async () => {
-    const { deps } = makeDeps({ links: pinnedLinks(PIN), npmrc: "x=1\nprefix=/home/ubuntu/.local\n" });
+    const { deps } = makeDeps({ links: pinnedLinks(PIN), npmrc: `prefix=${HOST}/.local\n` });
     const out = await runLocalNodeReconcile(PIN, deps);
     expect(parseNodeResult(out)).toMatchObject({ action: "none", found: PIN });
     expect(deps.execFile).not.toHaveBeenCalled();
@@ -66,10 +68,10 @@ describe("runLocalNodeReconcile", () => {
   });
 
   it.each([
-    ["npx links elsewhere", { ...pinnedLinks(PIN), [`${LOCAL}/.local/bin/npx`]: "/usr/bin/npx" }, "prefix=/x\n"],
-    ["another version", pinnedLinks("24.23.0"), "prefix=/x\n"],
-    ["no npm prefix", pinnedLinks(PIN), "//registry/:_authToken=t\n"],
-    ["no .npmrc", pinnedLinks(PIN), undefined],
+    ["npx links elsewhere", { ...pinnedLinks(PIN), [`${LOCAL}/.local/bin/npx`]: "/usr/bin/npx" }, `prefix=${HOST}/.local\n`],
+    ["another version", pinnedLinks("24.23.0"), `prefix=${HOST}/.local\n`],
+    ["the build's npm prefix points elsewhere", pinnedLinks(PIN), "prefix=/somewhere/else\n"],
+    ["the build has no npm config", pinnedLinks(PIN), undefined],
   ])("runs the script on the host when %s", async (_why, links, npmrc) => {
     const { deps, files } = makeDeps({ links, npmrc });
     vi.mocked(deps.execFile).mockImplementation(async (_f, args) => {

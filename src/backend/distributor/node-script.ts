@@ -10,16 +10,25 @@
  * LAYOUT (all in the box user's home, no root anywhere):
  *   ~/.local/share/node/versions/<v>/   one official build per version
  *   ~/.local/bin/{node,npm,npx}         links into the pinned version's bin/
- *   ~/.npmrc  prefix=<home>/.local      global installs land in ~/.local/lib
+ *   versions/<v>/lib/node_modules/npm/npmrc
+ *             prefix=<home>/.local      npm's builtin config in each build:
+ *                                       global installs land in ~/.local/lib
  *                                       + ~/.local/bin, outside every version
- *                                       folder, so they survive a switch
+ *                                       folder, so they survive a switch.
+ *                                       Kept out of ~/.npmrc: that file is the
+ *                                       user's, a prefix there outranks this
+ *                                       one, and nvm refuses to run while it
+ *                                       holds a prefix line.
+ *
+ * Side effect of that prefix: `npm i -g npm` fails (EEXIST on ~/.local/bin/
+ * npm, the pin's link) — npm moves with the pin, not by hand.
  *
  * WHAT THE SCRIPT DOES (args: $1 = pin, $2 = optional result-file path):
  *   1. Machines the official build can't serve → `action=skipped` with a
  *      reason (not-linux, unsupported-arch, musl, no-glibc, old-glibc). The
  *      reconciler treats skipped as settled: no retry, no alert.
  *   2. node, npm and npx already link into versions/<pin> → make sure the
- *      npm prefix is set, `action=none`. The cheap path every converged host
+ *      build's npm prefix is set, `action=none`. The cheap path every converged host
  *      takes.
  *   3. versions/<pin> already on disk and its node reports the pin →
  *      repoint the links → `action=relinked`. Rollback takes this path.
@@ -34,10 +43,10 @@
  *      download), keeping any version a running process is executing.
  *
  * An existing non-link ~/.local/bin/node|npm|npx (a hand-placed binary) is
- * moved aside to <name>.pre-pin once, never deleted. Node installed
- * system-wide is never touched — the pinned links simply come first on
- * PATH. An existing `prefix=` line in ~/.npmrc is the user's choice and is
- * left alone; the line is only added when there is none.
+ * moved aside to <name>.pre-pin (or .pre-pin.<epoch>.<pid> when that is
+ * taken), never deleted. Node installed system-wide is never touched — the
+ * pinned links simply come first on PATH. A `prefix=` the user set in
+ * ~/.npmrc outranks the build's and stays their choice.
  *
  * OUTPUT: exactly one `NODE_RESULT ...` line on stdout (download and unpack
  * chatter goes to ~/.cache/fleet-node/install.log). When $2 is given the
@@ -57,6 +66,11 @@ export const NODE_MIN_FREE_KB = 1024 * 1024;
 /** Hard ceiling on one reconcile run (seconds). */
 export const NODE_INSTALL_TIMEOUT_S = 900;
 
+/** Ceiling per download. Two downloads (checksum list + build) plus the
+ *  unpack fit inside NODE_INSTALL_TIMEOUT_S, which is also about what the
+ *  co-located host's unit is capped at. */
+export const NODE_DOWNLOAD_TIMEOUT_S = 360;
+
 export const NODE_DIST_URL = "https://nodejs.org/dist";
 
 /** Oldest glibc the official Linux builds of the pinned line run on
@@ -75,7 +89,6 @@ DIST="\${FLEET_NODE_DIST:-${NODE_DIST_URL}}"
 BIN_DIR="$HOME/.local/bin"
 VDIR="$HOME/.local/share/node/versions"
 TARGET="$VDIR/$PIN"
-NPMRC="$HOME/.npmrc"
 WORK="$HOME/.cache/fleet-node"
 LOG="$WORK/install.log"
 TOOLS="npm npx node"
@@ -105,11 +118,13 @@ case "$(uname -m)" in
   aarch64|arm64) ARCH=arm64 ;;
   *) emit "action=skipped wanted=$PIN found=unknown reason=unsupported-arch detail=no official build for $(clean "$(uname -m)")" ;;
 esac
-if ls /lib/ld-musl-* >/dev/null 2>&1 || ldd --version 2>&1 | head -n1 | grep -qi musl; then
-  emit "action=skipped wanted=$PIN found=unknown reason=musl detail=official builds need glibc"
-fi
+# glibc decides; a musl loader merely installed beside it (apt install musl)
+# doesn't make this a musl machine.
 GLIBC="$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}')"
 if [ -z "$GLIBC" ]; then
+  if ldd --version 2>&1 | head -n1 | grep -qi musl || ls /lib/ld-musl-* >/dev/null 2>&1; then
+    emit "action=skipped wanted=$PIN found=unknown reason=musl detail=official builds need glibc"
+  fi
   emit "action=skipped wanted=$PIN found=unknown reason=no-glibc detail=could not read the glibc version"
 fi
 if ! printf '%s\\n%s\\n' "${NODE_MIN_GLIBC}" "$GLIBC" | sort -V -C 2>/dev/null; then
@@ -143,20 +158,23 @@ on_pin() {
   [ -x "$TARGET/bin/node" ]
 }
 
-# Global installs go outside every version folder. A prefix the user already
-# set is theirs and stays.
+# Global installs go outside every version folder: npm's builtin config in
+# the build ($1) points them at ~/.local.
 NPM_NOTE=""
-ensure_npmrc() {
-  grep -Eq '^[[:space:]]*prefix[[:space:]]*=' "$NPMRC" 2>/dev/null && return 0
-  if ( umask 077; printf '\\n# Global npm installs live outside any one Node version (fleet Node pin).\\nprefix=%s\\n' "$HOME/.local" >> "$NPMRC" ) 2>/dev/null; then
+builtin_npmrc() { printf '%s' "$1/lib/node_modules/npm/npmrc"; }
+ensure_npm_prefix() {
+  f="$(builtin_npmrc "$1")"
+  grep -qxF "prefix=$HOME/.local" "$f" 2>/dev/null && return 0
+  if [ -d "$(dirname "$f")" ] && printf 'prefix=%s\\n' "$HOME/.local" > "$f.fleet-tmp.$$" 2>/dev/null && mv -f "$f.fleet-tmp.$$" "$f" 2>/dev/null; then
     NPM_NOTE=", npm prefix set"
   else
+    rm -f "$f.fleet-tmp.$$" 2>/dev/null
     NPM_NOTE=", could not set npm prefix"
   fi
 }
 
 if on_pin; then
-  ensure_npmrc
+  ensure_npm_prefix "$TARGET"
   emit "action=none wanted=$PIN found=$PIN detail=already on pin$NPM_NOTE"
 fi
 
@@ -190,21 +208,6 @@ else
   trap 'rmdir "$LOCKDIR" 2>/dev/null' EXIT
 fi
 
-reports_pin() {
-  [ "$("$1/bin/node" --version 2>/dev/null | head -n1)" = "v$PIN" ]
-}
-
-relink() {
-  for t in $TOOLS; do
-    l="$BIN_DIR/$t"
-    # A hand-placed binary is moved aside once, never deleted.
-    if [ -e "$l" ] && [ ! -L "$l" ] && [ ! -e "$l.pre-pin" ]; then
-      mv -f "$l" "$l.pre-pin" 2>/dev/null
-    fi
-    ln -sfn "$TARGET/bin/$t" "$l.fleet-tmp.$$" && mv -Tf "$l.fleet-tmp.$$" "$l" || return 1
-  done
-}
-
 # A version is in use while any process is executing its node. Its folder is
 # kept until a later prune finds it idle, so nothing running loses its files.
 in_use() {
@@ -215,12 +218,32 @@ in_use() {
   return 1
 }
 
+# Staging left by an interrupted run (we hold the lock, so none is live).
+for d in "$VDIR"/.partial-*; do
+  [ -e "$d" ] || continue
+  in_use "$d" || rm -rf "$d" 2>/dev/null
+done
+
+reports_pin() {
+  [ "$("$1/bin/node" --version 2>/dev/null | head -n1)" = "v$PIN" ]
+}
+
+relink() {
+  for t in $TOOLS; do
+    l="$BIN_DIR/$t"
+    # A hand-placed binary is moved aside, never deleted.
+    if [ -e "$l" ] && [ ! -L "$l" ]; then
+      aside="$l.pre-pin"
+      if [ -e "$aside" ] || [ -L "$aside" ]; then aside="$l.pre-pin.$(date +%s).$$"; fi
+      mv -n "$l" "$aside" 2>/dev/null
+      [ -e "$l" ] && return 1
+    fi
+    ln -sfn "$TARGET/bin/$t" "$l.fleet-tmp.$$" && mv -Tf "$l.fleet-tmp.$$" "$l" || return 1
+  done
+}
+
 prune() {
   PRUNED=""
-  # Staging left by an interrupted run (we hold the lock, so none is live).
-  for d in "$VDIR"/.partial-*; do
-    [ -e "$d" ] && rm -rf "$d" 2>/dev/null
-  done
   for d in "$VDIR"/*; do
     [ -d "$d" ] || continue
     v="$(basename "$d")"
@@ -238,7 +261,7 @@ finish() {
   # $1 = action, $2 = detail
   relink || emit "action=failed wanted=$PIN found=$FOUND reason=relink-failed detail=could not link $BIN_DIR to $PIN"
   on_pin && reports_pin "$TARGET" || emit "action=failed wanted=$PIN found=$FOUND reason=verify-failed detail=links do not run $PIN after the switch"
-  ensure_npmrc
+  ensure_npm_prefix "$TARGET"
   P="$(prune)"
   emit "action=$1 wanted=$PIN found=$FOUND pruned=\${P:-none} detail=$2$NPM_NOTE"
 }
@@ -246,8 +269,13 @@ finish() {
 if [ -x "$TARGET/bin/node" ] && reports_pin "$TARGET"; then
   finish relinked "pinned version already on disk"
 fi
-# A pinned folder that can't report its version is broken — start over.
-[ -e "$TARGET" ] && rm -rf "$TARGET"
+# A pinned folder that can't report its version is broken — set it aside and
+# start over, unless something is still running from it.
+if [ -e "$TARGET" ] || [ -L "$TARGET" ]; then
+  in_use "$TARGET" && emit "action=failed wanted=$PIN found=$FOUND reason=verify-failed detail=$PIN on disk does not report its version but is in use"
+  mv -T "$TARGET" "$VDIR/.partial-broken-$$" 2>/dev/null && rm -rf "$VDIR/.partial-broken-$$" 2>/dev/null
+  { [ -e "$TARGET" ] || [ -L "$TARGET" ]; } && emit "action=failed wanted=$PIN found=$FOUND reason=install-failed detail=could not clear the broken $TARGET"
+fi
 
 AVAIL_KB="$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')"
 if [ -n "$AVAIL_KB" ] && [ "$AVAIL_KB" -lt ${NODE_MIN_FREE_KB} ] 2>/dev/null; then
@@ -255,9 +283,9 @@ if [ -n "$AVAIL_KB" ] && [ "$AVAIL_KB" -lt ${NODE_MIN_FREE_KB} ] 2>/dev/null; th
 fi
 
 if command -v curl >/dev/null 2>&1; then
-  fetch() { curl -fsSL --connect-timeout 20 --max-time 600 "$1" -o "$2" >>"$LOG" 2>&1; }
+  fetch() { curl -fsSL --connect-timeout 20 --max-time ${NODE_DOWNLOAD_TIMEOUT_S} "$1" -o "$2" >>"$LOG" 2>&1; }
 elif command -v wget >/dev/null 2>&1; then
-  fetch() { wget -q --timeout=60 --tries=2 -O "$2" "$1" >>"$LOG" 2>&1; }
+  fetch() { TO=""; command -v timeout >/dev/null 2>&1 && TO="timeout ${NODE_DOWNLOAD_TIMEOUT_S}"; $TO wget -q --timeout=60 --tries=2 -O "$2" "$1" >>"$LOG" 2>&1; }
 else
   emit "action=failed wanted=$PIN found=$FOUND reason=no-downloader detail=neither curl nor wget on PATH"
 fi
@@ -306,6 +334,7 @@ if ! reports_pin "$STAGE"; then
   rm -rf "$STAGE"
   emit "action=failed wanted=$PIN found=$FOUND reason=verify-failed detail=unpacked node does not report v$PIN"
 fi
+ensure_npm_prefix "$STAGE"
 mv -T "$STAGE" "$TARGET" 2>>"$LOG" || { rm -rf "$STAGE"; emit "action=failed wanted=$PIN found=$FOUND reason=install-failed detail=could not move the build into $TARGET"; }
 
 finish installed "installed official $FILE"

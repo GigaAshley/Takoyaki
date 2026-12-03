@@ -2,7 +2,8 @@
  * node-local.ts — Node reconcile for the co-located host, through the shared
  * pinned-tool path (pin-local.ts). Already on the pin when ~/.local/bin/node,
  * npm and npx all link to <host-home>/.local/share/node/versions/<pin>/bin/…
- * (and are executable) and ~/.npmrc carries a prefix line.
+ * (and are executable) and that build's npm config points global installs at
+ * <host-home>/.local.
  */
 import path from "path";
 import {
@@ -17,8 +18,6 @@ import {
   type LocalPinDeps,
   type LocalPinnedTool,
 } from "./pin-local.js";
-
-const NPM_PREFIX_LINE = /^[ \t]*prefix[ \t]*=/m;
 
 export const LOCAL_NODE_TOOL: LocalPinnedTool = {
   resultPrefix: NODE_RESULT_PREFIX,
@@ -38,7 +37,10 @@ export const LOCAL_NODE_TOOL: LocalPinnedTool = {
       if (!ok) return false;
     }
     try {
-      return NPM_PREFIX_LINE.test(await d.readFile(path.join(d.localHomeRoot, ".npmrc")));
+      const npmrc = await d.readFile(
+        path.join(d.localHomeRoot, ".local", "share", "node", "versions", pin, "lib", "node_modules", "npm", "npmrc"),
+      );
+      return npmrc.split("\n").includes(`prefix=${path.join(d.hostHomeRoot, ".local")}`);
     } catch {
       return false;
     }
