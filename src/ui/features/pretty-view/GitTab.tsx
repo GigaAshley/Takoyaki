@@ -328,7 +328,11 @@ export const BRANCHES_SHOWN = 10;
 
 export const BRANCHES_NOTE = "Commits on these branches exist only on this machine.";
 
+/** Per-branch counting stops just past this. */
+const BRANCH_COUNT_CAP = 1000;
+
 function commitCount(n: number): string {
+  if (n > BRANCH_COUNT_CAP) return `${BRANCH_COUNT_CAP}+ commits`;
   return `${n} ${n === 1 ? "commit" : "commits"}`;
 }
 
@@ -349,9 +353,21 @@ export function branchSummary(b: GitUnpushedBranch): string {
   return parts.join(" · ");
 }
 
-/** Branches other than the current one, for the amber marker. */
-export function otherUnpushedCount(branches: GitUnpushedBranch[] | undefined): number {
-  return (branches ?? []).filter((b) => !b.current).length;
+/** Branches other than the current one, for the amber marker (all of them, not just the rows). */
+export function otherUnpushedCount(detail: GitRepoDetail): number {
+  return detail.otherUnpushedBranches ?? (detail.unpushedBranches ?? []).filter((b) => !b.current).length;
+}
+
+/** How many branches qualify in all (the rows can be fewer on a huge repo). */
+export function unpushedTotal(detail: GitRepoDetail): number {
+  return Math.max(detail.unpushedBranchesTotal ?? 0, detail.unpushedBranches?.length ?? 0);
+}
+
+/** Note under the rows when the repo has more qualifying branches than were read. */
+export function branchesCutNote(detail: GitRepoDetail): string | null {
+  const rows = detail.unpushedBranches?.length ?? 0;
+  const total = unpushedTotal(detail);
+  return total > rows ? `Showing the ${rows} with the most recent work, of ${total}.` : null;
 }
 
 /**
@@ -368,7 +384,12 @@ export function OtherBranchesChip({ count, onClick }: { count: number; onClick?:
   );
   if (!onClick) return chip;
   return (
-    <button type="button" className="contents cursor-pointer" onClick={onClick} aria-label="Show branches not pushed">
+    <button
+      type="button"
+      className="inline-flex appearance-none border-0 bg-transparent p-0 rounded-full cursor-pointer"
+      onClick={onClick}
+      aria-label="Show branches not pushed"
+    >
       {chip}
     </button>
   );
@@ -597,7 +618,7 @@ function RepoDetailBody({
         {status.upstream && <Pill title="Remote branch this one tracks">tracks {status.upstream}</Pill>}
         <SyncPills {...status} remote={remote} />
         <OtherBranchesChip
-          count={otherUnpushedCount(branches)}
+          count={otherUnpushedCount(detail)}
           onClick={() => scrollToSection(branchesRef.current)}
         />
       </div>
@@ -632,7 +653,7 @@ function RepoDetailBody({
 
       {branches.length > 0 && (
         <div ref={branchesRef} data-testid="git-unpushed-branches">
-          <KitListHead>Branches not pushed ({branches.length})</KitListHead>
+          <KitListHead>Branches not pushed ({unpushedTotal(detail)})</KitListHead>
           <Note>{BRANCHES_NOTE}</Note>
           <KitList>
             {shown.map((b) => (
@@ -653,6 +674,7 @@ function RepoDetailBody({
               Show all {branches.length}
             </KitButton>
           )}
+          {hidden === 0 && branchesCutNote(detail) && <Note>{branchesCutNote(detail)}</Note>}
         </div>
       )}
 

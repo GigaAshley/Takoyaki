@@ -71,8 +71,10 @@ const SSH_CONNECT_TIMEOUT_MS = 5_000;
 const GIT_OP_TIMEOUT_MS = 14_000;
 /** Most repos /repos reports; one more is fetched to detect truncation. */
 const MAX_REPOS = 50;
-/** Local branches looked at per repo for the "not pushed" list. */
-const MAX_BRANCHES = 1000;
+/** Most rows in the "not pushed" list (the most recent tips; the total is still reported). */
+const MAX_BRANCH_ROWS = 50;
+/** Commits counted per branch; past it the count reads "1000+". */
+const MAX_BRANCH_COUNT = 1000;
 /** Commits listed for one branch in /branch-commits. */
 const MAX_BRANCH_COMMITS = 50;
 /** Cap on status/log output for /repos and /repo. */
@@ -156,24 +158,40 @@ const FIND_REPOS =
   "find . -maxdepth 4 \\( -name node_modules -o -name .venv -o -name venv \\) -prune -o -name .git -prune -print 2>/dev/null";
 
 /**
- * Shell function `ub`: one "B" record per local branch holding commits that
- * aren't on any remote — the same rule as the trapped-work button
- * (repoHasTrappedWork), so a lit button always has a row to explain it.
- * Fields: [branch, upstream (short), upstream track ("gone" / "ahead 1, behind 2"),
- * commits only here, newest of them (unix s)]. Skipped for repos with no
- * remote (personal scratch, as the button treats them) and, cheaply, for
- * repos where nothing is unpushed. An upstream that isn't a remote-tracking
- * ref (a local branch) is reported as none.
+ * Shell function `ub`, behind "Branches not pushed". A local branch qualifies
+ * when it holds commits no remote has — exactly when its tip is among
+ * `rev-list --branches --not --remotes`, the trapped-work button's own rule
+ * (repoHasTrappedWork) — so a lit button always has a row to explain it.
+ * Which branches qualify is settled in one pass (two git calls, whatever the
+ * branch count); repos with no remote are skipped, as the button skips them.
+ *
+ *   ub count — one "BC" record: qualifying branches other than the current one.
+ *   ub       — one "B" record per qualifying branch, most recent tip first, at
+ *              most MAX_BRANCH_ROWS: [branch, upstream (short), upstream track
+ *              ("[gone]" / "[ahead 1, behind 2]"), commits only here (counted
+ *              up to MAX_BRANCH_COUNT + 1), newest of them (unix s)]; then one
+ *              "BN" record: [how many qualify, how many of those aren't current].
+ * An upstream that isn't a remote-tracking ref (a local branch) is reported as none.
  */
 const UNPUSHED_BRANCHES_FN = [
+  `ubq() {`,
+  `  { g rev-list --branches --not --remotes -- 2>/dev/null; echo; g for-each-ref --sort=-committerdate --format='%(objectname)%1f%(refname)%1f%(upstream)%1f%(upstream:short)%1f%(upstream:track)' refs/heads 2>/dev/null; } |`,
+  `  awk -F "$us" -v cur="$cur" -v mode="$1" -v max=${MAX_BRANCH_ROWS} '`,
+  `    !sep { if ($0 == "") sep = 1; else u[$0] = 1; next }`,
+  `    !($1 in u) { next }`,
+  `    { n++; if ($2 != cur) other++ }`,
+  `    mode != "count" && n <= max { print }`,
+  `    END { if (mode == "count") printf "\\036BC\\037%d", other; else print "BN" FS (n + 0) FS (other + 0) }'`,
+  `}`,
   `ub() {`,
   `  [ -n "$(g remote 2>/dev/null)" ] || return 0`,
-  `  [ -n "$(g rev-list -n 1 --branches --not --remotes 2>/dev/null)" ] || return 0`,
-  `  us=$(printf '\\037')`,
-  `  g for-each-ref --format='%(refname)%1f%(upstream)%1f%(upstream:short)%1f%(upstream:track,nobracket)' refs/heads 2>/dev/null | head -n ${MAX_BRANCHES} | while IFS="$us" read -r ref up upshort track; do`,
+  `  us=$(printf '\\037'); cur=$(g symbolic-ref -q HEAD 2>/dev/null)`,
+  `  if [ "$1" = count ]; then ubq count; return 0; fi`,
+  `  ubq | while IFS="$us" read -r sha ref up upshort track; do`,
+  `    [ "$sha" = BN ] && { printf '\\036BN\\037%s\\037%s' "$ref" "$up"; continue; }`,
   `    case "$up" in refs/remotes/*) ;; *) upshort=; track= ;; esac`,
-  `    set -- $(g log --format=%ct "$ref" --not --remotes 2>/dev/null | awk 'NR==1{t=$1} END{print NR+0, t+0}')`,
-  `    [ "\${1:-0}" -gt 0 ] && printf '\\036B\\037%s\\037%s\\037%s\\037%s\\037%s' "\${ref#refs/heads/}" "$upshort" "$track" "$1" "$2"`,
+  `    set -- $(g log -n ${MAX_BRANCH_COUNT + 1} --format=%ct "$ref" --not --remotes -- 2>/dev/null | awk '{ if ($1 > t) t = $1 } END { print NR + 0, t + 0 }')`,
+  `    printf '\\036B\\037%s\\037%s\\037%s\\037%s\\037%s' "\${ref#refs/heads/}" "$upshort" "$track" "$1" "$2"`,
   `  done`,
   `  return 0`,
   `}`,
@@ -195,7 +213,7 @@ export function buildReposScript(target: GitTargetSpec): string {
     `  n=$((n+1)); [ "$n" -gt ${MAX_REPOS} ] && { printf '\\036T\\037'; break; }`,
     `  r=\${d%/.git}`,
     `  printf '\\036R\\037%s\\037' "$r"`,
-    `  ( cd "$r" && g status --porcelain=v2 --branch -z 2>/dev/null; printf '\\037%s\\037' "$?"; g log -1 --format='${COMMIT_FORMAT}' 2>/dev/null; ub )`,
+    `  ( cd "$r" || exit 0; g status --porcelain=v2 --branch -z 2>/dev/null; printf '\\037%s\\037' "$?"; g log -1 --format='${COMMIT_FORMAT}' 2>/dev/null; ub count )`,
     `done; }`,
   ].join("\n");
 }
@@ -221,7 +239,7 @@ export function buildBranchCommitsScript(target: GitTargetSpec, repoPath: string
     enterRepo(repoPath),
     `g check-ref-format ${ref} || fail not_found`,
     `g show-ref --verify -q ${ref} || fail not_found`,
-    `printf '\\036L\\037'; g log -z -n ${MAX_BRANCH_COMMITS} --format='${COMMIT_FORMAT}' ${ref} --not --remotes 2>/dev/null`,
+    `printf '\\036L\\037'; g log -z -n ${MAX_BRANCH_COMMITS} --format='${COMMIT_FORMAT}' ${ref} --not --remotes -- 2>/dev/null; printf '\\036E\\037%s' "$?"`,
   ].join("\n");
 }
 

@@ -67,6 +67,8 @@ beforeEach(() => {
     stashes: [],
     remotes: [{ name: "origin", url: "https://github.com/o/app.git" }],
     unpushedBranches: [],
+    unpushedBranchesTotal: 0,
+    otherUnpushedBranches: 0,
   });
   vi.mocked(getGitDiff).mockResolvedValue({
     truncated: false,

@@ -69,6 +69,8 @@ beforeEach(() => {
         newestMs: commit.timeMs,
       },
     ],
+    unpushedBranchesTotal: 1,
+    otherUnpushedBranches: 1,
   });
   vi.mocked(getGitBranchCommits).mockReset().mockResolvedValue([commit]);
   vi.mocked(getGitDiff).mockReset().mockResolvedValue({ patch: "diff --git a/x b/x\n", truncated: false });

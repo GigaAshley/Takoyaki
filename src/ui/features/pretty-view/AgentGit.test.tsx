@@ -96,6 +96,8 @@ beforeEach(() => {
     stashes: [],
     remotes: [{ name: "origin", url: "https://github.com/o/app.git" }],
     unpushedBranches: [],
+    unpushedBranchesTotal: 0,
+    otherUnpushedBranches: 0,
   });
 });
 

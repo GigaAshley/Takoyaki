@@ -78,7 +78,7 @@ export type GitUnpushedBranch = {
   upstreamGone: boolean;
   /** Commits ahead of its (existing) remote branch; null without one. */
   aheadOfUpstream: number | null;
-  /** Commits on this branch that aren't on any remote. */
+  /** Commits on this branch that aren't on any remote (counting stops just past 1000). */
   onlyHere: number;
   /** Newest of those commits. */
   newestMs: number;
@@ -90,8 +90,12 @@ export type GitRepoDetail = {
   commits: GitCommit[];
   stashes: { ref: string; timeMs: number; message: string }[];
   remotes: { name: string; url: string }[];
-  /** Newest first; empty for a repo with no remote. */
+  /** Newest first, at most the first rows of unpushedBranchesTotal; empty for a repo with no remote. */
   unpushedBranches: GitUnpushedBranch[];
+  /** How many local branches hold commits on no remote (may exceed the rows). */
+  unpushedBranchesTotal: number;
+  /** Of those, how many aren't the current branch. */
+  otherUnpushedBranches: number;
 };
 
 export type GitReposResponse = { repos: GitRepoSummary[]; truncated: boolean };

@@ -53,8 +53,10 @@ function branch(over: Partial<GitUnpushedBranch> & { name: string }): GitUnpushe
   };
 }
 
-function detail(unpushedBranches: GitUnpushedBranch[], branchName = "master"): GitRepoDetail {
+function detail(unpushedBranches: GitUnpushedBranch[], branchName = "master", total?: number): GitRepoDetail {
   return {
+    unpushedBranchesTotal: total ?? unpushedBranches.length,
+    otherUnpushedBranches: (total ?? unpushedBranches.length) - unpushedBranches.filter((b) => b.current).length,
     path: "AitherCloud",
     status: {
       branch: branchName,
@@ -170,6 +172,16 @@ describe("repo page — branches not pushed", () => {
     fireEvent.click(screen.getByTestId("git-branches-show-all"));
     expect(screen.getAllByTestId("git-branch-row")).toHaveLength(12);
     expect(screen.queryByTestId("git-branches-show-all")).toBeNull();
+  });
+
+  it("a huge repo: heading and marker count every branch; a note says only the most recent were read", async () => {
+    vi.mocked(getGitRepo).mockResolvedValue(detail([branch({ name: "big", onlyHere: 1001 })], "master", 340));
+    render(<Root {...openers()} />);
+    const section = await screen.findByTestId("git-unpushed-branches");
+    expect(section.textContent).toContain("Branches not pushed (340)");
+    expect(section.textContent).toContain("Showing the 1 with the most recent work, of 340.");
+    expect(screen.getByTestId("git-branch-row").textContent).toContain("1000+ commits only here");
+    expect(screen.getByTestId("git-other-branches").textContent).toBe("340 other branches not pushed");
   });
 
   it("tapping the marker scrolls to the section", async () => {

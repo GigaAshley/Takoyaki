@@ -75,7 +75,7 @@ type GitUnpushedBranch = {
   upstreamGone: boolean;
   /** Commits ahead of its (existing) upstream; null without one. */
   aheadOfUpstream: number | null;
-  /** Commits on this branch that aren't on any remote. */
+  /** Commits on this branch that aren't on any remote (counting stops just past 1000). */
   onlyHere: number;
   /** Newest of those commits. */
   newestMs: number;
@@ -90,8 +90,12 @@ type GitRepoDetail = {
   commits: GitCommit[];
   stashes: GitStash[];
   remotes: GitRemote[];
-  /** Newest first. Empty for a repo with no remote. */
+  /** Newest first, at most the first rows of unpushedBranchesTotal. Empty for a repo with no remote. */
   unpushedBranches: GitUnpushedBranch[];
+  /** How many local branches hold commits on no remote (may exceed the rows). */
+  unpushedBranchesTotal: number;
+  /** Of those, how many aren't the current branch. */
+  otherUnpushedBranches: number;
 };
 
 /** Thrown when a script reported an error record; message is the class. */
@@ -244,13 +248,14 @@ function countChanges(status: GitStatus) {
   return { staged, unstaged, untracked, conflicted };
 }
 
-/** "B" record fields [name, upstream, track, onlyHere, newest] → branch (null if malformed). */
+/** "B" record fields [name, upstream, track ("[gone]"), onlyHere, newest] → branch (null if malformed). */
 function parseUnpushedBranch(f: string[], currentBranch: string | null): GitUnpushedBranch | null {
   const [name = "", upstream = "", track = "", onlyHere = "", newest = ""] = f;
   const count = Number(onlyHere.trim());
   if (name === "" || !Number.isFinite(count) || count <= 0) return null;
-  const gone = upstream !== "" && track.trim() === "gone";
-  const ahead = /ahead (\d+)/.exec(track);
+  const tr = track.trim().replace(/^\[|\]$/g, "");
+  const gone = upstream !== "" && tr === "gone";
+  const ahead = /ahead (\d+)/.exec(tr);
   return {
     name,
     current: name === currentBranch,
@@ -285,13 +290,11 @@ export function parseRepoList(raw: string): { repos: GitRepoSummary[]; truncated
       truncated = true;
       continue;
     }
-    // "B" records follow the "R" record of the repo they belong to.
-    if (rec.tag === "B") {
+    // A "BC" record follows the "R" record of the repo it counts for.
+    if (rec.tag === "BC") {
       const repo = repos[repos.length - 1];
-      if (repo && !repo.error) {
-        const b = parseUnpushedBranch(rec.fields, repo.branch);
-        if (b && !b.current) repo.otherUnpushedBranches++;
-      }
+      const n = Number(rec.fields[0]);
+      if (repo && !repo.error && Number.isFinite(n)) repo.otherUnpushedBranches = n;
       continue;
     }
     if (rec.tag !== "R") continue;
@@ -323,6 +326,10 @@ export function parseRepoDetail(raw: string, path: string): GitRepoDetail {
     if (rec.tag === "B") branchRecs.push(rec.fields);
     else byTag.set(rec.tag, rec.fields);
   }
+  const unpushedBranches = branchRecs
+    .map((f) => parseUnpushedBranch(f, null))
+    .filter((b): b is GitUnpushedBranch => b !== null);
+  const [total, other] = (byTag.get("BN") ?? []).map((v) => Number(v));
   const statusFields = byTag.get("S") ?? [];
   if ((statusFields[1] ?? "1").trim() !== "0") throw new GitScriptError("git_error");
   const status = parseStatusV2(statusFields[0] ?? "");
@@ -332,16 +339,23 @@ export function parseRepoDetail(raw: string, path: string): GitRepoDetail {
     commits: parseLog((byTag.get("L") ?? []).join(US)),
     stashes: parseStashes((byTag.get("Z") ?? []).join(US)),
     remotes: parseRemotes((byTag.get("M") ?? []).join(US)),
-    unpushedBranches: branchRecs
-      .map((f) => parseUnpushedBranch(f, status.branch))
-      .filter((b): b is GitUnpushedBranch => b !== null)
+    unpushedBranches: unpushedBranches
+      .map((b) => ({ ...b, current: b.name === status.branch }))
       .sort(newestFirst),
+    unpushedBranchesTotal: Number.isFinite(total) ? total : unpushedBranches.length,
+    otherUnpushedBranches: Number.isFinite(other)
+      ? other
+      : unpushedBranches.filter((b) => b.name !== status.branch).length,
   };
 }
 
-/** /branch-commits script: one "L" record holding `git log -z` output. */
+/** /branch-commits script: an "L" record holding `git log -z` output, then "E" with its exit status. */
 export function parseBranchCommits(raw: string): GitCommit[] {
-  const rec = splitRecords(raw).find((r) => r.tag === "L");
+  const recs = splitRecords(raw);
+  // "E" carries git log's exit status: a failure must not read as "nothing left".
+  const exit = recs.find((r) => r.tag === "E")?.fields[0]?.trim();
+  if (exit !== "0") throw new GitScriptError("git_error");
+  const rec = recs.find((r) => r.tag === "L");
   return rec ? parseLog(rec.fields.join(US)) : [];
 }
 

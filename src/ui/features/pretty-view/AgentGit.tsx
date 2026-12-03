@@ -37,8 +37,10 @@ import {
   CheckRemoteButton,
   describeChange,
   ErrorBanner,
+  branchesCutNote,
   OtherBranchesChip,
   otherUnpushedCount,
+  unpushedTotal,
   repoLabel,
   scrollToSection,
   SyncPills,
@@ -212,7 +214,7 @@ function RepoBody({
         <span className="flex flex-wrap items-center gap-1.5 max-sm:w-full max-sm:pl-11">
           <SyncPills {...status} remote={remote} />
           <OtherBranchesChip
-            count={otherUnpushedCount(branches)}
+            count={otherUnpushedCount(detail)}
             onClick={() => scrollToSection(branchesRef.current)}
           />
           <span className="flex-1" />
@@ -269,7 +271,7 @@ function RepoBody({
       {branches.length > 0 && (
         <div ref={branchesRef} className="scroll-mt-2">
           <KitSettingsGroup
-            title={`Branches not pushed (${branches.length})`}
+            title={`Branches not pushed (${unpushedTotal(detail)})`}
             note={BRANCHES_NOTE}
             data-testid="git-unpushed-branches"
             footer={
@@ -277,7 +279,9 @@ function RepoBody({
                 <KitButton size="sm" variant="plain" onClick={showAll} data-testid="git-branches-show-all">
                   Show all {branches.length}
                 </KitButton>
-              ) : undefined
+              ) : (
+                branchesCutNote(detail) ?? undefined
+              )
             }
           >
             {shown.map((b) => (

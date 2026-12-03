@@ -1622,7 +1622,9 @@ crown, then gear.
   - **Git** (only when the workspace holds a git repo) — read-only. One
     repo shows straight away; several show as a list first. A repo shows a
     summary (branch, commits not pushed / behind, **Check remote**,
-    refresh), then **Changes**, **History**, stashed work and remotes.
+    refresh), then **Changes**, **Branches not pushed** (any local branch
+    with commits no remote has — why the amber button can be lit while the
+    current branch is in sync), **History**, stashed work and remotes.
     A changed file opens its diff; a commit opens its list of files (with
     lines added/removed), and a file there opens its diff; **View all**
     shows every change at once. Nothing in it changes a repo.

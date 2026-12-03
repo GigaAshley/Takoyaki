@@ -108,6 +108,16 @@ beforeAll(() => {
   const tidy = repoWithRemote("tidy");
   commit(tidy, "tidy");
   git(tidy, "push", "-q", "-u", "origin", "main");
+
+  // big: 300 pushed branches that sort first by name, then 205 unpushed ones (more than the 50 rows read).
+  const big = repoWithRemote("big");
+  commit(big, "big base");
+  git(big, "push", "-q", "-u", "origin", "main");
+  for (let i = 0; i < 300; i++) git(big, "branch", `aaa-archived-${String(i).padStart(3, "0")}`);
+  git(big, "checkout", "-q", "-b", "zz-work-000");
+  commit(big, "unpushed work");
+  for (let i = 1; i < 205; i++) git(big, "branch", `zz-work-${String(i).padStart(3, "0")}`);
+  git(big, "checkout", "-q", "main");
 });
 
 afterAll(() => {
@@ -148,6 +158,8 @@ describe("repo script — branches not pushed", () => {
       },
     ]);
     expect(d.unpushedBranches[0].newestMs).toBeGreaterThan(d.unpushedBranches[1].newestMs);
+    expect(d.unpushedBranchesTotal).toBe(3);
+    expect(d.otherUnpushedBranches).toBe(3);
     // Looking changes nothing.
     expect(refsOf(path.join(ws, "svc"))).toBe(before);
   });
@@ -155,6 +167,8 @@ describe("repo script — branches not pushed", () => {
   it("includes the current branch, marked, when it qualifies", () => {
     const d = parseRepoDetail(run(buildRepoScript(target, "fresh")), "fresh");
     expect(d.unpushedBranches).toMatchObject([{ name: "new-thing", current: true, upstream: null, onlyHere: 1 }]);
+    expect(d.unpushedBranchesTotal).toBe(1);
+    expect(d.otherUnpushedBranches).toBe(0);
   });
 
   it("reports nothing for a repo with no remote, or with nothing unpushed", () => {
@@ -172,11 +186,21 @@ describe("repos script — other branches not pushed", () => {
   it("counts branches other than the current one, per repo", () => {
     const { repos } = parseRepoList(run(buildReposScript(target)));
     const count = Object.fromEntries(repos.map((r) => [r.path, r.otherUnpushedBranches]));
-    expect(count).toEqual({ fresh: 0, scratch: 0, svc: 3, tidy: 0 });
+    expect(count).toEqual({ big: 205, fresh: 0, scratch: 0, svc: 3, tidy: 0 });
     // The rest of the summary is unaffected by the extra records.
     const svc = repos.find((r) => r.path === "svc");
     expect(svc).toMatchObject({ branch: "main", upstream: "origin/main", ahead: 0, behind: 0, error: null });
     expect(svc?.lastCommit?.subject).toBe("base");
+  });
+});
+
+describe("repos with many branches", () => {
+  it("filters before capping: pushed branches sorting first never hide unpushed ones; rows stop at 50, the total doesn't", () => {
+    const d = parseRepoDetail(run(buildRepoScript(target, "big")), "big");
+    expect(d.unpushedBranchesTotal).toBe(205);
+    expect(d.otherUnpushedBranches).toBe(205);
+    expect(d.unpushedBranches).toHaveLength(50);
+    expect(d.unpushedBranches.every((b) => b.name.startsWith("zz-work-"))).toBe(true);
   });
 });
 
@@ -186,6 +210,24 @@ describe("branch-commits script", () => {
     expect(commits.map((c) => c.subject)).toEqual(["feature two", "feature one"]);
     const wip = parseBranchCommits(run(buildBranchCommitsScript(target, "svc", "wip")));
     expect(wip.map((c) => c.subject)).toEqual(["wip local"]);
+  });
+
+  it("a git failure is an error, never an empty list", () => {
+    expect(() => parseBranchCommits("\x1eL\x1f\x1eE\x1f128")).toThrow(new GitScriptError("git_error"));
+    expect(parseBranchCommits("\x1eL\x1f\x1eE\x1f0")).toEqual([]);
+  });
+
+  it("a file named like the branch's ref doesn't confuse it", () => {
+    const svc = path.join(ws, "svc");
+    fs.mkdirSync(path.join(svc, "refs/heads"), { recursive: true });
+    fs.writeFileSync(path.join(svc, "refs/heads/feature"), "x");
+    try {
+      const commits = parseBranchCommits(run(buildBranchCommitsScript(target, "svc", "feature")));
+      expect(commits.map((c) => c.subject)).toEqual(["feature two", "feature one"]);
+      expect(parseRepoDetail(run(buildRepoScript(target, "svc")), "svc").unpushedBranchesTotal).toBe(3);
+    } finally {
+      fs.rmSync(path.join(svc, "refs"), { recursive: true, force: true });
+    }
   });
 
   it("reports not_found for a branch that doesn't exist", () => {
