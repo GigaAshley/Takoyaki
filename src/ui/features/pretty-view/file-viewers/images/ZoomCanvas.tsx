@@ -4,10 +4,11 @@ import { Maximize, Minus, Plus } from "lucide-react";
 /**
  * Pan / zoom surface for a picture or a rendered diagram: fit on load,
  * scroll or pinch to zoom around the pointer, drag to pan, 1:1, +/−, and a
- * double-tap / double-click that toggles fit ↔ actual size at that spot. A
- * canvas is scaled with a CSS transform (huge images aren't re-rendered on
- * every move); an <img> (e.g. an SVG diagram) is resized instead, so vector
- * art stays crisp at any zoom.
+ * double-tap / double-click that toggles fit ↔ actual size at that spot.
+ * While fitted, it re-fits when the view changes size (a phone rotating).
+ * Pictures are scaled with a CSS transform (huge images aren't re-laid-out on
+ * every move), with crisp pixels from 2×; vector art (`vector`, e.g. an SVG)
+ * is resized instead, so it stays sharp at any zoom.
  */
 
 type Zoomable = HTMLCanvasElement | HTMLImageElement;
@@ -21,27 +22,36 @@ const MAX = 32;
 /** A tap: lifted within this long, having moved less than this far. */
 const TAP_MS = 300;
 const TAP_SLOP_PX = 10;
-/** A second tap this soon after, and this close to, the first is a double-tap. */
-const DOUBLE_TAP_MS = 300;
+/** A second tap this soon after, and this close to, the first is a double-tap
+ *  (a mouse double-click is given the longer time operating systems allow). */
+const DOUBLE_TAP_MS = 350;
+const DOUBLE_CLICK_MS = 500;
 const DOUBLE_TAP_PX = 30;
 
 export function ZoomCanvas({
   canvas,
   background = "checker",
+  vector = false,
 }: {
   canvas: Zoomable | null;
   /** Checkerboard shows transparency; "paper" suits diagrams. */
   background?: "checker" | "paper";
+  /** An <img> of vector art: resized rather than scaled, to stay sharp. */
+  vector?: boolean;
 }): JSX.Element {
+  const resized = vector && canvas instanceof HTMLImageElement;
   const hostRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ dist: number; scale: number } | null>(null);
-  const fitScale = useRef(1);
+  // The last fit's scale; 0 until the current picture has been fitted once.
+  const fitScale = useRef(0);
+  // Showing the fitted view (nothing zoomed or panned since the last fit).
+  const fitted = useRef(false);
   // The gesture in progress (from the first finger down to the last up) and
   // the last tap, for double-tap. Detected here rather than by dblclick so a
   // phone's double-tap and a mouse's double-click take the same single path.
-  const gesture = useRef<{ x: number; y: number; t: number; multi: boolean } | null>(null);
+  const gesture = useRef<{ x: number; y: number; t: number; tap: boolean } | null>(null);
   const lastTap = useRef<{ x: number; y: number; t: number } | null>(null);
   // Bumped when an <img> finishes loading, so it's sized and fitted then.
   const [loaded, setLoaded] = useState(0);
@@ -50,9 +60,11 @@ export function ZoomCanvas({
     const host = hostRef.current;
     if (!host || !canvas) return;
     const [w, h] = naturalSize(canvas);
-    if (!w || !h) return;
-    const scale = Math.min(1, (host.clientWidth - 16) / w, (host.clientHeight - 16) / h) || 1;
+    // Not laid out yet (or hidden): the resize observer fits it once it is.
+    if (!w || !h || host.clientWidth <= 16 || host.clientHeight <= 16) return;
+    const scale = Math.max(MIN, Math.min(1, (host.clientWidth - 16) / w, (host.clientHeight - 16) / h));
     fitScale.current = scale;
+    fitted.current = true;
     setView({
       scale,
       x: (host.clientWidth - w * scale) / 2,
@@ -66,6 +78,8 @@ export function ZoomCanvas({
     const holder = host.querySelector<HTMLDivElement>("[data-canvas-holder]");
     if (!holder) return;
     holder.replaceChildren(...(canvas ? [canvas] : []));
+    fitScale.current = 0;
+    fitted.current = false;
     if (!canvas) return;
     canvas.style.display = "block";
     fit();
@@ -79,16 +93,33 @@ export function ZoomCanvas({
     }
   }, [canvas, fit]);
 
-  // Images are resized rather than scaled, to stay sharp.
+  // An <img> is laid out at its own size (and scaled by the transform), or
+  // at the zoomed size when it's resized.
   useLayoutEffect(() => {
     if (!(canvas instanceof HTMLImageElement)) return;
     const [w, h] = naturalSize(canvas);
-    canvas.style.width = `${w * view.scale}px`;
-    canvas.style.height = `${h * view.scale}px`;
+    const k = resized ? view.scale : 1;
+    canvas.style.width = `${w * k}px`;
+    canvas.style.height = `${h * k}px`;
     canvas.style.maxWidth = "none";
-  }, [canvas, view.scale, loaded]);
+    canvas.style.maxHeight = "none";
+  }, [canvas, resized, view.scale, loaded]);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host || typeof ResizeObserver === "undefined") return;
+    let size = [host.clientWidth, host.clientHeight];
+    const ro = new ResizeObserver(() => {
+      if (host.clientWidth === size[0] && host.clientHeight === size[1]) return;
+      size = [host.clientWidth, host.clientHeight];
+      if (fitted.current || fitScale.current === 0) fit();
+    });
+    ro.observe(host);
+    return () => ro.disconnect();
+  }, [fit]);
 
   const zoomAt = useCallback((factor: number, cx: number, cy: number) => {
+    fitted.current = false;
     setView((v) => {
       const scale = Math.min(MAX, Math.max(MIN, v.scale * factor));
       const k = scale / v.scale;
@@ -111,12 +142,12 @@ export function ZoomCanvas({
   /** Fit ↔ actual size around (cx, cy); a picture smaller than the view
    *  (already shown at actual size) goes to twice its size instead. */
   const toggleZoom = (cx: number, cy: number) => {
-    const fitted = fitScale.current;
-    if (view.scale > fitted * 1.05) {
+    if (!fitted.current) {
       fit();
       return;
     }
-    const target = fitted < 1 ? 1 : fitted * 2;
+    const fitScaleNow = fitScale.current;
+    const target = fitScaleNow < 1 ? 1 : fitScaleNow * 2;
     zoomAt(target / view.scale, cx, cy);
   };
 
@@ -124,9 +155,10 @@ export function ZoomCanvas({
     (e.target as Element).setPointerCapture?.(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.current.size === 1) {
-      gesture.current = { x: e.clientX, y: e.clientY, t: e.timeStamp, multi: false };
+      // Only a plain left click (or a touch / pen) can be a tap.
+      gesture.current = { x: e.clientX, y: e.clientY, t: e.timeStamp, tap: e.button === 0 };
     } else if (gesture.current) {
-      gesture.current.multi = true;
+      gesture.current.tap = false;
     }
     if (pointers.current.size === 2) {
       const [a, b] = [...pointers.current.values()];
@@ -145,6 +177,9 @@ export function ZoomCanvas({
       zoomAt(target / view.scale, (a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top);
       return;
     }
+    // Jitter within a tap doesn't count as moving off the fitted view.
+    const g = gesture.current;
+    if (!g || Math.hypot(e.clientX - g.x, e.clientY - g.y) >= TAP_SLOP_PX) fitted.current = false;
     setView((v) => ({ ...v, x: v.x + e.clientX - prev.x, y: v.y + e.clientY - prev.y }));
   };
   const onPointerUp = (e: React.PointerEvent) => {
@@ -156,7 +191,7 @@ export function ZoomCanvas({
     const isTap =
       e.type === "pointerup" &&
       g !== null &&
-      !g.multi &&
+      g.tap &&
       e.timeStamp - g.t <= TAP_MS &&
       Math.hypot(e.clientX - g.x, e.clientY - g.y) < TAP_SLOP_PX;
     if (!isTap) {
@@ -164,7 +199,8 @@ export function ZoomCanvas({
       return;
     }
     const prev = lastTap.current;
-    if (prev && e.timeStamp - prev.t <= DOUBLE_TAP_MS && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < DOUBLE_TAP_PX) {
+    const within = e.pointerType === "mouse" ? DOUBLE_CLICK_MS : DOUBLE_TAP_MS;
+    if (prev && e.timeStamp - prev.t <= within && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < DOUBLE_TAP_PX) {
       lastTap.current = null;
       const r = hostRef.current!.getBoundingClientRect();
       toggleZoom(e.clientX - r.left, e.clientY - r.top);
@@ -198,6 +234,7 @@ export function ZoomCanvas({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
+        onLostPointerCapture={onPointerUp}
         data-testid="zoom-canvas"
       >
         <div
@@ -207,11 +244,10 @@ export function ZoomCanvas({
             left: 0,
             top: 0,
             transformOrigin: "0 0",
-            transform:
-              canvas instanceof HTMLImageElement
-                ? `translate(${view.x}px, ${view.y}px)`
-                : `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
-            imageRendering: view.scale >= 2 && !(canvas instanceof HTMLImageElement) ? "pixelated" : "auto",
+            transform: resized
+              ? `translate(${view.x}px, ${view.y}px)`
+              : `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
+            imageRendering: view.scale >= 2 && !resized ? "pixelated" : "auto",
           }}
         />
       </div>

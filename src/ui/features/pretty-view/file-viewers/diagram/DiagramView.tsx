@@ -97,7 +97,7 @@ export function DiagramView({ kind, layout, ...props }: FileModeViewProps & { ki
       ) : null}
       <div className="relative min-h-0 flex-1">
         {img ? (
-          <ZoomCanvas canvas={img} background="paper" />
+          <ZoomCanvas canvas={img} background="paper" vector />
         ) : !rendering ? (
           <div className="flex h-full items-center justify-center text-sm text-[#a89a80]">No diagram to show.</div>
         ) : null}

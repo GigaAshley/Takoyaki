@@ -38,13 +38,14 @@ export function ImageView({ src, filename }: FileModeViewProps): JSX.Element {
     return () => {
       el.removeEventListener("load", onLoad);
       el.removeEventListener("error", onError);
+      el.removeAttribute("src"); // stop a download nobody will see
     };
   }, [src, filename]);
 
   if (!plain && img) {
     return (
       <div className="flex-1 min-h-0 h-full">
-        <ZoomCanvas canvas={img} />
+        <ZoomCanvas canvas={img} vector={/\.svgz?$/i.test(filename)} />
       </div>
     );
   }
