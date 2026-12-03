@@ -613,7 +613,8 @@ describe("InstanceWideEngine — per-item machines", () => {
     const past = new Date(Date.now() - 60_000);
     await fs.utimes(listPath, past, past);
     await engine.syncNow();
-    expect((await fs.stat(listPath)).mtimeMs).toBe(past.getTime());
+    // mtimeMs is a float; some millisecond values come back as e.g. …586.999.
+    expect(Math.round((await fs.stat(listPath)).mtimeMs)).toBe(past.getTime());
     // Taken off a machine, and no longer shared but kept on one: off the lists.
     await engine.setMachines("role", "aide", { targets: ["1", "3"], writeBack: [] });
     await engine.removeItem("role", "helper", { keepOn: "2" });
