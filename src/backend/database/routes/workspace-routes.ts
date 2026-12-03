@@ -188,6 +188,23 @@ function underResolvedParent(resolvedParent: string, absolutePath: string): stri
   return `${resolvedParent}/${absolutePath.substring(absolutePath.lastIndexOf("/") + 1)}`;
 }
 
+/**
+ * The entry itself (its parent's realpath + its own name) and whether it is a
+ * shortcut. A shortcut is acted on as itself, wherever it leads — even nowhere.
+ */
+async function entryItself(
+  sftp: SftpLike,
+  absolutePath: string,
+  workspaceRoot: string,
+): Promise<{ entryPath: string; isLink: boolean }> {
+  const resolvedParent = await sftpRealpath(sftp, posix.dirname(absolutePath));
+  assertResolvedUnderRoot(resolvedParent, workspaceRoot);
+  if (FORBIDDEN_PATH_RE.test(resolvedParent)) throw new Error("path_forbidden");
+  const entryPath = underResolvedParent(resolvedParent, absolutePath);
+  const st = await sftpLstat(sftp, entryPath);
+  return { entryPath, isLink: st.isSymbolicLink() };
+}
+
 /** realpath of an entry that may not exist yet; null when it doesn't. */
 async function realpathIfExists(sftp: SftpLike, p: string): Promise<string | null> {
   try {
@@ -1373,22 +1390,28 @@ workspaceRoutes.delete(
               const homeDir = await sftpRealpath(sftp, ".");
               const workspaceRoot = await settleTargetRoot(sftp, homeDir, target);
               const absolutePath = buildAbsolutePath(workspaceRoot, relativePath);
+              // Guard: can't delete the workspace root itself
+              if (absolutePath === workspaceRoot) throw new Error("path_traversal");
+
+              // The entry itself, not where a shortcut points: deleting one
+              // removes the shortcut and leaves its target alone — wherever it
+              // leads, even outside the area or nowhere.
+              const { entryPath, isLink } = await entryItself(sftp, absolutePath, workspaceRoot);
+              if (isLink) {
+                assertNotReserved([absolutePath, entryPath], workspaceRoot, target);
+                assertNotMachineOwned("remove", [entryPath], homeDir);
+                await sftpUnlink(sftp, entryPath);
+                return "shortcut";
+              }
 
               const resolved = await sftpRealpath(sftp, absolutePath);
               assertResolvedUnderRoot(resolved, workspaceRoot);
               if (FORBIDDEN_PATH_RE.test(resolved)) throw new Error("path_forbidden");
-              // Guard: can't delete the workspace root itself
               if (resolved === workspaceRoot) throw new Error("path_traversal");
               assertNotReserved([absolutePath, resolved], workspaceRoot, target);
-
-              // The entry itself, not where a symlink points: deleting a link
-              // removes the link and leaves its target alone.
-              const resolvedParent = await sftpRealpath(sftp, posix.dirname(absolutePath));
-              assertResolvedUnderRoot(resolvedParent, workspaceRoot);
-              const entryPath = underResolvedParent(resolvedParent, absolutePath);
               assertNotMachineOwned("remove", [entryPath], homeDir);
               const stat = await sftpLstat(sftp, entryPath);
-              if (stat.isSymbolicLink() || !stat.isDirectory()) {
+              if (!stat.isDirectory()) {
                 await sftpUnlink(sftp, entryPath);
                 return "file";
               }
@@ -1497,12 +1520,18 @@ workspaceRoutes.post(
               const fromPath = buildAbsolutePath(workspaceRoot, from);
               const toPath = buildAbsolutePath(workspaceRoot, to);
 
-              // Realpath check on 'from' (must exist)
-              const resolvedFrom = await sftpRealpath(sftp, fromPath);
-              assertResolvedUnderRoot(resolvedFrom, workspaceRoot);
-              if (FORBIDDEN_PATH_RE.test(resolvedFrom)) throw new Error("path_forbidden");
               // Guard: can't move the folder root itself (mirrors DELETE's guard)
-              if (resolvedFrom === workspaceRoot) throw new Error("path_traversal");
+              if (fromPath === workspaceRoot) throw new Error("path_traversal");
+              // A shortcut is renamed as itself, never its target — wherever it leads.
+              const fromEntry = await entryItself(sftp, fromPath, workspaceRoot);
+              let resolvedFrom = fromEntry.entryPath;
+              if (!fromEntry.isLink) {
+                // Realpath check on 'from' (must exist)
+                resolvedFrom = await sftpRealpath(sftp, fromPath);
+                assertResolvedUnderRoot(resolvedFrom, workspaceRoot);
+                if (FORBIDDEN_PATH_RE.test(resolvedFrom)) throw new Error("path_forbidden");
+                if (resolvedFrom === workspaceRoot) throw new Error("path_traversal");
+              }
 
               // Realpath check on 'to' parent (toPath itself may not exist yet)
               const toParent = toPath.substring(0, toPath.lastIndexOf("/"));

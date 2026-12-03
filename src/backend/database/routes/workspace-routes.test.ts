@@ -846,6 +846,27 @@ describe("POST /workspace/list — shortcuts", () => {
     expect(e["f.txt"]).toMatchObject({ type: "file", path: "tofolder/f.txt" });
   });
 
+  async function send(method: string, path: string, body: Record<string, unknown>) {
+    return httpRequest(server, { method, path, body: JSON.stringify({ identityKey: "echo", hostId: 42, ...body }) });
+  }
+
+  it.each(["tofolder", "out", "gone", "loopa"])("deletes the shortcut %s itself, never its target", async (name) => {
+    const res = await send("DELETE", "/workspace/entry", { relativePath: name });
+    expect(res.status).toBe(200);
+    expect(stubSftp.unlink).toHaveBeenCalledWith(`${ROOT}/${name}`, expect.any(Function));
+    expect(stubClient.exec).not.toHaveBeenCalled();
+  });
+
+  it.each(["tofolder", "tofile", "out", "gone", "loopa"])("renames the shortcut %s itself, never its target", async (name) => {
+    const res = await send("POST", "/workspace/rename", { from: name, to: `${name}-2` });
+    expect(res.status).toBe(200);
+    const [from, to] = [stubSftp.rename, stubSftp.ext_openssh_rename]
+      .flatMap((m) => m.mock.calls)
+      .map((c) => [c[0], c[1]])[0]!;
+    expect(from).toBe(`${ROOT}/${name}`);
+    expect(to).toBe(`${ROOT}/${name}-2`);
+  });
+
   it("a target the login can't look at is unreadable, not missing", async () => {
     stubSftp.stat.mockImplementation((p: string, cb: (e: Error | null, st?: unknown) => void) => {
       if (p.endsWith("/out")) {
