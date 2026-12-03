@@ -252,9 +252,11 @@ workspaceSearchRoutes.post(
                 parsed,
                 truncated: all.length > SEARCH_MAX_RESULTS || out.stoppedEarly,
                 stoppedEarly: out.stoppedEarly,
+                // A shortcut never shows its own size or date — only a reachable target's date.
                 results: results.map((r) => {
+                  if (r.type !== "symlink") return r;
                   const d = links.get(r.path);
-                  return d ? { ...r, size: null, mtimeMs: d.mtimeMs, link: d.link } : r;
+                  return d ? { ...r, size: null, mtimeMs: d.mtimeMs, link: d.link } : { ...r, size: null, mtimeMs: 0 };
                 }),
               };
             }),

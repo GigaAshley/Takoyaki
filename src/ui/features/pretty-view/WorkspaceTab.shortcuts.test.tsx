@@ -102,6 +102,18 @@ describe("WorkspaceTab shortcuts", () => {
     expect(within(rowOf("to-real")).getAllByText("—")).toHaveLength(1);
   });
 
+  it("no date for a shortcut the tab can't open, even when its target is inside the area", async () => {
+    vi.mocked(listWorkspace).mockResolvedValue({
+      path: "",
+      entries: [
+        shortcut("to-hidden", { target: "~/w/secret.md", points: "file", inside: "secret.md" }, 1_700_000_000_000),
+      ],
+    });
+    renderTab({ hiddenNames: ["secret.md"] });
+    await screen.findByText("to-hidden");
+    expect(within(rowOf("to-hidden")).getAllByText("—")).toHaveLength(2);
+  });
+
   it("hovering says where it points", async () => {
     renderTab();
     await screen.findByText("a-file.txt");

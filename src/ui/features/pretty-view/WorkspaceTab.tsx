@@ -1605,7 +1605,8 @@ function WorkspaceListView({
 
                 {/* Modified */}
                 <span className="text-[12px] text-[var(--k-t3)] pl-3">
-                  {formatMtime(entry.mtimeMs)}
+                  {/* A shortcut shows its target's date only when the tab can reach the target. */}
+                  {formatMtime(isShortcut && shortcutReach(entry, hiddenNames) !== "open" ? 0 : entry.mtimeMs)}
                 </span>
 
                 {/* Row menu — the app's standard ⋮ menu; right-click on the
