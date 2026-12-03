@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { ZoomCanvas } from "./images/ZoomCanvas";
 import type { ChipPreviewProps, FileModeViewProps } from "./registry";
 
 /**
@@ -7,7 +9,45 @@ import type { ChipPreviewProps, FileModeViewProps } from "./registry";
  * a blob URL FileView builds from already-fetched bytes.
  */
 
+/**
+ * A picture in the pan / zoom viewer, so it can be pinched or zoomed past the
+ * window's size. One that won't load, or that has no size of its own (an SVG
+ * without width/height or viewBox dimensions), falls back to the plain view.
+ */
 export function ImageView({ src, filename }: FileModeViewProps): JSX.Element {
+  const [img, setImg] = useState<HTMLImageElement | null>(null);
+  const [plain, setPlain] = useState(false);
+  useEffect(() => {
+    setPlain(false);
+    if (!src) {
+      setImg(null);
+      return;
+    }
+    const el = new Image();
+    el.alt = filename;
+    el.draggable = false;
+    el.decoding = "async";
+    const onLoad = () => {
+      if (!el.naturalWidth || !el.naturalHeight) setPlain(true);
+    };
+    const onError = () => setPlain(true);
+    el.addEventListener("load", onLoad);
+    el.addEventListener("error", onError);
+    el.src = src;
+    setImg(el);
+    return () => {
+      el.removeEventListener("load", onLoad);
+      el.removeEventListener("error", onError);
+    };
+  }, [src, filename]);
+
+  if (!plain && img) {
+    return (
+      <div className="flex-1 min-h-0 h-full">
+        <ZoomCanvas canvas={img} />
+      </div>
+    );
+  }
   return (
     <div className="flex-1 min-h-0 h-full overflow-auto flex items-center justify-center p-6 bg-black/30">
       <img
