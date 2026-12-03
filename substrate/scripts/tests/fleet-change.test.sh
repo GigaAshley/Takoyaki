@@ -488,6 +488,15 @@ test_role_archive_refuses_a_role_shared_to_this_machine() {
   rm -rf "$s"
 }
 
+test_role_archive_survives_a_garbled_shared_list() {
+  local s; s=$(setup)
+  role "$s" ops
+  mkdir -p "$s/fleet/host"; printf '\xff\xfe\nwriter\n' > "$s/fleet/host/instance-wide-roles"
+  submit "$s" role-archive '{"name":"ops","expected":{"agents":[]}}' r1; serve_once "$s"
+  assert_eq done "$(field "$(fc "$s" status r1)" state)" "archived, not crashed"
+  rm -rf "$s"
+}
+
 test_agent_unarchive_is_finished_in_the_background() {
   local s; s=$(setup)
   role "$s" eng; archived_agent "$s" ann eng; archived_agent "$s" zed gone
@@ -1104,6 +1113,7 @@ run_test test_stuck_archive_says_why
 run_test test_role_archive_uses_the_machines_list
 run_test test_role_archive_refused_while_an_agent_is_coming_back
 run_test test_role_archive_refuses_a_role_shared_to_this_machine
+run_test test_role_archive_survives_a_garbled_shared_list
 run_test test_agent_unarchive_is_finished_in_the_background
 run_test test_agent_unarchive_waits_for_an_unfinished_archive
 run_test test_role_and_app_unarchive

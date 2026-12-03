@@ -422,6 +422,10 @@ export class InstanceWideEngine {
         ...dropped,
       ];
 
+      // Before anything that can fail the pass, so a stuck removal or probe
+      // never leaves the machine with an old list.
+      await this.writeSharedRolesList(channel, machine, items);
+
       const dirs = [
         ...items.map((i) => hostRelDir(i.kind, i.name)),
         ...removals.map((k) => {
@@ -489,8 +493,6 @@ export class InstanceWideEngine {
         }
       }
 
-      await this.writeSharedRolesList(channel, machine, items);
-
       // Forget items that are gone from the master or no longer go to this
       // machine (their copies were deleted above).
       for (const key of Object.keys(ms.items)) {
@@ -533,7 +535,6 @@ export class InstanceWideEngine {
     const body = Buffer.from(names.map((n) => `${n}\n`).join(""), "utf-8");
     try {
       if (await hostOps.writeFileIfChanged(ch, SHARED_ROLES_LIST_DIR, SHARED_ROLES_LIST_FILE, body, 0o644)) {
-        await hostOps.fixOwnership(ch, SHARED_ROLES_LIST_DIR);
         systemLogger.info("Instance-wide: shared roles list updated", {
           operation: "instance_wide_shared_roles_list_written",
           machineId: machine.machineId,

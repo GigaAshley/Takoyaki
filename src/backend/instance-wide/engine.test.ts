@@ -608,6 +608,12 @@ describe("InstanceWideEngine — per-item machines", () => {
     expect(list("a")).toBe("aide\nhelper\n");
     expect(list("b")).toBe("aide\nhelper\n");
     expect(list("c")).toBe("helper\n");
+    // Unchanged lists are left alone.
+    const listPath = path.join(homes.a, "fleet/host/instance-wide-roles");
+    const past = new Date(Date.now() - 60_000);
+    await fs.utimes(listPath, past, past);
+    await engine.syncNow();
+    expect((await fs.stat(listPath)).mtimeMs).toBe(past.getTime());
     // Taken off a machine, and no longer shared but kept on one: off the lists.
     await engine.setMachines("role", "aide", { targets: ["1", "3"], writeBack: [] });
     await engine.removeItem("role", "helper", { keepOn: "2" });
@@ -621,7 +627,7 @@ describe("InstanceWideEngine — per-item machines", () => {
   it("a machine with no shared roles gets no list", async () => {
     await share();
     await engine.syncNow();
-    expect(existsSync(path.join(homes.b, "fleet/host"))).toBe(false);
+    for (const m of ["a", "b", "c"]) expect(existsSync(path.join(homes[m], "fleet/host"))).toBe(false);
   });
 
   it("it can only stay on a machine it goes to", async () => {

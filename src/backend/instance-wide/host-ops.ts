@@ -205,7 +205,9 @@ export async function writeFile(
 
 /**
  * Write a file only when its bytes differ; empty bytes with no file there
- * leave nothing behind. Answers whether anything was written.
+ * leave nothing behind. Answers whether anything was written. Folders it makes
+ * are world-readable; when running as root the file (and only it, plus its
+ * folder) is handed to the owner of $HOME.
  */
 export async function writeFileIfChanged(
   ch: SshChannel,
@@ -217,14 +219,16 @@ export async function writeFileIfChanged(
   const octal = (mode & 0o7777).toString(8);
   const out = await run(
     ch,
-    `umask 077; iw_dir ${shq(relDir)} || { echo UNSAFE; exit 1; }; f="$D"/${shq(rel)}; ` +
+    `umask 022; iw_dir ${shq(relDir)} || { echo UNSAFE; exit 1; }; f="$D"/${shq(rel)}; ` +
       `if [ ! -e "$f" ] && [ ! -L "$f" ] && [ ${bytes.length} -eq 0 ]; then echo SAME; echo OK; exit 0; fi; ` +
       `mkdir -p -- "$D" && iw_dir ${shq(relDir)} && f="$D"/${shq(rel)} && p=$(dirname -- "$f") && ` +
       `mkdir -p -- "$p" && iw_in "$p/x" || { echo UNSAFE; exit 1; }; ` +
       `t=$(mktemp -- "$p/.iw-XXXXXX") && cat > "$t" || { rm -f -- "$t"; exit 1; }; ` +
       `if [ -f "$f" ] && [ ! -L "$f" ] && cmp -s -- "$t" "$f"; then rm -f -- "$t"; echo SAME; echo OK; exit 0; fi; ` +
       `[ -L "$f" ] && rm -f -- "$f"; ` +
-      `chmod ${octal} -- "$t" && mv -f -T -- "$t" "$f" && echo OK || { rm -f -- "$t"; exit 1; }`,
+      `chmod ${octal} -- "$t" && mv -f -T -- "$t" "$f" || { rm -f -- "$t"; exit 1; }; ` +
+      `if [ "$(id -u)" = 0 ]; then o=$(stat -c '%u:%g' "$H"); [ "$o" != "0:0" ] && chown -h "$o" -- "$f" "$p" 2>/dev/null; fi; ` +
+      `echo OK`,
     bytes,
   );
   expectOk(out, `writing ${relDir}/${rel}`);

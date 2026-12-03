@@ -1040,7 +1040,7 @@ def do_role_contents(args, entry, save_plan):
 
 def shared_roles():
     try:
-        with open(SHARED_ROLES, encoding="utf-8") as f:
+        with open(SHARED_ROLES, encoding="utf-8", errors="replace") as f:
             return {line.strip() for line in f if line.strip()}
     except OSError:
         return set()
@@ -1056,8 +1056,9 @@ def do_role_archive(args, entry, save_plan):
             return {"role": name, "claimed": [], "alreadyArchived": True}
         raise Refused("not_found", "there's no role '%s' on this machine" % name)
     if name in shared_roles():
-        raise Refused("instance_wide", "'%s' is shared instance-wide; the next sync would put it back. "
-                      "An admin takes this machine off its list in the app instead" % name)
+        raise Refused("instance_wide", "'%s' is shared instance-wide to this machine; the next sync would put it "
+                      "back. An admin takes this machine off its list in the app instead (just taken off? try again "
+                      "after the next sync, within a few minutes; the list is %s)" % (name, SHARED_ROLES))
     if os.path.exists(os.path.join(ROLES_ARCHIVE, name)):
         raise Refused("archive_slot_taken", "an archived role named '%s' is already in the archive" % name)
     try:
