@@ -23,8 +23,8 @@
 // apps button while there's exactly one app: it drops that app in a pane,
 // like dragging its chip.
 // They hang off the pill's right edge so the pill stays centered whether or
-// not they show, and the pill's width reserves room for all three so it never
-// resizes when one appears.
+// not they show; the pill's width reserves room only for the ones showing, so
+// a phone with none gets the room for its task line.
 
 import { type DragEvent as ReactDragEvent } from "react";
 import { AppWindow, GitPullRequestDraft, Monitor } from "lucide-react";
@@ -204,6 +204,9 @@ export function TaskPill({
       menuItems={menuItems}
       menuAriaLabel="Agent menu"
       onDragStart={onDragStart}
+      sideButtons={
+        archivedIdentity ? 0 : [desktopRunning, apps.length > 0, hasUnpushed].filter(Boolean).length
+      }
       picture={
         <AvatarImage
           src={identity.avatarUrl}

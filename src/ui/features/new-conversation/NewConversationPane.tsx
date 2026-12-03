@@ -882,7 +882,6 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
         menuItems={menuItems}
         menuAriaLabel="Conversation menu"
         onDragStart={onDragStart}
-        sideButtons={false}
       />
       <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-3">
         <div className="mx-auto max-w-[780px] flex flex-col gap-4" style={{ paddingBottom: 190 }}>

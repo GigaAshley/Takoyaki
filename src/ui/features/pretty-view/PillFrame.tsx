@@ -22,14 +22,14 @@ import {
   type RowKebabMenuItem,
 } from "@/features/pretty-conversations/RowKebabMenu";
 
-// Each side keeps the pane margin plus room for three round buttons, so the
-// pill can use the rest of the width and stay centered.
+// Each side keeps the pane margin plus room for the round buttons showing, so
+// the pill can use the rest of the width and stay centered — never less than
+// the pane margin and room for the phone's floating back button.
 export const PILL_SIDE_BUTTON_PX = 40;
-const SIDE_RESERVE_PX =
-  16 + 8 + PILL_SIDE_BUTTON_PX + 8 + PILL_SIDE_BUTTON_PX + 8 + PILL_SIDE_BUTTON_PX;
-// A pill that never has round buttons beside it keeps only the pane margin
-// and room for the phone's floating back button.
 const BARE_RESERVE_PX = 56;
+function sideReservePx(buttons: number): number {
+  return Math.max(BARE_RESERVE_PX, 16 + buttons * (8 + PILL_SIDE_BUTTON_PX));
+}
 
 // Below this much room for the pill, the pill counts as narrow (a phone, a
 // narrow split pane) — TaskPill's pie then pulses instead of saying words.
@@ -52,8 +52,8 @@ export interface PillFrameProps {
   onDragStart?: (e: ReactDragEvent<HTMLElement>) => void;
   beforeMenu?: (narrow: boolean) => ReactNode;
   side?: ReactNode;
-  /** False → no room kept for round buttons beside the pill (it never has any). */
-  sideButtons?: boolean;
+  /** How many round buttons are showing beside the pill; room is kept for those only. */
+  sideButtons?: number;
 }
 
 export function PillFrame({
@@ -68,9 +68,9 @@ export function PillFrame({
   onDragStart,
   beforeMenu,
   side,
-  sideButtons = true,
+  sideButtons = 0,
 }: PillFrameProps) {
-  const reserve = sideButtons ? SIDE_RESERVE_PX : BARE_RESERVE_PX;
+  const reserve = sideReservePx(sideButtons);
   const contextMenu = useRowKebabContextMenu(menuItems);
   // The room the pill may take is the pane's width less the side reserves.
   const [paneEl, setPaneEl] = useState<HTMLElement | null>(null);

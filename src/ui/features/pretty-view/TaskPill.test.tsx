@@ -541,13 +541,14 @@ describe("TaskPill", () => {
       expect(screen.getByTestId("pv-desktop-button").className).toContain("pv-side-button");
     });
 
-    it("the pill reserves room for all three buttons so it never resizes when one appears", () => {
+    it("the pill reserves room only for the round buttons showing, never less than the back button's", () => {
       renderPill();
       const anchor = screen.getByTestId("pv-task-pill-anchor");
-      const before = anchor.getAttribute("style");
+      // No buttons: just the pane margin and the floating back button's room.
+      expect(anchor.getAttribute("style")).toBe("max-width: calc(100% - 112px);");
       act(() => __setSessionDesktopRunningForTests(1, "willow", true));
-      expect(anchor.getAttribute("style")).toBe(before);
-      expect(before).toContain("max-width: calc(100% - ");
+      // One button: the pane margin plus that button, each side.
+      expect(anchor.getAttribute("style")).toBe("max-width: calc(100% - 128px);");
       // Centered by auto margins across the full pane width — a left:50%
       // anchor would silently cap the pill at half the pane.
       expect(anchor.className).toContain("inset-x-0");
