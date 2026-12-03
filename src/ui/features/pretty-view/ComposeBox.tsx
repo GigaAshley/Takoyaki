@@ -1546,7 +1546,7 @@ export function ComposeBox({
   // message (the answer tray, anything future), never checked for commands.
   function handleSend(
     overridePayload: string | undefined,
-    trigger: "enter-key" | "send-button" | "queue-item" | "unknown",
+    trigger: "enter-key" | "send-button" | "queue-item" | "skill-menu" | "unknown",
     textArea: TextAreaSendKind | null,
   ) {
     // D-16-05: use override payload if provided (voice send path), otherwise
@@ -1801,6 +1801,20 @@ export function ComposeBox({
     // re-focus so a mouse click doesn't lose the caret from an in-progress
     // draft.
     if (isTouchDevice !== true) textareaRef.current?.focus();
+  }
+
+  // A skill fired from the Skills menu. With words in the box it goes out as
+  // "/<skill> <words>" exactly as if that line had been typed and sent —
+  // attachments included, box cleared. An empty box (or a conversation not
+  // started yet) takes the quick-send path, which leaves the box alone.
+  function handleSkillFire(skillName: string) {
+    const typed = text.trim();
+    if (starter || typed === "") {
+      handleQuickSend(`/${skillName}`);
+      return;
+    }
+    console.info(`[compose] skill-fire hostId=${hostId} tmuxSession=${tmuxSession ?? "null"} skill=${skillName} withTyped=true attachmentCount=${stagedAttachments?.length ?? 0}`);
+    handleSend(`/${skillName} ${typed}`, "skill-menu", "typed");
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -2119,7 +2133,7 @@ export function ComposeBox({
           hostId={hostId}
           enabled={harness && skillsHere}
           disabled={quickDisabled || starting}
-          onFire={(skillName) => { onGoodToGo?.(); handleQuickSend(`/${skillName}`); }}
+          onFire={(skillName) => { onGoodToGo?.(); handleSkillFire(skillName); }}
           buttonClassName="pv-cbtn"
         />
         <div className="pv-compose-spacer" aria-hidden="true" />

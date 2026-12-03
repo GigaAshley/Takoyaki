@@ -90,21 +90,79 @@ describe("ComposeBox — skill-actions menu", () => {
     expect(lr.textContent).toContain("Unbiased sub-agent code review");
   });
 
-  it("tapping a skill sends /<name> at once, jumps to bottom, and leaves the typed draft alone", async () => {
+  it("tapping a skill with nothing typed sends /<name> at once and jumps to bottom", async () => {
     const onSend = vi.fn(() => true);
     const onGoodToGo = vi.fn();
     render(<ComposeBox {...baseProps({ onSend, onGoodToGo })} />);
-    const textarea = screen.getByPlaceholderText("Write a message…") as HTMLTextAreaElement;
-    fireEvent.change(textarea, { target: { value: "half-written thought" } });
-
     openMenu(await findButton());
     fireEvent.click(await screen.findByTestId("skill-actions-item-light-review"));
 
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect((onSend.mock.calls[0] as unknown[])[0]).toBe("/light-review");
     expect(onGoodToGo).toHaveBeenCalledTimes(1);
-    expect(textarea.value).toBe("half-written thought");
     await waitFor(() => expect(screen.queryByTestId("skill-actions-menu")).toBeNull());
+  });
+
+  it("tapping a skill with words typed sends /<name> <words> as a typed send and empties the box", async () => {
+    const onSend = vi.fn(() => true);
+    const onGoodToGo = vi.fn();
+    render(<ComposeBox {...baseProps({ onSend, onGoodToGo })} />);
+    const textarea = screen.getByPlaceholderText("Write a message…") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "  look at\r\nthe login bug  " } });
+
+    openMenu(await findButton());
+    fireEvent.click(await screen.findByTestId("skill-actions-item-light-review"));
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect((onSend.mock.calls[0] as unknown[])[0]).toBe("/light-review look at\nthe login bug");
+    expect(onGoodToGo).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(textarea.value).toBe(""));
+    await waitFor(() => expect(screen.queryByTestId("skill-actions-menu")).toBeNull());
+  });
+
+  it("tapping a skill with words typed and files attached sends them all, like Send", async () => {
+    const onSend = vi.fn(() => true);
+    const onSendWithAttachments = vi.fn(() => Promise.resolve({ ok: true as const }));
+    render(
+      <ComposeBox
+        {...baseProps({
+          onSend,
+          onSendWithAttachments,
+          stagedAttachments: [{ tempId: "a", file: { name: "one.txt", size: 100, type: "text/plain" }, status: "staged", bytesUploaded: 0, error: null }],
+          onRemoveAttachment: vi.fn(),
+          onAttachFiles: vi.fn(),
+        })}
+      />,
+    );
+    const textarea = screen.getByPlaceholderText("Write a message…") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "check this file" } });
+    openMenu(await findButton());
+    fireEvent.click(await screen.findByTestId("skill-actions-item-explain"));
+
+    await waitFor(() => expect(onSendWithAttachments).toHaveBeenCalledWith("/explain check this file", "typed"));
+    expect(onSend).not.toHaveBeenCalled();
+    await waitFor(() => expect(textarea.value).toBe(""));
+  });
+
+  it("tapping a skill with only files attached sends the skill alone and keeps the files", async () => {
+    const onSend = vi.fn(() => true);
+    const onSendWithAttachments = vi.fn(() => Promise.resolve({ ok: true as const }));
+    render(
+      <ComposeBox
+        {...baseProps({
+          onSend,
+          onSendWithAttachments,
+          stagedAttachments: [{ tempId: "a", file: { name: "one.txt", size: 100, type: "text/plain" }, status: "staged", bytesUploaded: 0, error: null }],
+          onRemoveAttachment: vi.fn(),
+          onAttachFiles: vi.fn(),
+        })}
+      />,
+    );
+    openMenu(await findButton());
+    fireEvent.click(await screen.findByTestId("skill-actions-item-explain"));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect((onSend.mock.calls[0] as unknown[])[0]).toBe("/explain");
+    expect(onSendWithAttachments).not.toHaveBeenCalled();
   });
 
   it("a conversation not started yet: a skill starts it, carrying the typed words after it", async () => {
