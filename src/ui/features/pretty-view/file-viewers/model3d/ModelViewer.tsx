@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Box, Camera, Grid3x3, Maximize, Moon, Sun } from "lucide-react";
 import type { FileModeViewProps } from "../registry";
 import { applyEnvironment, destroyViewer, loadEngine, loadModelInto, type LoadedModel, type O3dv } from "./engine";
+import { saveFile } from "@/lib/save-file";
 
 /**
  * 3D model viewer (view-only): orbit / pan / zoom with mouse or touch,
@@ -170,10 +171,7 @@ export default function ModelViewer({ filename, src }: FileModeViewProps): JSX.E
       if (!host) return;
       const ratio = window.devicePixelRatio || 1;
       const url: string = v.GetImageAsDataUrl(host.clientWidth * ratio, host.clientHeight * ratio, false);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${filename.slice(filename.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "")}.png`;
-      a.click();
+      saveFile({ filename: `${filename.slice(filename.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "")}.png`, source: { url } });
     });
 
   const ready = state.status === "ready";

@@ -4,7 +4,7 @@
 // tests can't leak state to sibling suites in the same worker.
 
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { isIosPwa } from "./is-ios-pwa";
+import { isIosHomeScreenApp, isIosPwa } from "./is-ios-pwa";
 
 const IPHONE_UA =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
@@ -70,5 +70,52 @@ describe("isIosPwa", () => {
     vi.stubGlobal("window", undefined);
     expect(() => isIosPwa()).not.toThrow();
     expect(isIosPwa()).toBe(false);
+  });
+});
+
+describe("isIosHomeScreenApp", () => {
+  const originalUa = navigator.userAgent;
+  const IPAD_UA =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15";
+
+  function setTouchPoints(n: number): void {
+    Object.defineProperty(navigator, "maxTouchPoints", { value: n, configurable: true });
+  }
+
+  afterEach(() => {
+    setUserAgent(originalUa);
+    delete (navigator as { standalone?: boolean }).standalone;
+    delete (navigator as { maxTouchPoints?: number }).maxTouchPoints;
+  });
+
+  it("is true for a home-screen iPhone app", () => {
+    setUserAgent(IPHONE_UA);
+    setStandalone(true);
+    expect(isIosHomeScreenApp()).toBe(true);
+  });
+
+  it("is true for a home-screen iPad app, which reports a Mac", () => {
+    setUserAgent(IPAD_UA);
+    setStandalone(true);
+    setTouchPoints(5);
+    expect(isIosHomeScreenApp()).toBe(true);
+  });
+
+  it("is false for a real Mac (no touch) even if standalone is set", () => {
+    setUserAgent(IPAD_UA);
+    setStandalone(true);
+    setTouchPoints(0);
+    expect(isIosHomeScreenApp()).toBe(false);
+  });
+
+  it("is false for iPhone in plain Safari", () => {
+    setUserAgent(IPHONE_UA);
+    setStandalone(false);
+    expect(isIosHomeScreenApp()).toBe(false);
+  });
+
+  it("is false on desktop Chrome", () => {
+    setUserAgent(CHROME_DESKTOP_UA);
+    expect(isIosHomeScreenApp()).toBe(false);
   });
 });

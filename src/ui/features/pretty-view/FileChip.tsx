@@ -11,6 +11,7 @@ import {
   withFileVersion,
   type FileChipDragPayload,
 } from "./file-url";
+import { saveFile } from "@/lib/save-file";
 
 /**
  * Interactive file chip — one canonical rendering for every file URL the
@@ -134,17 +135,11 @@ export function FileChip({
       onDownload();
       return;
     }
-    // Default: synthesize an anchor with the `download` attribute and
-    // click it. Same-origin URLs respect the attribute over any inline
-    // content-disposition the server sent, so the file lands in Downloads
-    // rather than opening in the current tab.
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    a.rel = "noopener";
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    // Default: the shared save step — an <a download> click (same-origin
+    // URLs respect the attribute over any inline content-disposition, so
+    // the file lands in Downloads), or the share sheet in a home-screen
+    // iOS app.
+    saveFile({ filename, source: { url } });
   };
 
   // Desktop-only drag source (no split view on a phone). URLs that don't

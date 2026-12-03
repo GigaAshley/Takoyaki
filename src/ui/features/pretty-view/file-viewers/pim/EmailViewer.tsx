@@ -6,6 +6,7 @@ import { isTextByName } from "../registry";
 import { parseMail, type MailAttachment, type MailMessage } from "./mail-model";
 import { hasRemoteContent, safeEmailDocument } from "./mail-html";
 import { formatBytes } from "../data/columnar/columnar-source";
+import { saveFile } from "@/lib/save-file";
 
 /**
  * Email viewer (.eml, Outlook .msg), view-only. The HTML body is sanitized
@@ -17,12 +18,7 @@ import { formatBytes } from "../data/columnar/columnar-source";
 const MAX_BYTES = 50 * 1024 * 1024;
 
 function download(att: MailAttachment) {
-  const url = URL.createObjectURL(new Blob([att.bytes as BlobPart], { type: att.mimeType }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = att.filename;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  saveFile({ filename: att.filename, source: { blob: new Blob([att.bytes as BlobPart], { type: att.mimeType }) } });
 }
 
 function AttachmentView({ att, onBack }: { att: MailAttachment; onBack: () => void }): JSX.Element {

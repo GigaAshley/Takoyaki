@@ -10,6 +10,7 @@ import type { BinaryDraft, ChipPreviewProps, FileModeViewProps } from "../regist
 import { extensionOf } from "../registry-ext";
 import { useInView } from "../chip-fetch";
 import { PdfChipPreview } from "../pdf/PdfChipPreview";
+import { interceptDownloadLink, saveFile } from "@/lib/save-file";
 
 /**
  * Legacy Office and OpenDocument files open in the viewers we already have
@@ -53,14 +54,7 @@ async function fetchBytes(src: string, signal: AbortSignal): Promise<Uint8Array>
 }
 
 function downloadBytes(bytes: Uint8Array, filename: string, type: string): void {
-  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  saveFile({ filename, source: { blob: new Blob([bytes as BlobPart], { type }) } });
 }
 
 type LoadState =
@@ -125,6 +119,7 @@ function ConvertNotice({
         <a
           href={src}
           download={filename.slice(filename.lastIndexOf("/") + 1)}
+          onClick={(e) => interceptDownloadLink(e, src, filename.slice(filename.lastIndexOf("/") + 1))}
           className="inline-flex items-center gap-1.5 rounded border border-[#3a3428] px-3 py-1.5 text-[#e8e4d8] hover:bg-[#2a251c]"
         >
           <Download size={14} aria-hidden />

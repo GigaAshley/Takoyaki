@@ -116,6 +116,7 @@ import {
 } from "./file-viewers/FileWindowHead";
 import { isSpeakableFile } from "./file-viewers/file-speak";
 import { MarkdownSwitchHostContext } from "./markdown-mode-switch";
+import { saveFile } from "@/lib/save-file";
 
 // ---------------------------------------------------------------------------
 // Sorting — folders always above files (D-15)
@@ -817,7 +818,7 @@ function WorkspaceListView({
       items.push({
         label: "Download",
         onClick: () => {
-          window.open(downloadWorkspaceFileUrl(target, hostId, entryPath), "_blank", "noopener,noreferrer");
+          saveFile({ filename: entry.name, source: { url: downloadWorkspaceFileUrl(target, hostId, entryPath) }, elsewhere: "open" });
         },
         testId: "workspace-row-download",
       });

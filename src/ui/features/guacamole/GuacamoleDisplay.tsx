@@ -16,6 +16,7 @@ import { PhoneKeyboard } from "./touch/phone-keyboard";
 import { TouchController } from "./touch/touch-controller";
 import { useTouchMode } from "./touch/touch-mode";
 import { FITTED_VIEW, fitScale, type Box, type ViewState } from "./touch/viewport";
+import { saveFile } from "@/lib/save-file";
 
 export type GuacamoleConnectionType = "rdp" | "vnc" | "telnet";
 
@@ -640,13 +641,7 @@ export const GuacamoleDisplay = forwardRef<
       ) => {
         const reader = new Guacamole.BlobReader(stream, mimetype);
         reader.onend = () => {
-          const blob = reader.getBlob();
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = filename;
-          a.click();
-          URL.revokeObjectURL(url);
+          saveFile({ filename, source: { blob: reader.getBlob() } });
         };
         stream.sendAck("OK", Guacamole.Status.Code.SUCCESS);
       };

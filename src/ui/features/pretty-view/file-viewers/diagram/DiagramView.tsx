@@ -5,6 +5,7 @@ import { TextView } from "../text-view";
 import { ZoomCanvas } from "../images/ZoomCanvas";
 import { baseName } from "../data/cell-format";
 import { renderDiagram, svgImage, type DiagramKind } from "./diagram-render";
+import { saveFile } from "@/lib/save-file";
 
 /**
  * Mermaid / Graphviz: the diagram drawn from the current (draft) source,
@@ -15,12 +16,7 @@ import { renderDiagram, svgImage, type DiagramKind } from "./diagram-render";
 const RENDER_DELAY_MS = 300;
 
 function download(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  saveFile({ filename: name, source: { blob } });
 }
 
 export function DiagramView({ kind, layout, ...props }: FileModeViewProps & { kind: DiagramKind; layout: "split" | "diagram" }): JSX.Element {

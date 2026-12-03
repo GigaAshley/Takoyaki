@@ -1,6 +1,7 @@
 import axios from "axios";
 import { authApi, fileManagerApi, handleApiError } from "@/main-axios";
 import { fileLogger } from "@/lib/frontend-logger";
+import { saveFile } from "@/lib/save-file";
 import type { SSHHost } from "@/types/index";
 
 type ApiConnectionLog = {
@@ -393,12 +394,7 @@ export async function downloadSSHFileStream(
   );
   const blob = response.data as Blob;
   const fileName = filePath.split("/").pop() || "download";
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = fileName;
-  a.click();
-  URL.revokeObjectURL(url);
+  saveFile({ filename: fileName, source: { blob } });
 }
 
 export async function createSSHFile(

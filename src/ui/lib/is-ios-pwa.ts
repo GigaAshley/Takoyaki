@@ -19,3 +19,15 @@ export function isIosPwa(): boolean {
   const isIosUa = /iP(hone|ad|od)/.test(window.navigator.userAgent);
   return standalone && isIosUa;
 }
+
+// Home-screen web app on an iPhone OR iPad. Unlike isIosPwa(), this also
+// catches iPads, whose Safari reports a Mac user agent ("Macintosh") — the
+// touch-point count tells a real Mac apart. Used by save-file.ts, where an
+// iPad home-screen app traps downloads exactly like an iPhone one.
+export function isIosHomeScreenApp(): boolean {
+  if (typeof window === "undefined") return false;
+  const nav = window.navigator as Navigator & { standalone?: boolean };
+  if (nav.standalone !== true) return false;
+  if (/iP(hone|ad|od)/.test(nav.userAgent)) return true;
+  return /Macintosh/.test(nav.userAgent) && (nav.maxTouchPoints ?? 0) > 1;
+}

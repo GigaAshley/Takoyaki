@@ -8,6 +8,7 @@ import { FileSpeakControlButton, fileSpeakMenuLabel, useFileSpeakControl } from 
 import { useIsMobile } from "@/hooks/use-mobile";
 import { fileOpenKind, resolveFileViewer, type FileOpenKind } from "./registry";
 import { MarkdownModeSwitch, type MarkdownSwitchHost } from "../markdown-mode-switch";
+import { saveFile } from "@/lib/save-file";
 
 /**
  * The file window's head, shared by every window a file opens in (a file
@@ -311,14 +312,7 @@ export function fileMenuItems({
     items.push({
       label: "Download",
       testId: "file-window-download",
-      onClick: () => {
-        const a = document.createElement("a");
-        a.href = downloadUrl;
-        a.download = filename;
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-        a.click();
-      },
+      onClick: () => saveFile({ filename, source: { url: downloadUrl }, elsewhere: "new-tab" }),
     });
   }
   if (path) {

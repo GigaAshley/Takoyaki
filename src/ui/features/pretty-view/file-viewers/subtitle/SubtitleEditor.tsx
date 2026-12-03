@@ -34,6 +34,7 @@ import {
   type Cue,
   type SubtitleDoc,
 } from "./subtitle-model";
+import { saveFile } from "@/lib/save-file";
 
 /**
  * Subtitle editor (.srt, .vtt, .ass/.ssa): one row per line with start, end,
@@ -70,12 +71,7 @@ interface Row extends Cue {
 const showTime = (ms: number) => formatTime(ms, "vtt");
 
 function download(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  saveFile({ filename: name, source: { blob: new Blob([text], { type: "text/plain;charset=utf-8" }) } });
 }
 
 function readDoc(filename: string, content: string): { doc: SubtitleDoc | null; error: string | null } {

@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, Copy, Download } from "lucide-react";
 import { SPEAK_SKIP_ATTR } from "../speakable-text";
 import { tableSpeech } from "./rich-speech";
+import { saveFile } from "@/lib/save-file";
 
 // Every ordinary table in an agent reply, made workable (shape-wealthy-text):
 // click a heading to sort (low→high, high→low, back to the agent's order),
@@ -160,14 +161,7 @@ export function RichTable({ node, children, ...props }: { node?: unknown; childr
   };
   const onDownload = () => {
     const blob = new Blob(["﻿", toCsv(headers, orderedRows)], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = tableFilename(headers);
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    saveFile({ filename: tableFilename(headers), source: { blob } });
   };
 
   return (

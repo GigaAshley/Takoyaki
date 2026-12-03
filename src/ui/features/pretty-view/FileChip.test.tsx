@@ -17,7 +17,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { FileChip, classifyFileChipKind } from "./FileChip";
 
 describe("classifyFileChipKind", () => {
@@ -275,5 +275,41 @@ describe("FileChip — diff preview", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("FileChip — download in a home-screen iPhone app", () => {
+  const originalUa = navigator.userAgent;
+  function setProp(name: string, value: unknown): void {
+    Object.defineProperty(navigator, name, { value, configurable: true, writable: true });
+  }
+  afterEach(() => {
+    setProp("userAgent", originalUa);
+    for (const name of ["standalone", "share", "canShare", "userActivation"]) {
+      delete (navigator as unknown as Record<string, unknown>)[name];
+    }
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("opens the share sheet with the image instead of sending the app to the file", async () => {
+    setProp("userAgent", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1");
+    setProp("standalone", true);
+    const share = vi.fn(() => Promise.resolve());
+    setProp("share", share);
+    setProp("canShare", () => true);
+    setProp("userActivation", { isActive: true });
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(new Uint8Array([7, 7]), { headers: { "content-type": "image/png" } }))));
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click");
+
+    const url = "/file/harbor/home/ubuntu/photo.png";
+    render(<FileChip url={url} filename="photo.png" onOpen={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /download photo\.png/i }));
+
+    await waitFor(() => expect(share).toHaveBeenCalledTimes(1));
+    const file = (share.mock.calls[0] as unknown as [{ files: File[] }])[0].files[0];
+    expect(file.name).toBe("photo.png");
+    expect(file.type).toBe("image/png");
+    expect(anchorClick).not.toHaveBeenCalled();
   });
 });

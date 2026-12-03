@@ -7,6 +7,7 @@ import type { QueryResult, TableInfo } from "./sqlite-engine";
 import { SqliteClient } from "./sqlite-client";
 import { isSqliteFile, usesWal, withoutWalFlag } from "./sqlite-header";
 import { SqlEditor } from "./SqlEditor";
+import { interceptDownloadLink } from "@/lib/save-file";
 
 /**
  * SQLite viewer (read-only): tables and views with row counts, a paged
@@ -152,7 +153,7 @@ export default function SqliteViewer({ filename, src }: FileModeViewProps): JSX.
       <div className="flex flex-col items-center gap-3 p-8 text-center text-sm text-[#cfc8b8]" data-testid="sqlite-error">
         <div>{load.message}</div>
         {load.notSqlite && src ? (
-          <a href={src} download={filename.slice(filename.lastIndexOf("/") + 1)} className="rounded border border-[#3a3428] px-3 py-1.5 hover:bg-[#2a251c]">
+          <a href={src} download={filename.slice(filename.lastIndexOf("/") + 1)} onClick={(e) => interceptDownloadLink(e, src, filename.slice(filename.lastIndexOf("/") + 1))} className="rounded border border-[#3a3428] px-3 py-1.5 hover:bg-[#2a251c]">
             Download
           </a>
         ) : null}

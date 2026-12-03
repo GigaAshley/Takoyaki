@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { getBasePath } from "@/lib/base-path";
 import type { FileModeViewProps } from "../registry";
 import type { FromReader, ReaderStyle, TocEntry, ToReader } from "./ebook-protocol";
+import { interceptDownloadLink } from "@/lib/save-file";
 
 /**
  * Ebook reader (EPUB, Kindle MOBI/AZW3, FictionBook, comic CBZ), view-only.
@@ -221,7 +222,7 @@ export default function EbookViewer({ filename, src }: FileModeViewProps): JSX.E
                 <div className="flex flex-col items-center gap-3 text-[#cfc8b8]">
                   <div>{status.message}</div>
                   {src ? (
-                    <a href={src} download={name} className="rounded border border-[#3a3428] px-3 py-1.5 hover:bg-[#2a251c]">
+                    <a href={src} download={name} onClick={(e) => interceptDownloadLink(e, src, name)} className="rounded border border-[#3a3428] px-3 py-1.5 hover:bg-[#2a251c]">
                       Download
                     </a>
                   ) : null}

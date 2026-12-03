@@ -13,6 +13,7 @@ import Papa from "papaparse";
 import { Download } from "lucide-react";
 import { DARK_GRID_THEME } from "./grid-theme";
 import { baseName, formatCell, isNumericValue } from "./cell-format";
+import { saveFile } from "@/lib/save-file";
 
 /**
  * Read-only grid over a row source that loads on demand (AG Grid's infinite
@@ -120,12 +121,7 @@ export function DataGrid({
         fields: source.columns.map((c) => c.name),
         data: rows.map((r) => r.map(formatCell)),
       });
-      const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${baseName(filename)}.csv`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      saveFile({ filename: `${baseName(filename)}.csv`, source: { blob: new Blob([csv], { type: "text/csv" }) } });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Export failed.");
     } finally {

@@ -30,6 +30,7 @@ import { encodeWorkspaceSpec, specForTab } from "@/lib/tab-url";
 import { hasSkynetDragPayload } from "./SplitView";
 import { subscribeDragSessionEnd } from "./drag-preview-session";
 import { PANE_BAR_BUTTON_CLASS, PANE_BAR_SPEAK_CLASS, PaneBar } from "./PaneBar";
+import { saveFile } from "@/lib/save-file";
 
 // ─── FilePane — a file shown read-only in its own pane ─────────────────────
 //
@@ -149,13 +150,7 @@ export function FilePane({
 
   const download = () => {
     systemLogger.info("[file-pane] download", { operation: "file_pane_download", ...logCtx });
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    a.rel = "noopener";
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    saveFile({ filename, source: { url } });
   };
 
   // Fallback modal (no source conversation in this window): view-only.

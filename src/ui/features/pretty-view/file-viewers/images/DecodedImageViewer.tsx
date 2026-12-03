@@ -5,6 +5,7 @@ import type { FileModeViewProps } from "../registry";
 import { baseName } from "../data/cell-format";
 import { openImageDoc, type ImageDoc } from "./image-doc";
 import { ZoomCanvas } from "./ZoomCanvas";
+import { interceptDownloadLink, saveFile } from "@/lib/save-file";
 
 /**
  * Viewer for images browsers can't show natively — TIFF (multi-page), HEIC,
@@ -72,7 +73,7 @@ export default function DecodedImageViewer({ filename, src }: FileModeViewProps)
       <div className="flex flex-col items-center gap-3 p-8 text-center text-sm text-[#cfc8b8]" data-testid="decoded-image-error">
         <div>{load.message}</div>
         {src ? (
-          <a href={src} download={filename.slice(filename.lastIndexOf("/") + 1)} className="rounded border border-[#3a3428] px-3 py-1.5 hover:bg-[#2a251c]">
+          <a href={src} download={filename.slice(filename.lastIndexOf("/") + 1)} onClick={(e) => interceptDownloadLink(e, src, filename.slice(filename.lastIndexOf("/") + 1))} className="rounded border border-[#3a3428] px-3 py-1.5 hover:bg-[#2a251c]">
             Download
           </a>
         ) : null}
@@ -88,13 +89,8 @@ export default function DecodedImageViewer({ filename, src }: FileModeViewProps)
     if (!canvas) return;
     canvas.toBlob((blob) => {
       if (!blob) return;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
       const suffix = current.kind === "layer" ? `-${current.label.replace(/[^\w.-]+/g, "_")}` : paged ? `-page${frame + 1}` : "";
-      a.download = `${baseName(filename)}${suffix}.png`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      saveFile({ filename: `${baseName(filename)}${suffix}.png`, source: { blob } });
     }, "image/png");
   };
 

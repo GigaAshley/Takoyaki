@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { CalendarDays, Clock, Download, MapPin, Repeat, User, Users } from "lucide-react";
 import type { FileModeViewProps } from "../registry";
 import { parseCalendar, type CalEvent, type Calendar } from "./calendar-model";
+import { interceptDownloadLink } from "@/lib/save-file";
 
 /**
  * Calendar (.ics) viewer, view-only: one event as a card, several as an
@@ -136,7 +137,7 @@ export default function CalendarViewer({ filename, src }: FileModeViewProps): JS
           <CalendarDays size={14} aria-hidden />
           <span>{heading}</span>
           {src ? (
-            <a href={src} download={filename.slice(filename.lastIndexOf("/") + 1)} className="ml-auto inline-flex items-center gap-1 rounded border border-[#3a3428] px-2 py-0.5 text-[#e8e4d8] hover:bg-[#2a251c]">
+            <a href={src} download={filename.slice(filename.lastIndexOf("/") + 1)} onClick={(e) => interceptDownloadLink(e, src, filename.slice(filename.lastIndexOf("/") + 1))} className="ml-auto inline-flex items-center gap-1 rounded border border-[#3a3428] px-2 py-0.5 text-[#e8e4d8] hover:bg-[#2a251c]">
               <Download size={12} aria-hidden /> Add to calendar (.ics)
             </a>
           ) : null}

@@ -18,6 +18,7 @@ import {
 } from "./registry";
 import { FileSpeakButton } from "./FileSpeakButton";
 import { isSpeakableFile } from "./file-speak";
+import { downloadNameFromUrl, interceptDownloadLink } from "@/lib/save-file";
 
 /**
  * FileView — the shared body for every surface that opens an arbitrary file
@@ -139,6 +140,7 @@ export function FileUnavailableNotice({
             <a
               href={downloadUrl}
               download={filename}
+              onClick={(e) => interceptDownloadLink(e, downloadUrl, filename ?? downloadNameFromUrl(downloadUrl))}
               target="_blank"
               rel="noopener noreferrer"
               className="k-btn no-underline"
