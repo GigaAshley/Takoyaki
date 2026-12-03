@@ -1871,9 +1871,10 @@ crown, then gear.
   (fleet-distributed ones stay out), alphabetical, each its name over its
   description (up to two lines). A search field on top
   (focused on open, except on touch screens) filters by name and
-  description; after typing a search, Enter runs the top match. Tapping a skill sends `/<skill-name>` at once,
-  exactly like thumbs-up sends its reply: no arguments, anything the user
-  had typed stays in the compose box. The last row, **+ New skill…** (there
+  description; after typing a search, Enter runs the top match. Tapping a skill sends `/<skill-name>` at once;
+  anything typed in the compose box goes along after it, as if the user had
+  typed that line and pressed Send, and the box empties (with nothing typed
+  the skill goes alone). The last row, **+ New skill…** (there
   even mid-search), sends nothing: it asks for a new skill's
   name (starting from whatever was typed in the search) and description,
   makes it on this agent's box, and opens the Skills window on it;
