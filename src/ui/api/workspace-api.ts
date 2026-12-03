@@ -52,9 +52,20 @@ function stillSaving(): Error {
 export type WorkspaceEntry = {
   name: string;
   type: "file" | "directory" | "symlink";
-  size: number | null; // null for directories
-  mtimeMs: number; // Unix milliseconds (backend sends attrs.mtime * 1000)
+  size: number | null; // null for directories and shortcuts
+  mtimeMs: number; // Unix milliseconds (backend sends attrs.mtime * 1000); 0 = unknown
   path: string; // relative path from workspace root
+  /** Shortcuts only: where it leads. Absent when the server couldn't tell. */
+  link?: WorkspaceLink;
+};
+
+/** Where a shortcut (symlink) leads. */
+export type WorkspaceLink = {
+  /** The path it points to on the machine, "~/…" under the home folder. */
+  target: string;
+  points: "directory" | "file" | "other" | "missing" | "loop" | "unreadable";
+  /** The target's path from the area's root when it is inside the area; null otherwise. */
+  inside: string | null;
 };
 
 export type ListResponse = {

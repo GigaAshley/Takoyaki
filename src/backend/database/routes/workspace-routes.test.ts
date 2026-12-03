@@ -708,6 +708,158 @@ describe("POST /workspace/list", () => {
 /*  Test 9: PUT /workspace/write-file — atomic write                     */
 /* --------------------------------------------------------------------- */
 
+/* --------------------------------------------------------------------- */
+/*  Shortcuts (symlinks) in a listing                                    */
+/* --------------------------------------------------------------------- */
+
+describe("POST /workspace/list — shortcuts", () => {
+  const HOME = "/home/ubuntu";
+  const ROOT = `${HOME}/fleet/identities/echo/workspace`;
+  type Node = { dir: true; mtime?: number } | { file: true; mtime?: number } | { link: string };
+  /** A small filesystem: absolute path → what is there. */
+  let fs: Record<string, Node>;
+
+  const notFound = () => Object.assign(new Error("No such file"), { code: 2 });
+  /** Follow every shortcut in `p` (any component); null when it leads nowhere. */
+  function resolve(p: string, depth = 0): string | null {
+    if (depth > 40) return null;
+    const parts = p.split("/").filter(Boolean);
+    let at = "";
+    for (let i = 0; i < parts.length; i++) {
+      at = `${at}/${parts[i]}`;
+      const n = fs[at];
+      if (!n) return null;
+      if ("link" in n) {
+        const t = n.link.startsWith("/") ? n.link : posixResolve(at.slice(0, at.lastIndexOf("/")) || "/", n.link);
+        const r = resolve(t, depth + 1);
+        if (r === null) return null;
+        return parts.length - 1 === i ? r : resolve(`${r}/${parts.slice(i + 1).join("/")}`, depth + 1);
+      }
+    }
+    return at || "/";
+  }
+  function posixResolve(dir: string, rel: string): string {
+    const out: string[] = dir.split("/").filter(Boolean);
+    for (const seg of rel.split("/")) {
+      if (seg === "..") out.pop();
+      else if (seg && seg !== ".") out.push(seg);
+    }
+    return "/" + out.join("/");
+  }
+  const attrsOf = (n: Node) => ({
+    size: "file" in n ? 7 : 4096,
+    mtime: "link" in n ? 1 : (n.mtime ?? 1700000000),
+    mode: 0,
+    isFile: () => "file" in n,
+    isDirectory: () => "dir" in n,
+    isSymbolicLink: () => "link" in n,
+  });
+
+  beforeEach(() => {
+    fs = {
+      "/home": { dir: true },
+      [HOME]: { dir: true },
+      [`${HOME}/fleet`]: { dir: true },
+      [`${HOME}/fleet/identities`]: { dir: true },
+      [`${HOME}/fleet/identities/echo`]: { dir: true },
+      [ROOT]: { dir: true },
+      [`${ROOT}/real`]: { dir: true, mtime: 1800000000 },
+      [`${ROOT}/real/f.txt`]: { file: true, mtime: 1800000500 },
+      [`${ROOT}/tofolder`]: { link: "real" },
+      [`${ROOT}/tofile`]: { link: "real/f.txt" },
+      [`${ROOT}/chain`]: { link: "tofolder" },
+      [`${ROOT}/out`]: { link: `${HOME}/fleet/apps/game/packages` },
+      [`${HOME}/fleet/apps`]: { dir: true },
+      [`${HOME}/fleet/apps/game`]: { dir: true },
+      [`${HOME}/fleet/apps/game/packages`]: { dir: true },
+      [`${ROOT}/gone`]: { link: "nowhere" },
+      [`${ROOT}/loopa`]: { link: "loopb" },
+      [`${ROOT}/loopb`]: { link: "loopa" },
+    };
+    stubSftp.realpath.mockImplementation((p: string, cb: (e: Error | null, r?: string) => void) => {
+      const r = p === "." ? HOME : resolve(p);
+      queueMicrotask(() => (r === null ? cb(notFound()) : cb(null, r)));
+    });
+    stubSftp.stat.mockImplementation((p: string, cb: (e: Error | null, st?: unknown) => void) => {
+      const r = resolve(p);
+      queueMicrotask(() => (r === null ? cb(notFound()) : cb(null, attrsOf(fs[r]!))));
+    });
+    stubSftp.lstat.mockImplementation((p: string, cb: (e: Error | null, st?: unknown) => void) => {
+      const n = fs[p];
+      queueMicrotask(() => (n ? cb(null, attrsOf(n)) : cb(notFound())));
+    });
+    (stubSftp as unknown as { readlink: Mock }).readlink = vi.fn((p: string, cb: (e: Error | null, t?: string) => void) => {
+      const n = fs[p];
+      queueMicrotask(() => (n && "link" in n ? cb(null, n.link) : cb(notFound())));
+    });
+    stubSftp.readdir.mockImplementation((dir: string, cb: (e: Error | null, list?: unknown[]) => void) => {
+      const kids = Object.keys(fs)
+        .filter((k) => k.startsWith(dir + "/") && !k.slice(dir.length + 1).includes("/"))
+        .map((k) => ({ filename: k.slice(dir.length + 1), attrs: attrsOf(fs[k]!) }));
+      queueMicrotask(() => cb(null, kids));
+    });
+  });
+
+  async function list(relativePath = "") {
+    const res = await httpRequest(server, {
+      method: "POST",
+      path: "/workspace/list",
+      body: JSON.stringify({ identityKey: "echo", hostId: 42, relativePath }),
+    });
+    expect(res.status).toBe(200);
+    const entries = (res.body as { entries: Array<Record<string, unknown>> }).entries;
+    return Object.fromEntries(entries.map((e) => [e.name as string, e]));
+  }
+
+  it("describes each kind of shortcut: where it points, what is there, whether it is inside", async () => {
+    const e = await list();
+    expect(e.tofolder).toMatchObject({
+      type: "symlink",
+      size: null,
+      mtimeMs: 1800000000 * 1000,
+      link: { target: "~/fleet/identities/echo/workspace/real", points: "directory", inside: "real" },
+    });
+    expect(e.tofile).toMatchObject({
+      type: "symlink",
+      size: null,
+      mtimeMs: 1800000500 * 1000,
+      link: { points: "file", inside: "real/f.txt" },
+    });
+    expect(e.chain).toMatchObject({ link: { points: "directory", inside: "real" } });
+    expect(e.out).toMatchObject({
+      size: null,
+      mtimeMs: 0,
+      link: { target: "~/fleet/apps/game/packages", points: "directory", inside: null },
+    });
+    expect(e.gone).toMatchObject({
+      mtimeMs: 0,
+      link: { target: "~/fleet/identities/echo/workspace/nowhere", points: "missing", inside: null },
+    });
+    expect(e.loopa).toMatchObject({ mtimeMs: 0, link: { points: "loop", inside: null } });
+    // Plain entries are untouched.
+    expect(e.real).toMatchObject({ type: "directory", size: null });
+    expect(e.real).not.toHaveProperty("link");
+  });
+
+  it("lists a shortcut's folder under the shortcut's own path", async () => {
+    const e = await list("tofolder");
+    expect(e["f.txt"]).toMatchObject({ type: "file", path: "tofolder/f.txt" });
+  });
+
+  it("a target the login can't look at is unreadable, not missing", async () => {
+    stubSftp.stat.mockImplementation((p: string, cb: (e: Error | null, st?: unknown) => void) => {
+      if (p.endsWith("/out")) {
+        queueMicrotask(() => cb(Object.assign(new Error("Permission denied"), { code: 3 })));
+        return;
+      }
+      const r = resolve(p);
+      queueMicrotask(() => (r === null ? cb(notFound()) : cb(null, attrsOf(fs[r]!))));
+    });
+    const e = await list();
+    expect(e.out).toMatchObject({ link: { points: "unreadable" } });
+  });
+});
+
 describe("PUT /workspace/write-file", () => {
   it("Test 9: valid body → saved at the machine's front door over the version it was opened at; answers the new version", async () => {
     const res = await httpRequest(server, {

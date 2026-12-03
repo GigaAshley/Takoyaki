@@ -29,8 +29,10 @@ import {
 import {
   File,
   FilePlus,
+  FileSymlink,
   Folder,
   FolderPlus,
+  FolderSymlink,
   RefreshCw,
   Search,
   Upload,
@@ -119,7 +121,67 @@ import { MarkdownSwitchHostContext } from "./markdown-mode-switch";
 import { saveFile } from "@/lib/save-file";
 
 // ---------------------------------------------------------------------------
-// Sorting — folders always above files (D-15)
+// Shortcuts (symlinks)
+// ---------------------------------------------------------------------------
+
+/** A folder, or a shortcut to one — these sort with the folders. */
+function isFolderLike(entry: WorkspaceEntry): boolean {
+  return entry.type === "directory" || (entry.type === "symlink" && entry.link?.points === "directory");
+}
+
+/**
+ * Whether the tab can follow a shortcut, and if not, why. "open" = its target
+ * is a folder or file inside the area that the tab shows.
+ */
+type ShortcutReach = "open" | "outside" | "hidden" | "missing" | "loop" | "unreadable" | "other" | "unknown";
+
+function shortcutReach(entry: WorkspaceEntry, hiddenNames: readonly string[] | undefined): ShortcutReach {
+  const link = entry.link;
+  if (!link) return "unknown";
+  if (link.points === "missing" || link.points === "loop" || link.points === "unreadable") return link.points;
+  if (link.inside === null) return "outside";
+  // Hidden names are root-level: the name itself or anything under it.
+  if (hiddenNames?.some((n) => link.inside === n || link.inside!.startsWith(n + "/"))) return "hidden";
+  if (link.points === "other") return "other";
+  return "open";
+}
+
+/** "this agent's workspace", "this role's folder", … for the outside-the-area note. */
+function areaPhrase(target: WorkspaceTarget): string {
+  if (target.kind === "role") return "this role's folder";
+  if (target.kind === "project") return "this project's folder";
+  if (target.kind === "host") return "this machine's home folder";
+  return "this agent's workspace";
+}
+
+/** What a click on a shortcut the tab can't follow says. */
+function shortcutNote(
+  reach: Exclude<ShortcutReach, "open">,
+  entry: WorkspaceEntry,
+  target: WorkspaceTarget,
+): { title: string; body: string } {
+  const to = entry.link?.target ?? "";
+  const title = `${entry.name} is a shortcut`;
+  switch (reach) {
+    case "outside":
+      return { title, body: `It points to ${to}, which is outside ${areaPhrase(target)}, so it can't be opened here.` };
+    case "hidden":
+      return { title, body: `It points to ${to}, which this tab doesn't show, so it can't be opened here.` };
+    case "missing":
+      return { title, body: "This shortcut points to something that no longer exists." };
+    case "loop":
+      return { title, body: "This shortcut goes round in a circle." };
+    case "unreadable":
+      return { title, body: `It points to ${to}, which this machine won't let the tab look at.` };
+    case "other":
+      return { title, body: `It points to ${to}, which isn't a file or folder, so it can't be opened here.` };
+    case "unknown":
+      return { title, body: "Couldn't work out where this shortcut points, so it can't be opened here." };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Sorting — folders (and shortcuts to folders) always above files (D-15)
 // ---------------------------------------------------------------------------
 
 function sortEntries(
@@ -129,8 +191,8 @@ function sortEntries(
 ): WorkspaceEntry[] {
   return [...entries].sort((a, b) => {
     // Folders before files — always (D-15)
-    if (a.type === "directory" && b.type !== "directory") return -1;
-    if (a.type !== "directory" && b.type === "directory") return 1;
+    if (isFolderLike(a) && !isFolderLike(b)) return -1;
+    if (!isFolderLike(a) && isFolderLike(b)) return 1;
     let va: string | number;
     let vb: string | number;
     if (sortKey === "name") {
@@ -803,9 +865,20 @@ function WorkspaceListView({
         testId: "workspace-row-show-in-folder",
       });
     }
+    if (entry.type === "symlink" && entry.link) {
+      const to = entry.link.target;
+      items.push({
+        label: "Points to",
+        hint: to,
+        onClick: () => {
+          void navigator.clipboard?.writeText(to).catch(() => {});
+        },
+        testId: "workspace-row-points-to",
+      });
+    }
     if (!readOnly) {
       items.push({
-        label: "Rename",
+        label: entry.type === "symlink" ? "Rename shortcut" : "Rename",
         onClick: () => {
           setRenamingFor(entryPath);
           setRenameValue(entry.name);
@@ -814,7 +887,10 @@ function WorkspaceListView({
         testId: "workspace-row-rename",
       });
     }
-    if (entry.type !== "directory") {
+    const downloadable =
+      entry.type === "file" ||
+      (entry.type === "symlink" && entry.link?.points === "file" && shortcutReach(entry, hiddenNames) === "open");
+    if (downloadable) {
       items.push({
         label: "Download",
         onClick: () => {
@@ -1004,11 +1080,13 @@ function WorkspaceListView({
   // Delete (D-07 — single generic confirm)
   async function handleDelete(entry: WorkspaceEntry) {
     const ok = await kitConfirm({
-      title: `Delete "${entry.name}"?`,
+      title: entry.type === "symlink" ? `Delete the shortcut "${entry.name}"?` : `Delete "${entry.name}"?`,
       body:
-        entry.type === "directory"
-          ? "The folder and everything in it will be deleted. This can't be undone."
-          : "This can't be undone.",
+        entry.type === "symlink"
+          ? "What it points to is left alone."
+          : entry.type === "directory"
+            ? "The folder and everything in it will be deleted. This can't be undone."
+            : "This can't be undone.",
       confirmLabel: "Delete",
       destructive: true,
     });
@@ -1050,6 +1128,18 @@ function WorkspaceListView({
 
   // Click on a row (D-09, D-13)
   function handleRowClick(entry: WorkspaceEntry) {
+    if (entry.type === "symlink") {
+      const reach = shortcutReach(entry, hiddenNames);
+      if (reach !== "open") {
+        void kitAlert(shortcutNote(reach, entry, target));
+      } else if (entry.link?.points === "directory") {
+        // The path bar keeps the way in (the shortcut's name).
+        navigateTo(pathOf(entry).split("/"));
+      } else {
+        onOpenFile({ name: entry.name, relativePath: pathOf(entry), size: entry.size });
+      }
+      return;
+    }
     if (entry.type === "directory") {
       navigateTo(pathOf(entry).split("/"));
     } else {
@@ -1409,6 +1499,8 @@ function WorkspaceListView({
             const isRenaming = renamingFor === entryPath;
             const flashing = flashPath === entryPath && !showingResults && listShowsCurrentFolder;
             const menuItems = rowMenuItems(entry);
+            const isShortcut = entry.type === "symlink";
+            const broken = isShortcut && (entry.link?.points === "missing" || entry.link?.points === "loop");
 
             return (
               // Right-click the row → the same menu as its ⋮. Touch: hold
@@ -1423,16 +1515,23 @@ function WorkspaceListView({
                 data-path={entryPath}
                 data-flash={flashing ? "" : undefined}
                 className={`${gridCols} relative px-2.5 py-[7px] rounded-[10px] cursor-pointer text-[13px] text-[var(--k-t1)] hover:bg-[var(--k-s1)] transition-shadow duration-[400ms] data-[flash]:shadow-[inset_0_0_0_2px_var(--k-acc)]`}
-                // Dimmed while a newer search runs.
-                style={searchActive && searching ? { opacity: 0.5 } : undefined}
+                data-shortcut={isShortcut ? (broken ? "broken" : "") : undefined}
+                // Dimmed while a newer search runs, and for a shortcut that leads nowhere.
+                style={searchActive && searching ? { opacity: 0.5 } : broken ? { opacity: 0.55 } : undefined}
                 onClick={() => {
                   if (isRenaming) return;
                   handleRowClick(entry);
                 }}
               >
-                {/* Icon */}
+                {/* Icon — a shortcut has the curved-arrow mark, folder- or file-flavoured by its target */}
                 <span className="flex items-center justify-center">
-                  {entry.type === "directory" ? (
+                  {isShortcut ? (
+                    isFolderLike(entry) ? (
+                      <FolderSymlink size={16} className="text-[var(--k-acc-text)]" aria-label="Shortcut to a folder" data-testid="workspace-shortcut-icon" />
+                    ) : (
+                      <FileSymlink size={16} className="text-[var(--k-t3)]" aria-label="Shortcut" data-testid="workspace-shortcut-icon" />
+                    )
+                  ) : entry.type === "directory" ? (
                     <Folder size={16} className="text-[var(--k-acc-text)]" aria-hidden="true" />
                   ) : (
                     <File size={16} className="text-[var(--k-t3)]" aria-hidden="true" />
@@ -1479,7 +1578,10 @@ function WorkspaceListView({
                   </form>
                 ) : (
                   <span className="flex flex-col min-w-0">
-                    <span className="truncate" title={entry.name}>
+                    <span
+                      className="truncate"
+                      title={isShortcut ? (entry.link ? `Shortcut to ${entry.link.target}` : "Shortcut") : entry.name}
+                    >
                       {entry.name}
                     </span>
                     {showingResults && (

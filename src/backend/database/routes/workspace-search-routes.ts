@@ -43,6 +43,7 @@ import { hangUpChannel } from "../../ssh/channel-hangup.js";
 import {
   classifyErrorToClass,
   classifyErrorToStatus,
+  describeSearchLinks,
   extractTarget,
   guardHostTarget,
   reservedRootFileName,
@@ -229,22 +230,37 @@ workspaceSearchRoutes.post(
           poolKey,
           () => connectOneShot(host, SSH_CONNECT_TIMEOUT_MS),
           (client) =>
-            runWithAbort(ctrl.signal, () =>
-              execSearch(
+            runWithAbort(ctrl.signal, async () => {
+              const out = await execSearch(
                 client,
                 buildSearchScript(target, startPath, words, reservedRootFileName(target)),
                 ctrl.signal,
-              ),
-            ),
+              );
+              const parsed = parseSearchOutput(out.stdout);
+              const all = parsed.matches.map((m) => ({
+                ...m,
+                path: startPath ? `${startPath}/${m.path}` : m.path,
+              }));
+              const results = all.slice(0, SEARCH_MAX_RESULTS);
+              // Shortcuts say where they lead, as in the folder listing.
+              const links = await describeSearchLinks(
+                client,
+                target,
+                results.filter((r) => r.type === "symlink").map((r) => r.path),
+              );
+              return {
+                parsed,
+                truncated: all.length > SEARCH_MAX_RESULTS || out.stoppedEarly,
+                stoppedEarly: out.stoppedEarly,
+                results: results.map((r) => {
+                  const d = links.get(r.path);
+                  return d ? { ...r, size: null, mtimeMs: d.mtimeMs, link: d.link } : r;
+                }),
+              };
+            }),
         ),
       );
-      const parsed = parseSearchOutput(out.stdout);
-      const all = parsed.matches.map((m) => ({
-        ...m,
-        path: startPath ? `${startPath}/${m.path}` : m.path,
-      }));
-      const truncated = all.length > SEARCH_MAX_RESULTS || out.stoppedEarly;
-      const results = all.slice(0, SEARCH_MAX_RESULTS);
+      const { parsed, truncated, results } = out;
       res.json({ results, truncated, timedOut: parsed.timedOut });
       sshLogger.info("workspace /search done", {
         operation: "workspace_search",

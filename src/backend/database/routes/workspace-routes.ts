@@ -357,9 +357,10 @@ type SftpLike = {
     p: string,
     cb: (
       err: (Error & { code?: number }) | null,
-      stats?: { size: number; isFile: () => boolean; isDirectory: () => boolean },
+      stats?: { size: number; mtime?: number; isFile: () => boolean; isDirectory: () => boolean },
     ) => void,
   ): void;
+  readlink(p: string, cb: (err: Error | null, target: string) => void): void;
   readFile(p: string, cb: (err: Error | null, data: Buffer) => void): void;
   createReadStream(p: string, options?: { start?: number; end?: number }): Readable;
   readdir(
@@ -449,7 +450,7 @@ function sftpRealpath(sftp: SftpLike, p: string): Promise<string> {
 function sftpStat(
   sftp: SftpLike,
   p: string,
-): Promise<{ size: number; isFile: () => boolean; isDirectory: () => boolean }> {
+): Promise<{ size: number; mtime?: number; isFile: () => boolean; isDirectory: () => boolean }> {
   return new Promise((resolve, reject) => {
     sftp.stat(p, (err, stats) => {
       if (err || !stats) return reject(err ?? new Error("stat failed"));
@@ -637,6 +638,19 @@ type WorkspaceEntry = {
   size: number | null;
   mtimeMs: number;
   path: string;
+  /** Shortcuts only: where it leads. */
+  link?: LinkInfo;
+};
+
+/** Where a shortcut (symlink) leads, as the Files tab shows it. */
+export type LinkInfo = {
+  /** The path it points to on the machine, "~/…" under the home folder. */
+  target: string;
+  /** What is there: a folder, a file, something else, nothing, a loop of
+   *  shortcuts, or something the login can't look at. */
+  points: "directory" | "file" | "other" | "missing" | "loop" | "unreadable";
+  /** The target's path from the area's root when it is inside the area; null otherwise. */
+  inside: string | null;
 };
 
 /**
@@ -674,6 +688,118 @@ function assertResolvedUnderRoot(resolved: string, workspaceRoot: string): void 
   if (resolved !== workspaceRoot && !resolved.startsWith(workspaceRoot + "/")) {
     throw new Error("path_traversal");
   }
+}
+
+/** SFTP status code (draft-ietf-secsh-filexfer). A loop comes back as "no such file", like a missing target. */
+const SFTP_PERMISSION_DENIED = 3;
+
+/** Most shortcut hops followed before calling it a loop (Linux gives up at 40). */
+const MAX_LINK_HOPS = 40;
+
+/**
+ * A shortcut whose target can't be found: walk the chain of shortcuts one
+ * hop at a time to tell a loop from a target that isn't there.
+ */
+async function missingOrLoop(sftp: SftpLike, linkPath: string): Promise<"missing" | "loop"> {
+  const seen = new Set<string>();
+  let at = linkPath;
+  for (let hop = 0; hop < MAX_LINK_HOPS; hop++) {
+    if (seen.has(at)) return "loop";
+    seen.add(at);
+    const st = await sftpLstat(sftp, at).catch(() => null);
+    if (st === null || !st.isSymbolicLink()) return "missing";
+    const raw = await sftpReadlink(sftp, at).catch(() => null);
+    if (raw === null) return "missing";
+    at = posix.resolve(posix.dirname(at), raw);
+  }
+  return "loop";
+}
+
+function sftpReadlink(sftp: SftpLike, p: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    sftp.readlink(p, (err, target) => {
+      if (err) return reject(err);
+      resolve(target);
+    });
+  });
+}
+
+function homeRelative(p: string, homeDir: string): string {
+  if (p === homeDir) return "~";
+  return p.startsWith(homeDir + "/") ? `~${p.slice(homeDir.length)}` : p;
+}
+
+/**
+ * Work out where the shortcut at `linkPath` leads. Never throws: a shortcut
+ * that can't be followed is described, not refused. Returns the description and
+ * the target's modified time (ms) when the target is inside the area, else 0.
+ */
+async function describeLink(
+  sftp: SftpLike,
+  linkPath: string,
+  workspaceRoot: string,
+  homeDir: string,
+): Promise<{ link: LinkInfo; mtimeMs: number }> {
+  const raw = await sftpReadlink(sftp, linkPath).catch(() => null);
+  const lexical = raw === null ? null : posix.resolve(posix.dirname(linkPath), raw);
+  let points: LinkInfo["points"];
+  let mtime = 0;
+  try {
+    const st = await sftpStat(sftp, linkPath);
+    points = st.isDirectory() ? "directory" : st.isFile() ? "file" : "other";
+    mtime = st.mtime ?? 0;
+  } catch (err) {
+    const code = (err as { code?: unknown } | null)?.code;
+    points = code === SFTP_PERMISSION_DENIED ? "unreadable" : await missingOrLoop(sftp, linkPath);
+  }
+  const resolved = points === "missing" || points === "loop" ? null : await realpathIfExists(sftp, linkPath);
+  const inside =
+    resolved !== null &&
+    resolved !== workspaceRoot &&
+    resolved.startsWith(workspaceRoot + "/") &&
+    !FORBIDDEN_PATH_RE.test(resolved)
+      ? resolved.slice(workspaceRoot.length + 1)
+      : null;
+  const where = resolved ?? lexical ?? linkPath;
+  return {
+    link: { target: homeRelative(where, homeDir), points, inside },
+    mtimeMs: inside !== null ? mtime * 1000 : 0,
+  };
+}
+
+/**
+ * Describe shortcuts found by a search (paths from the area's root). Opens its
+ * own SFTP session on `client`; any shortcut it can't describe is left out.
+ */
+export async function describeSearchLinks(
+  client: SSHClientType,
+  target: TargetSpec,
+  relativePaths: string[],
+): Promise<Map<string, { link: LinkInfo; mtimeMs: number }>> {
+  const out = new Map<string, { link: LinkInfo; mtimeMs: number }>();
+  if (relativePaths.length === 0) return out;
+  try {
+    await withSftp(client, async (sftp) => {
+      const homeDir = await sftpRealpath(sftp, ".");
+      const workspaceRoot = await settleTargetRoot(sftp, homeDir, target);
+      await Promise.all(
+        relativePaths.map(async (rel) => {
+          out.set(rel, await describeLink(sftp, buildAbsolutePath(workspaceRoot, rel), workspaceRoot, homeDir));
+        }),
+      );
+    });
+  } catch (err) {
+    // The results still show; these shortcuts just go undescribed.
+    sshLogger.warn("workspace search: shortcuts not described", {
+      operation: "workspace_search_links",
+      targetKind: target.kind,
+      links: relativePaths.length,
+      described: out.size,
+      errorName: err instanceof Error ? err.name : "unknown",
+      errorMessage: err instanceof Error ? err.message : String(err),
+    });
+  }
+  return out;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -826,19 +952,22 @@ workspaceRoutes.post(
 
               // Step 9: SFTP operation
               const raw = await sftpReaddir(sftp, resolved);
-              const entries: WorkspaceEntry[] = raw.map((e) => ({
-                name: e.filename,
-                type: e.attrs.isDirectory()
-                  ? "directory"
-                  : e.attrs.isSymbolicLink()
-                    ? "symlink"
-                    : "file",
-                size: e.attrs.isDirectory() ? null : e.attrs.size,
-                mtimeMs: e.attrs.mtime * 1000,
-                path: relativePath
-                  ? `${relativePath}/${e.filename}`
-                  : e.filename,
-              }));
+              const entries: WorkspaceEntry[] = await Promise.all(
+                raw.map(async (e): Promise<WorkspaceEntry> => {
+                  const path = relativePath ? `${relativePath}/${e.filename}` : e.filename;
+                  if (e.attrs.isSymbolicLink()) {
+                    const { link, mtimeMs } = await describeLink(sftp, `${resolved}/${e.filename}`, workspaceRoot, homeDir);
+                    return { name: e.filename, type: "symlink", size: null, mtimeMs, path, link };
+                  }
+                  return {
+                    name: e.filename,
+                    type: e.attrs.isDirectory() ? "directory" : "file",
+                    size: e.attrs.isDirectory() ? null : e.attrs.size,
+                    mtimeMs: e.attrs.mtime * 1000,
+                    path,
+                  };
+                }),
+              );
               return { entries, path: String(relativePath) };
             }));
           },

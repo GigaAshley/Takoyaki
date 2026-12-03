@@ -77,6 +77,34 @@ const stubClient = {
     child.on("close", () => stream.emit("close"));
     cb(null, stream);
   },
+  /** SFTP over the local disk, reporting errors the way OpenSSH's sftp-server does. */
+  sftp(cb: (err: Error | null, sftp: unknown) => void) {
+    const code = (e: NodeJS.ErrnoException) =>
+      Object.assign(new Error(e.message), { code: e.code === "EACCES" ? 3 : e.code === "ENOENT" || e.code === "ELOOP" ? 2 : 4 });
+    const wrap =
+      <T,>(fn: (p: string) => T) =>
+      (p: string, done: (err: Error | null, v?: T) => void) => {
+        try {
+          done(null, fn(p === "." ? home : p));
+        } catch (e) {
+          done(code(e as NodeJS.ErrnoException));
+        }
+      };
+    const attrs = (st: fs.Stats) => ({
+      size: st.size,
+      mtime: Math.floor(st.mtimeMs / 1000),
+      isFile: () => st.isFile(),
+      isDirectory: () => st.isDirectory(),
+      isSymbolicLink: () => st.isSymbolicLink(),
+    });
+    cb(null, {
+      end() {},
+      realpath: wrap((p) => fs.realpathSync(p)),
+      stat: wrap((p) => attrs(fs.statSync(p))),
+      lstat: wrap((p) => attrs(fs.lstatSync(p))),
+      readlink: wrap((p) => fs.readlinkSync(p)),
+    });
+  },
 };
 
 vi.mock("../../ssh/ssh-one-shot.js", () => ({ connectOneShot: vi.fn(async () => stubClient) }));
@@ -123,6 +151,12 @@ beforeAll(async () => {
   touch("fleet/projects/p1/PROJECT-plan.md");
   touch("fleet/roles/big/big.md");
   for (let i = 0; i < 201; i++) touch(`fleet/roles/big/n-${i}.md`);
+  const ws = path.join(home, "fleet/identities/alice/workspace");
+  fs.symlinkSync("docs/notes", path.join(ws, "link-in"));
+  fs.symlinkSync(path.join(home, "fleet/roles/ops"), path.join(ws, "link-out"));
+  fs.symlinkSync("nowhere", path.join(ws, "link-gone"));
+  fs.symlinkSync("link-loop-b", path.join(ws, "link-loop-a"));
+  fs.symlinkSync("link-loop-a", path.join(ws, "link-loop-b"));
 
   const app = express();
   app.use("/workspace/search", workspaceSearchRoutes);
@@ -185,6 +219,24 @@ describe("/workspace/search", () => {
       truncated: false,
       timedOut: false,
     });
+  });
+
+  it("says where each shortcut found leads", async () => {
+    const r = await post({ ...ok, query: "link" });
+    expect(r.status).toBe(200);
+    const by = Object.fromEntries(r.body.results.map((m: { name: string }) => [m.name, m]));
+    expect(by["link-in"]).toMatchObject({
+      type: "symlink",
+      size: null,
+      link: { target: "~/fleet/identities/alice/workspace/docs/notes", points: "directory", inside: "docs/notes" },
+    });
+    expect(by["link-in"].mtimeMs).toBeGreaterThan(0);
+    expect(by["link-out"]).toMatchObject({
+      mtimeMs: 0,
+      link: { target: "~/fleet/roles/ops", points: "directory", inside: null },
+    });
+    expect(by["link-gone"]).toMatchObject({ link: { points: "missing", inside: null } });
+    expect(by["link-loop-a"]).toMatchObject({ link: { points: "loop", inside: null } });
   });
 
   it("caps at 200 results, flags truncated, and stops reading", async () => {
