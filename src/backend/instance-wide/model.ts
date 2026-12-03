@@ -46,6 +46,14 @@ export function hostRelDir(kind: ItemKind, name: string): string {
   return kind === "skill" ? `.claude/skills/${name}` : `fleet/roles/${name}`;
 }
 
+/**
+ * The roles shared to a machine, one name per line, rewritten by every sync of
+ * that machine (relative to its $HOME). The machine's fleet-change reads it to
+ * refuse archiving a shared role, which the next sync would only put back.
+ */
+export const SHARED_ROLES_LIST_DIR = "fleet/host";
+export const SHARED_ROLES_LIST_FILE = "instance-wide-roles";
+
 /** Relative path inside an item: no leading slash, no `.`/`..`/empty segments. */
 export function isSafeRelPath(p: unknown): p is string {
   if (typeof p !== "string") return false;

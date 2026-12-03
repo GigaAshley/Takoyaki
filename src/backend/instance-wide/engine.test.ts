@@ -592,6 +592,38 @@ describe("InstanceWideEngine — per-item machines", () => {
     expect(read("b", "SKILL.md")).toBe("beta's own\n");
   });
 
+  it("each machine is told which roles are shared to it, and only those", async () => {
+    const list = (m: string) => {
+      const p = path.join(homes[m], "fleet/host/instance-wide-roles");
+      return existsSync(p) ? readFileSync(p, "utf-8") : null;
+    };
+    for (const name of ["helper", "aide"]) {
+      await fs.mkdir(path.join(homes.a, "fleet/roles", name), { recursive: true });
+      await fs.writeFile(path.join(homes.a, "fleet/roles", name, `${name}.md`), `# ${name}\n`);
+    }
+    await engine.promote("role", "helper", machines[0], { targets: "all", writeBack: [] });
+    await engine.promote("role", "aide", machines[0], { targets: ["1", "2"], writeBack: [] });
+    await share();
+    await engine.syncNow();
+    expect(list("a")).toBe("aide\nhelper\n");
+    expect(list("b")).toBe("aide\nhelper\n");
+    expect(list("c")).toBe("helper\n");
+    // Taken off a machine, and no longer shared but kept on one: off the lists.
+    await engine.setMachines("role", "aide", { targets: ["1", "3"], writeBack: [] });
+    await engine.removeItem("role", "helper", { keepOn: "2" });
+    await engine.syncNow();
+    expect(list("a")).toBe("aide\n");
+    expect(list("b")).toBe("");
+    expect(list("c")).toBe("aide\n");
+    expect(existsSync(path.join(homes.b, "fleet/roles/helper/helper.md"))).toBe(true);
+  });
+
+  it("a machine with no shared roles gets no list", async () => {
+    await share();
+    await engine.syncNow();
+    expect(existsSync(path.join(homes.b, "fleet/host"))).toBe(false);
+  });
+
   it("it can only stay on a machine it goes to", async () => {
     await engine.promote("skill", "demo", machines[0], { targets: ["1", "2"], writeBack: [] });
     await expect(engine.removeItem("skill", "demo", { keepOn: "3" })).rejects.toMatchObject({ code: "bad_machines" });

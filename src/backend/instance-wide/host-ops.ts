@@ -203,6 +203,34 @@ export async function writeFile(
   expectOk(out, `writing ${relDir}/${rel}`);
 }
 
+/**
+ * Write a file only when its bytes differ; empty bytes with no file there
+ * leave nothing behind. Answers whether anything was written.
+ */
+export async function writeFileIfChanged(
+  ch: SshChannel,
+  relDir: string,
+  rel: string,
+  bytes: Buffer,
+  mode: number,
+): Promise<boolean> {
+  const octal = (mode & 0o7777).toString(8);
+  const out = await run(
+    ch,
+    `umask 077; iw_dir ${shq(relDir)} || { echo UNSAFE; exit 1; }; f="$D"/${shq(rel)}; ` +
+      `if [ ! -e "$f" ] && [ ! -L "$f" ] && [ ${bytes.length} -eq 0 ]; then echo SAME; echo OK; exit 0; fi; ` +
+      `mkdir -p -- "$D" && iw_dir ${shq(relDir)} && f="$D"/${shq(rel)} && p=$(dirname -- "$f") && ` +
+      `mkdir -p -- "$p" && iw_in "$p/x" || { echo UNSAFE; exit 1; }; ` +
+      `t=$(mktemp -- "$p/.iw-XXXXXX") && cat > "$t" || { rm -f -- "$t"; exit 1; }; ` +
+      `if [ -f "$f" ] && [ ! -L "$f" ] && cmp -s -- "$t" "$f"; then rm -f -- "$t"; echo SAME; echo OK; exit 0; fi; ` +
+      `[ -L "$f" ] && rm -f -- "$f"; ` +
+      `chmod ${octal} -- "$t" && mv -f -T -- "$t" "$f" && echo OK || { rm -f -- "$t"; exit 1; }`,
+    bytes,
+  );
+  expectOk(out, `writing ${relDir}/${rel}`);
+  return !out.split("\n").includes("SAME");
+}
+
 export async function deleteFiles(ch: SshChannel, relDir: string, paths: string[]): Promise<void> {
   for (const batch of chunk(paths, MAX_PATHS_PER_COMMAND)) {
     const out = await run(

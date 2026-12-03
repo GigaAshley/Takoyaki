@@ -33,6 +33,8 @@ import {
   MAX_ITEM_FILES,
   OFFLINE_AFTER_MS,
   CONFLICT_MARKER,
+  SHARED_ROLES_LIST_DIR,
+  SHARED_ROLES_LIST_FILE,
   hostRelDir,
   isConflictCopy,
   isIgnoredPath,
@@ -487,6 +489,8 @@ export class InstanceWideEngine {
         }
       }
 
+      await this.writeSharedRolesList(channel, machine, items);
+
       // Forget items that are gone from the master or no longer go to this
       // machine (their copies were deleted above).
       for (const key of Object.keys(ms.items)) {
@@ -514,6 +518,37 @@ export class InstanceWideEngine {
       await this.store.saveState(state);
     }
     return masterChanged;
+  }
+
+  /**
+   * Tell the machine which roles are shared to it, so its own fleet-change
+   * refuses to archive them. Best-effort: a failed write leaves the last list.
+   */
+  private async writeSharedRolesList(
+    ch: SshChannel,
+    machine: SyncMachine,
+    items: { kind: ItemKind; name: string }[],
+  ): Promise<void> {
+    const names = items.filter((i) => i.kind === "role").map((i) => i.name).sort();
+    const body = Buffer.from(names.map((n) => `${n}\n`).join(""), "utf-8");
+    try {
+      if (await hostOps.writeFileIfChanged(ch, SHARED_ROLES_LIST_DIR, SHARED_ROLES_LIST_FILE, body, 0o644)) {
+        await hostOps.fixOwnership(ch, SHARED_ROLES_LIST_DIR);
+        systemLogger.info("Instance-wide: shared roles list updated", {
+          operation: "instance_wide_shared_roles_list_written",
+          machineId: machine.machineId,
+          hostName: machine.hostName,
+          roles: names,
+        });
+      }
+    } catch (err) {
+      systemLogger.warn("Instance-wide: shared roles list not written", {
+        operation: "instance_wide_shared_roles_list_failed",
+        machineId: machine.machineId,
+        hostName: machine.hostName,
+        error: err instanceof Error ? err.message : "unknown",
+      });
+    }
   }
 
   private async syncItem(

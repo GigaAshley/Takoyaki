@@ -471,6 +471,23 @@ test_role_archive_refused_while_an_agent_is_coming_back() {
   rm -rf "$s"
 }
 
+test_role_archive_refuses_a_role_shared_to_this_machine() {
+  local s; s=$(setup)
+  role "$s" eng; role "$s" ops; agent "$s" ann "" eng
+  mkdir -p "$s/fleet/host"; printf 'eng\nwriter\n' > "$s/fleet/host/instance-wide-roles"
+  submit "$s" role-archive '{"name":"eng","expected":{"agents":["ann"]}}' r1
+  submit "$s" role-archive '{"name":"eng"}' r2
+  submit "$s" role-archive '{"name":"ops","expected":{"agents":[]}}' r3
+  serve_once "$s"
+  local r; r=$(fc "$s" status r1)
+  assert_eq instance_wide "$(field "$r" code)" "the app's confirm is refused"
+  assert_eq instance_wide "$(field "$(fc "$s" status r2)" code)" "an agent's request is refused"
+  assert_absent "$s/fleet/roles/eng/.archiving" "role not claimed"
+  assert_absent "$s/fleet/identities/ann/.archiving" "its agent not claimed"
+  assert_eq done "$(field "$(fc "$s" status r3)" state)" "the machine's own role still archives"
+  rm -rf "$s"
+}
+
 test_agent_unarchive_is_finished_in_the_background() {
   local s; s=$(setup)
   role "$s" eng; archived_agent "$s" ann eng; archived_agent "$s" zed gone
@@ -1086,6 +1103,7 @@ run_test test_agent_archive_refusals
 run_test test_stuck_archive_says_why
 run_test test_role_archive_uses_the_machines_list
 run_test test_role_archive_refused_while_an_agent_is_coming_back
+run_test test_role_archive_refuses_a_role_shared_to_this_machine
 run_test test_agent_unarchive_is_finished_in_the_background
 run_test test_agent_unarchive_waits_for_an_unfinished_archive
 run_test test_role_and_app_unarchive
