@@ -64,8 +64,11 @@ export type WorkspaceLink = {
   /** The path it points to on the machine, "~/…" under the home folder. */
   target: string;
   points: "directory" | "file" | "other" | "missing" | "loop" | "unreadable";
-  /** The target's path from the area's root when it is inside the area; null otherwise. */
+  /** The target's path from the area's root when it is inside the area ("" for
+   *  the root itself); null otherwise. */
   inside: string | null;
+  /** The target's size, for a file inside the area; null otherwise. */
+  size: number | null;
 };
 
 export type ListResponse = {

@@ -185,7 +185,10 @@ function assertNotReserved(paths: (string | null)[], workspaceRoot: string, targ
 
 /** Lexical path of `absolutePath` re-rooted onto its parent's realpath. */
 function underResolvedParent(resolvedParent: string, absolutePath: string): string {
-  return `${resolvedParent}/${absolutePath.substring(absolutePath.lastIndexOf("/") + 1)}`;
+  const name = absolutePath.substring(absolutePath.lastIndexOf("/") + 1);
+  // An empty name would make this the parent folder itself.
+  if (name === "" || name === "." || name === "..") throw new Error("path_traversal");
+  return `${resolvedParent}/${name}`;
 }
 
 /**
@@ -666,8 +669,11 @@ export type LinkInfo = {
   /** What is there: a folder, a file, something else, nothing, a loop of
    *  shortcuts, or something the login can't look at. */
   points: "directory" | "file" | "other" | "missing" | "loop" | "unreadable";
-  /** The target's path from the area's root when it is inside the area; null otherwise. */
+  /** The target's path from the area's root when it is inside the area ("" for
+   *  the root itself); null otherwise. */
   inside: string | null;
+  /** The target's size, for a file inside the area; null otherwise. */
+  size: number | null;
 };
 
 /**
@@ -692,8 +698,10 @@ export function validateRelativePath(p: string): void {
  * double-slash; handles empty relativePath correctly.
  */
 function buildAbsolutePath(workspaceRoot: string, relativePath: string): string {
-  if (!relativePath) return workspaceRoot;
-  const clean = relativePath.startsWith("/") ? relativePath.slice(1) : relativePath;
+  // Empty segments ("a//b", a trailing "/") are dropped: a path ending in "/"
+  // must never stand for its parent folder.
+  const clean = relativePath.split("/").filter((seg) => seg !== "").join("/");
+  if (!clean) return workspaceRoot;
   return `${workspaceRoot}/${clean}`;
 }
 
@@ -709,6 +717,23 @@ function assertResolvedUnderRoot(resolved: string, workspaceRoot: string): void 
 
 /** SFTP status code (draft-ietf-secsh-filexfer). A loop comes back as "no such file", like a missing target. */
 const SFTP_PERMISSION_DENIED = 3;
+
+/** Shortcuts described at once: a folder of hundreds (a package tree) must not flood the SFTP session. */
+const LINK_LOOKUP_CONCURRENCY = 16;
+
+/** `fn` over `items`, at most `limit` running at once; results in input order. */
+async function mapLimited<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
 
 /** Most shortcut hops followed before calling it a loop (Linux gives up at 40). */
 const MAX_LINK_HOPS = 40;
@@ -727,7 +752,9 @@ async function missingOrLoop(sftp: SftpLike, linkPath: string): Promise<"missing
     if (st === null || !st.isSymbolicLink()) return "missing";
     const raw = await sftpReadlink(sftp, at).catch(() => null);
     if (raw === null) return "missing";
-    at = posix.resolve(posix.dirname(at), raw);
+    // Relative targets count from the folder the shortcut really sits in.
+    const dir = (await realpathIfExists(sftp, posix.dirname(at))) ?? posix.dirname(at);
+    at = posix.resolve(dir, raw);
   }
   return "loop";
 }
@@ -761,28 +788,39 @@ async function describeLink(
   const lexical = raw === null ? null : posix.resolve(posix.dirname(linkPath), raw);
   let points: LinkInfo["points"];
   let mtime = 0;
+  let size = 0;
   try {
     const st = await sftpStat(sftp, linkPath);
     points = st.isDirectory() ? "directory" : st.isFile() ? "file" : "other";
     mtime = st.mtime ?? 0;
+    size = st.size;
   } catch (err) {
     const code = (err as { code?: unknown } | null)?.code;
     points = code === SFTP_PERMISSION_DENIED ? "unreadable" : await missingOrLoop(sftp, linkPath);
   }
   const resolved = points === "missing" || points === "loop" ? null : await realpathIfExists(sftp, linkPath);
   const inside =
-    resolved !== null &&
-    resolved !== workspaceRoot &&
-    resolved.startsWith(workspaceRoot + "/") &&
-    !FORBIDDEN_PATH_RE.test(resolved)
-      ? resolved.slice(workspaceRoot.length + 1)
-      : null;
+    resolved === null || FORBIDDEN_PATH_RE.test(resolved)
+      ? null
+      : resolved === workspaceRoot
+        ? ""
+        : resolved.startsWith(workspaceRoot + "/")
+          ? resolved.slice(workspaceRoot.length + 1)
+          : null;
   const where = resolved ?? lexical ?? linkPath;
   return {
-    link: { target: homeRelative(where, homeDir), points, inside },
+    link: {
+      target: homeRelative(where, homeDir),
+      points,
+      inside,
+      size: inside !== null && points === "file" ? size : null,
+    },
     mtimeMs: inside !== null ? mtime * 1000 : 0,
   };
 }
+
+/** How long a search may spend describing the shortcuts it found. */
+const SEARCH_LINKS_TIME_LIMIT_MS = 3_000;
 
 /**
  * Describe shortcuts found by a search (paths from the area's root). Opens its
@@ -795,16 +833,21 @@ export async function describeSearchLinks(
 ): Promise<Map<string, { link: LinkInfo; mtimeMs: number }>> {
   const out = new Map<string, { link: LinkInfo; mtimeMs: number }>();
   if (relativePaths.length === 0) return out;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await withSftp(client, async (sftp) => {
+    // Bounded: the search's own results must never wait on describing its shortcuts.
+    const timeUp = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("describe_timeout")), SEARCH_LINKS_TIME_LIMIT_MS);
+    });
+    const describeAll = withSftp(client, async (sftp) => {
       const homeDir = await sftpRealpath(sftp, ".");
       const workspaceRoot = await settleTargetRoot(sftp, homeDir, target);
-      await Promise.all(
-        relativePaths.map(async (rel) => {
-          out.set(rel, await describeLink(sftp, buildAbsolutePath(workspaceRoot, rel), workspaceRoot, homeDir));
-        }),
-      );
+      await mapLimited(relativePaths, LINK_LOOKUP_CONCURRENCY, async (rel) => {
+        out.set(rel, await describeLink(sftp, buildAbsolutePath(workspaceRoot, rel), workspaceRoot, homeDir));
+      });
     });
+    describeAll.catch(() => {}); // a late failure after the time limit is already logged as a timeout
+    await Promise.race([timeUp, describeAll]);
   } catch (err) {
     // The results still show; these shortcuts just go undescribed.
     sshLogger.warn("workspace search: shortcuts not described", {
@@ -815,8 +858,11 @@ export async function describeSearchLinks(
       errorName: err instanceof Error ? err.name : "unknown",
       errorMessage: err instanceof Error ? err.message : String(err),
     });
+  } finally {
+    clearTimeout(timer);
   }
-  return out;
+  // A copy: lookups still running after the time limit can't change what was answered.
+  return new Map(out);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -969,8 +1015,10 @@ workspaceRoutes.post(
 
               // Step 9: SFTP operation
               const raw = await sftpReaddir(sftp, resolved);
-              const entries: WorkspaceEntry[] = await Promise.all(
-                raw.map(async (e): Promise<WorkspaceEntry> => {
+              const entries: WorkspaceEntry[] = await mapLimited(
+                raw,
+                LINK_LOOKUP_CONCURRENCY,
+                async (e): Promise<WorkspaceEntry> => {
                   const path = relativePath ? `${relativePath}/${e.filename}` : e.filename;
                   if (e.attrs.isSymbolicLink()) {
                     const { link, mtimeMs } = await describeLink(sftp, `${resolved}/${e.filename}`, workspaceRoot, homeDir);
@@ -983,7 +1031,7 @@ workspaceRoutes.post(
                     mtimeMs: e.attrs.mtime * 1000,
                     path,
                   };
-                }),
+                },
               );
               return { entries, path: String(relativePath) };
             }));

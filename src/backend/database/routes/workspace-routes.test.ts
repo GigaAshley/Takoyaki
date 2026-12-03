@@ -775,6 +775,7 @@ describe("POST /workspace/list — shortcuts", () => {
       [`${ROOT}/gone`]: { link: "nowhere" },
       [`${ROOT}/loopa`]: { link: "loopb" },
       [`${ROOT}/loopb`]: { link: "loopa" },
+      [`${ROOT}/self`]: { link: "." },
     };
     stubSftp.realpath.mockImplementation((p: string, cb: (e: Error | null, r?: string) => void) => {
       const r = p === "." ? HOME : resolve(p);
@@ -839,6 +840,24 @@ describe("POST /workspace/list — shortcuts", () => {
     // Plain entries are untouched.
     expect(e.real).toMatchObject({ type: "directory", size: null });
     expect(e.real).not.toHaveProperty("link");
+  });
+
+  it("a shortcut to the area itself is inside, at the root; a file target carries its size", async () => {
+    const e = await list();
+    expect(e.self).toMatchObject({ link: { points: "directory", inside: "", size: null } });
+    expect(e.tofile).toMatchObject({ link: { size: 7 } });
+    expect(e.out).toMatchObject({ link: { size: null } });
+  });
+
+  it.each(["real/", "real//", "tofolder/"])("a path ending in a slash (%s) never stands for its parent folder", async (rel) => {
+    const res = await send("DELETE", "/workspace/entry", { relativePath: rel });
+    expect(res.status).toBe(200);
+    // Only ever the named entry: never the area's root.
+    for (const c of [...stubClient.exec.mock.calls, ...stubSftp.unlink.mock.calls]) {
+      expect(String(c[0])).not.toMatch(new RegExp(`'?${ROOT}/?'?$`));
+    }
+    const removed = [...stubClient.exec.mock.calls.map((c) => String(c[0])), ...stubSftp.unlink.mock.calls.map((c) => String(c[0]))];
+    expect(removed.some((r) => r.includes(`${ROOT}/${rel.replace(/\/+$/, "")}`))).toBe(true);
   });
 
   it("lists a shortcut's folder under the shortcut's own path", async () => {

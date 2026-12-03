@@ -49,12 +49,12 @@ const shortcut = (path: string, link: WorkspaceLink, mtimeMs = 0): WorkspaceEntr
 const ROOT_ENTRIES: WorkspaceEntry[] = [
   file("a-file.txt"),
   dir("real"),
-  shortcut("packages", { target: "~/fleet/apps/game/packages", points: "directory", inside: null }),
-  shortcut("to-real", { target: "~/fleet/identities/ada/workspace/real", points: "directory", inside: "real" }, 1_700_000_000_000),
-  shortcut("to-notes", { target: "~/fleet/identities/ada/workspace/real/notes.txt", points: "file", inside: "real/notes.txt" }, 1_700_000_000_000),
-  shortcut("gone", { target: "~/fleet/identities/ada/workspace/nowhere", points: "missing", inside: null }),
-  shortcut("loop", { target: "~/fleet/identities/ada/workspace/loop", points: "loop", inside: null }),
-  shortcut("to-hidden", { target: "~/fleet/identities/ada/workspace/secret.md", points: "file", inside: "secret.md" }),
+  shortcut("packages", { target: "~/fleet/apps/game/packages", points: "directory", inside: null, size: null }),
+  shortcut("to-real", { target: "~/fleet/identities/ada/workspace/real", points: "directory", inside: "real", size: null }, 1_700_000_000_000),
+  shortcut("to-notes", { target: "~/fleet/identities/ada/workspace/real/notes.txt", points: "file", inside: "real/notes.txt", size: 5 }, 1_700_000_000_000),
+  shortcut("gone", { target: "~/fleet/identities/ada/workspace/nowhere", points: "missing", inside: null, size: null }),
+  shortcut("loop", { target: "~/fleet/identities/ada/workspace/loop", points: "loop", inside: null, size: null }),
+  shortcut("to-hidden", { target: "~/fleet/identities/ada/workspace/secret.md", points: "file", inside: "secret.md", size: null }),
 ];
 
 function renderTab(props: Partial<Parameters<typeof WorkspaceTab>[0]> = {}) {
@@ -106,7 +106,7 @@ describe("WorkspaceTab shortcuts", () => {
     vi.mocked(listWorkspace).mockResolvedValue({
       path: "",
       entries: [
-        shortcut("to-hidden", { target: "~/w/secret.md", points: "file", inside: "secret.md" }, 1_700_000_000_000),
+        shortcut("to-hidden", { target: "~/w/secret.md", points: "file", inside: "secret.md", size: null }, 1_700_000_000_000),
       ],
     });
     renderTab({ hiddenNames: ["secret.md"] });
@@ -117,7 +117,7 @@ describe("WorkspaceTab shortcuts", () => {
   it("hovering says where it points", async () => {
     renderTab();
     await screen.findByText("a-file.txt");
-    expect(screen.getByText("packages", { selector: "span" }).getAttribute("title")).toBe("Shortcut to ~/fleet/apps/game/packages");
+    expect(screen.getByText("packages", { selector: "span" }).getAttribute("title")).toBe("packages → ~/fleet/apps/game/packages");
   });
 
   it("dims shortcuts that lead nowhere or go round in a circle", async () => {
@@ -134,6 +134,17 @@ describe("WorkspaceTab shortcuts", () => {
     fireEvent.click(rowOf("to-real"));
     await screen.findByText("notes.txt");
     expect(vi.mocked(listWorkspace).mock.calls.at(-1)?.[2]).toBe("to-real");
+  });
+
+  it("a shortcut to the area itself goes to the top of the area", async () => {
+    vi.mocked(listWorkspace).mockImplementation(async (_t, _h, p) => ({
+      path: p,
+      entries: p === "sub" ? [shortcut("sub/up", { target: "~/w", points: "directory", inside: "", size: null })] : [dir("sub")],
+    }));
+    renderTab();
+    fireEvent.click(await screen.findByText("sub"));
+    fireEvent.click(await screen.findByText("up"));
+    await waitFor(() => expect(vi.mocked(listWorkspace).mock.calls.at(-1)?.[2]).toBe(""));
   });
 
   it("opens a file shortcut inside the area", async () => {
@@ -215,7 +226,7 @@ describe("WorkspaceTab shortcuts", () => {
   it("search results get the same treatment", async () => {
     const dialogs = autoAnswerKitDialogs();
     vi.mocked(searchWorkspace).mockResolvedValue({
-      results: [shortcut("deep/packages", { target: "~/elsewhere", points: "directory", inside: null })],
+      results: [shortcut("deep/packages", { target: "~/elsewhere", points: "directory", inside: null, size: null })],
       truncated: false,
       timedOut: false,
     });

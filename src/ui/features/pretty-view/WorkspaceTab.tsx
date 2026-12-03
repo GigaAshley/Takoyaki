@@ -1132,11 +1132,14 @@ function WorkspaceListView({
       const reach = shortcutReach(entry, hiddenNames);
       if (reach !== "open") {
         void kitAlert(shortcutNote(reach, entry, target));
+      } else if (entry.link?.inside === "") {
+        // A shortcut to the area itself: go to its top, where hidden names stay hidden.
+        navigateTo([]);
       } else if (entry.link?.points === "directory") {
         // The path bar keeps the way in (the shortcut's name).
         navigateTo(pathOf(entry).split("/"));
       } else {
-        onOpenFile({ name: entry.name, relativePath: pathOf(entry), size: entry.size });
+        onOpenFile({ name: entry.name, relativePath: pathOf(entry), size: entry.link?.size ?? null });
       }
       return;
     }
@@ -1580,7 +1583,7 @@ function WorkspaceListView({
                   <span className="flex flex-col min-w-0">
                     <span
                       className="truncate"
-                      title={isShortcut ? (entry.link ? `Shortcut to ${entry.link.target}` : "Shortcut") : entry.name}
+                      title={isShortcut ? (entry.link ? `${entry.name} → ${entry.link.target}` : `${entry.name} (shortcut)`) : entry.name}
                     >
                       {entry.name}
                     </span>
