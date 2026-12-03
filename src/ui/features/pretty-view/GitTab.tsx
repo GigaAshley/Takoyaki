@@ -7,7 +7,8 @@
  *
  *   GitTab (default export)
  *     ├─ RepoListView   — every repo: branch, sync state, change counts, last commit
- *     ├─ RepoDetailView — one repo: changed files, history, stashes, remotes
+ *     ├─ RepoDetailView — one repo: changed files, branches not pushed, history, stashes, remotes
+ *     ├─ BranchView     — one branch's commits that no remote has
  *     └─ DiffPane       — working-tree or per-commit patch via the shared DiffView
  *
  * Nothing here changes a repo: no commit, checkout, push or pull. "Check
@@ -27,13 +28,13 @@ import {
   ChevronLeft,
   FolderGit2,
   GitBranch,
-  GitCommitHorizontal,
   RadioTower,
   RefreshCw,
 } from "lucide-react";
 import type { WorkspaceTarget } from "@/api/workspace-git-api";
 import {
   checkGitRemote,
+  getGitBranchCommits,
   getGitDiff,
   getGitRepo,
   listGitRepos,
@@ -45,6 +46,7 @@ import {
   type GitRepoDetail,
   type GitReposResponse,
   type GitRepoSummary,
+  type GitUnpushedBranch,
 } from "@/api/workspace-git-api";
 import {
   KitBanner,
@@ -318,6 +320,77 @@ export function CheckRemoteButton({
 }
 
 // ---------------------------------------------------------------------------
+// Branches not pushed — shared with the agent window (AgentGit.tsx)
+// ---------------------------------------------------------------------------
+
+/** Branch rows shown before "Show all N". */
+export const BRANCHES_SHOWN = 10;
+
+export const BRANCHES_NOTE = "Commits on these branches exist only on this machine.";
+
+function commitCount(n: number): string {
+  return `${n} ${n === 1 ? "commit" : "commits"}`;
+}
+
+/** What a branch row says about its remote. Never guesses at "merged". */
+export function branchRemoteLabel(b: GitUnpushedBranch): string {
+  if (b.upstreamGone) return "Its remote branch was deleted";
+  if (!b.upstream) return "No remote copy";
+  return `${commitCount(b.aheadOfUpstream || b.onlyHere)} not pushed`;
+}
+
+/** Second line of a branch row: remote situation · commits only here · age. */
+export function branchSummary(b: GitUnpushedBranch): string {
+  const parts = [branchRemoteLabel(b)];
+  // "1 commit not pushed · 1 commit only here" says the same thing twice.
+  const sameCount = !!b.upstream && !b.upstreamGone && (b.aheadOfUpstream || b.onlyHere) === b.onlyHere;
+  if (!sameCount) parts.push(`${commitCount(b.onlyHere)} only here`);
+  parts.push(timeAgo(b.newestMs));
+  return parts.join(" · ");
+}
+
+/** Branches other than the current one, for the amber marker. */
+export function otherUnpushedCount(branches: GitUnpushedBranch[] | undefined): number {
+  return (branches ?? []).filter((b) => !b.current).length;
+}
+
+/**
+ * Amber marker: "1 other branch not pushed". With onClick it's a button
+ * (scrolls to the section); in a clickable repo-list row it's plain.
+ */
+export function OtherBranchesChip({ count, onClick }: { count: number; onClick?: () => void }) {
+  if (count <= 0) return null;
+  const chip = (
+    <Pill tone="warn" title="Other branches here hold commits that exist only on this machine" data-testid="git-other-branches">
+      <GitBranch size={11} aria-hidden="true" />
+      {count} other {count === 1 ? "branch" : "branches"} not pushed
+    </Pill>
+  );
+  if (!onClick) return chip;
+  return (
+    <button type="button" className="contents cursor-pointer" onClick={onClick} aria-label="Show branches not pushed">
+      {chip}
+    </button>
+  );
+}
+
+/** The first BRANCHES_SHOWN branches, all of them once "Show all" is pressed. */
+export function useShownBranches(branches: GitUnpushedBranch[]): {
+  shown: GitUnpushedBranch[];
+  hidden: number;
+  showAll: () => void;
+} {
+  const [all, setAll] = useState(false);
+  const shown = all ? branches : branches.slice(0, BRANCHES_SHOWN);
+  return { shown, hidden: branches.length - shown.length, showAll: () => setAll(true) };
+}
+
+/** Scroll a section into view (the marker's tap). */
+export function scrollToSection(el: HTMLElement | null): void {
+  el?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// ---------------------------------------------------------------------------
 // RepoListView
 // ---------------------------------------------------------------------------
 
@@ -397,6 +470,7 @@ function RepoListView({
                       ) : (
                         <>
                           <SyncPills {...repo} remote={remote[repo.path]} />
+                          <OtherBranchesChip count={repo.otherUnpushedBranches ?? 0} />
                           <ChangeSummary repo={repo} />
                         </>
                       )}
@@ -460,6 +534,7 @@ function RepoDetailView({
   onBack,
   onRefresh,
   onOpenDiff,
+  onOpenBranch,
 }: {
   repoPath: string;
   state: Load<GitRepoDetail>;
@@ -468,6 +543,7 @@ function RepoDetailView({
   onBack: () => void;
   onRefresh: () => void;
   onOpenDiff: (spec: GitDiffSpec, title: string) => void;
+  onOpenBranch: (branch: string) => void;
 }): JSX.Element {
   const checkable = state.status === "ready" && canCheckRemote(state.data.status);
   return (
@@ -488,7 +564,9 @@ function RepoDetailView({
       <div className="flex-1 min-h-0 overflow-y-auto px-1 pb-2">
         {state.status === "loading" && <KitLoading label="Loading repo…" className="px-2.5" />}
         {state.status === "error" && <ErrorBanner errorClass={state.errorClass} />}
-        {state.status === "ready" && <RepoDetailBody detail={state.data} remote={remote} onOpenDiff={onOpenDiff} />}
+        {state.status === "ready" && (
+          <RepoDetailBody detail={state.data} remote={remote} onOpenDiff={onOpenDiff} onOpenBranch={onOpenBranch} />
+        )}
       </div>
     </>
   );
@@ -498,12 +576,17 @@ function RepoDetailBody({
   detail,
   remote,
   onOpenDiff,
+  onOpenBranch,
 }: {
   detail: GitRepoDetail;
   remote?: RemoteState;
   onOpenDiff: (spec: GitDiffSpec, title: string) => void;
+  onOpenBranch: (branch: string) => void;
 }): JSX.Element {
   const { status, commits, stashes, remotes } = detail;
+  const branches = detail.unpushedBranches ?? [];
+  const { shown, hidden, showAll } = useShownBranches(branches);
+  const branchesRef = useRef<HTMLDivElement>(null);
   return (
     <>
       <div className="flex flex-wrap items-center gap-1.5 px-2.5 pt-2 pb-0.5">
@@ -513,6 +596,10 @@ function RepoDetailBody({
         </Pill>
         {status.upstream && <Pill title="Remote branch this one tracks">tracks {status.upstream}</Pill>}
         <SyncPills {...status} remote={remote} />
+        <OtherBranchesChip
+          count={otherUnpushedCount(branches)}
+          onClick={() => scrollToSection(branchesRef.current)}
+        />
       </div>
 
       <KitListHead className="flex items-center gap-2">
@@ -541,6 +628,32 @@ function RepoDetailBody({
             );
           })}
         </KitList>
+      )}
+
+      {branches.length > 0 && (
+        <div ref={branchesRef} data-testid="git-unpushed-branches">
+          <KitListHead>Branches not pushed ({branches.length})</KitListHead>
+          <Note>{BRANCHES_NOTE}</Note>
+          <KitList>
+            {shown.map((b) => (
+              <KitListRow
+                key={b.name}
+                data-testid="git-branch-row"
+                onActivate={() => onOpenBranch(b.name)}
+                avatar={<GitBranch size={16} aria-hidden="true" />}
+                avatarShape="square"
+                title={b.name}
+                subtitle={branchSummary(b)}
+                trailing={b.current ? <Pill>current</Pill> : undefined}
+              />
+            ))}
+          </KitList>
+          {hidden > 0 && (
+            <KitButton size="sm" variant="plain" className="mx-2.5 my-1" onClick={showAll}>
+              Show all {branches.length}
+            </KitButton>
+          )}
+        </div>
       )}
 
       <KitListHead>History{commits.length >= 50 ? " (last 50)" : ""}</KitListHead>
@@ -596,21 +709,84 @@ function RepoDetailBody({
 }
 
 // ---------------------------------------------------------------------------
+// BranchView
+// ---------------------------------------------------------------------------
+
+function BranchView({
+  repoPath,
+  branch,
+  state,
+  onBackToRepos,
+  onBack,
+  onRefresh,
+  onOpenDiff,
+}: {
+  repoPath: string;
+  branch: string;
+  state: Load<GitCommit[]>;
+  onBackToRepos: () => void;
+  onBack: () => void;
+  onRefresh: () => void;
+  onOpenDiff: (spec: GitDiffSpec, title: string) => void;
+}) {
+  return (
+    <>
+      <Toolbar
+        crumbs={[
+          { label: "Repos", onClick: onBackToRepos },
+          { label: repoLabel(repoPath), onClick: onBack },
+          { label: branch },
+        ]}
+        onBack={onBack}
+        onRefresh={onRefresh}
+      />
+      <div className="flex-1 min-h-0 overflow-y-auto px-1 pb-2" data-testid="git-branch-view">
+        {state.status === "loading" && <KitLoading label="Loading the branch…" className="px-2.5" />}
+        {state.status === "error" && <ErrorBanner errorClass={state.errorClass} />}
+        {state.status === "ready" && (
+          <>
+            <KitListHead>Commits not on any remote{state.data.length >= 50 ? " (last 50)" : ""}</KitListHead>
+            {state.data.length === 0 ? (
+              <Note>Nothing here any more — every commit on this branch is on a remote.</Note>
+            ) : (
+              <KitList>
+                {state.data.map((c) => (
+                  <CommitRow
+                    key={c.sha}
+                    commit={c}
+                    onOpen={() => onOpenDiff({ diff: "commit", sha: c.sha }, `${c.sha.slice(0, 7)} ${c.subject}`)}
+                  />
+                ))}
+              </KitList>
+            )}
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // DiffPane
 // ---------------------------------------------------------------------------
 
 function DiffPane({
   repoPath,
+  branch,
   title,
   state,
   onBackToRepos,
+  onBackToRepo,
   onBack,
   onRefresh,
 }: {
   repoPath: string;
+  /** Set when the commit was opened from a branch's list. */
+  branch?: string;
   title: string;
   state: Load<GitDiffResponse>;
   onBackToRepos: () => void;
+  onBackToRepo: () => void;
   onBack: () => void;
   onRefresh: () => void;
 }): JSX.Element {
@@ -620,7 +796,8 @@ function DiffPane({
       <Toolbar
         crumbs={[
           { label: "Repos", onClick: onBackToRepos },
-          { label: repoLabel(repoPath), onClick: onBack },
+          { label: repoLabel(repoPath), onClick: onBackToRepo },
+          ...(branch ? [{ label: branch, onClick: onBack }] : []),
           { label: title },
         ]}
         onBack={onBack}
@@ -671,7 +848,8 @@ export interface GitTabProps {
 type View =
   | { mode: "list" }
   | { mode: "repo"; repoPath: string }
-  | { mode: "diff"; repoPath: string; spec: GitDiffSpec; title: string };
+  | { mode: "branch"; repoPath: string; branch: string }
+  | { mode: "diff"; repoPath: string; spec: GitDiffSpec; title: string; branch?: string };
 
 const DEFAULT_INTRO =
   "Git repos in this agent's workspace and what's changed in each. Read-only — the agent makes the commits.";
@@ -766,6 +944,21 @@ export default function GitTab({ target, hostId, introCopy }: GitTabProps): JSX.
           onBack={() => setView({ mode: "list" })}
           onRefresh={refresh}
           onOpenDiff={(spec, title) => setView({ mode: "diff", repoPath: view.repoPath, spec, title })}
+          onOpenBranch={(branch) => setView({ mode: "branch", repoPath: view.repoPath, branch })}
+        />
+      )}
+      {view.mode === "branch" && (
+        <BranchLoader
+          target={target}
+          hostId={hostId}
+          view={view}
+          deps={[tk, hostId, view.repoPath, view.branch, refreshKey]}
+          onBackToRepos={() => setView({ mode: "list" })}
+          onBack={() => setView({ mode: "repo", repoPath: view.repoPath })}
+          onRefresh={refresh}
+          onOpenDiff={(spec, title) =>
+            setView({ mode: "diff", repoPath: view.repoPath, spec, title, branch: view.branch })
+          }
         />
       )}
       {view.mode === "diff" && (
@@ -775,7 +968,14 @@ export default function GitTab({ target, hostId, introCopy }: GitTabProps): JSX.
           view={view}
           deps={[tk, hostId, view.repoPath, JSON.stringify(view.spec), refreshKey]}
           onBackToRepos={() => setView({ mode: "list" })}
-          onBack={() => setView({ mode: "repo", repoPath: view.repoPath })}
+          onBackToRepo={() => setView({ mode: "repo", repoPath: view.repoPath })}
+          onBack={() =>
+            setView(
+              view.branch !== undefined
+                ? { mode: "branch", repoPath: view.repoPath, branch: view.branch }
+                : { mode: "repo", repoPath: view.repoPath },
+            )
+          }
           onRefresh={refresh}
         />
       )}
@@ -816,6 +1016,7 @@ function RepoDetailLoader(props: {
   onBack: () => void;
   onRefresh: () => void;
   onOpenDiff: (spec: GitDiffSpec, title: string) => void;
+  onOpenBranch: (branch: string) => void;
 }): JSX.Element {
   const state = useLoad(() => getGitRepo(props.target, props.hostId, props.repoPath), props.deps);
   return (
@@ -824,6 +1025,35 @@ function RepoDetailLoader(props: {
       state={state}
       remote={props.remote}
       onCheckRemote={props.onCheckRemote}
+      onBack={props.onBack}
+      onRefresh={props.onRefresh}
+      onOpenDiff={props.onOpenDiff}
+      onOpenBranch={props.onOpenBranch}
+    />
+  );
+}
+
+function BranchLoader(props: {
+  target: WorkspaceTarget;
+  hostId: number;
+  view: Extract<View, { mode: "branch" }>;
+  deps: unknown[];
+  onBackToRepos: () => void;
+  onBack: () => void;
+  onRefresh: () => void;
+  onOpenDiff: (spec: GitDiffSpec, title: string) => void;
+}) {
+  const { view } = props;
+  const state = useLoad(
+    () => getGitBranchCommits(props.target, props.hostId, view.repoPath, view.branch),
+    props.deps,
+  );
+  return (
+    <BranchView
+      repoPath={view.repoPath}
+      branch={view.branch}
+      state={state}
+      onBackToRepos={props.onBackToRepos}
       onBack={props.onBack}
       onRefresh={props.onRefresh}
       onOpenDiff={props.onOpenDiff}
@@ -837,6 +1067,7 @@ function DiffLoader(props: {
   view: Extract<View, { mode: "diff" }>;
   deps: unknown[];
   onBackToRepos: () => void;
+  onBackToRepo: () => void;
   onBack: () => void;
   onRefresh: () => void;
 }): JSX.Element {
@@ -848,9 +1079,11 @@ function DiffLoader(props: {
   return (
     <DiffPane
       repoPath={view.repoPath}
+      branch={view.branch}
       title={view.title}
       state={state}
       onBackToRepos={props.onBackToRepos}
+      onBackToRepo={props.onBackToRepo}
       onBack={props.onBack}
       onRefresh={props.onRefresh}
     />

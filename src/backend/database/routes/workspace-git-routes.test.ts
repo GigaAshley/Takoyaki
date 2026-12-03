@@ -204,6 +204,25 @@ describe("/workspace/git", () => {
     expect(execCommands[0]).not.toContain("status");
   });
 
+  it("branch-commits: rejects a missing or option-like branch without running anything", async () => {
+    for (const branch of [undefined, "", "--output=/tmp/x", "a\nb", 7]) {
+      expect((await post("/branch-commits", { ...ok, repoPath: "app", branch })).body).toEqual({
+        error: "invalid_body",
+      });
+    }
+    expect(execCommands).toEqual([]);
+  });
+
+  it("branch-commits: lists a branch's commits, 404 for an unknown branch", async () => {
+    const r = await post("/branch-commits", { ...ok, repoPath: "app", branch: "main" });
+    expect(r.status).toBe(200);
+    expect(r.body.commits.map((c: { subject: string }) => c.subject)).toEqual(["init"]);
+    expect(await post("/branch-commits", { ...ok, repoPath: "app", branch: "gone" })).toEqual({
+      status: 404,
+      body: { error: "not_found" },
+    });
+  });
+
   it("remote-check reports no_upstream for a branch tracking nothing", async () => {
     expect(await post("/remote-check", { ...ok, repoPath: "app" })).toEqual({
       status: 409,

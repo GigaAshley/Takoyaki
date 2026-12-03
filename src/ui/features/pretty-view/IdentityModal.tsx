@@ -68,6 +68,7 @@ import { sensorStatusUnreachable } from "@/api/sensor-status-types";
 import WorkspaceTab from "./WorkspaceTab";
 import { useGitReposAnswer } from "./use-has-git-repos";
 import {
+  AgentGitBranch,
   AgentGitCommit,
   AgentGitDiff,
   AgentGitRepo,
@@ -108,6 +109,7 @@ type DeepView =
   | { view: "wakeup"; slug: string; title: string }
   | { view: "new-wakeup"; title: string }
   | { view: "git-repo"; repoPath: string; title: string }
+  | { view: "git-branch"; repoPath: string; branch: string; title: string }
   | { view: "git-commit"; repoPath: string; commit: GitCommit; title: string }
   | { view: "git-diff"; source: GitDiffSource; title: string; subtitle: string };
 
@@ -1018,6 +1020,8 @@ export function IdentityModal({
     onOpenRepo: (repoPath: string) => void push({ view: "git-repo", repoPath, title: repoPath === "" ? "Workspace (root)" : repoPath }),
     onOpenCommit: (repoPath: string, commit: GitCommit) =>
       void push({ view: "git-commit", repoPath, commit, title: commit.subject }),
+    onOpenBranch: (repoPath: string, branch: string) =>
+      void push({ view: "git-branch", repoPath, branch, title: branch }),
     onOpenDiff: (source: GitDiffSource, title: string, subtitle: string) =>
       void push({ view: "git-diff", source, title, subtitle }),
   };
@@ -1237,6 +1241,15 @@ export function IdentityModal({
           {head(deep.title, "Repo")}
           <div className="flex-1 min-h-0 overflow-y-auto">
             <AgentGitRepo git={git} repoPath={deep.repoPath} {...openers} />
+          </div>
+        </>
+      );
+    } else if (deep.view === "git-branch") {
+      deepView = (
+        <>
+          {head(<span className="break-all">{deep.title}</span>, "Branch not pushed")}
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <AgentGitBranch git={git} repoPath={deep.repoPath} branch={deep.branch} onOpenCommit={openers.onOpenCommit} />
           </div>
         </>
       );

@@ -47,6 +47,7 @@ function repoSummary(path: string) {
     untracked: 0,
     conflicted: 0,
     lastCommit: commit,
+    otherUnpushedBranches: 0,
   };
 }
 
@@ -58,6 +59,7 @@ function openers() {
   return {
     onOpenRepo: vi.fn<GitOpeners["onOpenRepo"]>(),
     onOpenCommit: vi.fn<GitOpeners["onOpenCommit"]>(),
+    onOpenBranch: vi.fn<GitOpeners["onOpenBranch"]>(),
     onOpenDiff: vi.fn<GitOpeners["onOpenDiff"]>(),
   };
 }
@@ -93,6 +95,7 @@ beforeEach(() => {
     commits: [commit],
     stashes: [],
     remotes: [{ name: "origin", url: "https://github.com/o/app.git" }],
+    unpushedBranches: [],
   });
 });
 

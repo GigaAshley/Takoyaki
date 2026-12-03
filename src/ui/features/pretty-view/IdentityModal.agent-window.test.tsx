@@ -149,9 +149,25 @@ vi.mock("./AgentGit", () => ({
       open repo
     </button>
   ),
-  AgentGitRepo: ({ onOpenCommit }: { onOpenCommit: (p: string, c: typeof COMMIT) => void }) => (
-    <button data-testid="git-repo-stub" onClick={() => onOpenCommit("app", COMMIT)}>
-      open commit
+  AgentGitRepo: ({
+    onOpenCommit,
+    onOpenBranch,
+  }: {
+    onOpenCommit: (p: string, c: typeof COMMIT) => void;
+    onOpenBranch: (p: string, b: string) => void;
+  }) => (
+    <>
+      <button data-testid="git-repo-stub" onClick={() => onOpenCommit("app", COMMIT)}>
+        open commit
+      </button>
+      <button data-testid="git-repo-branch-stub" onClick={() => onOpenBranch("app", "hotfix/x")}>
+        open branch
+      </button>
+    </>
+  ),
+  AgentGitBranch: ({ onOpenCommit }: { onOpenCommit: (p: string, c: typeof COMMIT) => void }) => (
+    <button data-testid="git-branch-stub" onClick={() => onOpenCommit("app", COMMIT)}>
+      open commit from branch
     </button>
   ),
   AgentGitCommit: () => <div data-testid="git-commit-stub" />,
@@ -446,6 +462,18 @@ describe("agent window — deeper views", () => {
     fireEvent.click(await screen.findByTestId("git-repo-stub"));
     await screen.findByTestId("git-commit-stub");
     expect(backLabel()).toBe("app");
+  });
+
+  it("a branch not pushed opens one level deeper, titled with its name; its commits open below it", async () => {
+    await openGitTab();
+    fireEvent.click(await screen.findByTestId("git-root-stub"));
+    fireEvent.click(await screen.findByTestId("git-repo-branch-stub"));
+    await screen.findByTestId("git-branch-stub");
+    expect(backLabel()).toBe("app");
+    expect(screen.getByText("Branch not pushed")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("git-branch-stub"));
+    await screen.findByTestId("git-commit-stub");
+    expect(backLabel()).toBe("hotfix/x");
   });
 
   it("Esc from a deeper view goes up exactly one level (and never closes the window)", async () => {

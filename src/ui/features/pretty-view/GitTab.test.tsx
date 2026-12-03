@@ -45,6 +45,7 @@ beforeEach(() => {
         untracked: 0,
         conflicted: 0,
         lastCommit: commit,
+        otherUnpushedBranches: 0,
       },
     ],
   });
@@ -65,6 +66,7 @@ beforeEach(() => {
     commits: [commit],
     stashes: [],
     remotes: [{ name: "origin", url: "https://github.com/o/app.git" }],
+    unpushedBranches: [],
   });
   vi.mocked(getGitDiff).mockResolvedValue({
     truncated: false,

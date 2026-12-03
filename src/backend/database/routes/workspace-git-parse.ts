@@ -60,6 +60,25 @@ type GitRepoSummary = {
   untracked: number;
   conflicted: number;
   lastCommit: GitCommit | null;
+  /** Local branches other than the current one holding commits on no remote. */
+  otherUnpushedBranches: number;
+};
+
+/** A local branch holding commits that aren't on any remote. */
+type GitUnpushedBranch = {
+  name: string;
+  /** The branch HEAD is on. */
+  current: boolean;
+  /** Remote-tracking branch it tracks; null when it tracks none. */
+  upstream: string | null;
+  /** It tracks a remote branch that no longer exists (e.g. deleted after a merge). */
+  upstreamGone: boolean;
+  /** Commits ahead of its (existing) upstream; null without one. */
+  aheadOfUpstream: number | null;
+  /** Commits on this branch that aren't on any remote. */
+  onlyHere: number;
+  /** Newest of those commits. */
+  newestMs: number;
 };
 
 type GitStash = { ref: string; timeMs: number; message: string };
@@ -71,6 +90,8 @@ type GitRepoDetail = {
   commits: GitCommit[];
   stashes: GitStash[];
   remotes: GitRemote[];
+  /** Newest first. Empty for a repo with no remote. */
+  unpushedBranches: GitUnpushedBranch[];
 };
 
 /** Thrown when a script reported an error record; message is the class. */
@@ -223,6 +244,28 @@ function countChanges(status: GitStatus) {
   return { staged, unstaged, untracked, conflicted };
 }
 
+/** "B" record fields [name, upstream, track, onlyHere, newest] → branch (null if malformed). */
+function parseUnpushedBranch(f: string[], currentBranch: string | null): GitUnpushedBranch | null {
+  const [name = "", upstream = "", track = "", onlyHere = "", newest = ""] = f;
+  const count = Number(onlyHere.trim());
+  if (name === "" || !Number.isFinite(count) || count <= 0) return null;
+  const gone = upstream !== "" && track.trim() === "gone";
+  const ahead = /ahead (\d+)/.exec(track);
+  return {
+    name,
+    current: name === currentBranch,
+    upstream: upstream || null,
+    upstreamGone: gone,
+    aheadOfUpstream: upstream === "" || gone ? null : ahead ? Number(ahead[1]) : 0,
+    onlyHere: count,
+    newestMs: Number(newest.trim()) * 1000 || 0,
+  };
+}
+
+function newestFirst(a: GitUnpushedBranch, b: GitUnpushedBranch): number {
+  return b.newestMs - a.newestMs || a.name.localeCompare(b.name);
+}
+
 /** Normalise find's "./a/b" / "." into "a/b" / "". */
 function cleanRepoPath(p: string): string {
   if (p === "." || p === "") return "";
@@ -242,6 +285,15 @@ export function parseRepoList(raw: string): { repos: GitRepoSummary[]; truncated
       truncated = true;
       continue;
     }
+    // "B" records follow the "R" record of the repo they belong to.
+    if (rec.tag === "B") {
+      const repo = repos[repos.length - 1];
+      if (repo && !repo.error) {
+        const b = parseUnpushedBranch(rec.fields, repo.branch);
+        if (b && !b.current) repo.otherUnpushedBranches++;
+      }
+      continue;
+    }
     if (rec.tag !== "R") continue;
     const [path, statusZ = "", exit = "1", ...commit] = rec.fields;
     const ok = exit.trim() === "0";
@@ -256,6 +308,7 @@ export function parseRepoList(raw: string): { repos: GitRepoSummary[]; truncated
       behind: status.behind,
       ...countChanges(status),
       lastCommit: ok ? parseCommitFields(commit.map((s) => s.replace(/\n$/, ""))) : null,
+      otherUnpushedBranches: 0,
     });
   }
   repos.sort((a, b) => a.path.localeCompare(b.path));
@@ -265,16 +318,31 @@ export function parseRepoList(raw: string): { repos: GitRepoSummary[]; truncated
 /** Parse the /repo script: S (status), L (log), Z (stashes), M (remotes). */
 export function parseRepoDetail(raw: string, path: string): GitRepoDetail {
   const byTag = new Map<string, string[]>();
-  for (const rec of splitRecords(raw)) byTag.set(rec.tag, rec.fields);
+  const branchRecs: string[][] = [];
+  for (const rec of splitRecords(raw)) {
+    if (rec.tag === "B") branchRecs.push(rec.fields);
+    else byTag.set(rec.tag, rec.fields);
+  }
   const statusFields = byTag.get("S") ?? [];
   if ((statusFields[1] ?? "1").trim() !== "0") throw new GitScriptError("git_error");
+  const status = parseStatusV2(statusFields[0] ?? "");
   return {
     path,
-    status: parseStatusV2(statusFields[0] ?? ""),
+    status,
     commits: parseLog((byTag.get("L") ?? []).join(US)),
     stashes: parseStashes((byTag.get("Z") ?? []).join(US)),
     remotes: parseRemotes((byTag.get("M") ?? []).join(US)),
+    unpushedBranches: branchRecs
+      .map((f) => parseUnpushedBranch(f, status.branch))
+      .filter((b): b is GitUnpushedBranch => b !== null)
+      .sort(newestFirst),
   };
+}
+
+/** /branch-commits script: one "L" record holding `git log -z` output. */
+export function parseBranchCommits(raw: string): GitCommit[] {
+  const rec = splitRecords(raw).find((r) => r.tag === "L");
+  return rec ? parseLog(rec.fields.join(US)) : [];
 }
 
 /** /has-repos script: one "H" record holding the repo count (0 or 1). */

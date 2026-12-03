@@ -63,6 +63,25 @@ export type GitRepoSummary = {
   untracked: number;
   conflicted: number;
   lastCommit: GitCommit | null;
+  /** Local branches other than the current one holding commits on no remote. */
+  otherUnpushedBranches: number;
+};
+
+/** A local branch holding commits that aren't on any remote. */
+export type GitUnpushedBranch = {
+  name: string;
+  /** The branch the repo is on. */
+  current: boolean;
+  /** Remote branch it tracks; null when it tracks none. */
+  upstream: string | null;
+  /** The remote branch it tracked has been deleted. */
+  upstreamGone: boolean;
+  /** Commits ahead of its (existing) remote branch; null without one. */
+  aheadOfUpstream: number | null;
+  /** Commits on this branch that aren't on any remote. */
+  onlyHere: number;
+  /** Newest of those commits. */
+  newestMs: number;
 };
 
 export type GitRepoDetail = {
@@ -71,6 +90,8 @@ export type GitRepoDetail = {
   commits: GitCommit[];
   stashes: { ref: string; timeMs: number; message: string }[];
   remotes: { name: string; url: string }[];
+  /** Newest first; empty for a repo with no remote. */
+  unpushedBranches: GitUnpushedBranch[];
 };
 
 export type GitReposResponse = { repos: GitRepoSummary[]; truncated: boolean };
@@ -123,6 +144,21 @@ export function getGitRepo(
   repoPath: string,
 ): Promise<GitRepoDetail> {
   return postGit("/repo", { ...targetToWireFields(target), hostId, repoPath }, "read git repo");
+}
+
+/** One local branch's commits that aren't on any remote (newest first, up to 50). */
+export async function getGitBranchCommits(
+  target: WorkspaceTarget,
+  hostId: number,
+  repoPath: string,
+  branch: string,
+): Promise<GitCommit[]> {
+  const res = await postGit<{ commits: GitCommit[] }>(
+    "/branch-commits",
+    { ...targetToWireFields(target), hostId, repoPath, branch },
+    "read git branch",
+  );
+  return res.commits;
 }
 
 /** Unified patch text for the working tree or one commit. */

@@ -6,7 +6,7 @@
 // Read-only, like the roles window's Git tab (GitTab.tsx), whose loading,
 // remote-check and pill pieces this reuses.
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { FolderGit2, GitBranch, RefreshCw } from "lucide-react";
 import {
   KitBanner,
@@ -20,6 +20,7 @@ import {
   KitSettingsRow,
 } from "@/components/kit";
 import {
+  getGitBranchCommits,
   getGitDiff,
   getGitRepo,
   listGitRepos,
@@ -29,18 +30,24 @@ import {
 } from "@/api/workspace-git-api";
 import { DiffView } from "./file-viewers/diff/DiffView";
 import {
+  BRANCHES_NOTE,
+  branchSummary,
   canCheckRemote,
   ChangeSummary,
   CheckRemoteButton,
   describeChange,
   ErrorBanner,
+  OtherBranchesChip,
+  otherUnpushedCount,
   repoLabel,
+  scrollToSection,
   SyncPills,
   targetDepKey,
   timeAgo,
   TONE_TEXT,
   useLoad,
   useRemoteChecks,
+  useShownBranches,
   type RemoteChecks,
 } from "./GitTab";
 import { splitPatch, type PatchFile } from "./git-patch";
@@ -73,6 +80,7 @@ export function useAgentGit(target: WorkspaceTarget, hostId: number): AgentGitSt
 export interface GitOpeners {
   onOpenRepo: (repoPath: string) => void;
   onOpenCommit: (repoPath: string, commit: GitCommit) => void;
+  onOpenBranch: (repoPath: string, branch: string) => void;
   onOpenDiff: (source: GitDiffSource, title: string, subtitle: string) => void;
 }
 
@@ -127,6 +135,7 @@ export function AgentGitRoot({ git, ...open }: { git: AgentGitState } & GitOpene
                   ) : (
                     <>
                       <SyncPills {...repo} remote={git.remote[repo.path]} />
+                      <OtherBranchesChip count={repo.otherUnpushedBranches ?? 0} />
                       <ChangeSummary repo={repo} />
                     </>
                   )}
@@ -158,7 +167,7 @@ function RepoTile(): JSX.Element {
 }
 
 // ---------------------------------------------------------------------------
-// One repo: summary card, changes, history, stashes, remotes
+// One repo: summary card, changes, branches not pushed, history, stashes, remotes
 // ---------------------------------------------------------------------------
 
 export function AgentGitRepo({
@@ -181,10 +190,14 @@ function RepoBody({
   detail,
   onOpenCommit,
   onOpenDiff,
+  onOpenBranch,
 }: { git: AgentGitState; repoPath: string; detail: GitRepoDetail } & GitOpeners): JSX.Element {
   const { status, commits, stashes, remotes } = detail;
   const remote = git.remote[repoPath];
   const name = repoLabel(repoPath);
+  const branches = detail.unpushedBranches ?? [];
+  const { shown, hidden, showAll } = useShownBranches(branches);
+  const branchesRef = useRef<HTMLDivElement>(null);
   return (
     <div className={`${PAD} py-4 flex flex-col gap-1`} data-testid="agent-git-repo">
       <div className="flex flex-wrap items-center gap-3 rounded-[14px] bg-[var(--k-s2)] px-4 py-3.5 mb-3">
@@ -198,6 +211,10 @@ function RepoBody({
         </div>
         <span className="flex flex-wrap items-center gap-1.5 max-sm:w-full max-sm:pl-11">
           <SyncPills {...status} remote={remote} />
+          <OtherBranchesChip
+            count={otherUnpushedCount(branches)}
+            onClick={() => scrollToSection(branchesRef.current)}
+          />
           <span className="flex-1" />
           <CheckRemoteButton
             label="Check remote"
@@ -248,6 +265,35 @@ function RepoBody({
           })
         )}
       </KitSettingsGroup>
+
+      {branches.length > 0 && (
+        <div ref={branchesRef} className="scroll-mt-2">
+          <KitSettingsGroup
+            title={`Branches not pushed (${branches.length})`}
+            note={BRANCHES_NOTE}
+            data-testid="git-unpushed-branches"
+            footer={
+              hidden > 0 ? (
+                <KitButton size="sm" variant="plain" onClick={showAll} data-testid="git-branches-show-all">
+                  Show all {branches.length}
+                </KitButton>
+              ) : undefined
+            }
+          >
+            {shown.map((b) => (
+              <KitSettingsRow
+                key={b.name}
+                data-testid="git-branch-row"
+                leading={<GitBranch className="size-4 text-[var(--k-t2)] shrink-0" aria-hidden="true" />}
+                label={<span className="font-medium break-all">{b.name}</span>}
+                description={branchSummary(b)}
+                value={b.current ? <KitChip>current</KitChip> : undefined}
+                onClick={() => onOpenBranch(repoPath, b.name)}
+              />
+            ))}
+          </KitSettingsGroup>
+        </div>
+      )}
 
       <KitSettingsGroup title={`History${commits.length >= 50 ? " (last 50)" : ""}`}>
         {commits.length === 0 ? (
@@ -300,6 +346,56 @@ function RepoBody({
         </KitSettingsGroup>
       )}
 
+      <p className="text-[12.5px] text-[var(--k-t3)] mx-1 mt-1">Read-only — nothing here changes the repo.</p>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// One branch: its commits that no remote has
+// ---------------------------------------------------------------------------
+
+export function AgentGitBranch({
+  git,
+  repoPath,
+  branch,
+  onOpenCommit,
+}: { git: AgentGitState; repoPath: string; branch: string; onOpenCommit: GitOpeners["onOpenCommit"] }) {
+  const state = useLoad(
+    () => getGitBranchCommits(git.target, git.hostId, repoPath, branch),
+    [targetDepKey(git.target), git.hostId, repoPath, branch, git.refreshKey],
+  );
+  if (state.status === "loading") return <div className={`${PAD} py-4`}><KitLoading label="Loading the branch…" /></div>;
+  if (state.status === "error") return <ErrorBanner errorClass={state.errorClass} />;
+  const commits = state.data;
+  return (
+    <div className={`${PAD} py-4 flex flex-col gap-1`} data-testid="agent-git-branch">
+      <KitSettingsGroup
+        title={`Commits not on any remote${commits.length >= 50 ? " (last 50)" : ""}`}
+        note={BRANCHES_NOTE}
+      >
+        {commits.length === 0 ? (
+          <KitSettingsRow
+            label={<span className="text-[var(--k-t3)] font-normal">Nothing here any more — every commit on this branch is on a remote.</span>}
+          />
+        ) : (
+          commits.map((c) => (
+            <KitSettingsRow
+              key={c.sha}
+              data-testid="git-commit-row"
+              label={<span className="font-medium">{c.subject}</span>}
+              truncate
+              description={
+                <>
+                  <span className="font-mono text-[12px]">{c.sha.slice(0, 7)}</span>
+                  {` · ${c.author} · ${timeAgo(c.timeMs)}`}
+                </>
+              }
+              onClick={() => onOpenCommit(repoPath, c)}
+            />
+          ))
+        )}
+      </KitSettingsGroup>
       <p className="text-[12.5px] text-[var(--k-t3)] mx-1 mt-1">Read-only — nothing here changes the repo.</p>
     </div>
   );

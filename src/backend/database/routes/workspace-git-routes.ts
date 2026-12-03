@@ -12,6 +12,8 @@
  *                        hide the Git tab when there is nothing to show
  *   POST /remote-check — fresh ahead/behind against the upstream branch
  *                        (see buildRemoteCheckScript for why this is safe)
+ *   POST /branch-commits — one local branch's commits that aren't on any
+ *                          remote (the "Branches not pushed" section)
  *
  * Same request chain as workspace-routes.ts (body check → extractTarget →
  * traversal check → resolveHostById → canAccessHost "read" → pooled SSH),
@@ -53,6 +55,7 @@ import {
 } from "./workspace-routes.js";
 import {
   GitScriptError,
+  parseBranchCommits,
   parseHasRepos,
   parseRemoteCheck,
   parseRepoDetail,
@@ -68,6 +71,10 @@ const SSH_CONNECT_TIMEOUT_MS = 5_000;
 const GIT_OP_TIMEOUT_MS = 14_000;
 /** Most repos /repos reports; one more is fetched to detect truncation. */
 const MAX_REPOS = 50;
+/** Local branches looked at per repo for the "not pushed" list. */
+const MAX_BRANCHES = 1000;
+/** Commits listed for one branch in /branch-commits. */
+const MAX_BRANCH_COMMITS = 50;
 /** Cap on status/log output for /repos and /repo. */
 const MAX_META_BYTES = 4_000_000;
 /** Cap on a returned patch; anything past it is cut and flagged. */
@@ -148,6 +155,30 @@ const COMMIT_FORMAT = "%H%x1f%P%x1f%an%x1f%ct%x1f%D%x1f%s";
 const FIND_REPOS =
   "find . -maxdepth 4 \\( -name node_modules -o -name .venv -o -name venv \\) -prune -o -name .git -prune -print 2>/dev/null";
 
+/**
+ * Shell function `ub`: one "B" record per local branch holding commits that
+ * aren't on any remote — the same rule as the trapped-work button
+ * (repoHasTrappedWork), so a lit button always has a row to explain it.
+ * Fields: [branch, upstream (short), upstream track ("gone" / "ahead 1, behind 2"),
+ * commits only here, newest of them (unix s)]. Skipped for repos with no
+ * remote (personal scratch, as the button treats them) and, cheaply, for
+ * repos where nothing is unpushed. An upstream that isn't a remote-tracking
+ * ref (a local branch) is reported as none.
+ */
+const UNPUSHED_BRANCHES_FN = [
+  `ub() {`,
+  `  [ -n "$(g remote 2>/dev/null)" ] || return 0`,
+  `  [ -n "$(g rev-list -n 1 --branches --not --remotes 2>/dev/null)" ] || return 0`,
+  `  us=$(printf '\\037')`,
+  `  g for-each-ref --format='%(refname)%1f%(upstream)%1f%(upstream:short)%1f%(upstream:track,nobracket)' refs/heads 2>/dev/null | head -n ${MAX_BRANCHES} | while IFS="$us" read -r ref up upshort track; do`,
+  `    case "$up" in refs/remotes/*) ;; *) upshort=; track= ;; esac`,
+  `    set -- $(g log --format=%ct "$ref" --not --remotes 2>/dev/null | awk 'NR==1{t=$1} END{print NR+0, t+0}')`,
+  `    [ "\${1:-0}" -gt 0 ] && printf '\\036B\\037%s\\037%s\\037%s\\037%s\\037%s' "\${ref#refs/heads/}" "$upshort" "$track" "$1" "$2"`,
+  `  done`,
+  `  return 0`,
+  `}`,
+].join("\n");
+
 export function buildHasReposScript(target: GitTargetSpec): string {
   // No git needed to answer "are there any repos", but without git there is
   // nothing to show either — prelude's git_missing covers that.
@@ -157,13 +188,14 @@ export function buildHasReposScript(target: GitTargetSpec): string {
 export function buildReposScript(target: GitTargetSpec): string {
   return [
     prelude(target),
+    UNPUSHED_BRANCHES_FN,
     `${FIND_REPOS} | head -n ${MAX_REPOS + 1} | {`,
     `n=0`,
     `while IFS= read -r d; do`,
     `  n=$((n+1)); [ "$n" -gt ${MAX_REPOS} ] && { printf '\\036T\\037'; break; }`,
     `  r=\${d%/.git}`,
     `  printf '\\036R\\037%s\\037' "$r"`,
-    `  ( cd "$r" && g status --porcelain=v2 --branch -z 2>/dev/null; printf '\\037%s\\037' "$?"; g log -1 --format='${COMMIT_FORMAT}' 2>/dev/null )`,
+    `  ( cd "$r" && g status --porcelain=v2 --branch -z 2>/dev/null; printf '\\037%s\\037' "$?"; g log -1 --format='${COMMIT_FORMAT}' 2>/dev/null; ub )`,
     `done; }`,
   ].join("\n");
 }
@@ -176,6 +208,20 @@ export function buildRepoScript(target: GitTargetSpec, repoPath: string): string
     `printf '\\036L\\037'; g log -z -n 50 --format='${COMMIT_FORMAT}' 2>/dev/null`,
     `printf '\\036Z\\037'; g stash list -z --format='%gd%x1f%ct%x1f%gs' 2>/dev/null`,
     `printf '\\036M\\037'; g remote -v 2>/dev/null`,
+    UNPUSHED_BRANCHES_FN,
+    `ub`,
+  ].join("\n");
+}
+
+/** One local branch's commits that aren't on any remote (newest first, up to 50). */
+export function buildBranchCommitsScript(target: GitTargetSpec, repoPath: string, branch: string): string {
+  const ref = shellEscape(`refs/heads/${branch}`);
+  return [
+    prelude(target),
+    enterRepo(repoPath),
+    `g check-ref-format ${ref} || fail not_found`,
+    `g show-ref --verify -q ${ref} || fail not_found`,
+    `printf '\\036L\\037'; g log -z -n ${MAX_BRANCH_COMMITS} --format='${COMMIT_FORMAT}' ${ref} --not --remotes 2>/dev/null`,
   ].join("\n");
 }
 
@@ -487,5 +533,34 @@ workspaceGitRoutes.post(
       respond: ({ stdout }) => ({ ...parseRemoteCheck(stdout), checkedAtMs: Date.now() }),
     }),
 );
+
+workspaceGitRoutes.post(
+  "/branch-commits",
+  express.json({ limit: "64kb" }),
+  authenticateJWT,
+  (req: Request, res: Response) =>
+    handleGitRequest(req, res, "branch_commits", {
+      validate: (body) => (isPlausibleBranchName(body.branch) ? null : "invalid_body"),
+      maxBytes: MAX_META_BYTES,
+      script: (target, body) =>
+        buildBranchCommitsScript(target, String(body.repoPath ?? ""), String(body.branch)),
+      respond: ({ stdout }) => ({ commits: parseBranchCommits(stdout) }),
+    }),
+);
+
+/**
+ * Cheap shape check before the host's own `git check-ref-format`: a string,
+ * not empty, not too long, no control characters, not starting with "-".
+ */
+export function isPlausibleBranchName(v: unknown): v is string {
+  return (
+    typeof v === "string" &&
+    v.length > 0 &&
+    v.length <= 255 &&
+    !v.startsWith("-") &&
+    // eslint-disable-next-line no-control-regex
+    !/[\x00-\x1f\x7f]/.test(v)
+  );
+}
 
 export default workspaceGitRoutes;
