@@ -1166,7 +1166,7 @@ not something agents drive.
   and the name — just the name; where the file lives isn't shown (Copy path
   in ⋯ has it for chat files). Right: read aloud
   (prose files), the view switch (e.g. Table / Raw, Rendered / Source, and
-  **Formatted / Plain text** for markdown), the main button, **⋯**
+  **Formatted / Plain text / Review** for markdown), the main button, **⋯**
   (Download; Copy path for chat files), close. How it opens follows the
   file's type: things you look at, watch or listen to (pictures, video,
   audio, slides, Excel, fonts, ebooks, emails, …) just show — no Edit;
@@ -1190,7 +1190,13 @@ not something agents drive.
   the formatting toolbar while editing formatted, and in its own row above
   the text otherwise; when a file has markup the formatted view
   can't show, Formatted is greyed out and the file opens as plain text.
-  *Agent-side:* see § Sending files to the user (Round-trip semantics).
+  **Review** goes through a markdown file line by line to cut, reword or
+  leave a note (typed or spoken); Save writes the changes into the text as
+  CriticMarkup — `{--cut--}`, `{~~old~>new~~}`, `{>>note<<}` — and a file
+  holding those marks opens in Review.
+  *Agent-side:* see § Sending files to the user (Round-trip semantics). A
+  markdown file the user sends back may carry these marks: they are the
+  user's review. When you hand back a revised version, write it without marks.
 
 - **File bar (top of every open file pane).** A file dragged out of a
   conversation, shown **view-only** with the same viewers the file window

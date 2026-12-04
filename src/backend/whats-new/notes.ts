@@ -47,6 +47,10 @@ export const WHATS_NEW_NOTES: readonly WhatsNewNote[] = [
     id: "ios-home-screen-downloads",
     text: "On iPhone and iPad, when the app is on your home screen, download buttons now open the share sheet (Save Image, Save to Files, and more) instead of a preview you couldn't get out of.",
   },
+  {
+    id: "markdown-review",
+    text: "Markdown files have a new Review view beside Formatted and Plain text: go through a file line by line to cut, reword or leave a note, typed or spoken. Save sends your changes back marked up, and Copy or Download gives you the clean text.",
+  },
 ];
 
 // Ids of withdrawn notes. Never reuse one: people who saw the old note would
