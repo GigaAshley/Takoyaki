@@ -1194,6 +1194,9 @@ not something agents drive.
   leave a note (typed or spoken); Save writes the changes into the text as
   CriticMarkup — `{--cut--}`, `{~~old~>new~~}`, `{>>note<<}` — and a file
   holding those marks opens in Review.
+  The editors in other windows (agent file, role file, skills, project
+  file, About you) offer Review too while editing; there a cut or rewording
+  goes straight into the text, with no marks and no notes.
   *Agent-side:* see § Sending files to the user (Round-trip semantics). A
   markdown file the user sends back may carry these marks: they are the
   user's review. When you hand back a revised version, write it without marks.
