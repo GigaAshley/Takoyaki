@@ -44,7 +44,7 @@ function Harness({ initial, onText }: { initial: string; onText: (t: string) => 
 
 const items = (): HTMLElement[] => screen.getAllByTestId("review-item");
 
-let onText: ReturnType<typeof vi.fn>;
+let onText: ReturnType<typeof vi.fn<(t: string) => void>>;
 beforeEach(() => {
   onText = vi.fn();
   voice.transcript = "spoken words";
@@ -105,5 +105,18 @@ describe("ReviewView", () => {
     expect(items()).toHaveLength(2);
     fireEvent.click(within(items()[1]).getByTestId("review-strike"));
     expect(onText).toHaveBeenLastCalledWith("intro\n\n{--\n```\na\nb\n```\n--}\n");
+  });
+
+  it("lines that would render as nothing show as written", () => {
+    render(<Harness initial={"a\n\n---\n<!-- hidden -->\n>\n"} onText={onText} />);
+    expect(items().map((li) => within(li).getByTestId("review-item-text").textContent)).toEqual(["a", "---", "<!-- hidden -->", ">"]);
+  });
+
+  it("Enter finishes a line's wording; Shift+Enter doesn't break it", () => {
+    render(<Harness initial={"one\n"} onText={onText} />);
+    fireEvent.click(screen.getByTestId("review-item-text"));
+    fireEvent.change(screen.getByTestId("review-edit-text"), { target: { value: "two" } });
+    fireEvent.keyDown(screen.getByTestId("review-edit-text"), { key: "Enter", shiftKey: true });
+    expect(onText).toHaveBeenLastCalledWith("{~~one~>two~~}\n");
   });
 });

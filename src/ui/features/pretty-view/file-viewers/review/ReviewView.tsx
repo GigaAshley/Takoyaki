@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { toast } from "sonner";
@@ -64,8 +64,14 @@ function Inline({ text }: { text: string }): JSX.Element {
 
 const HEADING_SIZE = ["", "text-[1.45em]", "text-[1.25em]", "text-[1.1em]", "text-[1em]", "text-[1em]", "text-[1em]"];
 
+/** Lines that would render as nothing here (a rule, an underline, a comment, a bare marker): show them as written. */
+const SHOW_AS_WRITTEN_RE = /^[ \t]*(?:(?:[-*_=][ \t]*){3,}|<!--.*|>[ \t]*)$/;
+
 function LineText({ text }: { text: string }): JSX.Element {
   const s = lineShape(text);
+  if (SHOW_AS_WRITTEN_RE.test(text) || s.body.trim() === "" || /^<!--/.test(s.body)) {
+    return <span className="block font-mono text-[12.5px] text-[var(--k-t3)]">{text}</span>;
+  }
   let body: ReactNode;
   if (s.kind === "heading") {
     body = (
@@ -112,102 +118,224 @@ function BlockText({ item, text }: { item: ReviewItem; text: string }): JSX.Elem
   );
 }
 
-/** One recording at a time, app-wide; the words go onto the item's note. */
-function NoteMic({
-  label,
-  disabled,
-  onWords,
-}: {
-  label: string;
-  disabled?: boolean;
-  onWords: (words: string) => void;
-}): JSX.Element {
-  const voice = useVoiceRecording();
-  const busyHere = voice.state !== "idle";
-  const [token] = useState(() => Symbol("review-note-mic"));
-  useEffect(() => {
-    if (!busyHere) return;
-    return registerManualRecording(token);
-  }, [busyHere, token]);
-  const voiceModeAnywhere = useVoiceModeActiveAnywhere();
-  const recordingAnywhere = useManualRecordingAnywhere();
-  const blockedByOther = !busyHere && (voiceModeAnywhere || recordingAnywhere);
+type MicState = "idle" | "recording" | "transcribing" | "blocked";
 
-  // Closing the file or leaving Review drops a recording still running, and
-  // words still being written down, so they can't land on a file that moved on.
-  const voiceRef = useRef(voice);
-  voiceRef.current = voice;
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      if (voiceRef.current.state !== "idle") {
-        console.info(`[review] note-mic-drop reason=closed state=${voiceRef.current.state}`);
-        void voiceRef.current.cancel({ silent: true });
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    if (voice.errorMessage && !busyHere) toast.error(voice.errorMessage);
-  }, [voice.errorMessage, busyHere]);
-
-  async function stop() {
-    console.info(`[review] note-mic-stop item="${label}"`);
-    const result = await voice.endAppend("");
-    if (!mountedRef.current) {
-      console.info(`[review] note-mic-drop reason=closed-while-transcribing`);
-      return;
-    }
-    if (result && result.transcript.trim()) onWords(result.transcript.trim());
-  }
-
-  function onClick() {
-    if (voice.state === "starting") return;
-    if (voice.state === "recording") {
-      void stop();
-      return;
-    }
-    if (voice.state !== "idle") return;
-    console.info(`[review] note-mic-start item="${label}"`);
-    // No await before start() — iOS only grants the mic from the tap itself.
-    voice.start();
-  }
-
-  const recording = voice.state === "recording" || voice.state === "starting";
-  const transcribing = voice.state === "transcribing";
-  const aria = recording ? "Stop and add to the note" : transcribing ? "Writing it down…" : "Say a note on this line";
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={aria}
-      title={blockedByOther ? (voiceModeAnywhere ? "Voice mode is on" : "A mic is recording") : aria}
-      disabled={(disabled && !recording) || blockedByOther || transcribing}
-      data-recording={recording ? "true" : undefined}
-      data-testid="review-note-mic"
-      className={cn(
-        "grid size-9 shrink-0 place-items-center rounded-full text-[var(--k-t3)] hover:bg-[var(--k-s2)] hover:text-[var(--k-t1)] disabled:opacity-30",
-        recording && "animate-pulse bg-[var(--k-danger)] text-white hover:bg-[var(--k-danger)] hover:text-white",
-      )}
-    >
-      {transcribing ? (
-        <LoaderCircle className="size-[18px] animate-spin" aria-hidden="true" />
-      ) : recording ? (
-        <ArrowDownToLine className="size-[18px]" aria-hidden="true" />
-      ) : (
-        <Mic className="size-[18px]" aria-hidden="true" />
-      )}
-    </button>
-  );
+interface RowProps {
+  item: ReviewItem;
+  index: number;
+  gapBefore: boolean;
+  locked: boolean;
+  disabled: boolean;
+  /** This row is open for rewording. */
+  editing: boolean;
+  /** The open row's wording and note ("" on every other row). */
+  editText: string;
+  editNote: string;
+  mic: MicState;
+  micBlockedTitle: string;
+  actions: RowActions;
 }
+
+interface RowActions {
+  strike: (index: number) => void;
+  startEdit: (index: number) => void;
+  setEditText: (text: string) => void;
+  setEditNote: (text: string) => void;
+  done: () => void;
+  cancel: () => void;
+  clearNote: (index: number) => void;
+  mic: (index: number) => void;
+}
+
+/** One item. Re-renders only when its own props change, so typing in one row doesn't redraw the list. */
+const ReviewRow = memo(function ReviewRow({
+  item: it,
+  index: i,
+  gapBefore,
+  locked,
+  disabled,
+  editing,
+  editText,
+  editNote,
+  mic,
+  micBlockedTitle,
+  actions,
+}: RowProps): JSX.Element {
+  const isLine = it.kind === "line";
+  const shown = it.removed ? it.original : it.text;
+  const reworded = !it.removed && it.text !== it.original;
+
+  function keys(e: KeyboardEvent<HTMLTextAreaElement>, multiline: boolean) {
+    if (e.key === "Escape") {
+      // Leaves the line, not the window.
+      e.stopPropagation();
+      e.preventDefault();
+      actions.cancel();
+      return;
+    }
+    // A line is one line: Enter finishes it. A block takes Ctrl/Cmd+Enter.
+    if (e.key === "Enter" && (!multiline || e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      actions.done();
+    }
+  }
+
+  const recording = mic === "recording";
+  const transcribing = mic === "transcribing";
+  const micLabel = recording ? "Stop and add to the note" : transcribing ? "Writing it down…" : "Say a note on this line";
+
+  return (
+    <li
+      data-testid="review-item"
+      data-removed={it.removed ? "true" : undefined}
+      className={cn("group flex items-start gap-1 rounded-lg", gapBefore && "mt-3", editing && "bg-white/[0.04]")}
+    >
+      {locked ? null : (
+        <button
+          type="button"
+          onClick={() => actions.strike(i)}
+          disabled={disabled}
+          aria-label={it.removed ? "Put this line back" : "Cut this line"}
+          title={it.removed ? "Put back" : "Cut"}
+          data-testid="review-strike"
+          className={cn(
+            "grid size-9 shrink-0 place-items-center rounded-full disabled:opacity-30",
+            it.removed
+              ? "text-[var(--k-acc-text)] hover:bg-[var(--k-acc-soft)]"
+              : "text-[var(--k-t3)] hover:bg-[var(--k-danger-soft)] hover:text-[var(--k-danger-text)]",
+          )}
+        >
+          {it.removed ? <RotateCcw className="size-4" aria-hidden="true" /> : <X className="size-[18px]" aria-hidden="true" />}
+        </button>
+      )}
+
+      <div className={cn("min-w-0 flex-1 py-1.5", locked && "px-1")}>
+        {editing ? (
+          <div className="flex flex-col gap-1.5">
+            <KitTextarea
+              autoFocus
+              value={editText}
+              onChange={(e) => actions.setEditText(e.target.value)}
+              onKeyDown={(e) => keys(e, !isLine)}
+              mono
+              rows={isLine ? Math.max(1, Math.ceil(editText.length / 70)) : Math.min(16, editText.split("\n").length + 1)}
+              aria-label="Wording"
+              data-testid="review-edit-text"
+            />
+            <KitTextarea
+              value={editNote}
+              onChange={(e) => actions.setEditNote(e.target.value)}
+              onKeyDown={(e) => keys(e, false)}
+              rows={1}
+              placeholder="Note (optional)"
+              aria-label="Note"
+              data-testid="review-edit-note"
+            />
+            <div className="flex flex-wrap gap-2">
+              <KitButton size="sm" variant="primary" onClick={actions.done} data-testid="review-edit-done">
+                Done
+              </KitButton>
+              <KitButton size="sm" variant="plain" onClick={actions.cancel}>
+                Cancel
+              </KitButton>
+              {editText !== it.original ? (
+                <KitButton
+                  size="sm"
+                  variant="plain"
+                  className="ml-auto"
+                  onClick={() => actions.setEditText(it.original)}
+                  data-testid="review-edit-original"
+                >
+                  Original wording
+                </KitButton>
+              ) : null}
+            </div>
+          </div>
+        ) : (
+          <>
+            <div
+              role={locked ? undefined : "button"}
+              tabIndex={locked ? undefined : 0}
+              onClick={() => actions.startEdit(i)}
+              onKeyDown={(e) => {
+                if (!locked && (e.key === "Enter" || e.key === " ")) {
+                  e.preventDefault();
+                  actions.startEdit(i);
+                }
+              }}
+              data-testid="review-item-text"
+              className={cn(
+                "w-full text-left leading-relaxed",
+                !locked && "cursor-text",
+                it.removed && "text-[var(--k-t3)] line-through decoration-[var(--k-t3)]",
+              )}
+            >
+              {isLine ? <LineText text={shown} /> : <BlockText item={it} text={shown} />}
+              {reworded ? (
+                <span className="ml-1 align-middle text-[11px] text-[var(--k-acc-text)] no-underline" title={`Was: ${it.original}`}>
+                  reworded
+                </span>
+              ) : null}
+            </div>
+            {it.note ? (
+              <div
+                className={cn(
+                  "mt-1 flex items-start gap-2 rounded-md bg-[rgba(217,160,63,0.12)] px-2 py-1 text-[13px] text-[#f1dcb2]",
+                  it.removed && "opacity-60",
+                )}
+                data-testid="review-note"
+              >
+                <span className="flex-1">{it.note}</span>
+                {locked ? null : (
+                  <button
+                    type="button"
+                    onClick={() => actions.clearNote(i)}
+                    disabled={disabled}
+                    aria-label="Clear the note"
+                    className="text-[#f1dcb2]/50 hover:text-[#f1dcb2]"
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            ) : null}
+          </>
+        )}
+      </div>
+
+      {locked ? null : (
+        <button
+          type="button"
+          onClick={() => actions.mic(i)}
+          aria-label={micLabel}
+          title={mic === "blocked" ? micBlockedTitle : micLabel}
+          // Its own recording can always be stopped.
+          disabled={(disabled && !recording) || mic === "blocked" || transcribing}
+          data-recording={recording ? "true" : undefined}
+          data-testid="review-note-mic"
+          className={cn(
+            "grid size-9 shrink-0 place-items-center rounded-full text-[var(--k-t3)] hover:bg-[var(--k-s2)] hover:text-[var(--k-t1)] disabled:opacity-30",
+            recording && "animate-pulse bg-[var(--k-danger)] text-white hover:bg-[var(--k-danger)] hover:text-white",
+          )}
+        >
+          {transcribing ? (
+            <LoaderCircle className="size-[18px] animate-spin" aria-hidden="true" />
+          ) : recording ? (
+            <ArrowDownToLine className="size-[18px]" aria-hidden="true" />
+          ) : (
+            <Mic className="size-[18px]" aria-hidden="true" />
+          )}
+        </button>
+      )}
+    </li>
+  );
+});
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-export function ReviewView({ filename, content, onChange, disabled, readOnly }: ReviewViewProps): JSX.Element {
+export function ReviewView({ filename, content, onChange, disabled = false, readOnly }: ReviewViewProps): JSX.Element {
   // Held here, not re-read from the text on every change, so a rewording
   // survives being struck and put back. Text from outside (a reload, an edit
   // in Plain text) is read in afresh.
@@ -227,58 +355,128 @@ export function ReviewView({ filename, content, onChange, disabled, readOnly }: 
   const counts = useMemo(() => reviewCounts(doc), [doc]);
   const locked = !!readOnly;
 
-  const change = useCallback(
-    (index: number, patch: Parameters<typeof updateItem>[2]) => {
-      const next = updateItem(docRef.current, index, patch);
-      docRef.current = next;
-      setDoc(next);
-      const text = serializeReview(next);
-      if (text !== emitted.current) {
-        emitted.current = text;
-        onChange(text);
-      }
-    },
-    [onChange],
-  );
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const change = useCallback((index: number, patch: Parameters<typeof updateItem>[2]) => {
+    const next = updateItem(docRef.current, index, patch);
+    docRef.current = next;
+    setDoc(next);
+    const text = serializeReview(next);
+    if (text !== emitted.current) {
+      emitted.current = text;
+      onChangeRef.current(text);
+    }
+  }, []);
 
+  // One row open for rewording at a time; its wording and note live here.
   const [editing, setEditing] = useState<number | null>(null);
-  const editingRef = useRef(editing);
-  editingRef.current = editing;
   const [editText, setEditText] = useState("");
   const [editNote, setEditNote] = useState("");
+  const editRef = useRef({ editing, editText, editNote });
+  editRef.current = { editing, editText, editNote };
 
-  function startEdit(index: number) {
-    if (locked || disabled) return;
-    if (editing !== null) saveEdit();
-    const it = itemsOf(docRef.current)[index];
-    setEditing(index);
-    setEditText(it.text);
-    setEditNote(it.note ?? "");
-  }
-
-  function saveEdit() {
-    if (editing === null) return;
-    const it = itemsOf(docRef.current)[editing];
+  const saveEdit = useCallback(() => {
+    const { editing: at, editText: text, editNote: note } = editRef.current;
+    if (at === null) return;
+    const it = itemsOf(docRef.current)[at];
     const patch: Parameters<typeof updateItem>[2] = {};
-    if (editText.trim() && editText !== it.text) patch.text = editText;
-    if ((editNote.trim() || null) !== it.note) patch.note = editNote;
+    if (text.trim() && text !== it.text) patch.text = text;
+    if ((note.trim() || null) !== it.note) patch.note = note;
     setEditing(null);
-    if (Object.keys(patch).length) change(editing, patch);
-  }
+    if (Object.keys(patch).length) change(at, patch);
+  }, [change]);
 
-  function editKeys(e: KeyboardEvent<HTMLTextAreaElement>, multiline: boolean) {
-    if (e.key === "Escape") {
-      // Leaves the line, not the window.
-      e.stopPropagation();
-      e.preventDefault();
-      setEditing(null);
-      return;
-    }
-    if (e.key === "Enter" && (multiline ? e.metaKey || e.ctrlKey : !e.shiftKey)) {
-      e.preventDefault();
-      saveEdit();
-    }
-  }
+  const lockedRef = useRef(locked || disabled);
+  lockedRef.current = locked || disabled;
+
+  // One recorder for the whole list (one recording at a time, app-wide).
+  const voice = useVoiceRecording();
+  const [recIndex, setRecIndex] = useState<number | null>(null);
+  const busy = voice.state !== "idle";
+  const [token] = useState(() => Symbol("review-note-mic"));
+  useEffect(() => {
+    if (!busy) return;
+    return registerManualRecording(token);
+  }, [busy, token]);
+  const voiceModeAnywhere = useVoiceModeActiveAnywhere();
+  const recordingAnywhere = useManualRecordingAnywhere();
+  const blockedByOther = !busy && (voiceModeAnywhere || recordingAnywhere);
+  useEffect(() => {
+    if (voice.errorMessage && !busy) toast.error(voice.errorMessage);
+  }, [voice.errorMessage, busy]);
+
+  // Closing the file or leaving Review drops a recording still running, and
+  // words still being written down, so they can't land on a file that moved on.
+  const voiceRef = useRef(voice);
+  voiceRef.current = voice;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (voiceRef.current.state !== "idle") {
+        console.info(`[review] note-mic-drop reason=closed state=${voiceRef.current.state} file=${filename}`);
+        void voiceRef.current.cancel({ silent: true });
+      }
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const recIndexRef = useRef(recIndex);
+  recIndexRef.current = recIndex;
+  const onMic = useCallback(
+    (index: number) => {
+      const v = voiceRef.current;
+      if (v.state === "recording" && recIndexRef.current === index) {
+        console.info(`[review] note-mic-stop file=${filename} item=${index}`);
+        void v.endAppend("").then((result) => {
+          setRecIndex(null);
+          if (!mountedRef.current) {
+            console.info(`[review] note-mic-drop reason=closed-while-transcribing file=${filename}`);
+            return;
+          }
+          const words = result?.transcript.trim();
+          if (!words) return;
+          if (editRef.current.editing === index) setEditNote((n) => appendTranscript(n, words));
+          else {
+            const now = itemsOf(docRef.current)[index];
+            if (now) change(index, { note: appendTranscript(now.note ?? "", words) });
+          }
+        });
+        return;
+      }
+      if (v.state !== "idle") return;
+      console.info(`[review] note-mic-start file=${filename} item=${index}`);
+      setRecIndex(index);
+      // No await before start() — iOS only grants the mic from the tap itself.
+      v.start();
+    },
+    [change, filename],
+  );
+
+  const actions = useMemo<RowActions>(
+    () => ({
+      strike: (index) => {
+        const it = itemsOf(docRef.current)[index];
+        if (it) change(index, { removed: !it.removed });
+      },
+      startEdit: (index) => {
+        if (lockedRef.current) return;
+        if (editRef.current.editing !== null) saveEdit();
+        const it = itemsOf(docRef.current)[index];
+        setEditing(index);
+        setEditText(it.text);
+        setEditNote(it.note ?? "");
+      },
+      setEditText,
+      setEditNote,
+      done: saveEdit,
+      cancel: () => setEditing(null),
+      clearNote: (index) => change(index, { note: null }),
+      mic: onMic,
+    }),
+    [change, saveEdit, onMic],
+  );
 
   const clean = useCallback(() => cleanText(docRef.current), []);
 
@@ -299,6 +497,13 @@ export function ReviewView({ filename, content, onChange, disabled, readOnly }: 
   function download() {
     saveFile({ filename, source: { blob: new Blob([clean()], { type: "text/markdown" }) } });
   }
+
+  const micBlockedTitle = voiceModeAnywhere ? "Voice mode is on" : "A mic is recording";
+  const micFor = (i: number): MicState => {
+    if (recIndex === i && busy) return voice.state === "transcribing" ? "transcribing" : "recording";
+    if (busy || blockedByOther) return "blocked";
+    return "idle";
+  };
 
   return (
     <div className="flex min-h-full flex-col" data-testid="review-view">
@@ -324,144 +529,22 @@ export function ReviewView({ filename, content, onChange, disabled, readOnly }: 
       )}
 
       <ol className="flex flex-col" data-testid="review-items">
-        {items.map((it, i) => {
-          const isLine = it.kind === "line";
-          const shown = it.removed ? it.original : it.text;
-          const reworded = !it.removed && it.text !== it.original;
-          const gapBefore = i > 0 && gaps[i];
-          return (
-            <li
-              key={i}
-              data-testid="review-item"
-              data-removed={it.removed ? "true" : undefined}
-              className={cn(
-                "group flex items-start gap-1 rounded-lg",
-                gapBefore && "mt-3",
-                editing === i && "bg-white/[0.04]",
-              )}
-            >
-              {locked ? null : (
-                <button
-                  type="button"
-                  onClick={() => change(i, { removed: !it.removed })}
-                  disabled={disabled}
-                  aria-label={it.removed ? "Put this line back" : "Cut this line"}
-                  title={it.removed ? "Put back" : "Cut"}
-                  data-testid="review-strike"
-                  className={cn(
-                    "grid size-9 shrink-0 place-items-center rounded-full disabled:opacity-30",
-                    it.removed
-                      ? "text-[var(--k-acc-text)] hover:bg-[var(--k-acc-soft)]"
-                      : "text-[var(--k-t3)] hover:bg-[var(--k-danger-soft)] hover:text-[var(--k-danger-text)]",
-                  )}
-                >
-                  {it.removed ? <RotateCcw className="size-4" aria-hidden="true" /> : <X className="size-[18px]" aria-hidden="true" />}
-                </button>
-              )}
-
-              <div className={cn("min-w-0 flex-1 py-1.5", locked && "px-1")}>
-                {editing === i ? (
-                  <div className="flex flex-col gap-1.5">
-                    <KitTextarea
-                      autoFocus
-                      value={editText}
-                      onChange={(e) => setEditText(e.target.value)}
-                      onKeyDown={(e) => editKeys(e, !isLine)}
-                      mono
-                      rows={isLine ? Math.max(1, Math.ceil(editText.length / 70)) : Math.min(16, editText.split("\n").length + 1)}
-                      aria-label="Wording"
-                      data-testid="review-edit-text"
-                    />
-                    <KitTextarea
-                      value={editNote}
-                      onChange={(e) => setEditNote(e.target.value)}
-                      onKeyDown={(e) => editKeys(e, false)}
-                      rows={1}
-                      placeholder="Note (optional)"
-                      aria-label="Note"
-                      data-testid="review-edit-note"
-                    />
-                    <div className="flex flex-wrap gap-2">
-                      <KitButton size="sm" variant="primary" onClick={saveEdit} data-testid="review-edit-done">
-                        Done
-                      </KitButton>
-                      <KitButton size="sm" variant="plain" onClick={() => setEditing(null)}>
-                        Cancel
-                      </KitButton>
-                      {editText !== it.original ? (
-                        <KitButton size="sm" variant="plain" className="ml-auto" onClick={() => setEditText(it.original)} data-testid="review-edit-original">
-                          Original wording
-                        </KitButton>
-                      ) : null}
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    <div
-                      role={locked ? undefined : "button"}
-                      tabIndex={locked ? undefined : 0}
-                      onClick={() => startEdit(i)}
-                      onKeyDown={(e) => {
-                        if (!locked && (e.key === "Enter" || e.key === " ")) {
-                          e.preventDefault();
-                          startEdit(i);
-                        }
-                      }}
-                      data-testid="review-item-text"
-                      className={cn(
-                        "w-full text-left leading-relaxed",
-                        !locked && "cursor-text",
-                        it.removed && "text-[var(--k-t3)] line-through decoration-[var(--k-t3)]",
-                      )}
-                    >
-                      {isLine ? <LineText text={shown} /> : <BlockText item={it} text={shown} />}
-                      {reworded ? (
-                        <span className="ml-1 align-middle text-[11px] text-[var(--k-acc-text)] no-underline" title={`Was: ${it.original}`}>
-                          reworded
-                        </span>
-                      ) : null}
-                    </div>
-                    {it.note ? (
-                      <div
-                        className={cn(
-                          "mt-1 flex items-start gap-2 rounded-md bg-[rgba(217,160,63,0.12)] px-2 py-1 text-[13px] text-[#f1dcb2]",
-                          it.removed && "opacity-60",
-                        )}
-                        data-testid="review-note"
-                      >
-                        <span className="flex-1">{it.note}</span>
-                        {locked ? null : (
-                          <button
-                            type="button"
-                            onClick={() => change(i, { note: null })}
-                            disabled={disabled}
-                            aria-label="Clear the note"
-                            className="text-[#f1dcb2]/50 hover:text-[#f1dcb2]"
-                          >
-                            <X className="size-3.5" aria-hidden="true" />
-                          </button>
-                        )}
-                      </div>
-                    ) : null}
-                  </>
-                )}
-              </div>
-
-              {locked ? null : (
-                <NoteMic
-                  label={`${i}`}
-                  disabled={disabled}
-                  onWords={(words) => {
-                    const now = itemsOf(docRef.current)[i];
-                    if (!now) return;
-                    if (editingRef.current === i) setEditNote((n) => appendTranscript(n, words));
-                    else change(i, { note: appendTranscript(now.note ?? "", words) });
-                  }}
-                />
-              )}
-            </li>
-          );
-        })}
+        {items.map((it, i) => (
+          <ReviewRow
+            key={i}
+            item={it}
+            index={i}
+            gapBefore={i > 0 && gaps[i]}
+            locked={locked}
+            disabled={disabled}
+            editing={editing === i}
+            editText={editing === i ? editText : ""}
+            editNote={editing === i ? editNote : ""}
+            mic={locked ? "idle" : micFor(i)}
+            micBlockedTitle={micBlockedTitle}
+            actions={actions}
+          />
+        ))}
       </ol>
     </div>
   );

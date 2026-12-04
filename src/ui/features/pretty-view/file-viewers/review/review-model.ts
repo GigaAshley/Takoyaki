@@ -22,6 +22,11 @@
  *   ```            new block      {>>note on the block<<}
  *   --}            ~~}
  *
+ * A table is wrapped with a blank line inside each mark (a table runs on to
+ * the next blank line, so marks right against it would read as rows). Old
+ * wording that itself holds "~>" is written as a cut then an addition,
+ * {--old--} {++new++}, since the rewording mark would split at the wrong place.
+ *
  * Reading marked text back gives the same items, so a file reopens with its
  * marks in place. An item nobody touched is written back exactly as it was
  * read, so opening a file and saving nothing changes nothing.
@@ -59,8 +64,6 @@ export type ReviewSegment = ReviewItem | Gap;
 
 export interface ReviewDoc {
   segments: ReviewSegment[];
-  /** The line ending the file used. */
-  eol: "\n" | "\r\n";
 }
 
 export function isItem(s: ReviewSegment): s is ReviewItem {
@@ -123,19 +126,23 @@ export function lineShape(line: string): LineShape {
 const NOTE_TAIL_RE = /[ \t]?\{>>((?:(?!<<\}).)*)<<\}[ \t]*$/;
 const CUT_RE = /^\{--(.*)--\}$/;
 const SUB_RE = /^\{~~(.*?)~>(.*)~~\}$/;
+/** A rewording whose old wording holds "~>", written as a cut then an addition. */
+const CUT_ADD_RE = /^\{--(.*)--\} ?\{\+\+(.*)\+\+\}$/;
 const NOTE_LINE_RE = /^[ \t]*\{>>((?:(?!<<\}).)*)<<\}[ \t]*$/;
-const FENCE_RE = /^[ \t]{0,3}(`{3,}|~{3,})/;
+const FENCE_RE = /^([ \t]*)(`{3,}|~{3,})/;
+/** A table's delimiter row: | --- | :-: | (outer pipes optional). */
+const TABLE_DELIM_RE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 
 function isBlank(line: string): boolean {
   return line.trim() === "";
 }
 
-function isTableLine(line: string): boolean {
-  return /^[ \t]{0,3}\|/.test(line);
+function lineItem(original: string, text: string, removed: boolean, note: string | null, raw: string): ReviewItem {
+  return { kind: "line", original, text, removed, note, raw: [raw] };
 }
 
-/** Read one line, with any marks on it, into an item. */
-function readLine(line: string): ReviewItem {
+/** Read one line, with any marks on it, into an item. `raw` is the line as stored. */
+function readLine(line: string, raw: string): ReviewItem {
   let rest = line;
   let note: string | null = null;
   const noteMatch = NOTE_TAIL_RE.exec(rest);
@@ -143,72 +150,67 @@ function readLine(line: string): ReviewItem {
     note = noteMatch[1].trim() || null;
     rest = rest.slice(0, noteMatch.index);
   }
-  // Marks around the whole line (the prefix itself was reworded).
-  const whole = SUB_RE.exec(rest);
-  if (whole && linePrefix(rest) === "") {
-    return { kind: "line", original: whole[1], text: whole[2], removed: false, note, raw: [line] };
-  }
-  const wholeCut = CUT_RE.exec(rest);
-  if (wholeCut && linePrefix(rest) === "" && wholeCut[1] !== "") {
-    return { kind: "line", original: wholeCut[1], text: wholeCut[1], removed: true, note, raw: [line] };
+  // Marks around the whole line (the prefix itself was reworded or cut).
+  if (linePrefix(rest) === "") {
+    const whole = CUT_ADD_RE.exec(rest) ?? SUB_RE.exec(rest);
+    if (whole) return lineItem(whole[1], whole[2], false, note, raw);
+    const wholeCut = CUT_RE.exec(rest);
+    if (wholeCut && wholeCut[1] !== "") return lineItem(wholeCut[1], wholeCut[1], true, note, raw);
   }
   const prefix = linePrefix(rest);
   const body = rest.slice(prefix.length);
+  const sub = CUT_ADD_RE.exec(body) ?? SUB_RE.exec(body);
+  if (sub) return lineItem(prefix + sub[1], prefix + sub[2], false, note, raw);
   const cut = CUT_RE.exec(body);
-  if (cut) {
-    return { kind: "line", original: prefix + cut[1], text: prefix + cut[1], removed: true, note, raw: [line] };
-  }
-  const sub = SUB_RE.exec(body);
-  if (sub) {
-    return { kind: "line", original: prefix + sub[1], text: prefix + sub[2], removed: false, note, raw: [line] };
-  }
-  if (note === null) return { kind: "line", original: line, text: line, removed: false, note: null, raw: [line] };
-  return { kind: "line", original: rest, text: rest, removed: false, note, raw: [line] };
+  if (cut) return lineItem(prefix + cut[1], prefix + cut[1], true, note, raw);
+  return lineItem(rest, rest, false, note, raw);
 }
 
 /** End (exclusive) of the block starting at `i`, and its kind; null if none starts there. */
 function blockAt(lines: string[], i: number): { end: number; kind: ReviewBlockKind } | null {
   const line = lines[i];
-  if (i === 0 && line.trimEnd() === "---") {
+  // Front matter: the file's first line, then key: value lines up to the closing line.
+  if (i === 0 && line.trimEnd() === "---" && lines.length > 1 && /^[\w.-]+[ \t]*:/.test(lines[1])) {
     for (let j = 1; j < lines.length; j++) {
       const t = lines[j].trimEnd();
       if (t === "---" || t === "...") return { end: j + 1, kind: "frontmatter" };
+      if (isBlank(t)) break;
     }
-    return null;
   }
+  // A fenced code block, at any indent (code under a list item is indented).
   const fence = FENCE_RE.exec(line);
-  if (fence) {
-    const ch = fence[1][0];
-    const len = fence[1].length;
+  if (fence && !(fence[2][0] === "`" && line.slice(fence[0].length).includes("`"))) {
+    const ch = fence[2][0] === "`" ? "`" : "~";
+    const close = new RegExp(`^[ \\t]*\\${ch}{${fence[2].length},}[ \\t]*$`);
     for (let j = i + 1; j < lines.length; j++) {
-      const close = new RegExp(`^[ \\t]{0,3}\\${ch}{${len},}[ \\t]*$`).exec(lines[j]);
-      if (close) return { end: j + 1, kind: "code" };
+      if (close.test(lines[j])) return { end: j + 1, kind: "code" };
     }
     return { end: lines.length, kind: "code" };
   }
-  if (isTableLine(line) && i + 1 < lines.length && isTableLine(lines[i + 1])) {
-    let j = i + 1;
-    while (j < lines.length && isTableLine(lines[j])) j++;
+  // A table: a header row with a pipe, its delimiter row, then rows up to a
+  // blank line or a line with no pipe.
+  if (line.includes("|") && i + 1 < lines.length && lines[i + 1].includes("-") && TABLE_DELIM_RE.test(lines[i + 1])) {
+    let j = i + 2;
+    while (j < lines.length && !isBlank(lines[j]) && lines[j].includes("|")) j++;
     return { end: j, kind: "table" };
   }
   return null;
 }
 
 function blockKindOf(text: string): ReviewBlockKind {
-  const lines = text.split("\n");
-  const b = blockAt(lines, 0);
-  return b?.kind ?? (isTableLine(lines[0] ?? "") ? "table" : "code");
+  return blockAt(text.split("\n"), 0)?.kind ?? "code";
 }
 
-function splitLines(content: string): { lines: string[]; eol: "\n" | "\r\n" } {
-  const eol = content.includes("\r\n") ? "\r\n" : "\n";
-  const lines = content.split(/\r?\n/);
-  return { lines, eol };
+/** Lines without their endings, and the lines as stored (a "\r" kept where it was). */
+function splitLines(content: string): { lines: string[]; stored: string[] } {
+  const stored = content.split("\n");
+  const lines = stored.map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l));
+  return { lines, stored };
 }
 
 /** Read a markdown file (with or without review marks) into a review doc. */
 export function parseReview(content: string): ReviewDoc {
-  const { lines, eol } = splitLines(content);
+  const { lines, stored } = splitLines(content);
   const segments: ReviewSegment[] = [];
   const pushGap = (line: string) => {
     const last = segments[segments.length - 1];
@@ -220,7 +222,7 @@ export function parseReview(content: string): ReviewDoc {
   while (i < lines.length) {
     const line = lines[i];
     if (isBlank(line)) {
-      pushGap(line);
+      pushGap(stored[i]);
       i++;
       continue;
     }
@@ -230,69 +232,91 @@ export function parseReview(content: string): ReviewDoc {
     if (opener === "{--" || opener === "{~~") {
       const parsed = readWrappedBlock(lines, i);
       if (parsed) {
+        parsed.item.raw = stored.slice(i, parsed.end);
         segments.push(parsed.item);
-        i = parsed.end;
-        i = takeBlockNote(lines, i, parsed.item);
+        i = takeBlockNote(lines, stored, parsed.end, parsed.item);
         continue;
       }
     }
 
     const block = blockAt(lines, i);
     if (block) {
-      const raw = lines.slice(i, block.end);
-      const text = raw.join("\n");
-      const item: ReviewItem = { kind: block.kind, original: text, text, removed: false, note: null, raw };
+      const text = lines.slice(i, block.end).join("\n");
+      const item: ReviewItem = { kind: block.kind, original: text, text, removed: false, note: null, raw: stored.slice(i, block.end) };
       segments.push(item);
-      i = takeBlockNote(lines, block.end, item);
+      i = takeBlockNote(lines, stored, block.end, item);
       continue;
     }
 
-    segments.push(readLine(line));
+    segments.push(readLine(line, stored[i]));
     i++;
   }
-  return { segments, eol };
+  return { segments };
 }
 
-/** A note line straight after a block belongs to it. */
-function takeBlockNote(lines: string[], i: number, item: ReviewItem): number {
-  if (i >= lines.length) return i;
-  const m = NOTE_LINE_RE.exec(lines[i]);
+/**
+ * A note line straight after a block belongs to it. After a table there is
+ * one blank line first (written that way so the note isn't read as a row).
+ */
+function takeBlockNote(lines: string[], stored: string[], i: number, item: ReviewItem): number {
+  const at = item.kind === "table" && i < lines.length && isBlank(lines[i]) ? i + 1 : i;
+  if (at >= lines.length) return i;
+  const m = NOTE_LINE_RE.exec(lines[at]);
   if (!m) return i;
   item.note = m[1].trim() || null;
-  item.raw = [...item.raw, lines[i]];
-  return i + 1;
+  item.raw = [...item.raw, ...stored.slice(i, at + 1)];
+  return at + 1;
 }
 
-function readWrappedBlock(lines: string[], start: number): { item: ReviewItem; end: number } | null {
-  const opener = lines[start].trim();
-  if (opener === "{--") {
-    for (let j = start + 1; j < lines.length; j++) {
-      if (lines[j].trim() === "--}") {
-        const inner = lines.slice(start + 1, j).join("\n");
-        if (inner === "") return null;
-        return {
-          item: { kind: blockKindOf(inner), original: inner, text: inner, removed: true, note: null, raw: lines.slice(start, j + 1) },
-          end: j + 1,
-        };
-      }
-    }
-    return null;
+function skipBlank(lines: string[], i: number, max = 1): number {
+  let n = 0;
+  while (i < lines.length && n < max && isBlank(lines[i])) {
+    i++;
+    n++;
   }
-  let sep = -1;
-  for (let j = start + 1; j < lines.length; j++) {
-    const t = lines[j].trim();
-    if (sep < 0 && t === "~>") sep = j;
-    else if (sep >= 0 && t === "~~}") {
-      const old = lines.slice(start + 1, sep).join("\n");
-      const now = lines.slice(sep + 1, j).join("\n");
-      if (old === "" || now === "") return null;
-      return {
-        item: { kind: blockKindOf(old), original: old, text: now, removed: false, note: null, raw: lines.slice(start, j + 1) },
-        end: j + 1,
-      };
+  return i;
+}
+
+/**
+ * The block inside wrapper marks, starting at `i`: read as a block first so
+ * a line inside it that looks like a closing mark doesn't end it early; else
+ * (wording that is no longer a block) every line up to `closer`.
+ */
+function wrappedInner(lines: string[], i: number, closer: string): { text: string; end: number } | null {
+  const from = skipBlank(lines, i);
+  const block = from < lines.length ? blockAt(lines, from) : null;
+  if (block) {
+    const after = skipBlank(lines, block.end);
+    if (after < lines.length && lines[after].trim() === closer) {
+      return { text: lines.slice(from, block.end).join("\n"), end: after };
+    }
+  }
+  for (let j = i; j < lines.length; j++) {
+    if (lines[j].trim() === closer) {
+      const text = lines.slice(i, j).join("\n").replace(/^\n+|\n+$/g, "");
+      return text === "" ? null : { text, end: j };
     }
   }
   return null;
+}
+
+function readWrappedBlock(lines: string[], start: number): { item: ReviewItem; end: number } | null {
+  if (lines[start].trim() === "{--") {
+    const inner = wrappedInner(lines, start + 1, "--}");
+    if (!inner) return null;
+    return {
+      item: { kind: blockKindOf(inner.text), original: inner.text, text: inner.text, removed: true, note: null, raw: [] },
+      end: inner.end + 1,
+    };
+  }
+  const old = wrappedInner(lines, start + 1, "~>");
+  if (!old) return null;
+  const now = wrappedInner(lines, old.end + 1, "~~}");
+  if (!now) return null;
+  return {
+    item: { kind: blockKindOf(old.text), original: old.text, text: now.text, removed: false, note: null, raw: [] },
+    end: now.end + 1,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -308,20 +332,23 @@ export function cleanNote(note: string | null): string | null {
 
 /** One line of wording (a line item can't hold a line break). */
 export function cleanLineText(text: string): string {
-  return text.replace(/\s*\r?\n\s*/g, " ").replace(/\s+$/, "");
+  return text.replace(/[ \t]*\r?\n[ \t]*/g, " ");
 }
 
 function writeLine(item: ReviewItem): string {
   const prefix = linePrefix(item.original);
+  const old = item.original.slice(prefix.length);
   let out: string;
   if (item.removed) {
-    out = prefix + "{--" + item.original.slice(prefix.length) + "--}";
+    out = prefix + "{--" + old + "--}";
   } else if (item.text !== item.original) {
-    const nowPrefix = linePrefix(item.text);
-    out =
-      nowPrefix === prefix
-        ? prefix + "{~~" + item.original.slice(prefix.length) + "~>" + item.text.slice(prefix.length) + "~~}"
-        : "{~~" + item.original + "~>" + item.text + "~~}";
+    const samePrefix = linePrefix(item.text) === prefix;
+    const from = samePrefix ? old : item.original;
+    const to = samePrefix ? item.text.slice(prefix.length) : item.text;
+    // "~>" in the old wording would split the rewording in the wrong place
+    // when read back: write it as a cut and an addition instead.
+    const mark = from.includes("~>") ? `{--${from}--} {++${to}++}` : `{~~${from}~>${to}~~}`;
+    out = (samePrefix ? prefix : "") + mark;
   } else {
     out = item.original;
   }
@@ -330,12 +357,19 @@ function writeLine(item: ReviewItem): string {
 }
 
 function writeBlock(item: ReviewItem): string[] {
+  // A table runs on until a blank line, so marks after one sit past a blank
+  // line; otherwise they'd be read as more rows.
+  const pad = item.kind === "table" ? [""] : [];
   const out: string[] = [];
-  if (item.removed) out.push("{--", ...item.original.split("\n"), "--}");
-  else if (item.text !== item.original) out.push("{~~", ...item.original.split("\n"), "~>", ...item.text.split("\n"), "~~}");
-  else out.push(...item.original.split("\n"));
+  if (item.removed) out.push("{--", ...pad, ...item.original.split("\n"), ...pad, "--}");
+  else if (item.text !== item.original) {
+    out.push("{~~", ...pad, ...item.original.split("\n"), ...pad, "~>", ...pad, ...item.text.split("\n"), ...pad, "~~}");
+  } else out.push(...item.original.split("\n"));
   const note = cleanNote(item.note);
-  if (note) out.push(`{>>${note}<<}`);
+  if (note) {
+    if (item.kind === "table" && !item.removed && item.text === item.original) out.push("");
+    out.push(`{>>${note}<<}`);
+  }
   return out;
 }
 
@@ -353,9 +387,16 @@ function unchangedFromSource(item: ReviewItem): boolean {
   );
 }
 
+/** The item's line ending: "\r" if its source lines carried one. */
+function crOf(item: ReviewItem): string {
+  return item.raw[0]?.endsWith("\r") ? "\r" : "";
+}
+
 export function itemLines(item: ReviewItem): string[] {
   if (unchangedFromSource(item)) return item.raw;
-  return item.kind === "line" ? [writeLine(item)] : writeBlock(item);
+  const cr = crOf(item);
+  const lines = item.kind === "line" ? [writeLine(item)] : writeBlock(item);
+  return cr ? lines.map((l) => l + cr) : lines;
 }
 
 /** The doc as marked text. Untouched items come back byte for byte. */
@@ -365,27 +406,35 @@ export function serializeReview(doc: ReviewDoc): string {
     if (s.kind === "gap") lines.push(...s.lines);
     else lines.push(...itemLines(s));
   }
-  return lines.join(doc.eol);
+  return lines.join("\n");
 }
 
 /**
  * The text with every change applied: cut items gone, rewordings in place,
- * notes left out. Blank lines between kept items stay single.
+ * notes left out. Blank lines are kept as they were, except that where an
+ * item was cut, only one run of them is kept. With no changes it is the file
+ * as it was, notes aside.
  */
 export function cleanText(doc: ReviewDoc): string {
   const out: string[] = [];
-  let pendingGap = false;
+  let pendingGap: string[] | null = null;
+  let cutSeen = false;
   for (const s of doc.segments) {
     if (s.kind === "gap") {
-      pendingGap = true;
+      pendingGap = s.lines;
       continue;
     }
-    if (s.removed) continue;
-    if (pendingGap && out.length) out.push("");
-    pendingGap = false;
-    out.push(...s.text.split("\n"));
+    if (s.removed) {
+      cutSeen = true;
+      continue;
+    }
+    if (pendingGap && (out.length || !cutSeen)) out.push(...pendingGap);
+    pendingGap = null;
+    const cr = crOf(s);
+    out.push(...s.text.split("\n").map((l) => l + cr));
   }
-  return out.length ? out.join(doc.eol) + doc.eol : "";
+  if (pendingGap && out.length) out.push(...pendingGap);
+  return out.join("\n");
 }
 
 // ---------------------------------------------------------------------------

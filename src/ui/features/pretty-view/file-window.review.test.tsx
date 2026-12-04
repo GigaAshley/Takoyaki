@@ -60,8 +60,8 @@ const CONTENT: Record<string, string> = {
 const b64 = (text: string): string => btoa(unescape(encodeURIComponent(text)));
 const chatUrl = (name: string): string => `${window.location.origin}/file/harbor/home/ubuntu/work/${name}`;
 
-let onStageEditedFile: ReturnType<typeof vi.fn>;
-let onOpenChange: ReturnType<typeof vi.fn>;
+let onStageEditedFile: ReturnType<typeof vi.fn<(filename: string, content: string | Uint8Array) => void>>;
+let onOpenChange: ReturnType<typeof vi.fn<(open: boolean) => void>>;
 
 async function openChat(filename: string, { canSend = true } = {}): Promise<HTMLElement> {
   render(
