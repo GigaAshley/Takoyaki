@@ -20,9 +20,12 @@ import { sshLogger } from "../utils/logger.js";
  * plain execs (they're one login anyway).
  *
  * Nothing is installed on the host: the helper's source travels with the
- * channel open (`python3 -c '<source>'`), so its version always matches the
- * running Skynet and a brand-new host works with no distributor sweep. The
- * host needs python3, which every fleet host already has.
+ * channel, so its version always matches the running Skynet and a brand-new
+ * host works with no distributor sweep. The exec command is only a one-line
+ * loader; the source follows on the channel's stdin, framed as
+ * `<byte length>\n<source>`. Keeping the source off the command line matters:
+ * Tailscale SSH logs every exec's full command to the host's syslog, one line
+ * per source line. The host needs python3, which every fleet host already has.
  *
  * No fallback: if the helper can't start, commands on that connection fail
  * with a HostdUnavailableError naming why. A request the helper never
@@ -52,27 +55,34 @@ const HOSTD_SOURCE_CANDIDATES = [
   path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../substrate/scripts/skynet-hostd.py"),
 ];
 
-let cachedCommand: string | null = null;
+/**
+ * Reads `<byte length>\n<source>` from stdin and runs the source as __main__.
+ * It reads through sys.stdin.buffer, the same buffer the helper then reads its
+ * requests from, so nothing read ahead is lost. Contains no single quotes.
+ */
+const HOSTD_LOADER =
+  'import sys;b=sys.stdin.buffer;n=int(b.readline());' +
+  'exec(compile(b.read(n),"skynet-hostd","exec"),{"__name__":"__main__"})';
 
-/** Shell-quote for a POSIX shell: wrap in single quotes, escape embedded ones. */
-function shQuote(s: string): string {
-  return `'${s.replace(/'/g, `'\\''`)}'`;
+let cachedSourceFrame: Buffer | null = null;
+
+/** The exec command that starts the helper: a short, fixed loader. */
+export function hostdCommand(): string {
+  return `exec python3 -c '${HOSTD_LOADER}'`;
 }
 
-/**
- * The exec command that starts the helper: its whole source as one argv
- * element (~10 KB, far under the 128 KB per-argument limit).
- */
-export function hostdCommand(): string {
-  if (cachedCommand) return cachedCommand;
+/** What the loader reads from stdin: the helper's source with a length line. */
+export function hostdSourceFrame(): Buffer {
+  if (cachedSourceFrame) return cachedSourceFrame;
   for (const p of HOSTD_SOURCE_CANDIDATES) {
+    let src: Buffer;
     try {
-      const src = readFileSync(p, "utf-8");
-      cachedCommand = `exec python3 -c ${shQuote(src)}`;
-      return cachedCommand;
+      src = readFileSync(p);
     } catch {
-      /* try the next */
+      continue; /* try the next */
     }
+    cachedSourceFrame = Buffer.concat([Buffer.from(`${src.length}\n`), src]);
+    return cachedSourceFrame;
   }
   throw new Error(`skynet-hostd source not found (looked in ${HOSTD_SOURCE_CANDIDATES.join(", ")})`);
 }
@@ -162,6 +172,7 @@ export class HostdChannel {
     this.helloTimer = setTimeout(() => this.die("no hello", true), HELLO_TIMEOUT_MS);
     this.helloTimer.unref?.();
     try {
+      const sourceFrame = hostdSourceFrame();
       this.conn.exec(hostdCommand(), (err, stream) => {
         if (err) {
           this.die(`exec failed: ${err.message}`, true);
@@ -176,6 +187,7 @@ export class HostdChannel {
           return;
         }
         this.stream = stream;
+        stream.write(sourceFrame);
         stream.on("data", (d: Buffer) => this.onData(d));
         stream.stderr.on("data", (d: Buffer) => {
           this.stderrTail = (this.stderrTail + d.toString("utf-8")).slice(-500);

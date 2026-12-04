@@ -1591,7 +1591,8 @@ function requireHostId(
 //     fallback to the co-located box).
 //   - Otherwise: group by hostId, connectOneShot ONCE per hostId group,
 //     run every identity in the group through that single conn, close in
-//     try/finally.
+//     try/finally. Recent results are shared across tabs (TRAPPED_WORK_CACHE_MS),
+//     so only identities without one are read.
 //   - Per-target allSettled (at most TRAPPED_WORK_PER_CONN_CONCURRENCY execs in
 //     flight per connection) so one dead SSH host doesn't block the batch.
 //   - Rejected reads → {hasTrappedWork:false, error:string}. Zero-with-error
@@ -1616,6 +1617,150 @@ async function readOneTrappedWorkTarget(
   // The reader itself validates identityKey; forwarding invalid keys is fine
   // — the rejection lands in the per-target error field via allSettled.
   return readIdentityTrappedWork(conn, identityKey);
+}
+
+/**
+ * Shared trapped-work results, keyed `<hostId>:<identityKey>`. Every open tab
+ * probes once a minute (and again on window focus); without sharing, each
+ * probe opened its own SSH connection to the host — on Tailscale SSH a login
+ * plus a syslog entry per connection. A result younger than this is served to
+ * any tab that may reach the host, so a host sees about one probe a minute
+ * however many tabs are open. Shorter than the tab interval so a single tab
+ * still gets a fresh read each minute. Only successful reads are kept.
+ */
+export const TRAPPED_WORK_CACHE_MS = 45_000;
+const trappedWorkCache = new Map<string, { at: number; hasTrappedWork: boolean }>();
+
+/** TEST-ONLY: forget shared trapped-work results. */
+export function __resetTrappedWorkCacheForTests(): void {
+  trappedWorkCache.clear();
+}
+
+async function probeRemoteTrappedWork(
+  hostIdNum: number,
+  bucket: TrappedWorkTarget[],
+  userId: string | undefined,
+): Promise<TrappedWorkResult[]> {
+  const now = Date.now();
+  const cached = new Map<string, boolean>();
+  const toRead: TrappedWorkTarget[] = [];
+  for (const t of bucket) {
+    const hit = trappedWorkCache.get(`${hostIdNum}:${t.identityKey}`);
+    if (hit && now - hit.at < TRAPPED_WORK_CACHE_MS) cached.set(t.identityKey, hit.hasTrappedWork);
+    else toRead.push(t);
+  }
+
+  // A shared result is only handed to a user who may reach the host.
+  let denied: string | null = null;
+  if (cached.size > 0) {
+    try {
+      if (!(await resolveHostById(hostIdNum, userId!))) denied = "host not found";
+    } catch (err) {
+      denied = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  const readResults = toRead.length > 0 ? await readRemoteTrappedWork(hostIdNum, toRead, userId) : [];
+  const readAt = Date.now();
+  for (const r of readResults) {
+    if (!r.error) trappedWorkCache.set(`${hostIdNum}:${r.identityKey}`, { at: readAt, hasTrappedWork: r.hasTrappedWork });
+  }
+  sshLogger.debug("identity:probe-trapped-work: host group", {
+    operation: "trapped_work_probe_group",
+    hostId: hostIdNum,
+    targets: bucket.length,
+    cached: bucket.length - toRead.length,
+    read: toRead.length,
+  });
+  return bucket.map((t) => {
+    const i = toRead.indexOf(t);
+    if (i >= 0) return readResults[i];
+    return denied
+      ? { identityKey: t.identityKey, hostId: t.hostId, hasTrappedWork: false, error: denied }
+      : { identityKey: t.identityKey, hostId: t.hostId, hasTrappedWork: cached.get(t.identityKey)! };
+  });
+}
+
+function readRemoteTrappedWork(
+  hostIdNum: number,
+  bucket: TrappedWorkTarget[],
+  userId: string | undefined,
+): Promise<TrappedWorkResult[]> {
+  // Semaphore wrap (Phase 104 /close follow-up, diagnostic drop
+  // outbound-ssh-exec-semaphore-coverage-gaps): every SSH exec against a
+  // managed host must go through getHostSemaphore(hostId).run(...) so
+  // concurrent probes cannot push the target's ssh2 connection past
+  // MaxSessions=10. Improves on the retired handleIdentityCountArtifacts
+  // pattern, which did NOT acquire the semaphore.
+  return getHostSemaphore(hostIdNum).run(async () => {
+    let conn: SSHClientType | null = null;
+    try {
+      const resolved = await resolveHostById(hostIdNum, userId!);
+      if (!resolved) {
+        return bucket.map((t) => ({
+          identityKey: t.identityKey,
+          hostId: t.hostId,
+          hasTrappedWork: false,
+          error: "host not found",
+        }));
+      }
+      conn = await connectOneShot(
+        resolved as unknown as Parameters<typeof connectOneShot>[0],
+        5000,
+      );
+      // One probe runs a read per identity (49 on a big host): send them
+      // all through one skynet-hostd channel instead of a login each.
+      enableHostd(conn);
+      // Every read is its own exec channel on this ONE connection;
+      // bound them so a ~30-identity host never exceeds sshd's
+      // per-connection MaxSessions (OpenSSH default 10).
+      if (bucket.length > TRAPPED_WORK_PER_CONN_CONCURRENCY) {
+        sshLogger.info("identity:probe-trapped-work: bounding per-connection exec concurrency", {
+          operation: "trapped_work_probe_concurrency_bounded",
+          hostId: hostIdNum,
+          targets: bucket.length,
+          limit: TRAPPED_WORK_PER_CONN_CONCURRENCY,
+        });
+      }
+      const settled = await settleWithConcurrency(
+        bucket,
+        TRAPPED_WORK_PER_CONN_CONCURRENCY,
+        (t) => readOneTrappedWorkTarget(conn, t.identityKey),
+      );
+      return settled.map((s, i) => {
+        const t = bucket[i];
+        if (s.status === "fulfilled") {
+          return {
+            identityKey: t.identityKey,
+            hostId: t.hostId,
+            hasTrappedWork: s.value.hasTrappedWork,
+          };
+        }
+        return {
+          identityKey: t.identityKey,
+          hostId: t.hostId,
+          hasTrappedWork: false,
+          error: String((s.reason as Error)?.message ?? s.reason),
+        };
+      });
+    } catch (err) {
+      const msgStr = err instanceof Error ? err.message : String(err);
+      return bucket.map((t) => ({
+        identityKey: t.identityKey,
+        hostId: t.hostId,
+        hasTrappedWork: false,
+        error: msgStr,
+      }));
+    } finally {
+      if (conn) {
+        try {
+          conn.end();
+        } catch (err) {
+          databaseLogger.warn(`[ws-server] conn-end-failed err="${err instanceof Error ? err.message : String(err)}"`, { operation: "ws_conn_end_failed" });
+        }
+      }
+    }
+  });
 }
 
 export async function handleIdentityProbeTrappedWork(
@@ -1698,85 +1843,7 @@ export async function handleIdentityProbeTrappedWork(
         })(),
       );
     } else {
-      const hostIdNum = groupKey as number;
-      // Semaphore wrap (Phase 104 /close follow-up, diagnostic drop
-      // outbound-ssh-exec-semaphore-coverage-gaps): every SSH exec against a
-      // managed host must go through getHostSemaphore(hostId).run(...) so
-      // concurrent probes cannot push the target's ssh2 connection past
-      // MaxSessions=10. Improves on the retired handleIdentityCountArtifacts
-      // pattern, which did NOT acquire the semaphore.
-      groupPromises.push(
-        getHostSemaphore(hostIdNum).run(async () => {
-          let conn: SSHClientType | null = null;
-          try {
-            const resolved = await resolveHostById(hostIdNum, userId!);
-            if (!resolved) {
-              return bucket.map((t) => ({
-                identityKey: t.identityKey,
-                hostId: t.hostId,
-                hasTrappedWork: false,
-                error: "host not found",
-              }));
-            }
-            conn = await connectOneShot(
-              resolved as unknown as Parameters<typeof connectOneShot>[0],
-              5000,
-            );
-            // One probe runs a read per identity (49 on a big host, every
-            // minute per open tab): send them all through one skynet-hostd
-            // channel instead of a login each.
-            enableHostd(conn);
-            // Every read is its own exec channel on this ONE connection;
-            // bound them so a ~30-identity host never exceeds sshd's
-            // per-connection MaxSessions (OpenSSH default 10).
-            if (bucket.length > TRAPPED_WORK_PER_CONN_CONCURRENCY) {
-              sshLogger.info("identity:probe-trapped-work: bounding per-connection exec concurrency", {
-                operation: "trapped_work_probe_concurrency_bounded",
-                hostId: hostIdNum,
-                targets: bucket.length,
-                limit: TRAPPED_WORK_PER_CONN_CONCURRENCY,
-              });
-            }
-            const settled = await settleWithConcurrency(
-              bucket,
-              TRAPPED_WORK_PER_CONN_CONCURRENCY,
-              (t) => readOneTrappedWorkTarget(conn, t.identityKey),
-            );
-            return settled.map((s, i) => {
-              const t = bucket[i];
-              if (s.status === "fulfilled") {
-                return {
-                  identityKey: t.identityKey,
-                  hostId: t.hostId,
-                  hasTrappedWork: s.value.hasTrappedWork,
-                };
-              }
-              return {
-                identityKey: t.identityKey,
-                hostId: t.hostId,
-                hasTrappedWork: false,
-                error: String((s.reason as Error)?.message ?? s.reason),
-              };
-            });
-          } catch (err) {
-            const msgStr = err instanceof Error ? err.message : String(err);
-            return bucket.map((t) => ({
-              identityKey: t.identityKey,
-              hostId: t.hostId,
-              hasTrappedWork: false,
-              error: msgStr,
-            }));
-          } finally {
-            if (conn) {
-              try {
-                conn.end();
-              } catch (err) {
-                databaseLogger.warn(`[ws-server] conn-end-failed err="${err instanceof Error ? err.message : String(err)}"`, { operation: "ws_conn_end_failed" });
-              }
-            }
-          }
-        }),
-      );
+      groupPromises.push(probeRemoteTrappedWork(groupKey as number, bucket, userId));
     }
   }
 

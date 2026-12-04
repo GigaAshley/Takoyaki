@@ -34,8 +34,11 @@ Behavior:
       left behind on the host.
 
 Distribution: not installed anywhere. The backend reads this file from the
-image and starts it as `python3 -c '<this source>'` on each channel open, so
-the helper always matches the running Skynet. Stdlib only; Python 3.8+.
+image and, on each channel open, starts a one-line `python3 -c` loader and
+sends this source down stdin ahead of any request (`<byte length>\n<source>`),
+so the helper always matches the running Skynet. Read requests only through
+sys.stdin.buffer — the loader read the source through it, and anything it
+buffered past the source is still there. Stdlib only; Python 3.8+.
 """
 import base64
 import json

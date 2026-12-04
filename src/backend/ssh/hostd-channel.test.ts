@@ -9,12 +9,13 @@ import {
   hostdChannelFor,
   hostdCommand,
   hostdEnabled,
+  hostdSourceFrame,
 } from "./hostd-channel.js";
 import { ExecTimeoutError, execCommand, execCommandWithStdin } from "./tmux-helper.js";
 
 // The fake client stands in for ssh2 by running each exec through a local
 // `bash -c`, the way a remote login shell would — including the real helper
-// start command (`exec python3 -c '<source>'`). So these tests drive the
+// start command (a `python3 -c` loader fed the source on stdin). So these tests drive the
 // actual helper over the actual protocol.
 
 class FakeStream extends EventEmitter {
@@ -67,11 +68,20 @@ const plainExecs = (c: FakeClient) => c.execs.filter((e) => e !== hostdCommand()
 const helperExecs = (c: FakeClient) => c.execs.filter((e) => e === hostdCommand());
 
 describe("hostdCommand", () => {
-  it("carries the helper source inline as one quoted argument", () => {
+  it("is a short one-line loader, keeping the source off the command line", () => {
     const cmd = hostdCommand();
     expect(cmd.startsWith("exec python3 -c '")).toBe(true);
-    expect(cmd).toContain("PROTOCOL_VERSION = 1");
-    expect(cmd.length).toBeLessThan(128 * 1024);
+    expect(cmd).not.toContain("\n");
+    expect(cmd).not.toContain("PROTOCOL_VERSION");
+    expect(cmd.length).toBeLessThan(200);
+  });
+
+  it("sends the source on stdin framed by its byte length", () => {
+    const frame = hostdSourceFrame();
+    const nl = frame.indexOf(0x0a);
+    const len = Number(frame.subarray(0, nl).toString());
+    expect(frame.length - nl - 1).toBe(len);
+    expect(frame.subarray(nl + 1).toString()).toContain("PROTOCOL_VERSION = 1");
   });
 });
 

@@ -36,6 +36,8 @@ import { readIdentityTrappedWork } from "./identity-artifact-reader.js";
 import { getHostSemaphore } from "../ssh/host-semaphore-registry.js";
 import {
   __handleIdentityProbeTrappedWorkForTests,
+  __resetTrappedWorkCacheForTests,
+  TRAPPED_WORK_CACHE_MS,
   TRAPPED_WORK_PER_CONN_CONCURRENCY,
 } from "./claude-session-server.js";
 
@@ -68,6 +70,7 @@ beforeEach(() => {
   vi.mocked(readIdentityTrappedWork).mockReset();
   vi.mocked(getHostSemaphore).mockClear();
   semRun.mockClear();
+  __resetTrappedWorkCacheForTests();
 });
 
 afterEach(() => {
@@ -397,5 +400,93 @@ describe("identity:probe-trapped-work handler — batched per-target fan-out", (
     expect(sent[0].results[3]).toMatchObject({ hasTrappedWork: true });
     expect(sent[0].results[7]).toMatchObject({ hasTrappedWork: false, error: "exec failed" });
     expect(fakeConn.end).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("identity:probe-trapped-work — results shared across tabs", () => {
+  const host = {
+    ip: "10.0.0.1",
+    port: 22,
+    username: "u",
+    authType: "password",
+    password: "p",
+  } as unknown as Awaited<ReturnType<typeof resolveHostById>>;
+  const probe = (targets: Array<{ identityKey: string; hostId: number }>) =>
+    __handleIdentityProbeTrappedWorkForTests(
+      wsStub as unknown as import("ws").WebSocket,
+      { type: "identity:probe-trapped-work", targets },
+      /* userId */ 1,
+    );
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("a second tab within the window gets the shared result without a new connection", async () => {
+    vi.mocked(resolveHostById).mockResolvedValue(host);
+    vi.mocked(connectOneShot).mockResolvedValue(makeFakeConn("c") as never);
+    vi.mocked(readIdentityTrappedWork).mockResolvedValue({ hasTrappedWork: true });
+
+    await probe([{ identityKey: "tina", hostId: 42 }, { identityKey: "tom", hostId: 42 }]);
+    await probe([{ identityKey: "tom", hostId: 42 }, { identityKey: "tina", hostId: 42 }]);
+
+    expect(connectOneShot).toHaveBeenCalledTimes(1);
+    expect(readIdentityTrappedWork).toHaveBeenCalledTimes(2);
+    expect(sent[1].results.map((r) => [r.identityKey, r.hasTrappedWork])).toEqual([
+      ["tom", true],
+      ["tina", true],
+    ]);
+  });
+
+  it("reads only the identities without a shared result", async () => {
+    vi.mocked(resolveHostById).mockResolvedValue(host);
+    vi.mocked(connectOneShot).mockResolvedValue(makeFakeConn("c") as never);
+    vi.mocked(readIdentityTrappedWork).mockResolvedValue({ hasTrappedWork: false });
+
+    await probe([{ identityKey: "tina", hostId: 42 }]);
+    await probe([{ identityKey: "tina", hostId: 42 }, { identityKey: "new", hostId: 42 }]);
+
+    expect(connectOneShot).toHaveBeenCalledTimes(2);
+    const reads = vi.mocked(readIdentityTrappedWork).mock.calls.map((c) => c[1]);
+    expect(reads).toEqual(["tina", "new"]);
+  });
+
+  it("reads again once the shared result is older than the window", async () => {
+    vi.useFakeTimers();
+    vi.mocked(resolveHostById).mockResolvedValue(host);
+    vi.mocked(connectOneShot).mockResolvedValue(makeFakeConn("c") as never);
+    vi.mocked(readIdentityTrappedWork).mockResolvedValue({ hasTrappedWork: false });
+
+    await probe([{ identityKey: "tina", hostId: 42 }]);
+    vi.advanceTimersByTime(TRAPPED_WORK_CACHE_MS + 1);
+    await probe([{ identityKey: "tina", hostId: 42 }]);
+
+    expect(connectOneShot).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not keep failed reads", async () => {
+    vi.mocked(resolveHostById).mockResolvedValue(host);
+    vi.mocked(connectOneShot).mockResolvedValue(makeFakeConn("c") as never);
+    vi.mocked(readIdentityTrappedWork).mockRejectedValueOnce(new Error("boom"));
+    vi.mocked(readIdentityTrappedWork).mockResolvedValue({ hasTrappedWork: true });
+
+    await probe([{ identityKey: "tina", hostId: 42 }]);
+    await probe([{ identityKey: "tina", hostId: 42 }]);
+
+    expect(connectOneShot).toHaveBeenCalledTimes(2);
+    expect(sent[0].results[0].error).toBe("boom");
+    expect(sent[1].results[0]).toMatchObject({ hasTrappedWork: true });
+    expect(sent[1].results[0].error).toBeUndefined();
+  });
+
+  it("does not hand a shared result to a user who can't reach the host", async () => {
+    vi.mocked(resolveHostById).mockResolvedValueOnce(host).mockResolvedValueOnce(null);
+    vi.mocked(connectOneShot).mockResolvedValue(makeFakeConn("c") as never);
+    vi.mocked(readIdentityTrappedWork).mockResolvedValue({ hasTrappedWork: true });
+
+    await probe([{ identityKey: "tina", hostId: 42 }]);
+    await probe([{ identityKey: "tina", hostId: 42 }]);
+
+    expect(sent[1].results[0]).toMatchObject({ hasTrappedWork: false, error: "host not found" });
   });
 });
