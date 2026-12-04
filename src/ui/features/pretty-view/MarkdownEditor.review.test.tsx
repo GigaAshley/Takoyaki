@@ -8,13 +8,13 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, within, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, cleanup, act } from "@testing-library/react";
 import { useState } from "react";
 
 vi.mock("@mdxeditor/editor", async () => (await import("./file-window.test-mocks")).mdxEditor());
 vi.mock("./CodeEditorImpl", async () => (await import("./file-window.test-mocks")).codeEditor());
 
-const voice = { transcript: "spoken words" };
+const voice: { transcript: string; release: null | (() => void) } = { transcript: "spoken words", release: null };
 vi.mock("./useVoiceRecording", () => ({
   useVoiceRecording: () => {
     const [state, setState] = useState<"idle" | "recording" | "transcribing">("idle");
@@ -24,6 +24,11 @@ vi.mock("./useVoiceRecording", () => ({
       start: () => setState("recording"),
       cancel: async () => setState("idle"),
       endAppend: async () => {
+        // Held (still being written down) until the test releases it.
+        if (voice.release === null) {
+          setState("transcribing");
+          await new Promise<void>((r) => (voice.release = r));
+        }
         setState("idle");
         return { transcript: voice.transcript, glued: voice.transcript };
       },
@@ -42,13 +47,16 @@ import { MarkdownSwitchHostContext } from "./markdown-mode-switch";
 const FILE = "---\nname: tabitha\ncolor: blue\n---\n\n# Tabitha\n\n- Keeps the box healthy.\n- Checks disk daily.\n\nEnds here.\n";
 
 let last: string | null = null;
-function Harness({ initial, readOnly }: { initial: string; readOnly?: boolean }) {
+let replaceText: (t: string) => void = () => {};
+function Harness({ initial, readOnly, disabled }: { initial: string; readOnly?: boolean; disabled?: boolean }) {
   const [text, setText] = useState(initial);
+  replaceText = setText;
   return (
     <MarkdownEditor
       filename="identity.md"
       content={text}
       readOnly={readOnly}
+      disabled={disabled}
       onChange={(t) => {
         last = t;
         setText(t);
@@ -70,6 +78,8 @@ beforeEach(() => {
   window.localStorage.clear();
   last = null;
   voice.transcript = "spoken words";
+  // Words come back at once unless a test holds them.
+  voice.release = () => {};
 });
 afterEach(() => cleanup());
 
@@ -217,5 +227,61 @@ describe("Review in an editor outside the file window", () => {
     );
     await screen.findByTestId("mdxeditor");
     expect(screen.queryByTestId("markdown-mode-review")).toBeNull();
+  });
+
+  it("wording typed in the box is in the text at once, so leaving Review keeps it", async () => {
+    render(<Harness initial={FILE} />);
+    await openReview();
+    fireEvent.click(within(rowWith("Ends here.")).getByTestId("review-item-text"));
+    fireEvent.change(screen.getByTestId("review-edit-text"), { target: { value: "Ends there." } });
+    expect(last).toBe(FILE.replace("Ends here.", "Ends there."));
+    fireEvent.click(screen.getByTestId("markdown-mode-plain"));
+    expect(((await screen.findByTestId("code-editor")) as HTMLTextAreaElement).value).toContain("Ends there.");
+  });
+
+  it("Cancel in the box puts the line back as it was", async () => {
+    render(<Harness initial={FILE} />);
+    await openReview();
+    fireEvent.click(within(rowWith("Ends here.")).getByTestId("review-item-text"));
+    fireEvent.change(screen.getByTestId("review-edit-text"), { target: { value: "Ends there." } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(last).toBe(FILE);
+  });
+
+  it("Cancel while the words are still being written down drops them", async () => {
+    voice.release = null;
+    render(<Harness initial={FILE} />);
+    await openReview();
+    fireEvent.click(within(rowWith("Ends here.")).getByTestId("review-item-text"));
+    fireEvent.click(screen.getByTestId("review-wording-mic"));
+    fireEvent.click(screen.getByTestId("review-wording-mic"));
+    await waitFor(() => expect(voice.release).not.toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    voice.release!();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(last).toBeNull();
+    expect(rowWith("Ends here.").textContent).not.toContain("spoken words");
+  });
+
+  it("text replaced from outside (a reload) closes the open box", async () => {
+    render(<Harness initial={FILE} />);
+    await openReview();
+    fireEvent.click(within(rowWith("Ends here.")).getByTestId("review-item-text"));
+    expect(screen.getByTestId("review-edit-text")).toBeTruthy();
+    act(() => replaceText(FILE.replace("- Keeps the box healthy.\n", "")));
+    await waitFor(() => expect(screen.queryByTestId("review-edit-text")).toBeNull());
+    expect(screen.getAllByTestId("review-item")).toHaveLength(3);
+  });
+
+  it("while saving, nothing changes and the open box can't be finished", async () => {
+    const { rerender } = render(<Harness initial={FILE} />);
+    await openReview();
+    fireEvent.click(within(rowWith("Ends here.")).getByTestId("review-item-text"));
+    rerender(<Harness initial={FILE} disabled />);
+    expect((screen.getByTestId("review-edit-done") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("review-edit-text"), { target: { value: "Ends there." } });
+    fireEvent.keyDown(screen.getByTestId("review-edit-text"), { key: "Enter" });
+    expect(screen.getByTestId("review-edit-text")).toBeTruthy();
+    expect(last).toBeNull();
   });
 });

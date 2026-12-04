@@ -281,7 +281,7 @@ const ReviewRow = memo(function ReviewRow({
             )}
             <div className="flex flex-wrap items-center gap-2">
               {applies ? micButton : null}
-              <KitButton size="sm" variant="primary" onClick={actions.done} data-testid="review-edit-done">
+              <KitButton size="sm" variant="primary" onClick={actions.done} disabled={disabled} data-testid="review-edit-done">
                 Done
               </KitButton>
               <KitButton size="sm" variant="plain" onClick={actions.cancel}>
@@ -371,11 +371,15 @@ export function ReviewView({ filename, content, onChange, disabled = false, read
   const docRef = useRef(doc);
   docRef.current = doc;
   const emitted = useRef(content);
+  // Bumped when the text is read in afresh: an open reword box (and its
+  // mic) belonged to the old text, so it closes (see the effect below).
+  const [epoch, setEpoch] = useState(0);
   if (content !== emitted.current) {
     emitted.current = content;
     const next = read(content);
     docRef.current = next;
     setDoc(next);
+    setEpoch((e) => e + 1);
   }
 
   const items = useMemo(() => itemsOf(doc), [doc]);
@@ -386,7 +390,12 @@ export function ReviewView({ filename, content, onChange, disabled = false, read
 
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const lockedRef = useRef(locked || disabled);
+  lockedRef.current = locked || disabled;
+
   const change = useCallback((index: number, patch: Parameters<typeof updateItem>[2]) => {
+    // Nothing changes while the host is saving (or the view is read-only).
+    if (lockedRef.current) return;
     const next = updateItem(docRef.current, index, patch);
     docRef.current = next;
     setDoc(next);
@@ -404,6 +413,18 @@ export function ReviewView({ filename, content, onChange, disabled = false, read
   const editRef = useRef({ editing, editText, editNote });
   editRef.current = { editing, editText, editNote };
 
+  // When changes apply, the wording in an open box is already in the text
+  // (see setWording); this is what it said when the box opened, for Cancel.
+  const openedWith = useRef("");
+  const setWording = useCallback(
+    (text: string) => {
+      setEditText(text);
+      const at = editRef.current.editing;
+      if (applies && at !== null) change(at, { text });
+    },
+    [applies, change],
+  );
+
   const saveEdit = useCallback(() => {
     const { editing: at, editText: text, editNote: note } = editRef.current;
     if (at === null) return;
@@ -415,14 +436,14 @@ export function ReviewView({ filename, content, onChange, disabled = false, read
     if (Object.keys(patch).length) change(at, patch);
   }, [change]);
 
-  const lockedRef = useRef(locked || disabled);
-  lockedRef.current = locked || disabled;
-
   // One recorder for the whole list (one recording at a time, app-wide).
   const voice = useVoiceRecording();
   const [recIndex, setRecIndex] = useState<number | null>(null);
   const busy = voice.state !== "idle";
-  const [token] = useState(() => Symbol("review-note-mic"));
+  const [token] = useState(() => Symbol("review-mic"));
+  const micLog = applies ? "wording-mic" : "note-mic";
+  // Set when a recording's words must not land (its box was cancelled, or the text moved on).
+  const dropWords = useRef(false);
   useEffect(() => {
     if (!busy) return;
     return registerManualRecording(token);
@@ -444,7 +465,7 @@ export function ReviewView({ filename, content, onChange, disabled = false, read
     return () => {
       mountedRef.current = false;
       if (voiceRef.current.state !== "idle") {
-        console.info(`[review] note-mic-drop reason=closed state=${voiceRef.current.state} file=${filename}`);
+        console.info(`[review] ${micLog}-drop reason=closed state=${voiceRef.current.state} file=${filename}`);
         void voiceRef.current.cancel({ silent: true });
       }
     };
@@ -457,17 +478,23 @@ export function ReviewView({ filename, content, onChange, disabled = false, read
     (index: number) => {
       const v = voiceRef.current;
       if (v.state === "recording" && recIndexRef.current === index) {
-        console.info(`[review] note-mic-stop file=${filename} item=${index}`);
+        console.info(`[review] ${micLog}-stop file=${filename} item=${index}`);
+        dropWords.current = false;
         void v.endAppend("").then((result) => {
           setRecIndex(null);
+          if (dropWords.current) {
+            dropWords.current = false;
+            console.info(`[review] ${micLog}-drop reason=cancelled-while-transcribing file=${filename} item=${index}`);
+            return;
+          }
           if (!mountedRef.current) {
-            console.info(`[review] note-mic-drop reason=closed-while-transcribing file=${filename}`);
+            console.info(`[review] ${micLog}-drop reason=closed-while-transcribing file=${filename}`);
             return;
           }
           const words = result?.transcript.trim();
           if (!words) return;
           if (editRef.current.editing === index) {
-            if (applies) setEditText((t) => appendTranscript(t, words));
+            if (applies) setWording(appendTranscript(editRef.current.editText, words));
             else setEditNote((n) => appendTranscript(n, words));
           } else {
             // The row was closed while the words were being written down:
@@ -480,13 +507,28 @@ export function ReviewView({ filename, content, onChange, disabled = false, read
         return;
       }
       if (v.state !== "idle") return;
-      console.info(`[review] note-mic-start file=${filename} item=${index}`);
+      console.info(`[review] ${micLog}-start file=${filename} item=${index}`);
       setRecIndex(index);
       // No await before start() — iOS only grants the mic from the tap itself.
       v.start();
     },
-    [change, filename, applies],
+    [change, filename, applies, micLog, setWording],
   );
+
+  // Text read in afresh (a reload, a revert): close the open box, and drop a
+  // recording or words still being written down for it.
+  useEffect(() => {
+    if (epoch === 0 || editRef.current.editing === null) return;
+    console.info(`[review] reword-box-closed reason=text-replaced file=${filename}`);
+    setEditing(null);
+    const v = voiceRef.current;
+    if (v.state === "transcribing") dropWords.current = true;
+    else if (v.state === "recording") {
+      setRecIndex(null);
+      void v.cancel({ silent: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [epoch]);
 
   // When changes apply, the mic lives in the reword box: closing the box
   // finishes its recording (Done keeps the words, Cancel drops them).
@@ -494,16 +536,22 @@ export function ReviewView({ filename, content, onChange, disabled = false, read
     (keep: boolean) => {
       const at = editRef.current.editing;
       const v = voiceRef.current;
-      if (!applies || at === null || recIndexRef.current !== at || v.state !== "recording") return;
+      if (!applies || at === null || recIndexRef.current !== at) return;
       if (keep) {
-        onMic(at);
+        if (v.state === "recording") onMic(at);
         return;
       }
-      console.info(`[review] note-mic-drop reason=cancelled file=${filename} item=${at}`);
+      if (v.state === "transcribing") {
+        // Already being written down: let it finish, but don't use the words.
+        dropWords.current = true;
+        return;
+      }
+      if (v.state !== "recording") return;
+      console.info(`[review] ${micLog}-drop reason=cancelled file=${filename} item=${at}`);
       setRecIndex(null);
       void v.cancel({ silent: true });
     },
-    [applies, onMic, filename],
+    [applies, onMic, filename, micLog],
   );
 
   const actions = useMemo<RowActions>(
@@ -519,24 +567,29 @@ export function ReviewView({ filename, content, onChange, disabled = false, read
           saveEdit();
         }
         const it = itemsOf(docRef.current)[index];
+        openedWith.current = it.text;
         setEditing(index);
         setEditText(it.text);
         setEditNote(it.note ?? "");
       },
-      setEditText,
+      setEditText: setWording,
       setEditNote,
       done: () => {
+        // Saving: the box stays open with its words.
+        if (lockedRef.current) return;
         closeRowMic(true);
         saveEdit();
       },
       cancel: () => {
         closeRowMic(false);
+        const at = editRef.current.editing;
+        if (applies && at !== null) change(at, { text: openedWith.current });
         setEditing(null);
       },
       clearNote: (index) => change(index, { note: null }),
       mic: onMic,
     }),
-    [change, saveEdit, onMic, closeRowMic],
+    [change, saveEdit, onMic, closeRowMic, setWording, applies],
   );
 
   const clean = useCallback(() => cleanText(docRef.current), []);
