@@ -31,7 +31,12 @@ import {
   MarkdownModeSwitch,
   MarkdownPlainOnlyContext,
   MarkdownSwitchHostContext,
+  type MarkdownReviewChoice,
 } from "./markdown-mode-switch";
+
+// Review (changes apply straight to the text) — only for editors outside the
+// file window; the file window has its own Review.
+const ReviewView = lazy(() => import("./file-viewers/review/ReviewView").then((m) => ({ default: m.ReviewView })));
 
 // Lazy-loaded: @mdxeditor/editor bundles Lexical + CodeMirror + Radix
 // Dialog + react-hook-form + js-yaml — ~1.5MB uncompressed. Only paid for
@@ -320,11 +325,35 @@ function MarkdownWithSilentFailureFallback({
   const plainOnly = useContext(MarkdownPlainOnlyContext);
   const plain = mode === "plain" || hasFallenBack || plainOnly;
 
+  // Review, in editors with no file-window host: picked for this stay in the
+  // editor, never remembered (a fresh editor opens in Formatted or Plain text).
+  const [reviewing, setReviewing] = useState(false);
+  const reviewOffered = !host && !readOnly;
+  const reviewChoice: MarkdownReviewChoice | undefined = reviewOffered
+    ? {
+        active: reviewing,
+        onReview: () => {
+          console.info(`[review] open file=${filename} applies=true`);
+          setReviewing(true);
+        },
+        onLeave: () => setReviewing(false),
+      }
+    : undefined;
+  const switchFor = (formattedUnavailable: boolean): JSX.Element => (
+    <MarkdownModeSwitch size="sm" formattedUnavailable={formattedUnavailable} review={reviewChoice} />
+  );
+
   // Wrap MdxEditor in the error boundary so a thrown exception (YAMLException
   // on malformed frontmatter is the field repro) falls back to the code
   // editor instead of unmounting the whole app. onError also sets the sticky
   // flag so after a filename-stable re-render the boundary doesn't retry.
-  const editor = plain ? (
+  const editor = reviewing ? (
+    <div className="h-full min-h-[400px] overflow-y-auto px-1" data-testid="markdown-editor-review">
+      <Suspense fallback={loadingFallback}>
+        <ReviewView filename={filename} content={content} onChange={onChange} disabled={disabled} applies />
+      </Suspense>
+    </div>
+  ) : plain ? (
     codeEditorBranch
   ) : (
     // Distinct key from codeEditorBranch's boundary: same element type at the
@@ -345,7 +374,7 @@ function MarkdownWithSilentFailureFallback({
           disabled={disabled}
           readOnly={readOnly}
           onSilentParseFailure={handleFallback}
-          toolbarEnd={host ? null : <MarkdownModeSwitch size="sm" />}
+          toolbarEnd={host ? null : switchFor(false)}
         />
       </Suspense>
     </CodeEditorErrorBoundary>
@@ -360,7 +389,7 @@ function MarkdownWithSilentFailureFallback({
     host.onFormattedUnavailable(hasFallenBack);
     return () => host.onFormattedUnavailable(false);
   }, [host, hasFallenBack]);
-  const inToolbar = !host && !plain && !readOnly;
+  const inToolbar = !host && !plain && !readOnly && !reviewing;
   const switchRow = host || inToolbar ? null : (
     <div className="flex shrink-0 items-center justify-end gap-3 rounded-md bg-[var(--k-s1)] px-1.5 py-1" data-testid="markdown-editor-bar">
       {hasFallenBack ? (
@@ -368,7 +397,7 @@ function MarkdownWithSilentFailureFallback({
           {FORMATTED_UNAVAILABLE_COPY}
         </span>
       ) : null}
-      <MarkdownModeSwitch size="sm" formattedUnavailable={hasFallenBack} />
+      {switchFor(hasFallenBack)}
     </div>
   );
 

@@ -33,6 +33,13 @@ import {
  *
  * Read-only (a file pane, or reading before Edit): the marks show — cuts
  * struck through, rewordings, notes — and nothing can be changed.
+ *
+ * `applies` (the editors in other windows, which write their file straight
+ * back): each change goes to the host as the clean text — cut lines gone,
+ * rewordings in place — so no marks are ever written. Marks already in the
+ * text are ordinary words there, the front matter is left to the window's
+ * own controls (hidden), there are no notes, and the mic says a line's new
+ * wording into its reword box.
  */
 
 export interface ReviewViewProps {
@@ -41,6 +48,8 @@ export interface ReviewViewProps {
   onChange: (next: string) => void;
   disabled?: boolean;
   readOnly?: boolean;
+  /** Changes apply straight to the text; see above. */
+  applies?: boolean;
 }
 
 const INLINE_ELEMENTS = ["p", "strong", "em", "del", "code", "a", "br", "span"];
@@ -133,6 +142,8 @@ interface RowProps {
   editNote: string;
   mic: MicState;
   micBlockedTitle: string;
+  /** Changes apply straight to the text: no notes; the mic sits in the reword box. */
+  applies: boolean;
   actions: RowActions;
 }
 
@@ -159,6 +170,7 @@ const ReviewRow = memo(function ReviewRow({
   editNote,
   mic,
   micBlockedTitle,
+  applies,
   actions,
 }: RowProps): JSX.Element {
   const isLine = it.kind === "line";
@@ -182,7 +194,41 @@ const ReviewRow = memo(function ReviewRow({
 
   const recording = mic === "recording";
   const transcribing = mic === "transcribing";
-  const micLabel = recording ? "Stop and add to the note" : transcribing ? "Writing it down…" : "Say a note on this line";
+  const micLabel = applies
+    ? recording
+      ? "Stop and add to the wording"
+      : transcribing
+        ? "Writing it down…"
+        : "Say the new wording"
+    : recording
+      ? "Stop and add to the note"
+      : transcribing
+        ? "Writing it down…"
+        : "Say a note on this line";
+  const micButton = (
+    <button
+      type="button"
+      onClick={() => actions.mic(i)}
+      aria-label={micLabel}
+      title={mic === "blocked" ? micBlockedTitle : micLabel}
+      // Its own recording can always be stopped.
+      disabled={(disabled && !recording) || mic === "blocked" || transcribing}
+      data-recording={recording ? "true" : undefined}
+      data-testid={applies ? "review-wording-mic" : "review-note-mic"}
+      className={cn(
+        "grid size-9 shrink-0 place-items-center rounded-full text-[var(--k-t3)] hover:bg-[var(--k-s2)] hover:text-[var(--k-t1)] disabled:opacity-30",
+        recording && "animate-pulse bg-[var(--k-danger)] text-white hover:bg-[var(--k-danger)] hover:text-white",
+      )}
+    >
+      {transcribing ? (
+        <LoaderCircle className="size-[18px] animate-spin" aria-hidden="true" />
+      ) : recording ? (
+        <ArrowDownToLine className="size-[18px]" aria-hidden="true" />
+      ) : (
+        <Mic className="size-[18px]" aria-hidden="true" />
+      )}
+    </button>
+  );
 
   return (
     <li
@@ -222,16 +268,19 @@ const ReviewRow = memo(function ReviewRow({
               aria-label="Wording"
               data-testid="review-edit-text"
             />
-            <KitTextarea
-              value={editNote}
-              onChange={(e) => actions.setEditNote(e.target.value)}
-              onKeyDown={(e) => keys(e, false)}
-              rows={1}
-              placeholder="Note (optional)"
-              aria-label="Note"
-              data-testid="review-edit-note"
-            />
-            <div className="flex flex-wrap gap-2">
+            {applies ? null : (
+              <KitTextarea
+                value={editNote}
+                onChange={(e) => actions.setEditNote(e.target.value)}
+                onKeyDown={(e) => keys(e, false)}
+                rows={1}
+                placeholder="Note (optional)"
+                aria-label="Note"
+                data-testid="review-edit-note"
+              />
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {applies ? micButton : null}
               <KitButton size="sm" variant="primary" onClick={actions.done} data-testid="review-edit-done">
                 Done
               </KitButton>
@@ -277,7 +326,7 @@ const ReviewRow = memo(function ReviewRow({
                 </span>
               ) : null}
             </div>
-            {it.note ? (
+            {it.note && !applies ? (
               <div
                 className={cn(
                   "mt-1 flex items-start gap-2 rounded-md bg-[rgba(217,160,63,0.12)] px-2 py-1 text-[13px] text-[#f1dcb2]",
@@ -303,30 +352,7 @@ const ReviewRow = memo(function ReviewRow({
         )}
       </div>
 
-      {locked ? null : (
-        <button
-          type="button"
-          onClick={() => actions.mic(i)}
-          aria-label={micLabel}
-          title={mic === "blocked" ? micBlockedTitle : micLabel}
-          // Its own recording can always be stopped.
-          disabled={(disabled && !recording) || mic === "blocked" || transcribing}
-          data-recording={recording ? "true" : undefined}
-          data-testid="review-note-mic"
-          className={cn(
-            "grid size-9 shrink-0 place-items-center rounded-full text-[var(--k-t3)] hover:bg-[var(--k-s2)] hover:text-[var(--k-t1)] disabled:opacity-30",
-            recording && "animate-pulse bg-[var(--k-danger)] text-white hover:bg-[var(--k-danger)] hover:text-white",
-          )}
-        >
-          {transcribing ? (
-            <LoaderCircle className="size-[18px] animate-spin" aria-hidden="true" />
-          ) : recording ? (
-            <ArrowDownToLine className="size-[18px]" aria-hidden="true" />
-          ) : (
-            <Mic className="size-[18px]" aria-hidden="true" />
-          )}
-        </button>
-      )}
+      {locked || applies ? null : micButton}
     </li>
   );
 });
@@ -335,17 +361,19 @@ function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-export function ReviewView({ filename, content, onChange, disabled = false, readOnly }: ReviewViewProps): JSX.Element {
+export function ReviewView({ filename, content, onChange, disabled = false, readOnly, applies = false }: ReviewViewProps): JSX.Element {
   // Held here, not re-read from the text on every change, so a rewording
-  // survives being struck and put back. Text from outside (a reload, an edit
-  // in Plain text) is read in afresh.
-  const [doc, setDoc] = useState<ReviewDoc>(() => parseReview(content));
+  // survives being struck and put back, and (when changes apply) a cut line
+  // stays on screen to put back. Text from outside (a reload, an edit in
+  // Plain text) is read in afresh.
+  const read = useCallback((text: string) => parseReview(text, { literal: applies }), [applies]);
+  const [doc, setDoc] = useState<ReviewDoc>(() => read(content));
   const docRef = useRef(doc);
   docRef.current = doc;
   const emitted = useRef(content);
   if (content !== emitted.current) {
     emitted.current = content;
-    const next = parseReview(content);
+    const next = read(content);
     docRef.current = next;
     setDoc(next);
   }
@@ -353,6 +381,7 @@ export function ReviewView({ filename, content, onChange, disabled = false, read
   const items = useMemo(() => itemsOf(doc), [doc]);
   const gaps = useMemo(() => gapsBefore(doc), [doc]);
   const counts = useMemo(() => reviewCounts(doc), [doc]);
+  const firstShown = applies && items[0]?.kind === "frontmatter" ? 1 : 0;
   const locked = !!readOnly;
 
   const onChangeRef = useRef(onChange);
@@ -361,12 +390,12 @@ export function ReviewView({ filename, content, onChange, disabled = false, read
     const next = updateItem(docRef.current, index, patch);
     docRef.current = next;
     setDoc(next);
-    const text = serializeReview(next);
+    const text = applies ? cleanText(next) : serializeReview(next);
     if (text !== emitted.current) {
       emitted.current = text;
       onChangeRef.current(text);
     }
-  }, []);
+  }, [applies]);
 
   // One row open for rewording at a time; its wording and note live here.
   const [editing, setEditing] = useState<number | null>(null);
@@ -437,10 +466,15 @@ export function ReviewView({ filename, content, onChange, disabled = false, read
           }
           const words = result?.transcript.trim();
           if (!words) return;
-          if (editRef.current.editing === index) setEditNote((n) => appendTranscript(n, words));
-          else {
+          if (editRef.current.editing === index) {
+            if (applies) setEditText((t) => appendTranscript(t, words));
+            else setEditNote((n) => appendTranscript(n, words));
+          } else {
+            // The row was closed while the words were being written down:
+            // they still land where they were said.
             const now = itemsOf(docRef.current)[index];
-            if (now) change(index, { note: appendTranscript(now.note ?? "", words) });
+            if (now && applies) change(index, { text: appendTranscript(now.text, words) });
+            else if (now) change(index, { note: appendTranscript(now.note ?? "", words) });
           }
         });
         return;
@@ -451,7 +485,25 @@ export function ReviewView({ filename, content, onChange, disabled = false, read
       // No await before start() — iOS only grants the mic from the tap itself.
       v.start();
     },
-    [change, filename],
+    [change, filename, applies],
+  );
+
+  // When changes apply, the mic lives in the reword box: closing the box
+  // finishes its recording (Done keeps the words, Cancel drops them).
+  const closeRowMic = useCallback(
+    (keep: boolean) => {
+      const at = editRef.current.editing;
+      const v = voiceRef.current;
+      if (!applies || at === null || recIndexRef.current !== at || v.state !== "recording") return;
+      if (keep) {
+        onMic(at);
+        return;
+      }
+      console.info(`[review] note-mic-drop reason=cancelled file=${filename} item=${at}`);
+      setRecIndex(null);
+      void v.cancel({ silent: true });
+    },
+    [applies, onMic, filename],
   );
 
   const actions = useMemo<RowActions>(
@@ -462,7 +514,10 @@ export function ReviewView({ filename, content, onChange, disabled = false, read
       },
       startEdit: (index) => {
         if (lockedRef.current) return;
-        if (editRef.current.editing !== null) saveEdit();
+        if (editRef.current.editing !== null) {
+          closeRowMic(true);
+          saveEdit();
+        }
         const it = itemsOf(docRef.current)[index];
         setEditing(index);
         setEditText(it.text);
@@ -470,12 +525,18 @@ export function ReviewView({ filename, content, onChange, disabled = false, read
       },
       setEditText,
       setEditNote,
-      done: saveEdit,
-      cancel: () => setEditing(null),
+      done: () => {
+        closeRowMic(true);
+        saveEdit();
+      },
+      cancel: () => {
+        closeRowMic(false);
+        setEditing(null);
+      },
       clearNote: (index) => change(index, { note: null }),
       mic: onMic,
     }),
-    [change, saveEdit, onMic],
+    [change, saveEdit, onMic, closeRowMic],
   );
 
   const clean = useCallback(() => cleanText(docRef.current), []);
@@ -512,29 +573,37 @@ export function ReviewView({ filename, content, onChange, disabled = false, read
         data-testid="review-bar"
       >
         <span className="mr-auto text-[12.5px] text-[var(--k-t2)]" data-testid="review-counts">
-          {plural(counts.cut, "cut", "cut")} · {plural(counts.reworded, "reworded", "reworded")} ·{" "}
-          {plural(counts.notes, "note", "notes")}
+          {plural(counts.cut, "cut", "cut")} · {plural(counts.reworded, "reworded", "reworded")}
+          {applies ? null : <> · {plural(counts.notes, "note", "notes")}</>}
         </span>
-        <KitButton size="sm" onClick={copy} title="Copy the text with your changes applied" data-testid="review-copy">
-          Copy
-        </KitButton>
-        <KitButton size="sm" onClick={download} title="Download the text with your changes applied" data-testid="review-download">
-          Download
-        </KitButton>
+        {applies ? null : (
+          <>
+            <KitButton size="sm" onClick={copy} title="Copy the text with your changes applied" data-testid="review-copy">
+              Copy
+            </KitButton>
+            <KitButton size="sm" onClick={download} title="Download the text with your changes applied" data-testid="review-download">
+              Download
+            </KitButton>
+          </>
+        )}
       </div>
       {locked ? null : (
         <p className="mb-2 px-1 text-[12.5px] text-[var(--k-t3)]">
-          Tap ✕ to cut a line, tap a line to reword it or add a note, or tap the mic to say a note.
+          {applies
+            ? "Tap ✕ to cut a line, or tap a line to reword it."
+            : "Tap ✕ to cut a line, tap a line to reword it or add a note, or tap the mic to say a note."}
         </p>
       )}
 
       <ol className="flex flex-col" data-testid="review-items">
-        {items.map((it, i) => (
+        {items.map((it, i) =>
+          // Front matter belongs to the window's own controls here.
+          applies && it.kind === "frontmatter" ? null : (
           <ReviewRow
             key={i}
             item={it}
             index={i}
-            gapBefore={i > 0 && gaps[i]}
+            gapBefore={i > firstShown && gaps[i]}
             locked={locked}
             disabled={disabled}
             editing={editing === i}
@@ -542,9 +611,11 @@ export function ReviewView({ filename, content, onChange, disabled = false, read
             editNote={editing === i ? editNote : ""}
             mic={locked ? "idle" : micFor(i)}
             micBlockedTitle={micBlockedTitle}
+            applies={applies}
             actions={actions}
           />
-        ))}
+          ),
+        )}
       </ol>
     </div>
   );

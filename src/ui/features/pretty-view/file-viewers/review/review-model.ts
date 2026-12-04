@@ -33,6 +33,9 @@
  *
  * Only these three marks, in these places, are understood. Any other
  * CriticMarkup (an agent's own suggestions, a mark mid-line) is ordinary text.
+ *
+ * Read literally (the editors that apply a review straight to the text),
+ * no marks are understood at all: every line is ordinary text.
  */
 
 export type ReviewBlockKind = "code" | "table" | "frontmatter";
@@ -208,8 +211,11 @@ function splitLines(content: string): { lines: string[]; stored: string[] } {
   return { lines, stored };
 }
 
-/** Read a markdown file (with or without review marks) into a review doc. */
-export function parseReview(content: string): ReviewDoc {
+/**
+ * Read a markdown file (with or without review marks) into a review doc.
+ * `literal`: read any marks as ordinary text.
+ */
+export function parseReview(content: string, { literal = false }: { literal?: boolean } = {}): ReviewDoc {
   const { lines, stored } = splitLines(content);
   const segments: ReviewSegment[] = [];
   const pushGap = (line: string) => {
@@ -229,7 +235,7 @@ export function parseReview(content: string): ReviewDoc {
 
     // A block wrapped in marks on lines of their own.
     const opener = line.trim();
-    if (opener === "{--" || opener === "{~~") {
+    if (!literal && (opener === "{--" || opener === "{~~")) {
       const parsed = readWrappedBlock(lines, i);
       if (parsed) {
         parsed.item.raw = stored.slice(i, parsed.end);
@@ -244,11 +250,11 @@ export function parseReview(content: string): ReviewDoc {
       const text = lines.slice(i, block.end).join("\n");
       const item: ReviewItem = { kind: block.kind, original: text, text, removed: false, note: null, raw: stored.slice(i, block.end) };
       segments.push(item);
-      i = takeBlockNote(lines, stored, block.end, item);
+      i = literal ? block.end : takeBlockNote(lines, stored, block.end, item);
       continue;
     }
 
-    segments.push(readLine(line, stored[i]));
+    segments.push(literal ? lineItem(line, line, false, null, stored[i]) : readLine(line, stored[i]));
     i++;
   }
   return { segments };
@@ -387,6 +393,10 @@ function unchangedFromSource(item: ReviewItem): boolean {
   );
 }
 
+function stripCr(line: string): string {
+  return line.endsWith("\r") ? line.slice(0, -1) : line;
+}
+
 /** The item's line ending: "\r" if its source lines carried one. */
 function crOf(item: ReviewItem): string {
   return item.raw[0]?.endsWith("\r") ? "\r" : "";
@@ -430,6 +440,11 @@ export function cleanText(doc: ReviewDoc): string {
     }
     if (pendingGap && (out.length || !cutSeen)) out.push(...pendingGap);
     pendingGap = null;
+    // Untouched lines come back exactly as stored.
+    if (s.raw.map(stripCr).join("\n") === s.text) {
+      out.push(...s.raw);
+      continue;
+    }
     const cr = crOf(s);
     out.push(...s.text.split("\n").map((l) => l + cr));
   }

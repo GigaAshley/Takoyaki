@@ -224,3 +224,28 @@ describe("review findings", () => {
     expect(itemsOf(doc)[0].text).toBe("two  ");
   });
 });
+
+describe("review read literally (changes apply straight to the text)", () => {
+  it("reads every mark as ordinary text", () => {
+    const text = "{--\n```\nx\n```\n--}\n{--gone--}\nkeep {>>note<<}\n{~~a~>b~~}\n";
+    const doc = parseReview(text, { literal: true });
+    const items = itemsOf(doc);
+    expect(items.every((i) => !i.removed && i.note === null && i.text === i.original)).toBe(true);
+    expect(items.map((i) => i.text)).toContain("{--gone--}");
+    expect(items.map((i) => i.text)).toContain("keep {>>note<<}");
+    expect(cleanText(doc)).toBe(text);
+  });
+
+  it("a note line after a block stays its own line", () => {
+    const items = itemsOf(parseReview("```\nx\n```\n{>>n<<}\n", { literal: true }));
+    expect(items.map((i) => i.kind)).toEqual(["code", "line"]);
+  });
+
+  it("clean text keeps untouched lines byte for byte, mixed line endings too", () => {
+    const text = "---\r\nname: a\n---\n\n# T\r\n\nb\nc\r\n";
+    let doc = parseReview(text, { literal: true });
+    expect(cleanText(doc)).toBe(text);
+    doc = updateItem(doc, 3, { removed: true });
+    expect(cleanText(doc)).toBe("---\r\nname: a\n---\n\n# T\r\n\nb\n");
+  });
+});
