@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Volume2, Check } from "lucide-react";
+import { Volume2, Check, Loader2 } from "lucide-react";
 import { postSpeak, SAMPLE_PHRASE } from "@/api/voice-api";
 import { useVoiceCatalog, voiceLabel } from "./useVoiceCatalog";
 import { notifySpeakFailed } from "../speak-errors";
@@ -33,6 +33,11 @@ export function VoicePicker({
   const catalogState = useVoiceCatalog();
   const sampleAudioRef = useRef<HTMLAudioElement | null>(null);
   const sampleUrlRef = useRef<string | null>(null);
+  // Spinner from the click until the sample is audibly playing (or fails):
+  // the fetch takes a moment and the button otherwise gives no feedback.
+  const [sampleLoading, setSampleLoading] = useState(false);
+  const sampleLoadingRef = useRef(false);
+  const mountedRef = useRef(true);
 
   // Draft decouples dropdown selection from commit — user can audition
   // via the sample button before clicking apply. Resyncs when the parent
@@ -45,7 +50,9 @@ export function VoicePicker({
 
   // Unmount cleanup for sample audio
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (sampleAudioRef.current) {
         sampleAudioRef.current.pause();
         if (sampleUrlRef.current) URL.revokeObjectURL(sampleUrlRef.current);
@@ -57,6 +64,14 @@ export function VoicePicker({
 
   // Patch #223: sample playback for voice picker
   async function onSampleClick(): Promise<void> {
+    // Already fetching one — a second click would only stack requests.
+    if (sampleLoadingRef.current) return;
+    sampleLoadingRef.current = true;
+    setSampleLoading(true);
+    const done = () => {
+      sampleLoadingRef.current = false;
+      if (mountedRef.current) setSampleLoading(false);
+    };
     try {
       if (sampleAudioRef.current) {
         sampleAudioRef.current.pause();
@@ -65,6 +80,10 @@ export function VoicePicker({
         sampleUrlRef.current = null;
       }
       const blob = await postSpeak(SAMPLE_PHRASE, draft ? [draft] : []);
+      if (!mountedRef.current) {
+        done();
+        return;
+      }
       const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
       sampleAudioRef.current = audio;
@@ -77,8 +96,9 @@ export function VoicePicker({
         }
       };
       // patch #211 lesson: NEVER bare audio.play().catch(...)
-      Promise.resolve(audio.play()).catch(() => {});
+      Promise.resolve(audio.play()).catch(() => {}).finally(done);
     } catch (err) {
+      done();
       // handleApiError already logged; never fail silently (provider down,
       // key revoked, out of credits).
       const status = (err as { status?: unknown })?.status;
@@ -131,8 +151,10 @@ export function VoicePicker({
           filled
           onClick={() => { void onSampleClick(); }}
           disabled={disabled || draftUnavailable}
+          aria-busy={sampleLoading || undefined}
+          data-testid="voice-picker-sample"
         >
-          <Volume2 />
+          {sampleLoading ? <Loader2 className="animate-spin" data-testid="voice-picker-sample-spinner" /> : <Volume2 />}
         </KitIconButton>
         {dirty && (
           <KitButton

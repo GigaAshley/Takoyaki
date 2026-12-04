@@ -18,6 +18,9 @@
  * 10. Saved voice not offered by the active provider → greyed option + note
  * 11. List fetch failure → saved voice still shown, select disabled, error line
  * 12. Descriptions (ElevenLabs) render after the name
+ * 13. Sample button shows a spinner until the sample starts playing
+ * 14. Clicks while the sample is loading don't fetch it again
+ * 15. Spinner clears when the sample fails to load
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -292,5 +295,58 @@ describe("VoicePicker", () => {
         description: "The voice service is unavailable.",
       }),
     );
+  });
+  it("Test 13 - sample button shows a spinner until the sample starts playing", async () => {
+    let resolveSpeak!: (b: Blob) => void;
+    mockedPostSpeak.mockImplementationOnce(() => new Promise<Blob>((r) => { resolveSpeak = r; }));
+    await renderLoaded(<VoicePicker value="Joanna" onChange={vi.fn()} disabled={false} />);
+
+    const sampleBtn = screen.getByLabelText("Sample voice");
+    expect(screen.queryByTestId("voice-picker-sample-spinner")).toBeNull();
+    fireEvent.click(sampleBtn);
+
+    expect(screen.getByTestId("voice-picker-sample-spinner")).toBeTruthy();
+    expect(sampleBtn.getAttribute("aria-busy")).toBe("true");
+
+    // Audio fetched but not yet playing → still loading.
+    await act(async () => {
+      resolveSpeak(new Blob([new Uint8Array([1])], { type: "audio/wav" }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    // MockAudio.play resolves immediately, so playback has started.
+    await waitFor(() => expect(screen.queryByTestId("voice-picker-sample-spinner")).toBeNull());
+    expect(mockAudioInstance?.play).toHaveBeenCalled();
+    expect(sampleBtn.getAttribute("aria-busy")).toBeNull();
+  });
+
+  it("Test 14 - clicks while the sample is loading don't fetch it again", async () => {
+    let resolveSpeak!: (b: Blob) => void;
+    mockedPostSpeak.mockImplementationOnce(() => new Promise<Blob>((r) => { resolveSpeak = r; }));
+    await renderLoaded(<VoicePicker value="Joanna" onChange={vi.fn()} disabled={false} />);
+
+    const sampleBtn = screen.getByLabelText("Sample voice");
+    fireEvent.click(sampleBtn);
+    fireEvent.click(sampleBtn);
+    fireEvent.click(sampleBtn);
+    expect(mockedPostSpeak).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveSpeak(new Blob([new Uint8Array([1])], { type: "audio/wav" }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await waitFor(() => expect(screen.queryByTestId("voice-picker-sample-spinner")).toBeNull());
+
+    // Once it's playing, another click samples again.
+    fireEvent.click(sampleBtn);
+    await waitFor(() => expect(mockedPostSpeak).toHaveBeenCalledTimes(2));
+  });
+
+  it("Test 15 - spinner clears when the sample fails to load", async () => {
+    mockedPostSpeak.mockRejectedValueOnce(Object.assign(new Error("down"), { status: 503 }));
+    await renderLoaded(<VoicePicker value="Joanna" onChange={vi.fn()} disabled={false} />);
+
+    fireEvent.click(screen.getByLabelText("Sample voice"));
+    await waitFor(() => expect(screen.queryByTestId("voice-picker-sample-spinner")).toBeNull());
+    expect(mockAudioInstance).toBeNull();
   });
 });
