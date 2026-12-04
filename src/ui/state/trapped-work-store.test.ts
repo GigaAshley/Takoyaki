@@ -204,12 +204,18 @@ describe("startTrappedWorkPoller cadence", () => {
     // Initial fetch.
     expect(probeIdentityTrappedWork).toHaveBeenCalledTimes(1);
 
-    // Focus fires an extra refresh.
+    expect(vi.mocked(probeIdentityTrappedWork).mock.calls[0]).toEqual([[{ identityKey: "tina", hostId: null }]]);
+
+    // Focus fires an extra refresh, asking for fresh reads.
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
       await Promise.resolve();
     });
     expect(probeIdentityTrappedWork).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(probeIdentityTrappedWork).mock.calls[1]).toEqual([
+      [{ identityKey: "tina", hostId: null }],
+      { fresh: true },
+    ]);
 
     // stop() removes the listener; subsequent focus events do NOT fire.
     stop();

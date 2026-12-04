@@ -148,7 +148,7 @@ import {
  *
  *   client -> server:
  *     { type: "connectToPane", hostId: number, tmuxSession: string }
- *     { type: "identity:probe-trapped-work", targets: Array<{ identityKey: string; hostId: number | null }> } // Phase 104 Plan 01: batched per-identity trapped-work probe (~/fleet/identities/<key>/workspace/ walk) for the trapped-work indicator
+ *     { type: "identity:probe-trapped-work", targets: Array<{ identityKey: string; hostId: number | null }>, fresh?: true } // Phase 104 Plan 01: batched per-identity trapped-work probe (~/fleet/identities/<key>/workspace/ walk) for the trapped-work indicator
  *     // patch #17g/#92: identity artifact fetches (one-shot; no pane needed):
  *     { type: "identity:get-identity-file", identityKey: string, hostId: number } // patch #17g/#92: fetch <key>.md
  *     { type: "identity:get-role-file", identityKey: string, hostId: number }     // Phase 22 SRIC-06: fetch ~/fleet/roles/<role>/<role>.md via backend two-step (identity file → role: frontmatter → role artifact)
@@ -1582,7 +1582,7 @@ function requireHostId(
 //   - Delegates to readIdentityTrappedWork (workspace-scoped, D-09 no role lookup)
 //
 // Wire shape:
-//   in:  { type: "identity:probe-trapped-work", targets: [{identityKey, hostId}, ...] }
+//   in:  { type: "identity:probe-trapped-work", targets: [{identityKey, hostId}, ...], fresh?: true }
 //   out: { type: "identity:trapped-work", results:  [{identityKey, hostId, hasTrappedWork, error?}, ...] }
 //
 // Same batching semantics as the retired per-host list-counts probe:
@@ -1591,8 +1591,8 @@ function requireHostId(
 //     fallback to the co-located box).
 //   - Otherwise: group by hostId, connectOneShot ONCE per hostId group,
 //     run every identity in the group through that single conn, close in
-//     try/finally. Recent results are shared across tabs (TRAPPED_WORK_CACHE_MS),
-//     so only identities without one are read.
+//     try/finally. Recent reads are shared across tabs (TRAPPED_WORK_CACHE_MS),
+//     so only identities without one are read; `fresh` skips sharing.
 //   - Per-target allSettled (at most TRAPPED_WORK_PER_CONN_CONCURRENCY execs in
 //     flight per connection) so one dead SSH host doesn't block the batch.
 //   - Rejected reads → {hasTrappedWork:false, error:string}. Zero-with-error
@@ -1620,18 +1620,21 @@ async function readOneTrappedWorkTarget(
 }
 
 /**
- * Shared trapped-work results, keyed `<hostId>:<identityKey>`. Every open tab
- * probes once a minute (and again on window focus); without sharing, each
- * probe opened its own SSH connection to the host — on Tailscale SSH a login
- * plus a syslog entry per connection. A result younger than this is served to
- * any tab that may reach the host, so a host sees about one probe a minute
+ * Shared trapped-work reads, keyed `<hostId>:<ssh user>:<identityKey>`. Every
+ * open tab probes once a minute; without sharing, each probe opened its own
+ * SSH connection to the host — on Tailscale SSH a login plus a syslog entry
+ * per connection. A read started less than this long ago (finished or still
+ * running) is shared with any probe that logs in to the host as the same SSH
+ * user — a user with their own credential for the host may log in as someone
+ * else and see a different $HOME. So a host sees about one probe a minute
  * however many tabs are open. Shorter than the tab interval so a single tab
- * still gets a fresh read each minute. Only successful reads are kept.
+ * still gets a fresh read each minute; a window-focus refresh asks for a fresh
+ * read and skips the shared one. Failed reads are dropped once they settle.
  */
 export const TRAPPED_WORK_CACHE_MS = 45_000;
-const trappedWorkCache = new Map<string, { at: number; hasTrappedWork: boolean }>();
+const trappedWorkCache = new Map<string, { at: number; result: Promise<TrappedWorkResult> }>();
 
-/** TEST-ONLY: forget shared trapped-work results. */
+/** TEST-ONLY: forget shared trapped-work reads. */
 export function __resetTrappedWorkCacheForTests(): void {
   trappedWorkCache.clear();
 }
@@ -1640,51 +1643,62 @@ async function probeRemoteTrappedWork(
   hostIdNum: number,
   bucket: TrappedWorkTarget[],
   userId: string | undefined,
+  fresh: boolean,
 ): Promise<TrappedWorkResult[]> {
+  const failAll = (error: string) =>
+    bucket.map((t) => ({ identityKey: t.identityKey, hostId: t.hostId, hasTrappedWork: false, error }));
+  let resolved: Awaited<ReturnType<typeof resolveHostById>>;
+  try {
+    resolved = await resolveHostById(hostIdNum, userId!);
+  } catch (err) {
+    return failAll(err instanceof Error ? err.message : String(err));
+  }
+  if (!resolved) return failAll("host not found");
+
   const now = Date.now();
-  const cached = new Map<string, boolean>();
+  const login = (resolved as unknown as { username?: unknown }).username;
+  const keyOf = (t: TrappedWorkTarget) => `${hostIdNum}:${String(login ?? "")}:${t.identityKey}`;
+  const results = new Map<TrappedWorkTarget, Promise<TrappedWorkResult>>();
   const toRead: TrappedWorkTarget[] = [];
   for (const t of bucket) {
-    const hit = trappedWorkCache.get(`${hostIdNum}:${t.identityKey}`);
-    if (hit && now - hit.at < TRAPPED_WORK_CACHE_MS) cached.set(t.identityKey, hit.hasTrappedWork);
+    const hit = fresh ? undefined : trappedWorkCache.get(keyOf(t));
+    if (hit && now - hit.at < TRAPPED_WORK_CACHE_MS) results.set(t, hit.result);
     else toRead.push(t);
   }
 
-  // A shared result is only handed to a user who may reach the host.
-  let denied: string | null = null;
-  if (cached.size > 0) {
-    try {
-      if (!(await resolveHostById(hostIdNum, userId!))) denied = "host not found";
-    } catch (err) {
-      denied = err instanceof Error ? err.message : String(err);
-    }
-  }
-
-  const readResults = toRead.length > 0 ? await readRemoteTrappedWork(hostIdNum, toRead, userId) : [];
-  const readAt = Date.now();
-  for (const r of readResults) {
-    if (!r.error) trappedWorkCache.set(`${hostIdNum}:${r.identityKey}`, { at: readAt, hasTrappedWork: r.hasTrappedWork });
+  if (toRead.length > 0) {
+    const read = readRemoteTrappedWork(hostIdNum, resolved, toRead).catch((err: unknown) => {
+      const error = err instanceof Error ? err.message : String(err);
+      return toRead.map((t) => ({ identityKey: t.identityKey, hostId: t.hostId, hasTrappedWork: false, error }));
+    });
+    toRead.forEach((t, i) => {
+      const key = keyOf(t);
+      const result = read.then((r) => r[i]);
+      const entry = { at: now, result };
+      trappedWorkCache.set(key, entry);
+      void result.then((r) => {
+        if (r.error && trappedWorkCache.get(key) === entry) trappedWorkCache.delete(key);
+      });
+      results.set(t, result);
+    });
   }
   sshLogger.debug("identity:probe-trapped-work: host group", {
     operation: "trapped_work_probe_group",
     hostId: hostIdNum,
     targets: bucket.length,
-    cached: bucket.length - toRead.length,
+    shared: bucket.length - toRead.length,
     read: toRead.length,
+    fresh,
   });
-  return bucket.map((t) => {
-    const i = toRead.indexOf(t);
-    if (i >= 0) return readResults[i];
-    return denied
-      ? { identityKey: t.identityKey, hostId: t.hostId, hasTrappedWork: false, error: denied }
-      : { identityKey: t.identityKey, hostId: t.hostId, hasTrappedWork: cached.get(t.identityKey)! };
-  });
+  // A shared read answers with the hostId this request asked about.
+  return Promise.all(bucket.map(async (t) => ({ ...(await results.get(t)!), hostId: t.hostId })));
 }
 
+/** One SSH connection to the host, reading every target through it. */
 function readRemoteTrappedWork(
   hostIdNum: number,
+  resolved: NonNullable<Awaited<ReturnType<typeof resolveHostById>>>,
   bucket: TrappedWorkTarget[],
-  userId: string | undefined,
 ): Promise<TrappedWorkResult[]> {
   // Semaphore wrap (Phase 104 /close follow-up, diagnostic drop
   // outbound-ssh-exec-semaphore-coverage-gaps): every SSH exec against a
@@ -1695,15 +1709,6 @@ function readRemoteTrappedWork(
   return getHostSemaphore(hostIdNum).run(async () => {
     let conn: SSHClientType | null = null;
     try {
-      const resolved = await resolveHostById(hostIdNum, userId!);
-      if (!resolved) {
-        return bucket.map((t) => ({
-          identityKey: t.identityKey,
-          hostId: t.hostId,
-          hasTrappedWork: false,
-          error: "host not found",
-        }));
-      }
       conn = await connectOneShot(
         resolved as unknown as Parameters<typeof connectOneShot>[0],
         5000,
@@ -1797,6 +1802,9 @@ export async function handleIdentityProbeTrappedWork(
     return;
   }
 
+  // A window-focus refresh asks for fresh reads, skipping shared ones.
+  const fresh = (msg as { fresh?: unknown }).fresh === true;
+
   // Group targets by "routing key": hostId=null / local hosts → "local";
   // otherwise the numeric hostId. Each group opens one conn (or zero for
   // the local group) and reads all its identities through the same conn.
@@ -1843,7 +1851,7 @@ export async function handleIdentityProbeTrappedWork(
         })(),
       );
     } else {
-      groupPromises.push(probeRemoteTrappedWork(groupKey as number, bucket, userId));
+      groupPromises.push(probeRemoteTrappedWork(groupKey as number, bucket, userId, fresh));
     }
   }
 

@@ -411,11 +411,11 @@ describe("identity:probe-trapped-work — results shared across tabs", () => {
     authType: "password",
     password: "p",
   } as unknown as Awaited<ReturnType<typeof resolveHostById>>;
-  const probe = (targets: Array<{ identityKey: string; hostId: number }>) =>
+  const probe = (targets: Array<{ identityKey: string; hostId: number }>, extra: Record<string, unknown> = {}) =>
     __handleIdentityProbeTrappedWorkForTests(
       wsStub as unknown as import("ws").WebSocket,
-      { type: "identity:probe-trapped-work", targets },
-      /* userId */ 1,
+      { type: "identity:probe-trapped-work", targets, ...extra },
+      "user-1",
     );
 
   afterEach(() => {
@@ -488,5 +488,44 @@ describe("identity:probe-trapped-work — results shared across tabs", () => {
     await probe([{ identityKey: "tina", hostId: 42 }]);
 
     expect(sent[1].results[0]).toMatchObject({ hasTrappedWork: false, error: "host not found" });
+  });
+
+  it("does not share a read between different SSH logins to the same host", async () => {
+    vi.mocked(resolveHostById)
+      .mockResolvedValueOnce(host)
+      .mockResolvedValueOnce({ ...(host as object), username: "other" } as typeof host);
+    vi.mocked(connectOneShot).mockResolvedValue(makeFakeConn("c") as never);
+    vi.mocked(readIdentityTrappedWork).mockResolvedValue({ hasTrappedWork: false });
+
+    await probe([{ identityKey: "tina", hostId: 42 }]);
+    await probe([{ identityKey: "tina", hostId: 42 }]);
+
+    expect(connectOneShot).toHaveBeenCalledTimes(2);
+  });
+
+  it("probes arriving together share one read in flight", async () => {
+    vi.mocked(resolveHostById).mockResolvedValue(host);
+    vi.mocked(connectOneShot).mockResolvedValue(makeFakeConn("c") as never);
+    vi.mocked(readIdentityTrappedWork).mockResolvedValue({ hasTrappedWork: true });
+
+    await Promise.all([probe([{ identityKey: "tina", hostId: 42 }]), probe([{ identityKey: "tina", hostId: 42 }])]);
+
+    expect(connectOneShot).toHaveBeenCalledTimes(1);
+    expect(sent.map((m) => m.results[0].hasTrappedWork)).toEqual([true, true]);
+  });
+
+  it("a fresh probe (window focus) reads again instead of taking the shared read", async () => {
+    vi.mocked(resolveHostById).mockResolvedValue(host);
+    vi.mocked(connectOneShot).mockResolvedValue(makeFakeConn("c") as never);
+    vi.mocked(readIdentityTrappedWork)
+      .mockResolvedValueOnce({ hasTrappedWork: true })
+      .mockResolvedValue({ hasTrappedWork: false });
+
+    await probe([{ identityKey: "tina", hostId: 42 }]);
+    await probe([{ identityKey: "tina", hostId: 42 }], { fresh: true });
+    await probe([{ identityKey: "tina", hostId: 42 }]);
+
+    expect(connectOneShot).toHaveBeenCalledTimes(2);
+    expect(sent.map((m) => m.results[0].hasTrappedWork)).toEqual([true, false, false]);
   });
 });

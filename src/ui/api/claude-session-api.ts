@@ -1229,6 +1229,8 @@ export type TrappedWorkTarget = {
 export type IdentityProbeTrappedWorkPayload = {
   type: "identity:probe-trapped-work";
   targets: TrappedWorkTarget[];
+  /** Read every target now rather than accept a read another tab just made. */
+  fresh?: true;
 };
 
 export type TrappedWorkResult = {
@@ -1254,6 +1256,7 @@ export type IdentityTrappedWorkEvent = {
  */
 export function probeIdentityTrappedWork(
   targets: TrappedWorkTarget[],
+  opts: { fresh?: boolean } = {},
 ): Promise<IdentityTrappedWorkEvent> {
   return new Promise((resolve, reject) => {
     let responded = false;
@@ -1262,6 +1265,7 @@ export function probeIdentityTrappedWork(
       const payload: IdentityProbeTrappedWorkPayload = {
         type: "identity:probe-trapped-work",
         targets,
+        ...(opts.fresh ? { fresh: true as const } : {}),
       };
       try {
         sock.send(JSON.stringify(payload));

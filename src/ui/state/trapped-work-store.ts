@@ -24,7 +24,7 @@
 //     counts per-target error behavior).
 //   - startTrappedWorkPoller(getTargets, intervalMs=60_000): fires an
 //     initial fetch, sets a setInterval, adds a window.focus listener
-//     that fires an extra refresh (D-08 cadence). Returns a stop-fn that
+//     that fires an extra fresh refresh (D-08 cadence). Returns a stop-fn that
 //     clears the interval AND removes the focus listener.
 //
 // Note: intentionally NO targeted-refresh-per-identity equivalent — the
@@ -99,11 +99,12 @@ export function useTrappedWork(
  */
 export async function refreshTrappedWork(
   targets: TrappedWorkTarget[],
+  opts: { fresh?: boolean } = {},
 ): Promise<void> {
   if (targets.length === 0) return;
   let response;
   try {
-    response = await probeIdentityTrappedWork(targets);
+    response = await (opts.fresh ? probeIdentityTrappedWork(targets, { fresh: true }) : probeIdentityTrappedWork(targets));
   } catch (err) {
     // Transport-level failure — poller retries on next tick.
     // eslint-disable-next-line no-console
@@ -149,15 +150,17 @@ export function startTrappedWorkPoller(
   getTargets: () => TrappedWorkTarget[],
   intervalMs: number = 60_000,
 ): () => void {
-  const tick = () => {
+  const tick = (fresh = false) => {
     const targets = getTargets();
     if (targets.length === 0) return;
-    void refreshTrappedWork(targets);
+    void (fresh ? refreshTrappedWork(targets, { fresh: true }) : refreshTrappedWork(targets));
   };
   // Initial fetch — inline so the first render can populate quickly.
   tick();
-  const intervalId = setInterval(tick, intervalMs);
-  const focusHandler = () => tick();
+  const intervalId = setInterval(() => tick(), intervalMs);
+  // Coming back to the window is when someone expects to see what they just
+  // did (pushed in a terminal, say), so it skips reads other tabs share.
+  const focusHandler = () => tick(true);
   if (typeof window !== "undefined") {
     window.addEventListener("focus", focusHandler);
   }
