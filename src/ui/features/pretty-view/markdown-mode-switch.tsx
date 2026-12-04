@@ -3,6 +3,18 @@ import { KitSegmented } from "@/components/kit";
 import { useMarkdownEditorMode, type MarkdownEditorMode } from "./markdown-editor-mode-preference";
 
 /**
+ * Review on the switch (file window and file pane only): a third choice
+ * that's about one open file, never remembered. Picking Formatted or Plain
+ * text while reviewing leaves Review and sets that preference as usual.
+ */
+export interface MarkdownReviewChoice {
+  /** The file is showing in Review now. */
+  active: boolean;
+  onReview: () => void;
+  onLeave: () => void;
+}
+
+/**
  * The "Formatted | Plain text" switch for markdown files.
  *
  * Where it sits:
@@ -14,7 +26,8 @@ import { useMarkdownEditorMode, type MarkdownEditorMode } from "./markdown-edito
  *     it at the end of its own toolbar row.
  *
  * The choice is one per-browser preference, so every switch and editor
- * follows a change at once.
+ * follows a change at once. The file window adds a third choice, Review
+ * (see MarkdownReviewChoice), which is never part of that preference.
  */
 
 export interface MarkdownSwitchHost {
@@ -26,23 +39,48 @@ export interface MarkdownSwitchHost {
 
 export const MarkdownSwitchHostContext = createContext<MarkdownSwitchHost | null>(null);
 
+/**
+ * True around an editor whose text holds review marks: it shows plain text
+ * whatever the preference, since the formatted view can't show the marks.
+ */
+export const MarkdownPlainOnlyContext = createContext(false);
+
 export const FORMATTED_UNAVAILABLE_COPY =
   "This file has markup the formatted view can't show, so it opens as plain text.";
 
-const OPTIONS: ReadonlyArray<{ value: MarkdownEditorMode; label: string; title: string }> = [
+type SwitchValue = MarkdownEditorMode | "review";
+
+const OPTIONS: ReadonlyArray<{ value: SwitchValue; label: string; title: string }> = [
   { value: "formatted", label: "Formatted", title: "Show formatting (headings, bold, lists)" },
   { value: "plain", label: "Plain text", title: "Show the markdown source text" },
 ];
 
+const REVIEW_OPTION = {
+  value: "review" as const,
+  label: "Review",
+  title: "Go through it line by line: cut, reword, or leave notes",
+};
+
 export function MarkdownModeSwitch({
   formattedUnavailable = false,
   size,
+  review,
 }: {
   formattedUnavailable?: boolean;
   size?: "sm";
+  review?: MarkdownReviewChoice;
 }): JSX.Element {
   const [mode, setMode] = useMarkdownEditorMode();
-  const current: MarkdownEditorMode = formattedUnavailable ? "plain" : mode;
+  const current: SwitchValue = review?.active ? "review" : formattedUnavailable ? "plain" : mode;
+  const options = review ? [...OPTIONS, REVIEW_OPTION] : OPTIONS;
+  const onValueChange = (next: SwitchValue): void => {
+    if (next === "review") {
+      review?.onReview();
+      return;
+    }
+    setMode(next);
+    review?.onLeave();
+  };
   // A greyed-out segment takes no pointer, so its own hover text can't show:
   // the reason rides on the whole switch instead.
   return (
@@ -51,9 +89,9 @@ export function MarkdownModeSwitch({
       aria-label="Markdown view"
       size={size}
       value={current}
-      onValueChange={setMode}
+      onValueChange={onValueChange}
       testIdPrefix="markdown-mode"
-      options={OPTIONS.map((o) => {
+      options={options.map((o) => {
         const off = o.value === "formatted" && formattedUnavailable;
         return { value: o.value, label: o.label, disabled: off, title: off ? FORMATTED_UNAVAILABLE_COPY : o.title };
       })}

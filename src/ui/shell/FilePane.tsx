@@ -6,7 +6,8 @@ import type { RowKebabMenuItem } from "@/features/pretty-conversations/RowKebabM
 import EditableFileModal from "@/features/pretty-view/EditableFileModal";
 import { FileView } from "@/features/pretty-view/file-viewers/FileView";
 import { FileViewSwitch, useMarkdownSwitchHost } from "@/features/pretty-view/file-viewers/FileWindowHead";
-import { MarkdownSwitchHostContext } from "@/features/pretty-view/markdown-mode-switch";
+import { MarkdownPlainOnlyContext, MarkdownSwitchHostContext } from "@/features/pretty-view/markdown-mode-switch";
+import { useMarkdownReview } from "@/features/pretty-view/file-viewers/review/use-markdown-review";
 import { FileSpeakButton } from "@/features/pretty-view/file-viewers/FileSpeakButton";
 import {
   fileViewNeedsContent,
@@ -257,6 +258,14 @@ export function FilePane({
     errorClass === null && content.status === "ready" && content.data.isText !== false
       ? content.data.content
       : null;
+  // View-only: a reviewed file shows its marks in Review; nothing is offered
+  // for marking up a file here.
+  const review = useMarkdownReview({
+    filename,
+    loaded: speakText,
+    draft: speakText ?? "",
+    offerAlways: false,
+  });
   // Markdown's Formatted / Plain text switch sits here with the other view
   // switches, not on a row of its own inside the viewer.
   const switcher =
@@ -265,7 +274,8 @@ export function FilePane({
         filename={filename}
         mode={viewMode}
         onModeChange={setViewMode}
-        formattedUnavailable={markdownSwitch.formattedUnavailable}
+        formattedUnavailable={markdownSwitch.formattedUnavailable || review.marked}
+        review={review.choice}
       />
     ) : null;
   const rightControls =
@@ -346,6 +356,7 @@ export function FilePane({
           </div>
         ) : (
           <MarkdownSwitchHostContext.Provider value={markdownSwitch.host}>
+          <MarkdownPlainOnlyContext.Provider value={review.marked}>
           <FileView
             key={reloadToken}
             filename={filename}
@@ -357,7 +368,9 @@ export function FilePane({
             hideModeSwitcher={true}
             hideSpeakButton={true}
             readOnly={true}
+            markdownReview={review.active}
           />
+          </MarkdownPlainOnlyContext.Provider>
           </MarkdownSwitchHostContext.Provider>
         )}
       </div>

@@ -7,7 +7,7 @@ import { FileViewModeSwitcher } from "./FileView";
 import { FileSpeakControlButton, fileSpeakMenuLabel, useFileSpeakControl } from "./FileSpeakButton";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { fileOpenKind, resolveFileViewer, type FileOpenKind } from "./registry";
-import { MarkdownModeSwitch, type MarkdownSwitchHost } from "../markdown-mode-switch";
+import { MarkdownModeSwitch, type MarkdownReviewChoice, type MarkdownSwitchHost } from "../markdown-mode-switch";
 import { saveFile } from "@/lib/save-file";
 
 /**
@@ -26,19 +26,22 @@ import { saveFile } from "@/lib/save-file";
  * main buttons share a row under it, and read aloud moves into ⋯.
  */
 
-/** Markdown gets the Formatted / Plain text switch; other types their views. */
+/** Markdown gets the Formatted / Plain text switch (plus Review, where offered); other types their views. */
 export function FileViewSwitch({
   filename,
   mode,
   onModeChange,
   formattedUnavailable,
+  review,
 }: {
   filename: string;
   mode: string | null;
   onModeChange: (mode: string) => void;
   formattedUnavailable: boolean;
+  /** Markdown only: offer Review (see useMarkdownReview). */
+  review?: MarkdownReviewChoice;
 }): JSX.Element | null {
-  if (/\.md$/i.test(filename)) return <MarkdownModeSwitch formattedUnavailable={formattedUnavailable} />;
+  if (/\.md$/i.test(filename)) return <MarkdownModeSwitch formattedUnavailable={formattedUnavailable} review={review} />;
   return <FileViewModeSwitcher filename={filename} mode={mode} onModeChange={onModeChange} />;
 }
 

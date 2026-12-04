@@ -19,7 +19,8 @@ import {
 } from "./file-viewers/FileWindowHead";
 import { parseSkynetFileUrl, withFileVersion } from "./file-url";
 import { isSpeakableFile } from "./file-viewers/file-speak";
-import { MarkdownSwitchHostContext } from "./markdown-mode-switch";
+import { MarkdownPlainOnlyContext, MarkdownSwitchHostContext } from "./markdown-mode-switch";
+import { useMarkdownReview } from "./file-viewers/review/use-markdown-review";
 import { describeFileUrlError, useFileUrlContent } from "./file-url-content";
 
 /**
@@ -209,6 +210,18 @@ export default function EditableFileModal({
   // that edits in place from the URL (PDF annotations → binary draft) or
   // fetched text in an editable view (or one already holding edits).
   const canSave = !!onStageEditedFile;
+  // Markdown can be reviewed line by line; picking Review goes straight to
+  // marking it up (no separate Edit).
+  const review = useMarkdownReview({
+    filename,
+    loaded:
+      usesEditorFetch && fetchState.status === "ready" && fetchState.data.isText !== false
+        ? fetchState.data.content
+        : null,
+    draft,
+    offerAlways: true,
+    onPick: canSave && editing.locked ? editing.startEditing : undefined,
+  });
   const currentMode = resolveMode(resolveFileViewer(filename), viewMode);
   const urlModeEditable = !usesEditorFetch && currentMode.editable;
   const textReady =
@@ -228,6 +241,7 @@ export default function EditableFileModal({
 
   const fileView = (
     <MarkdownSwitchHostContext.Provider value={markdownHost}>
+      <MarkdownPlainOnlyContext.Provider value={review.marked}>
       <FileView
         key={editing.draftKey}
         filename={filename}
@@ -244,7 +258,9 @@ export default function EditableFileModal({
         hideSpeakButton={true}
         onBinaryDraftChange={setBinaryDraft}
         readOnly={!canSave || editing.locked}
+        markdownReview={review.active}
       />
+      </MarkdownPlainOnlyContext.Provider>
     </MarkdownSwitchHostContext.Provider>
   );
   const viewOnlyNote = canSave ? null : (
@@ -273,7 +289,8 @@ export default function EditableFileModal({
               filename={filename}
               mode={viewMode}
               onModeChange={setViewMode}
-              formattedUnavailable={formattedUnavailable}
+              formattedUnavailable={formattedUnavailable || review.marked}
+              review={review.choice}
             />
           ) : null
         }
@@ -286,7 +303,13 @@ export default function EditableFileModal({
               dirty={isDirty}
               saving={false}
               onEdit={editing.startEditing}
-              onCancel={() => void editing.cancelEditing().then((done) => { if (done) setBinaryDraft(null); })}
+              onCancel={() =>
+                void editing.cancelEditing().then((done) => {
+                  if (!done) return;
+                  setBinaryDraft(null);
+                  review.reset();
+                })
+              }
               onSave={onHeadSave}
             />
           ) : null

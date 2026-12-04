@@ -130,6 +130,31 @@ describe("FilePane — bar and read-only body", () => {
     window.localStorage.clear();
   });
 
+  it("offers no Review on a markdown file without review marks", async () => {
+    mockedFetch.mockResolvedValue(ok("# Plan\n\nShip it."));
+    renderPane({ path: "/home/ubuntu/notes/plan.md" });
+    await screen.findByTestId("mdxeditor");
+    expect(screen.queryByTestId("markdown-mode-review")).toBeNull();
+    expect(screen.queryByTestId("review-view")).toBeNull();
+  });
+
+  it("shows a reviewed file's marks in Review, view-only", async () => {
+    window.localStorage.clear();
+    mockedFetch.mockResolvedValue(ok("# Plan\n\n{--Ship it.--} {>>not yet<<}\n- {~~a~>b~~}\n"));
+    renderPane({ path: "/home/ubuntu/notes/plan.md" });
+    expect(await screen.findByTestId("review-view")).toBeTruthy();
+    const slot = screen.getByTestId("file-pane-kebab-slot");
+    expect(slot.querySelector('[data-testid="markdown-mode-review"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect((slot.querySelector('[data-testid="markdown-mode-formatted"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("review-counts").textContent).toBe("1 cut · 1 reworded · 1 note");
+    expect(screen.queryByTestId("review-strike")).toBeNull();
+    expect(screen.queryByTestId("review-note-mic")).toBeNull();
+    // Plain text shows the marks as written.
+    fireEvent.click(slot.querySelector('[data-testid="markdown-mode-plain"]') as HTMLElement);
+    expect(((await screen.findByTestId("code-editor")) as HTMLTextAreaElement).value).toContain("{--Ship it.--}");
+    window.localStorage.clear();
+  });
+
   it("has no switcher for single-view types", () => {
     mockedFetch.mockResolvedValue(ok("x"));
     renderPane();

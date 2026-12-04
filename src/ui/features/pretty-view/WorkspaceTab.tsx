@@ -117,7 +117,8 @@ import {
   useMarkdownSwitchHost,
 } from "./file-viewers/FileWindowHead";
 import { isSpeakableFile } from "./file-viewers/file-speak";
-import { MarkdownSwitchHostContext } from "./markdown-mode-switch";
+import { MarkdownPlainOnlyContext, MarkdownSwitchHostContext } from "./markdown-mode-switch";
+import { useMarkdownReview } from "./file-viewers/review/use-markdown-review";
 import { saveFile } from "@/lib/save-file";
 
 // ---------------------------------------------------------------------------
@@ -551,6 +552,21 @@ function WorkspaceFileViewer({
   const bodyRef = useKeepScroll(`${editing.locked}:${editing.draftKey}`);
   const textReady =
     !skipFetch && fileState.status === "ready" && fileState.data.isText !== false;
+  // Markdown can be reviewed line by line; picking Review goes straight to
+  // marking it up (no separate Edit). Save writes the marks into the file.
+  const review = useMarkdownReview({
+    filename: file.name,
+    loaded: textReady && fileState.status === "ready" ? fileState.data.content : null,
+    draft,
+    offerAlways: true,
+    onPick:
+      canSave && editing.locked
+        ? () => {
+            setSaveError(null);
+            editing.startEditing();
+          }
+        : undefined,
+  });
   const save = async (): Promise<void> => {
     const ok = binaryDraft ? await handleSaveBytes(binaryDraft) : await handleSave(draft);
     if (ok) editing.doneEditing();
@@ -567,7 +583,8 @@ function WorkspaceFileViewer({
             filename={file.name}
             mode={viewMode}
             onModeChange={setViewMode}
-            formattedUnavailable={formattedUnavailable}
+            formattedUnavailable={formattedUnavailable || review.marked}
+            review={review.choice}
           />
         ) : null
       }
@@ -588,6 +605,7 @@ function WorkspaceFileViewer({
                 if (!done) return;
                 setBinaryDraft(null);
                 setSaveError(null);
+                review.reset();
               })
             }
             onSave={() => void save()}
@@ -633,6 +651,7 @@ function WorkspaceFileViewer({
         hideSpeakButton
         onBinaryDraftChange={setBinaryDraft}
         readOnly={readOnly || editing.locked}
+        markdownReview={review.active}
       />
     );
   }
@@ -649,7 +668,9 @@ function WorkspaceFileViewer({
     >
       {head}
       <ModalBody ref={bodyRef} className="p-0 flex flex-col px-6 pt-1 pb-4">
-        <MarkdownSwitchHostContext.Provider value={markdownHost}>{body}</MarkdownSwitchHostContext.Provider>
+        <MarkdownSwitchHostContext.Provider value={markdownHost}>
+          <MarkdownPlainOnlyContext.Provider value={review.marked}>{body}</MarkdownPlainOnlyContext.Provider>
+        </MarkdownSwitchHostContext.Provider>
         {saveError && (
           <KitBanner tone="danger" className="mt-2 shrink-0">
             {saveError}

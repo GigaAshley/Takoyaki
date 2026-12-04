@@ -29,6 +29,7 @@ import { useMarkdownEditorMode } from "./markdown-editor-mode-preference";
 import {
   FORMATTED_UNAVAILABLE_COPY,
   MarkdownModeSwitch,
+  MarkdownPlainOnlyContext,
   MarkdownSwitchHostContext,
 } from "./markdown-mode-switch";
 
@@ -315,7 +316,9 @@ function MarkdownWithSilentFailureFallback({
   // remembered choice; files the formatted editor can't show stay plain.
   const [mode] = useMarkdownEditorMode();
   const host = useContext(MarkdownSwitchHostContext);
-  const plain = mode === "plain" || hasFallenBack;
+  // Text holding review marks stays plain (see MarkdownPlainOnlyContext).
+  const plainOnly = useContext(MarkdownPlainOnlyContext);
+  const plain = mode === "plain" || hasFallenBack || plainOnly;
 
   // Wrap MdxEditor in the error boundary so a thrown exception (YAMLException
   // on malformed frontmatter is the field repro) falls back to the code

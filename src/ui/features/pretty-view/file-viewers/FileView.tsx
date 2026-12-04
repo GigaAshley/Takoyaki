@@ -17,6 +17,7 @@ import {
   type FileViewerEntry,
 } from "./registry";
 import { FileSpeakButton } from "./FileSpeakButton";
+import { ReviewView } from "./review/ReviewView";
 import { isSpeakableFile } from "./file-speak";
 import { downloadNameFromUrl, interceptDownloadLink } from "@/lib/save-file";
 
@@ -89,6 +90,11 @@ export interface FileViewProps {
    * annotations) and no Save shows. Selecting and copying still work.
    */
   readOnly?: boolean;
+  /**
+   * Markdown only: show the text in Review (line by line: cut, reword,
+   * notes) instead of the editor. The host decides (useMarkdownReview).
+   */
+  markdownReview?: boolean;
 }
 
 export function FileViewModeSwitcher({
@@ -205,6 +211,7 @@ export function FileView({
   onBinaryDraftChange,
   onSaveBytes,
   readOnly = false,
+  markdownReview = false,
 }: FileViewProps): JSX.Element {
   const entry = resolveFileViewer(filename);
   const [innerMode, setInnerMode] = useState<string | null>(null);
@@ -375,6 +382,25 @@ export function FileView({
 
   if (mode.needs === "content" && state.data.isText === false) return notice;
   if (mode.needs === "url" && !src) return notice;
+
+  if (markdownReview && mode.needs === "content" && /\.md$/i.test(filename)) {
+    return (
+      <div className="flex flex-col h-full gap-2">
+        {toolbar}
+        <div className="flex-1 min-h-0">
+          <ReviewView
+            key={readOnly ? `${filename}:review-read` : `${filename}:review`}
+            filename={filename}
+            content={draft}
+            onChange={setDraft}
+            disabled={saving}
+            readOnly={readOnly}
+          />
+        </div>
+        {saveError && <KitBanner tone="danger">{saveError}</KitBanner>}
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col h-full gap-2">
