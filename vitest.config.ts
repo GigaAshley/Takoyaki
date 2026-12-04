@@ -31,6 +31,11 @@ export default defineConfig({
     // ("Closing rpc while onUserConsoleLog was pending") though every test
     // passed. vi.spyOn(console, …) is unaffected.
     disableConsoleIntercept: true,
+    // Node 25+ ships its own localStorage/sessionStorage globals (undefined
+    // unless --localstorage-file is given), and they shadow jsdom's, so every
+    // frontend test that touches storage fails. Turn Node's off; jsdom's then
+    // takes its place. Older Nodes accept the flag as a no-op.
+    execArgv: ["--no-experimental-webstorage"],
     coverage: {
       provider: "v8",
       reporter: ["text", "html"],
