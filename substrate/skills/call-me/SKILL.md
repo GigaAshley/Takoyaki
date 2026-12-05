@@ -2,6 +2,8 @@
 name: call-me
 description: Call me when you're finished or need me
 distributed: true
+for-people: true
+needs-phone: true
 disable-model-invocation: true
 ---
 

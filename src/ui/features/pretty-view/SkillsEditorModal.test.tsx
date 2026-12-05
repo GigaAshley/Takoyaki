@@ -1131,10 +1131,11 @@ describe("SkillsEditorModal — Phase 44 SKILLED-05", () => {
     expect(screen.getByTestId("skills-editor-modal-nobody-parked")).toHaveTextContent("Nobody can use this");
   });
 
-  it("library: fleet-distributed skills get their own read-only section with fixed marks", async () => {
+  it("library: the app's own skills get their own read-only section with fixed marks", async () => {
     renderLibrary();
     const sectionEl = await screen.findByTestId("skills-editor-modal-section-distributed");
-    expect(within(sectionEl).getByText(/Installed on every machine by your administrator/)).toBeInTheDocument();
+    expect(within(sectionEl).getByText(/^From /)).toBeInTheDocument();
+    expect(within(sectionEl).getByText(/Switch one off to take it out of your Skills button on every machine/)).toBeInTheDocument();
     expect(screen.queryByTestId("skills-editor-modal-switch-you-stt")).toBeNull();
     expect(screen.getByTestId("skills-editor-modal-mark-you-stt")).toBeInTheDocument();
     expect(screen.getByTestId("skills-editor-modal-mark-agents-stt")).toBeInTheDocument();
@@ -1157,6 +1158,75 @@ describe("SkillsEditorModal — Phase 44 SKILLED-05", () => {
     fireEvent.change(screen.getByRole("searchbox", { name: "Search skills" }), { target: { value: "transcr" } });
     expect(screen.getByRole("button", { name: "Open stt" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open build" })).toBeNull();
+  });
+
+  // ── The app's own skills meant for people: a per-person You switch ─────────
+
+  const PEOPLE_SKILLS = [
+    { name: "build", description: "Builds things" },
+    { name: "cleanup", description: "Tidies role files", distributed: true as const, forPeople: true as const },
+    {
+      name: "notify-me",
+      distributed: true as const,
+      forPeople: true as const,
+      modelInvocable: false as const,
+      offForYou: true as const,
+    },
+  ];
+
+  function renderPeopleLibrary(): void {
+    (skillsApi.listSkills as ReturnType<typeof vi.fn>).mockResolvedValue(PEOPLE_SKILLS);
+    render(
+      <SkillsEditorModal
+        open={true}
+        onOpenChange={vi.fn()}
+        hostTree={HOST_TREE}
+        defaultHostId={1}
+        container={document.body}
+      />,
+    );
+  }
+
+  it("library: a for-people skill of the app's own has a You switch saved per person, Agents fixed", async () => {
+    renderPeopleLibrary();
+    await screen.findByRole("button", { name: "Open cleanup" });
+    const you = (name: string) => screen.getByTestId(`skills-editor-modal-switch-you-${name}`) as HTMLInputElement;
+    expect(you("cleanup").checked).toBe(true);
+    expect(you("notify-me").checked).toBe(false);
+    expect(screen.queryByTestId("skills-editor-modal-switch-agents-cleanup")).toBeNull();
+    expect(screen.getByTestId("skills-editor-modal-mark-agents-cleanup")).toBeInTheDocument();
+    // Switched off by this person isn't "nobody can use this".
+    expect(screen.queryByTestId("skills-editor-modal-nobody-notify-me")).toBeNull();
+    // You counts what the menu shows: build + cleanup.
+    expect(screen.getByTestId("skills-editor-modal-filter-you")).toHaveTextContent("You 2");
+  });
+
+  it("library: flipping a for-people skill's You switch saves on the account, never the file", async () => {
+    const setSwitch = vi.spyOn(skillsApi, "setPersonSkillSwitch").mockResolvedValue(undefined);
+    renderPeopleLibrary();
+    await screen.findByRole("button", { name: "Open cleanup" });
+
+    fireEvent.click(screen.getByTestId("skills-editor-modal-switch-you-cleanup"));
+    await waitFor(() => expect(setSwitch).toHaveBeenCalledWith("cleanup", false));
+    expect(skillsApi.writeSkillFile).not.toHaveBeenCalled();
+    expect(skillsApi.readSkillFile).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect((screen.getByTestId("skills-editor-modal-switch-you-cleanup") as HTMLInputElement).checked).toBe(false),
+    );
+
+    fireEvent.click(screen.getByTestId("skills-editor-modal-switch-you-notify-me"));
+    await waitFor(() => expect(setSwitch).toHaveBeenCalledWith("notify-me", true));
+    setSwitch.mockRestore();
+  });
+
+  it("library: a failed for-people switch puts it back and says so", async () => {
+    const setSwitch = vi.spyOn(skillsApi, "setPersonSkillSwitch").mockRejectedValue(new Error("offline"));
+    renderPeopleLibrary();
+    await screen.findByRole("button", { name: "Open cleanup" });
+    fireEvent.click(screen.getByTestId("skills-editor-modal-switch-you-cleanup"));
+    await screen.findByText('Couldn\'t change "cleanup"');
+    expect((screen.getByTestId("skills-editor-modal-switch-you-cleanup") as HTMLInputElement).checked).toBe(true);
+    setSwitch.mockRestore();
   });
 
   it("library: flipping a switch rewrites that skill's SKILL.md without opening it", async () => {

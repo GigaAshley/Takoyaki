@@ -71,6 +71,7 @@ import { AuthManager } from "../../utils/auth-manager.js";
 import { callerIsAdmin } from "../../instance-wide/admin.js";
 import { getInstanceWide, syncedMachineForHostRow } from "../../instance-wide/production.js";
 import { invocationFlagsOf, type InvocationFlags } from "../../utils/skill-invocation.js";
+import { setSkillSwitch, skillsSwitchedOff, userHasPhone } from "../../skills-menu/person-skill-switches.js";
 import { resolveHostById } from "../../ssh/host-resolver.js";
 import { connectOneShot } from "../../ssh/ssh-one-shot.js";
 import { execCommand } from "../../ssh/tmux-helper.js";
@@ -389,6 +390,12 @@ export type ListedSkill = {
   /** `disable-model-invocation: true` — agents won't use it on their own. */
   modelInvocable?: false;
   distributed?: true;
+  /** `for-people: true` on a distributed skill — offered in people's Skills menu. */
+  forPeople?: true;
+  /** `needs-phone: true` — offered only to someone with a phone number on file. */
+  needsPhone?: true;
+  /** A for-people skill this person switched out of their Skills menu. */
+  offForYou?: true;
 };
 
 /**
@@ -399,6 +406,10 @@ export type ListedSkill = {
  */
 const DISTRIBUTED_LINE_RE = /^distributed: *true[ \t]*$/m;
 const DISTRIBUTED_LINE_GREP = "^distributed: *true[[:blank:]]*$";
+/** A distributed skill meant for people to run — it goes in the Skills menu. */
+const FOR_PEOPLE_LINE_RE = /^for-people: *true[ \t]*$/m;
+/** Only for someone with a phone number on file (call me). */
+const NEEDS_PHONE_LINE_RE = /^needs-phone: *true[ \t]*$/m;
 
 /** True when `text` (a SKILL.md) has `distributed: true` in its frontmatter. */
 function frontmatterIsDistributed(text: string): boolean {
@@ -481,7 +492,8 @@ export function parseSkillListOutput(output: string): ListedSkill[] {
     const frontmatter = nl === -1 ? "" : record.slice(nl + 1);
     let description: string | undefined;
     let flags: InvocationFlags = {};
-    const distributed = DISTRIBUTED_LINE_RE.test(frontmatter.replace(/\r/g, ""));
+    const fmText = frontmatter.replace(/\r/g, "");
+    const distributed = DISTRIBUTED_LINE_RE.test(fmText);
     try {
       const parsed = yaml.load(frontmatter);
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
@@ -501,10 +513,41 @@ export function parseSkillListOutput(output: string): ListedSkill[] {
       // Malformed frontmatter — list the skill without a description.
     }
     const skill: ListedSkill = { name, ...(description === undefined ? {} : { description }), ...flags };
-    if (distributed) skill.distributed = true;
+    if (distributed) {
+      skill.distributed = true;
+      if (FOR_PEOPLE_LINE_RE.test(fmText)) skill.forPeople = true;
+      if (NEEDS_PHONE_LINE_RE.test(fmText)) skill.needsPhone = true;
+    }
     skills.push(skill);
   }
   return skills;
+}
+
+/**
+ * Which of the host's skills this caller sees. Distributed skills meant for
+ * people reach everyone — except a phone-only one for someone without a
+ * number — marked `offForYou` when this person switched them out of their
+ * menu. The rest of the distributed skills are listed only for an admin who
+ * asked for them (the skills window's read-only section).
+ */
+export function skillsForCaller(
+  parsed: ListedSkill[],
+  caller: { adminFullView: boolean; hasPhone: boolean; switchedOff: ReadonlySet<string> },
+): ListedSkill[] {
+  const out: ListedSkill[] = [];
+  for (const s of parsed) {
+    if (!s.distributed) {
+      out.push(s);
+      continue;
+    }
+    if (s.needsPhone && !caller.hasPhone) continue;
+    if (s.forPeople) {
+      out.push(caller.switchedOff.has(s.name) ? { ...s, offForYou: true } : s);
+    } else if (caller.adminFullView) {
+      out.push(s);
+    }
+  }
+  return out;
 }
 
 /**
@@ -512,8 +555,9 @@ export function parseSkillListOutput(output: string): ListedSkill[] {
  * -type d -printf '%f\n' | sort`. Returns empty array when the directory
  * is missing (not 404 — mirrors Phase 23 "missing = empty state").
  *
- * Distributed skills (`distributed: true`) are left out unless the caller
- * passes `includeDistributed=1` AND is an admin — then they're listed with
+ * Distributed skills (`distributed: true`) are left out unless they're meant
+ * for people (`for-people: true` — see skillsForCaller), or the caller passes
+ * `includeDistributed=1` AND is an admin — then they're all listed with
  * `distributed: true` so the skills window can show them read-only.
  */
 router.get(
@@ -613,16 +657,25 @@ router.get(
       const removing = syncedMachine
         ? new Set(await removingSkillNames(syncedMachine.machineId, hostId))
         : new Set<string>();
-      const skills = parsed
-        .filter((s) => !removing.has(s.name))
-        .filter((s) => isAdmin || !s.distributed)
-        .map((s) => (shared.has(s.name) ? { ...s, shared: true as const } : s));
+      // Phone lookup and switches only matter when a for-people skill is here.
+      const anyForPeople = parsed.some((s) => s.distributed && s.forPeople);
+      const hasPhone = anyForPeople ? await userHasPhone(userId).catch(() => false) : false;
+      const switchedOff = anyForPeople
+        ? await skillsSwitchedOff(userId).catch(() => new Set<string>())
+        : new Set<string>();
+      const skills = skillsForCaller(
+        parsed.filter((s) => !removing.has(s.name)),
+        { adminFullView: isAdmin, hasPhone, switchedOff },
+      ).map((s) => (shared.has(s.name) ? { ...s, shared: true as const } : s));
 
       sshLogger.info("skills-editor skills: listed", {
         operation: "skills_editor_skills_listed",
         hostId,
         count: skills.length,
         distributed: skills.filter((s) => s.distributed).length,
+        forPeople: skills.filter((s) => s.forPeople).length,
+        offForYou: skills.filter((s) => s.offForYou).length,
+        hasPhone,
         withDescription: skills.filter((s) => s.description !== undefined).length,
         agentOnly: skills.filter((s) => s.userInvocable === false).length,
         userOnly: skills.filter((s) => s.modelInvocable === false).length,
@@ -645,6 +698,51 @@ router.get(
           /* best-effort cleanup */
         }
       }
+    }
+  },
+);
+
+// ---------------------------------------------------------------------------
+// PUT /skills-editor/person-switch  { skill, on }
+// ---------------------------------------------------------------------------
+
+/**
+ * Switch one of Takoyaki's for-people skills in or out of the caller's own
+ * Skills menu. Saved on their account, never in the skill file — so it holds
+ * on every machine and across updates, and nobody else's menu changes.
+ */
+router.put(
+  "/person-switch",
+  authenticateJWT,
+  express.json({ limit: "4kb" }),
+  async (req: Request, res: Response): Promise<void> => {
+    const userId = (req as AuthenticatedRequest).userId;
+    const { skill, on } = (req.body ?? {}) as { skill?: unknown; on?: unknown };
+    if (!isValidSkillName(skill)) {
+      res.status(400).json({ error: "invalid skill name" });
+      return;
+    }
+    if (typeof on !== "boolean") {
+      res.status(400).json({ error: "on must be a boolean" });
+      return;
+    }
+    try {
+      await setSkillSwitch(userId, skill, on);
+      sshLogger.info("skills-editor person-switch: saved", {
+        operation: "skills_editor_person_switch",
+        userId,
+        skill,
+        on,
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      sshLogger.error("skills-editor person-switch: failed", {
+        operation: "skills_editor_person_switch_error",
+        userId,
+        skill,
+        error: err instanceof Error ? err.message : "Unknown",
+      });
+      res.status(500).json({ error: "internal" });
     }
   },
 );

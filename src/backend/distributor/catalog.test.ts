@@ -363,7 +363,7 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // Single-file skills each contribute one entry (backlog, bounty,
     // next-bounty, promote-to-coordinator all retired 2026-09-20; role
     // retired 2026-10-09).
-    const singleFileSkillSlugs = ["queue", "notify-me", "call-me"];
+    const singleFileSkillSlugs = ["notify-me", "call-me", "cleanup"];
     for (const slug of singleFileSkillSlugs) {
       const rows = skillRows.filter((e) =>
         e.bundledPath.startsWith(`/app/fleet-substrate/skills/${slug}/`),

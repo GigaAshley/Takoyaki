@@ -130,6 +130,15 @@ describe("skill-actions-store", () => {
     expect(getSkillActions(3)).toEqual([{ name: "build", description: "Builds" }]);
   });
 
+  it("leaves out the app's own skills this person switched off", async () => {
+    listSkillsMock.mockResolvedValue([
+      { name: "cleanup", distributed: true, forPeople: true },
+      { name: "notify-me", distributed: true, forPeople: true, offForYou: true },
+    ]);
+    await refreshSkillActions(4, "prefetch");
+    expect(getSkillActions(4)).toEqual([{ name: "cleanup" }]);
+  });
+
   it("settle re-checks until a switched-off shared skill leaves the host's list", async () => {
     // The host still has the old copy on the first two looks (sync pass not done).
     listSkillsMock

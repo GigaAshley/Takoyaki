@@ -37,7 +37,9 @@ import {
   type SkillEntry,
   type SkillFileEntry,
   skillFileUrl,
+  setPersonSkillSwitch,
 } from "@/api/skills-api";
+import { useBrandingConfig } from "@/branding/branding-store";
 import { slugifyRoleName } from "@/lib/slugify-role-name";
 import SkillFileTab, { type SkillFileTabData } from "./SkillFileTab";
 import { fileViewNeverNeedsContent, type BinaryDraft } from "./file-viewers/registry";
@@ -68,9 +70,12 @@ import { promptNewSkill, skillNameError } from "./new-skill-flow";
 //
 // Two views in one modal:
 //   - Library (no skill picked): every skill on the host in sections —
-//     "Shared to every host" (admins), "Your skills", "Fleet-distributed —
-//     read-only" (admins) — each row with a You and an Agents switch that
-//     save at once (read-only rows show fixed marks). Search + All/You/Agents
+//     "Shared to every host" (admins), "Your skills", the app's own skills
+//     (admins: all of them, read-only; everyone else: just the ones meant for
+//     people) — each row with a You and an Agents switch that save at once
+//     (read-only rows show fixed marks). On the app's for-people skills the
+//     You switch is the person's own: it saves on their account, not in the
+//     file, and only takes the skill out of their Skills menu. Search + All/You/Agents
 //     filter with counts. At least one switch stays on per skill; a skill
 //     already set to "nobody" on disk is flagged.
 //   - Skill (picked): back to the library, name + description, ⋯ menu
@@ -110,6 +115,9 @@ interface LibraryRow {
   instance: boolean;
   readOnly: boolean;
   flags: InvocationFlags;
+  /** The app's own for-people skill: its You switch is saved on the person's
+   *  account (in or out of their Skills menu); the file stays untouched. */
+  personal?: true;
 }
 type LibraryFilter = "all" | "you" | "agents";
 
@@ -183,6 +191,7 @@ export default function SkillsEditorModal({
   const apiHostId = selectedIsInstance ? INSTANCE_HOST_ID : selectedHostId;
   const iwItems = instanceWide?.items ?? [];
   const isAdmin = instanceWide?.isAdmin ?? false;
+  const { appName } = useBrandingConfig();
   const selectedIwItem = selectedIsInstance
     ? iwItems.find((i) => i.name === selectedSkillName) ?? null
     : null;
@@ -196,9 +205,9 @@ export default function SkillsEditorModal({
     if (skills.status !== "ready") return [];
     return skills.data.filter((s) => !s.shared);
   }, [skills]);
-  // Fleet-distributed skills (admins only — the backend leaves them out for
-  // everyone else) get their own section and are always read-only: the
-  // distributor overwrites them from the Skynet repo on every sweep.
+  // The app's own (fleet-distributed) skills get their own section and are
+  // always read-only: the distributor overwrites them on every sweep. Admins
+  // see them all; everyone else only the ones meant for people.
   const ownSkills = useMemo(() => hostSkills.filter((s) => !s.distributed), [hostSkills]);
   const distributedSkills = useMemo(() => hostSkills.filter((s) => s.distributed), [hostSkills]);
   const selectedIsDistributed =
@@ -780,6 +789,51 @@ export default function SkillsEditorModal({
     [selectedHostId, libraryBusy, patchListedFlags],
   );
 
+  // The app's own for-people skills: the You switch saves on the person's
+  // account (every machine they use) — the skill file is never written.
+  const patchOffForYou = useCallback((name: string, off: boolean): void => {
+    setSkills((prev) =>
+      prev.status === "ready"
+        ? {
+            status: "ready",
+            data: prev.data.map((e) => {
+              if (e.name !== name || !e.distributed) return e;
+              const { offForYou: _o, ...rest } = e;
+              return off ? { ...rest, offForYou: true as const } : rest;
+            }),
+          }
+        : prev,
+    );
+  }, []);
+  const handlePersonalSwitch = useCallback(
+    async (row: LibraryRow, on: boolean): Promise<void> => {
+      if (libraryBusy.has(row.name)) return;
+      setLibraryBusy((prev) => new Set(prev).add(row.name));
+      patchOffForYou(row.name, !on);
+      try {
+        await setPersonSkillSwitch(row.name, on);
+        console.info(`[skills-editor] person-switch skill=${row.name} on=${on}`);
+        if (selectedHostId != null) refreshMenuAfterSwitch(selectedHostId, row.name, "you", on);
+      } catch (err) {
+        patchOffForYou(row.name, on);
+        console.warn(
+          `[skills-editor] person-switch failed skill=${row.name} on=${on} err="${err instanceof Error ? err.message : String(err)}"`,
+        );
+        void kitAlert({
+          title: `Couldn't change "${row.name}"`,
+          body: err instanceof Error ? err.message : undefined,
+        });
+      } finally {
+        setLibraryBusy((prev) => {
+          const n = new Set(prev);
+          n.delete(row.name);
+          return n;
+        });
+      }
+    },
+    [selectedHostId, libraryBusy, patchOffForYou],
+  );
+
   // The same two switches inside an open skill: they rewrite the SKILL.md
   // already loaded there, so they wait while it has unsaved edits.
   const handleToggleInvocation = useCallback(
@@ -1165,14 +1219,19 @@ export default function SkillsEditorModal({
       rows.push({ name: s.name, description: s.description, section: "own", instance: false, readOnly: false, flags: flagsOf(s) });
     }
     for (const s of distributedSkills) {
-      rows.push({ name: s.name, description: s.description, section: "distributed", instance: false, readOnly: true, flags: flagsOf(s) });
+      const row: LibraryRow = { name: s.name, description: s.description, section: "distributed", instance: false, readOnly: true, flags: flagsOf(s) };
+      if (s.forPeople) {
+        row.personal = true;
+        row.flags = { ...row.flags, you: row.flags.you && s.offForYou !== true };
+      }
+      rows.push(row);
     }
     return rows;
   }, [isAdmin, iwItems, ownSkills, distributedSkills]);
 
-  // "You" counts what the Skills menu actually shows: fleet-distributed
-  // skills stay out of it even though /name runs them.
-  const inYourMenu = (r: LibraryRow) => r.flags.you && r.section !== "distributed";
+  // "You" counts what the Skills menu actually shows: the app's own skills
+  // stay out of it (even though /name runs them) unless meant for people.
+  const inYourMenu = (r: LibraryRow) => r.flags.you && (r.section !== "distributed" || r.personal === true);
   const counts = {
     all: libraryRows.length,
     you: libraryRows.filter(inYourMenu).length,
@@ -1203,6 +1262,18 @@ export default function SkillsEditorModal({
   const switchFor = (row: LibraryRow, which: InvocationSwitch, inSkill: boolean): JSX.Element => {
     const on = row.flags[which];
     const what = which === "you" ? "You" : "Agents";
+    if (row.personal && which === "you") {
+      return (
+        <KitSwitch
+          checked={on}
+          onCheckedChange={(next) => void handlePersonalSwitch(row, next)}
+          disabled={libraryBusy.has(row.name)}
+          aria-label={`${what} — ${row.name}`}
+          title={`In your Skills button on every machine. Off only takes it out of your menu — /${row.name} still runs.`}
+          data-testid={`skills-editor-modal-switch-${which}-${row.name}`}
+        />
+      );
+    }
     if (row.readOnly) {
       const label =
         which === "you"
@@ -1246,7 +1317,8 @@ export default function SkillsEditorModal({
   ];
 
   const renderRow = (row: LibraryRow): JSX.Element => {
-    const nobody = !row.flags.you && !row.flags.agents;
+    // A person switching off one of the app's skills only tidies their menu.
+    const nobody = !row.flags.you && !row.flags.agents && !row.personal;
     const refusedHere = refused?.name === row.name;
     // Swipe left deletes (touch) — only this host's own, editable skills.
     const swipe =
@@ -1399,8 +1471,10 @@ export default function SkillsEditorModal({
             {section("own", "Your skills")}
             {section(
               "distributed",
-              "Fleet-distributed — read-only",
-              "Installed on every machine by your administrator. They run with /name but stay out of your Skills button.",
+              isAdmin ? "Fleet-distributed — read-only" : `From ${appName}`,
+              isAdmin
+                ? `Installed on every machine with ${appName}. Ones with a You switch are in people's Skills buttons — each person can switch them out of their own; the rest run with /name only.`
+                : "Built in. Switch one off to take it out of your Skills button on every machine.",
             )}
             {visibleRows.length === 0 ? <KitEmpty title="No skills match." /> : null}
           </ModalBody>
@@ -1560,7 +1634,9 @@ export default function SkillsEditorModal({
     selectedRow == null ? null : selectedRow.readOnly ? (
       <KitBanner tone="info" data-testid="skills-editor-modal-readonly-banner">
         {selectedRow.section === "distributed"
-          ? "Fleet-distributed — installed on every machine by your administrator. It's view-only here."
+          ? selectedRow.personal
+            ? `Built into ${appName} — view-only here. Its switch in the list takes it in or out of your Skills button.`
+            : "Fleet-distributed — installed on every machine by your administrator. It's view-only here."
           : "Shared and kept in step by an admin — use it like your own; only an admin can change it."}
       </KitBanner>
     ) : (

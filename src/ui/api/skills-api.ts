@@ -13,7 +13,9 @@ import { authApi, handleApiError } from "@/main-axios";
 /**
  * `userInvocable: false` = frontmatter `user-invocable: false` (agent-only).
  * `distributed: true` = frontmatter `distributed: true` (fleet-distributor
- * owned, read-only); only listed with `includeDistributed`, for admins.
+ * owned, read-only). Listed for everyone when `forPeople` (meant for people to
+ * run — it goes in the Skills menu); the rest only with `includeDistributed`,
+ * for admins.
  */
 export type SkillEntry = {
   name: string;
@@ -22,6 +24,12 @@ export type SkillEntry = {
   /** `disable-model-invocation: true` — agents won't use it on their own. */
   modelInvocable?: false;
   distributed?: true;
+  /** A distributed skill meant for people to run — offered in the Skills menu. */
+  forPeople?: true;
+  /** Offered only to someone with a phone number on file. */
+  needsPhone?: true;
+  /** This person switched it out of their Skills menu (saved on their account). */
+  offForYou?: true;
   /** This folder is the host's copy of a shared skill (only set on hosts
    *  that receive shared skills). */
   shared?: true;
@@ -93,6 +101,19 @@ export async function listSkills(
   } catch (error) {
     handleApiError(error, "list skills for host");
     throw error; // unreachable — handleApiError throws; satisfies TS return type
+  }
+}
+
+/**
+ * PUT /skills-editor/person-switch — switch one of the app's own for-people
+ * skills in or out of this person's Skills menu, on every machine they use.
+ */
+export async function setPersonSkillSwitch(skill: string, on: boolean): Promise<void> {
+  try {
+    await authApi.put("/skills-editor/person-switch", { skill, on });
+  } catch (error) {
+    handleApiError(error, "change skill switch");
+    throw error; // unreachable
   }
 }
 

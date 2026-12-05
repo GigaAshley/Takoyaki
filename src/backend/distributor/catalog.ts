@@ -276,15 +276,8 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
 
   // --- single-file skills (1 row, one SKILL.md each; promote-to-coordinator
   //     retired 2026-09-20 with the coord-as-mode retirement; role retired
-  //     2026-10-09 with the role-history retirement — installed copies are
-  //     removed by run-bootstrap.ts RETIRED_SUBSTRATE_FILES) ---
-  {
-    slug: "queue-skill",
-    sourceKind: "bundled",
-    bundledPath: "/app/fleet-substrate/skills/queue/SKILL.md",
-    installPath: "~/.claude/skills/queue/SKILL.md",
-    restartHook: null,
-  },
+  //     2026-10-09 with the role-history retirement; queue retired — installed
+  //     copies are removed by run-bootstrap.ts RETIRED_SUBSTRATE_FILES) ---
   // done-bell (campaign notify-when-done): the two skills the composer's bell
   // sends while an agent works — the agent reaches the user when it's done or
   // needs them. Person-started only (disable-model-invocation).
@@ -309,6 +302,15 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/sensor-development/SKILL.md",
     installPath: "~/.claude/skills/sensor-development/SKILL.md",
+    restartHook: null,
+  },
+  // cleanup: reviews a role or identity file and proposes tidy-ups for the
+  // user to approve. For people (Skills menu) and agents alike.
+  {
+    slug: "cleanup-skill",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/skills/cleanup/SKILL.md",
+    installPath: "~/.claude/skills/cleanup/SKILL.md",
     restartHook: null,
   },
   // desktop: tells the agent when + how to use its per-identity virtual

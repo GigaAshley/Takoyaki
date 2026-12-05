@@ -45,6 +45,8 @@ function normalize(entries: SkillEntry[]): SkillActionEntry[] {
     // Agent-only skills (`user-invocable: false`) can't be run by the user,
     // so the Skills menu leaves them out.
     .filter((e) => e.userInvocable !== false)
+    // The app's own skills this person switched out of their menu.
+    .filter((e) => e.offForYou !== true)
     .map((e) =>
       typeof e.description === "string" && e.description.length > 0
         ? { name: e.name, description: e.description }

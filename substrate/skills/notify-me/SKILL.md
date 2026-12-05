@@ -2,6 +2,7 @@
 name: notify-me
 description: Notify me when you're finished or need me
 distributed: true
+for-people: true
 disable-model-invocation: true
 ---
 

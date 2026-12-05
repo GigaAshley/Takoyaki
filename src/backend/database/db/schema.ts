@@ -859,6 +859,7 @@ export const userPreferences = sqliteTable("user_preferences", {
   voiceModeSendPhrase: text("voice_mode_send_phrase"),  // spoken send phrase for "phrase" mode (null → "over")
   voiceModePauseSeconds: integer("voice_mode_pause_seconds"),  // "timed" mode silence length in whole seconds (null → 3)
   whatsNewSeen: text("whats_new_seen"),  // JSON array of seen what's-new note ids (null → not yet counted; see whats-new-state.ts)
+  skillsSwitchedOff: text("skills_switched_off"),  // JSON array of Takoyaki skill names this person switched out of their Skills menu (null → none)
   updatedAt: text("updated_at")
     .notNull()
     .default(sql`CURRENT_TIMESTAMP`),
