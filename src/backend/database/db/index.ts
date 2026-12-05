@@ -547,7 +547,7 @@ async function initializeCompleteDatabase(): Promise<void> {
         voice_mode_send_phrase TEXT,                           -- voice mode send phrase; NULL → 'over'
         voice_mode_pause_seconds INTEGER,                      -- voice mode timed silence length; NULL → 3
         whats_new_seen TEXT,                                   -- JSON array of seen what's-new note ids; NULL → not yet counted
-        skills_switched_off TEXT,                              -- JSON array of Takoyaki skills switched out of the Skills menu; NULL → none
+        skills_switched_off TEXT,                              -- JSON array of the app's own skills switched out of the Skills menu; NULL → none
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
     );

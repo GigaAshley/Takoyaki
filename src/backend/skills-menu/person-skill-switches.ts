@@ -1,4 +1,4 @@
-// Takoyaki's own skills meant for people (`for-people: true`) show in each
+// The app's own skills meant for people (`for-people: true`) show in each
 // person's Skills menu unless that person switched them off. The switch is a
 // preference on the person's account — never a change to the skill file,
 // which the distributor owns — so it reaches every machine they use and no
@@ -57,7 +57,7 @@ export async function userHasPhone(userId: string): Promise<boolean> {
   return typeof row?.phoneE164 === "string" && row.phoneE164.length > 0;
 }
 
-/** Switch one of Takoyaki's skills on or off in this person's menu. */
+/** Switch one of the app's own skills on or off in this person's menu. */
 export async function setSkillSwitch(userId: string, skill: string, on: boolean): Promise<void> {
   const { exists, raw } = readRow(userId);
   const next = applySwitch(raw, skill, on);

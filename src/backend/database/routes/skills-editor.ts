@@ -712,7 +712,7 @@ router.get(
 // ---------------------------------------------------------------------------
 
 /**
- * Switch one of Takoyaki's for-people skills in or out of the caller's own
+ * Switch one of the app's own for-people skills in or out of the caller's own
  * Skills menu. Saved on their account, never in the skill file — so it holds
  * on every machine and across updates, and nobody else's menu changes.
  */
