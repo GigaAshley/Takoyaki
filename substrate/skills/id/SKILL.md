@@ -86,6 +86,9 @@ done, superseded, or stale, say so and pause.
 
 ## Keeping the role file lean — shape guardrails
 
+To review a role or identity file for bloat or stale facts, use the
+`cleanup` skill.
+
 **Format: atomic facts, not prose.** One line per rule / preference /
 directive — just the directive itself. No attribution, date, or
 incident-description of what led to it; they bloat the file without helping
@@ -1343,6 +1346,9 @@ crown, then gear.
     already set to neither on disk shows "Nobody can use this". **New
     skill** (top right) asks for a name and a description, then opens the
     new skill.
+    The app's own skills meant for people (notify me, call me, cleanup)
+    show here too; their **You** switch only takes them out of that
+    person's own Skills button, on every machine, and never changes the file.
     **Shared** skills (kept in step by an admin) have their
     own section at the top: everyone uses them like their own (Skills
     button, `/<name>`, agents), but only an admin can change them, except
@@ -1877,7 +1883,7 @@ crown, then gear.
   in the composer's row, just right of the paperclip. Tapping it opens a
   menu listing the skills on the box this agent runs on — the skills whose
   **You** switch is on in the footer's lightning-bolt Skills editor
-  (fleet-distributed ones stay out), alphabetical, each its name over its
+  (of the app's own skills, only those meant for people), alphabetical, each its name over its
   description (up to two lines). A search field on top
   (focused on open, except on touch screens) filters by name and
   description; after typing a search, Enter runs the top match. Tapping a skill sends `/<skill-name>` at once;
