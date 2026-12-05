@@ -52,7 +52,7 @@ import {
   setModelInvocationDisabled,
   setUserInvocationDisabled,
 } from "./skill-frontmatter";
-import { refreshSkillActions, settleSkillActions } from "./skill-actions-store";
+import { knownSkillActionHosts, refreshSkillActions, settleSkillActions } from "./skill-actions-store";
 import {
   INSTANCE_HOST_ID,
   listInstanceWide,
@@ -813,7 +813,11 @@ export default function SkillsEditorModal({
       try {
         await setPersonSkillSwitch(row.name, on);
         console.info(`[skills-editor] person-switch skill=${row.name} on=${on}`);
+        // Saved on the account, so every machine's menu changes, not just this one.
         if (selectedHostId != null) refreshMenuAfterSwitch(selectedHostId, row.name, "you", on);
+        for (const hostId of knownSkillActionHosts()) {
+          if (hostId !== selectedHostId) void refreshSkillActions(hostId, "person-switch");
+        }
       } catch (err) {
         patchOffForYou(row.name, on);
         console.warn(

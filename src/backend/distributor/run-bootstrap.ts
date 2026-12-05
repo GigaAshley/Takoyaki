@@ -531,7 +531,6 @@ export const GSD_MONITOR_STRIP_JQ =
  *
  *   - .claude/skills/role/SKILL.md — /role skill, retired 2026-10-09 with
  *     the role-history retirement.
- *   - .claude/skills/queue/SKILL.md — /queue skill, retired.
  *   - interactive-messages widget system, retired 2026-10-25: the GC script
  *     and the create-widget port lock (the skill folder itself is a tree,
  *     below).
@@ -556,7 +555,6 @@ export const GSD_MONITOR_STRIP_JQ =
  */
 export const RETIRED_SUBSTRATE_FILES = [
   ".claude/skills/role/SKILL.md",
-  ".claude/skills/queue/SKILL.md",
   // convo-scoped apps: the app unit template moved to templates/units/. Left
   // in place it would be copied into every new app folder with the starter.
   ".claude/skills/app-development/templates/app-starter/app-SLUG.service.template",
@@ -567,7 +565,23 @@ export const CONTEXT_WATCH_RETIRED = ".local/bin/context-watch";
 /** Removes the context watch only once the installed ambient-monitor no longer mentions it. */
 export const CONTEXT_WATCH_RETIRE_CMD =
   `grep -q context-watch "$HOME/.local/bin/ambient-monitor" 2>/dev/null || rm -f "$HOME/${CONTEXT_WATCH_RETIRED}"`;
-export const RETIRED_SUBSTRATE_DIRS = [".claude/skills/role", ".claude/skills/queue"] as const;
+export const RETIRED_SUBSTRATE_DIRS = [".claude/skills/role"] as const;
+/**
+ * Retired skills whose name a person may since have reused for a skill of
+ * their own: the installed SKILL.md is removed only while it still carries
+ * `distributed: true` (the shipped copy), then the folder only if empty.
+ */
+export const RETIRED_DISTRIBUTED_SKILLS = ["queue"] as const;
+export const RETIRED_DISTRIBUTED_SKILL_MARKER = "^distributed: *true[[:blank:]]*$";
+export const RETIRED_DISTRIBUTED_SKILL_MARKER_RE = /^distributed: *true[ \t]*$/m;
+/** Shell: remove a retired skill's shipped copy, never a person's own. */
+export function retiredDistributedSkillCmd(name: string): string {
+  const dir = `"$HOME/.claude/skills/${name}"`;
+  return (
+    `if grep -qs '${RETIRED_DISTRIBUTED_SKILL_MARKER}' ${dir}/SKILL.md; then rm -f ${dir}/SKILL.md; fi; ` +
+    `rmdir ${dir} 2>/dev/null || true`
+  );
+}
 export const RETIRED_IDENTITY_STATE_FILES = [
   ".recycled-at",
   "ctxwatch/.state/ctxwatch.pid",
@@ -1151,6 +1165,7 @@ export async function runBootstrapForHost(
       ...RETIRED_SUBSTRATE_FILES.map((rel) => `rm -f "$HOME/${rel}"`),
       ...RETIRED_SUBSTRATE_TREES.map((rel) => `rm -rf "$HOME/${rel}"`),
       ...RETIRED_SUBSTRATE_DIRS.map((rel) => `rmdir "$HOME/${rel}" 2>/dev/null || true`),
+      ...RETIRED_DISTRIBUTED_SKILLS.map(retiredDistributedSkillCmd),
       CONTEXT_WATCH_RETIRE_CMD,
       ...RETIRED_IDENTITY_STATE_FILES.map((rel) => `rm -f "$HOME"/fleet/identities/*/${rel}`),
       ...RETIRED_IDENTITY_STATE_DIRS.map(

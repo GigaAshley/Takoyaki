@@ -71,7 +71,12 @@ import { AuthManager } from "../../utils/auth-manager.js";
 import { callerIsAdmin } from "../../instance-wide/admin.js";
 import { getInstanceWide, syncedMachineForHostRow } from "../../instance-wide/production.js";
 import { invocationFlagsOf, type InvocationFlags } from "../../utils/skill-invocation.js";
-import { setSkillSwitch, skillsSwitchedOff, userHasPhone } from "../../skills-menu/person-skill-switches.js";
+import {
+  setSkillSwitch,
+  skillsSwitchedOff,
+  TooManySwitchedOffError,
+  userHasPhone,
+} from "../../skills-menu/person-skill-switches.js";
 import { resolveHostById } from "../../ssh/host-resolver.js";
 import { connectOneShot } from "../../ssh/ssh-one-shot.js";
 import { execCommand } from "../../ssh/tmux-helper.js";
@@ -736,6 +741,10 @@ router.put(
       });
       res.json({ ok: true });
     } catch (err) {
+      if (err instanceof TooManySwitchedOffError) {
+        res.status(400).json({ error: err.message });
+        return;
+      }
       sshLogger.error("skills-editor person-switch: failed", {
         operation: "skills_editor_person_switch_error",
         userId,

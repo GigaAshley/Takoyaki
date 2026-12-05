@@ -22,13 +22,25 @@ export function parseSwitchedOff(raw: string | null | undefined): string[] {
   }
 }
 
-/** The new stored list after switching `skill` on or off, or null when unchanged. */
+export class TooManySwitchedOffError extends Error {
+  constructor() {
+    super(`at most ${SKILLS_SWITCHED_OFF_MAX} skills can be switched off`);
+    this.name = "TooManySwitchedOffError";
+  }
+}
+
+/**
+ * The new stored list after switching `skill` on or off, or null when
+ * unchanged. Throws TooManySwitchedOffError rather than quietly switching an
+ * older one back on.
+ */
 export function applySwitch(raw: string | null | undefined, skill: string, on: boolean): string | null {
   const current = parseSwitchedOff(raw);
   const has = current.includes(skill);
   if (on ? !has : has) return null;
+  if (!on && current.length >= SKILLS_SWITCHED_OFF_MAX) throw new TooManySwitchedOffError();
   const next = on ? current.filter((n) => n !== skill) : [...current, skill];
-  return JSON.stringify(next.slice(-SKILLS_SWITCHED_OFF_MAX));
+  return JSON.stringify(next);
 }
 
 function readRow(userId: string): { exists: boolean; raw: string | null } {

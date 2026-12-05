@@ -121,6 +121,8 @@ import {
   RETIRED_IDENTITY_STATE_DIRS,
   CONTEXT_WATCH_RETIRED,
   USAGE_REPORTER_RETIRED_DIR,
+  RETIRED_DISTRIBUTED_SKILLS,
+  RETIRED_DISTRIBUTED_SKILL_MARKER_RE,
 } from "./run-bootstrap.js";
 import { migrateRolesKeyUnder } from "./roles-key-migration.js";
 import { migrateRoleSkillsUnder, logRoleSkillsMigration } from "./role-skills-migration.js";
@@ -678,6 +680,15 @@ async function removeRetiredSubstrateFilesLocally(host: {
   for (const rel of RETIRED_SUBSTRATE_FILES) {
     await unlinkQuiet("unlink", path.join(homeRoot, rel));
   }
+  // A retired skill's name may since be someone's own skill: only the
+  // shipped copy (still marked distributed) goes.
+  for (const name of RETIRED_DISTRIBUTED_SKILLS) {
+    const skillMd = path.join(homeRoot, ".claude/skills", name, "SKILL.md");
+    const text = await fs.readFile(skillMd, "utf-8").catch(() => null);
+    if (text !== null && RETIRED_DISTRIBUTED_SKILL_MARKER_RE.test(text.replace(/\r/g, ""))) {
+      await unlinkQuiet("unlink_retired_skill", skillMd);
+    }
+  }
   for (const rel of RETIRED_SUBSTRATE_TREES) {
     const target = path.join(homeRoot, rel);
     try {
@@ -697,6 +708,7 @@ async function removeRetiredSubstrateFilesLocally(host: {
     }
   };
   for (const rel of RETIRED_SUBSTRATE_DIRS) await rmdirIfEmpty(path.join(homeRoot, rel));
+  for (const name of RETIRED_DISTRIBUTED_SKILLS) await rmdirIfEmpty(path.join(homeRoot, ".claude/skills", name));
   // The context watch goes only once the installed ambient-monitor no longer
   // starts it (see CONTEXT_WATCH_RETIRED in run-bootstrap.ts).
   let monitorStillStartsIt = false;

@@ -1061,6 +1061,24 @@ describe("BR2 — bootstrap patches settings.json + runs gsd-context-monitor cle
     await expect(fs.access(path.join(tmpRoot, ".claude/skills"))).resolves.toBeUndefined();
   });
 
+  it("retired queue skill: the shipped copy goes, someone's own queue skill stays", async () => {
+    process.env.SKYNET_PUBLIC_URL = "https://skynet.example.com";
+    const queueDir = path.join(tmpRoot, ".claude/skills/queue");
+    await fs.mkdir(queueDir, { recursive: true });
+    await fs.writeFile(path.join(queueDir, "SKILL.md"), "---\nname: queue\ndistributed: true\n---\n");
+    let { bootstrapFleetSubstrateLocally } = await importFresh();
+    let result = await bootstrapFleetSubstrateLocally(host);
+    expect(result.hadError).toBe(false);
+    await expect(fs.access(queueDir)).rejects.toThrow();
+
+    await fs.mkdir(queueDir, { recursive: true });
+    await fs.writeFile(path.join(queueDir, "SKILL.md"), "---\nname: queue\ndescription: mine\n---\n");
+    ({ bootstrapFleetSubstrateLocally } = await importFresh());
+    result = await bootstrapFleetSubstrateLocally(host);
+    expect(result.hadError).toBe(false);
+    await expect(fs.readFile(path.join(queueDir, "SKILL.md"), "utf-8")).resolves.toContain("description: mine");
+  });
+
   it("retired substrate cleanup: folder with hand-added files is kept (only SKILL.md removed)", async () => {
     process.env.SKYNET_PUBLIC_URL = "https://skynet.example.com";
     const roleDir = path.join(tmpRoot, ".claude/skills/role");

@@ -48,7 +48,8 @@
  *     - 1 row for id/           (SKILL.md; 3 companions retired 2026-09-20
  *       with coord-as-mode retirement — coordinator became its own role)
  *     - 2 rows for agent-relay/ (SKILL.md + recv.sh)
- *     - 3 rows for the single-file skills (queue, notify-me, call-me) — backlog, bounty,
+ *     - 3 rows for the single-file skills (notify-me, call-me, cleanup; queue
+ *       retired 2026-12-05) — backlog, bounty,
  *       and next-bounty retired 2026-09-20 with the bounty-concept
  *       retirement; promote-to-coordinator retired 2026-09-20 with the
  *       coord-as-mode retirement; role retired 2026-10-09 with the
@@ -276,8 +277,9 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
 
   // --- single-file skills (1 row, one SKILL.md each; promote-to-coordinator
   //     retired 2026-09-20 with the coord-as-mode retirement; role retired
-  //     2026-10-09 with the role-history retirement; queue retired — installed
-  //     copies are removed by run-bootstrap.ts RETIRED_SUBSTRATE_FILES) ---
+  //     2026-10-09 with the role-history retirement — installed copies are
+  //     removed by run-bootstrap.ts RETIRED_SUBSTRATE_FILES; queue retired
+  //     2026-12-05, its shipped copy removed via RETIRED_DISTRIBUTED_SKILLS) ---
   // done-bell (campaign notify-when-done): the two skills the composer's bell
   // sends while an agent works — the agent reaches the user when it's done or
   // needs them. Person-started only (disable-model-invocation).

@@ -485,6 +485,11 @@ describe("runBootstrapForHost", () => {
     for (const rel of RETIRED_SUBSTRATE_DIRS) {
       expect(cleanupCmd).toContain(`rmdir "$HOME/${rel}" 2>/dev/null || true`);
     }
+    // A retired skill's SKILL.md goes only while it's still the shipped copy.
+    expect(cleanupCmd).toContain(
+      `if grep -qs '^distributed: *true[[:blank:]]*$' "$HOME/.claude/skills/queue"/SKILL.md; then rm -f "$HOME/.claude/skills/queue"/SKILL.md; fi`,
+    );
+    expect(cleanupCmd).not.toContain(`rm -f "$HOME/.claude/skills/queue/SKILL.md"`);
     // Recursive delete only for the explicitly whole-tree retirements —
     // never for a RETIRED_SUBSTRATE_DIRS folder.
     const rmRfLines = cleanupCmd.split("\n").filter((l) => l.includes("rm -rf"));

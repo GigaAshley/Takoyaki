@@ -2,7 +2,12 @@ import { describe, it, expect, vi } from "vitest";
 
 vi.mock("../database/db/index.js", () => ({ db: {}, DatabaseSaveTrigger: { forceSave: vi.fn() } }));
 
-import { applySwitch, parseSwitchedOff, SKILLS_SWITCHED_OFF_MAX } from "./person-skill-switches.js";
+import {
+  applySwitch,
+  parseSwitchedOff,
+  SKILLS_SWITCHED_OFF_MAX,
+  TooManySwitchedOffError,
+} from "./person-skill-switches.js";
 
 describe("person skill switches", () => {
   it("no record or a bad record means everything is on", () => {
@@ -24,8 +29,9 @@ describe("person skill switches", () => {
     expect(applySwitch('["cleanup"]', "cleanup", false)).toBeNull();
   });
 
-  it("keeps the list bounded", () => {
+  it("refuses past the cap instead of switching an older one back on", () => {
     const many = JSON.stringify(Array.from({ length: SKILLS_SWITCHED_OFF_MAX }, (_, i) => `s${i}`));
-    expect(JSON.parse(applySwitch(many, "new", false)!)).toHaveLength(SKILLS_SWITCHED_OFF_MAX);
+    expect(() => applySwitch(many, "new", false)).toThrow(TooManySwitchedOffError);
+    expect(JSON.parse(applySwitch(many, "s0", true)!)).toHaveLength(SKILLS_SWITCHED_OFF_MAX - 1);
   });
 });

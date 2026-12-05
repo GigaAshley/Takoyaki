@@ -10,7 +10,7 @@
  * the shape source of truth these assertions derive from.
  */
 import { describe, it, expect } from "vitest";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   FLEET_SUBSTRATE_CATALOG,
@@ -551,5 +551,21 @@ describe("retired substrate paths", () => {
     ).toBe(false);
     expect(RETIRED_SUBSTRATE_FILES).toContain(".claude/skills/role/SKILL.md");
     expect(RETIRED_SUBSTRATE_DIRS).toContain(".claude/skills/role");
+  });
+
+  it("the for-people skills are exactly notify-me, call-me and cleanup, all runnable by people", () => {
+    const root = resolve(REPO_ROOT, "substrate", "skills");
+    const forPeople: string[] = [];
+    for (const name of readdirSync(root)) {
+      const md = resolve(root, name, "SKILL.md");
+      if (!existsSync(md)) continue;
+      const fm = readFileSync(md, "utf-8").split(/^---$/m)[1] ?? "";
+      if (/^for-people: *true[ \t]*$/m.test(fm)) {
+        forPeople.push(name);
+        expect(fm, `${name} is for people, so it can't be agent-only`).not.toMatch(/^user-invocable: *false/m);
+        expect(fm, `${name} is for people, so it must be distributed`).toMatch(/^distributed: *true/m);
+      }
+    }
+    expect(forPeople.sort()).toEqual(["call-me", "cleanup", "notify-me"]);
   });
 });

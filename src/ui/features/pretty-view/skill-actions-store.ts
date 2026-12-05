@@ -105,7 +105,15 @@ function getByKey(key: string): SkillActionEntry[] | null {
  */
 export function refreshSkillActions(
   hostId: number,
-  reason: "prefetch" | "menu-open" | "page-visible" | "invocation-toggle" | "invocation-settle" | "rename" | "new-skill",
+  reason:
+    | "prefetch"
+    | "menu-open"
+    | "page-visible"
+    | "invocation-toggle"
+    | "invocation-settle"
+    | "rename"
+    | "new-skill"
+    | "person-switch",
   opts: { fresh?: boolean } = {},
 ): Promise<boolean> {
   const key = lsKey(hostId);
@@ -139,6 +147,21 @@ export function refreshSkillActions(
     });
   inFlight.set(key, p);
   return p;
+}
+
+/**
+ * The hosts this user's menu lists are remembered for in this app load —
+ * an account-wide switch changes all of them.
+ */
+export function knownSkillActionHosts(): number[] {
+  const prefix = `${LS_PREFIX}:${getCurrentUser() ?? "__anon"}:`;
+  const ids = new Set<number>();
+  for (const key of memory.keys()) {
+    if (!key.startsWith(prefix)) continue;
+    const id = Number(key.slice(prefix.length));
+    if (Number.isInteger(id) && id > 0) ids.add(id);
+  }
+  return [...ids];
 }
 
 /**

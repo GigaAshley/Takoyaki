@@ -14,6 +14,7 @@ vi.mock("@/state/user-scoped-cache", () => ({
 import {
   __resetSkillActionsStoreForTests,
   getSkillActions,
+  knownSkillActionHosts,
   refreshSkillActions,
   settleSkillActions,
   useSkillActions,
@@ -128,6 +129,15 @@ describe("skill-actions-store", () => {
     ]);
     await refreshSkillActions(3, "prefetch");
     expect(getSkillActions(3)).toEqual([{ name: "build", description: "Builds" }]);
+  });
+
+  it("knows which hosts this user's menus are remembered for", async () => {
+    listSkillsMock.mockResolvedValue([{ name: "build" }]);
+    await refreshSkillActions(11, "prefetch");
+    await refreshSkillActions(12, "prefetch");
+    expect(knownSkillActionHosts().sort()).toEqual([11, 12]);
+    currentUser = "quinn";
+    expect(knownSkillActionHosts()).toEqual([]);
   });
 
   it("leaves out the app's own skills this person switched off", async () => {
