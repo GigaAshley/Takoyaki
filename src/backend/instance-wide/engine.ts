@@ -119,7 +119,8 @@ export class PromoteError extends Error {
       | "exists"
       | "unsafe"
       | "reserved"
-      | "bad_machines",
+      | "bad_machines"
+      | "unreadable",
     message: string,
   ) {
     super(message);
@@ -960,7 +961,13 @@ export class InstanceWideEngine {
             `the folder has ${paths.length} files / ${(bytes / 1024 / 1024).toFixed(1)} MB; the limit is ${MAX_ITEM_FILES} files / ${Math.round(MAX_ITEM_BYTES / 1024 / 1024)} MB — clean it up first`,
           );
         }
-        const files = await hostOps.readFiles(ch, dir, paths);
+        let files: Map<string, Buffer>;
+        try {
+          files = await hostOps.readFiles(ch, dir, paths);
+        } catch (err) {
+          const why = err instanceof Error ? err.message : "unknown error";
+          throw new PromoteError("unreadable", `couldn't read the ${kind} folder on ${machine.hostName}: ${why}`);
+        }
         await this.store.putItem(kind, name, files, probe.modes);
         const master = await this.store.manifest(kind, name);
 

@@ -153,22 +153,76 @@ export async function existingFolders(ch: SshChannel, relDirs: string[]): Promis
   return new Set(out.split("\n").filter((l) => l && l !== "@END"));
 }
 
-/** Read files; throws if any one of them can't be read (never yields empty bytes). */
+/**
+ * Raw bytes read per command. A machine's helper cuts a command's output off
+ * at 8 MB, and base64 grows bytes by a third, so this leaves room to spare.
+ */
+export const MAX_READ_BYTES_PER_COMMAND = 4 * 1024 * 1024;
+
+/** Sizes of regular files inside the folder; throws if any one isn't one. */
+async function fileSizes(ch: SshChannel, relDir: string, paths: string[]): Promise<Map<string, number>> {
+  const sizes = new Map<string, number>();
+  for (const batch of chunk(paths, MAX_PATHS_PER_COMMAND)) {
+    const out = await run(
+      ch,
+      `iw_dir ${shq(relDir)} || { echo UNSAFE; exit 1; }; cd "$D" || exit 1; ` +
+        `for f in ${batch.map(shq).join(" ")}; do ` +
+        `if [ -f "$f" ] && [ ! -L "$f" ] && iw_in "$f" && s=$(stat -c %s -- "$f"); then ` +
+        `printf '@S %s %s\\n' "$s" "$f"; else printf '@X %s\\n' "$f"; fi; done; echo '@END'`,
+    );
+    if (!out.endsWith("@END")) throw new Error(`could not list files in ${relDir}`);
+    for (const line of out.split("\n")) {
+      if (line.startsWith("@X ")) throw new Error(`could not read ${relDir}/${line.slice(3)}`);
+      const m = /^@S (\d+) (.+)$/.exec(line);
+      if (m) sizes.set(m[2], parseInt(m[1], 10));
+    }
+  }
+  return sizes;
+}
+
+/**
+ * Read files; throws if any one of them can't be read (never yields empty
+ * bytes). Small files share a command up to MAX_READ_BYTES_PER_COMMAND; a
+ * bigger file is read in pieces of that size.
+ */
 export async function readFiles(
   ch: SshChannel,
   relDir: string,
   paths: string[],
 ): Promise<Map<string, Buffer>> {
   const files = new Map<string, Buffer>();
-  for (const batch of chunk(paths, MAX_PATHS_PER_COMMAND)) {
+  const sizes = await fileSizes(ch, relDir, paths);
+
+  const batches: string[][] = [];
+  const large: string[] = [];
+  let batch: string[] = [];
+  let batchBytes = 0;
+  for (const p of paths) {
+    const size = sizes.get(p);
+    if (size === undefined) throw new Error(`could not read ${relDir}/${p}`);
+    if (size > MAX_READ_BYTES_PER_COMMAND) {
+      large.push(p);
+      continue;
+    }
+    if (batch.length > 0 && (batch.length >= MAX_PATHS_PER_COMMAND || batchBytes + size > MAX_READ_BYTES_PER_COMMAND)) {
+      batches.push(batch);
+      batch = [];
+      batchBytes = 0;
+    }
+    batch.push(p);
+    batchBytes += size;
+  }
+  if (batch.length > 0) batches.push(batch);
+
+  for (const b of batches) {
     const out = await run(
       ch,
       `iw_dir ${shq(relDir)} || { echo UNSAFE; exit 1; }; cd "$D" || exit 1; ` +
-        `for f in ${batch.map(shq).join(" ")}; do ` +
+        `for f in ${b.map(shq).join(" ")}; do ` +
         `if [ -f "$f" ] && [ ! -L "$f" ] && iw_in "$f" && b=$(base64 -w0 -- "$f"); then ` +
         `printf '@F %s\\n%s\\n' "$f" "$b"; else printf '@X %s\\n' "$f"; fi; done; echo '@END'`,
     );
-    if (!out.endsWith("@END")) throw new Error(`could not read files in ${relDir}`);
+    if (!out.endsWith("@END")) throw new Error(`could not read files in ${relDir} (output cut off)`);
     const lines = out.split("\n");
     for (let i = 0; i < lines.length; i++) {
       if (lines[i].startsWith("@X ")) throw new Error(`could not read ${relDir}/${lines[i].slice(3)}`);
@@ -177,6 +231,28 @@ export async function readFiles(
       i++;
     }
   }
+
+  for (const p of large) {
+    const size = sizes.get(p) ?? 0;
+    const pieces: Buffer[] = [];
+    for (let offset = 0; offset < size; offset += MAX_READ_BYTES_PER_COMMAND) {
+      const out = await run(
+        ch,
+        `iw_dir ${shq(relDir)} || { echo UNSAFE; exit 1; }; cd "$D" || exit 1; f=${shq(p)}; ` +
+          `if [ -f "$f" ] && [ ! -L "$f" ] && iw_in "$f" && ` +
+          `b=$(tail -c +${offset + 1} -- "$f" | head -c ${MAX_READ_BYTES_PER_COMMAND} | base64 -w0); then ` +
+          `printf '@F\\n%s\\n' "$b"; else echo '@X'; fi; echo '@END'`,
+      );
+      const lines = out.split("\n");
+      if (!out.endsWith("@END") || lines[0] !== "@F") throw new Error(`could not read ${relDir}/${p}`);
+      pieces.push(Buffer.from(lines[1] ?? "", "base64"));
+    }
+    const bytes = Buffer.concat(pieces);
+    // A file that changed size mid-read would come back stitched from two versions.
+    if (bytes.length !== size) throw new Error(`${relDir}/${p} changed while it was being read`);
+    files.set(p, bytes);
+  }
+
   for (const p of paths) {
     if (!files.has(p)) throw new Error(`could not read ${relDir}/${p}`);
   }
