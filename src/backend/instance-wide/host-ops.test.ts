@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { existingFolders } from "./host-ops.js";
 import type { SshChannel } from "../fleet-status/ssh-poll-orchestrator.js";
 
@@ -16,6 +16,11 @@ describe("host-ops exec timeout", () => {
 
 describe("readFiles over a machine helper that cuts output off at 8 MB", () => {
   const HELPER_CAP = 8 * 1024 * 1024;
+  const homes: string[] = [];
+  afterEach(async () => {
+    const { rmSync } = await import("node:fs");
+    for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true });
+  });
 
   async function setup() {
     const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
@@ -23,6 +28,7 @@ describe("readFiles over a machine helper that cuts output off at 8 MB", () => {
     const { join } = await import("node:path");
     const { spawn } = await import("node:child_process");
     const home = mkdtempSync(join(tmpdir(), "iw-read-"));
+    homes.push(home);
     const dir = join(home, "fleet/roles/big");
     mkdirSync(join(dir, "sub"), { recursive: true });
     const outputs: number[] = [];
@@ -59,6 +65,25 @@ describe("readFiles over a machine helper that cuts output off at 8 MB", () => {
     const got = await readFiles(ch, "fleet/roles/big", [...want.keys()]);
     for (const [p, b] of want) expect(got.get(p)?.equals(b), p).toBe(true);
     for (const n of outputs) expect(n).toBeLessThan(HELPER_CAP);
+  }, 30_000);
+
+  it("refuses a big file rewritten at the same length while its pieces were read", async () => {
+    const { randomBytes } = await import("node:crypto");
+    const { readFiles } = await import("./host-ops.js");
+    const { dir, ch, writeFileSync, join } = await setup();
+    const file = join(dir, "huge.json");
+    writeFileSync(file, randomBytes(9 * 1024 * 1024));
+    let pieceReads = 0;
+    const racing: SshChannel = {
+      exec: async (command, stdin, opts) => {
+        const out = await ch.exec(command, stdin, opts);
+        if (command.includes("tail -c +") && ++pieceReads === 1) {
+          writeFileSync(file, randomBytes(9 * 1024 * 1024));
+        }
+        return out;
+      },
+    };
+    await expect(readFiles(racing, "fleet/roles/big", ["huge.json"])).rejects.toThrow(/changed while/);
   }, 30_000);
 
   it("throws on a missing file instead of returning nothing", async () => {

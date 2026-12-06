@@ -19,6 +19,7 @@
  * SSH login) the item folder is re-owned to whoever owns $HOME afterwards, so
  * agents can keep editing natively.
  */
+import { createHash } from "node:crypto";
 import type { SshChannel } from "../fleet-status/ssh-poll-orchestrator.js";
 import type { Manifest } from "./model.js";
 
@@ -248,8 +249,17 @@ export async function readFiles(
       pieces.push(Buffer.from(lines[1] ?? "", "base64"));
     }
     const bytes = Buffer.concat(pieces);
-    // A file that changed size mid-read would come back stitched from two versions.
-    if (bytes.length !== size) throw new Error(`${relDir}/${p} changed while it was being read`);
+    // A file changed mid-read comes back stitched from two versions — same
+    // length or not — so the pieces must hash to the file as it is now.
+    const out = await run(
+      ch,
+      `iw_dir ${shq(relDir)} || { echo UNSAFE; exit 1; }; cd "$D" || exit 1; f=${shq(p)}; ` +
+        `if [ -f "$f" ] && [ ! -L "$f" ] && iw_in "$f"; then sha256sum -- "$f" | cut -c1-64; fi; echo '@END'`,
+    );
+    const remoteHash = out.split("\n")[0];
+    if (bytes.length !== size || remoteHash !== createHash("sha256").update(bytes).digest("hex")) {
+      throw new Error(`${relDir}/${p} changed while it was being read`);
+    }
     files.set(p, bytes);
   }
 

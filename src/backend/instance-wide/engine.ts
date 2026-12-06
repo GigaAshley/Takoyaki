@@ -966,6 +966,13 @@ export class InstanceWideEngine {
           files = await hostOps.readFiles(ch, dir, paths);
         } catch (err) {
           const why = err instanceof Error ? err.message : "unknown error";
+          systemLogger.warn("Instance-wide: couldn't read folder to promote", {
+            operation: "instance_wide_promote_read_failed",
+            item: itemKey(kind, name),
+            sourceMachineId: machine.machineId,
+            sourceHostName: machine.hostName,
+            error: why,
+          });
           throw new PromoteError("unreadable", `couldn't read the ${kind} folder on ${machine.hostName}: ${why}`);
         }
         await this.store.putItem(kind, name, files, probe.modes);
