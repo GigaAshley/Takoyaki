@@ -747,10 +747,12 @@ menu in the header and no "new group conversation" control in the app.
   only one machine), an optional name and a path. For an agent:
   - **Roles** is a list right in the pane: each role's picture, name
     ("· shared" for a shared role), its one-line
-    description and a check when picked. It's grouped by machine —
-    the machine's name as a heading only when the user has more than one
-    machine that can host agents (machines set to run the fleet); with
-    one there are no headings at all. Each machine's group starts with
+    description and a check when picked. With more than one machine that
+    can host agents (machines set to run the fleet), it opens on the
+    machines — each with how many roles it has or what's picked there —
+    and tapping one shows that machine's roles, with **‹ Machines** back;
+    a search covers every machine. With one machine the roles show
+    straight away. Each machine's roles start with
     **No roles** (preselected when there's only one machine). Several
     roles can be picked; they're written to the identity file as
     `roles: [a, b, ...]` in the order they were picked. "No roles" and
