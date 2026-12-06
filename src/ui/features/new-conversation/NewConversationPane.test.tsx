@@ -118,6 +118,8 @@ import {
   createMockStream,
   hangingStream,
   TAB_ID,
+  roleRow,
+  queryBackToMachines,
 } from "./NewConversationPane.roles-test-helpers";
 import type { HostFolder } from "@/types/ui-types";
 
@@ -656,7 +658,9 @@ describe("NewConversationPane: Test 106B — the pane is locked while starting",
     expect((screen.getByTestId("new-session-mode-shell") as HTMLButtonElement).disabled).toBe(true);
     // The name can't change mid-birth.
     expect(queryNameInput()!.disabled).toBe(true);
-    toggleRole("box-maintainer", "h2");
+    // Inside h1 (where the pick is): no way back to the machines, and its rows don't toggle.
+    expect((queryBackToMachines() as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(roleRow("h1/box-maintainer")!);
     expect(pickedRoleValues()).toEqual(["h1/box-maintainer"]);
     expect(pane.close).not.toHaveBeenCalled();
     hanging.release();

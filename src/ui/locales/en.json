@@ -136,7 +136,13 @@
     "newSessionNoMatchingRoles": "No matching roles",
     "newSessionNoRolesToPick": "No roles to pick from right now",
     "newSessionRolePicked": "Picked",
-    "newSessionNewRole": "New role…"
+    "newSessionNewRole": "New role…",
+    "newSessionBackToMachines": "Machines",
+    "newSessionBackToMachinesLabel": "Back to machines",
+    "newSessionMachineRoleCount_one": "{{count}} role",
+    "newSessionMachineRoleCount_other": "{{count}} roles",
+    "newSessionMachinePicked": "Picked: {{names}}",
+    "newSessionMachineUnreachable": "Couldn't reach this machine"
   },
   "hosts": {
     "hosts": "Hosts",

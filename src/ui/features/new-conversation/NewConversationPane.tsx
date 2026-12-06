@@ -431,24 +431,40 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
 
   // Roles list wiring. With several machines an option's value is
   // `<hostId>/<role>` (a role can be on more than one); with one, the bare
-  // role name. Each machine's entries start with "No roles".
+  // role name. Each machine's entries start with "No roles". With several
+  // machines the list opens on the machines (RolePickList's machines first);
+  // one that can't be reached stays there, greyed, with nothing to pick.
   const roleOptionValue = (h: Host, role: string) => (multiHost ? `${h.id}/${role}` : role);
   const noRolesLabel = t("nav.newSessionNoRoles", { defaultValue: "No roles" });
   const onEveryHost = t("nav.newSessionOnEveryHost", { defaultValue: "· shared" });
   const roleGroups: RolePickGroup[] = !rolesReady
     ? []
-    : sortedHosts.flatMap((h) => {
-        if (shownHostRoles[h.id]?.error && multiHost) return [];
+    : sortedHosts.flatMap((h): RolePickGroup[] => {
         const hostIdNum = parseInt(String(h.id), 10);
+        if (shownHostRoles[h.id]?.error && multiHost) {
+          const cached = shownHostRoles[h.id]?.roles ?? [];
+          const pickedNames =
+            selectedHost?.id === h.id
+              ? noRoles
+                ? [noRolesLabel]
+                : selectedRoles.map((r) => {
+                    const known = cached.find((c) => c.name === r);
+                    return roleDisplayName(r, known?.displayName);
+                  })
+              : [];
+          return [{ key: String(h.id), title: h.name, items: [], status: "unreachable" as const, pickedNames }];
+        }
         return [
           {
             key: String(h.id),
             title: h.name,
+            status: shownHostRoles[h.id]?.known === true ? undefined : ("loading" as const),
             items: [
               { value: roleOptionValue(h, NO_ROLES_OPTION), label: noRolesLabel, noRoles: true },
               ...(shownHostRoles[h.id]?.roles ?? []).map((role) => ({
                 value: roleOptionValue(h, role.name),
-                label: roleDisplayName(role.name, role.displayName) + (role.instanceWide ? ` ${onEveryHost}` : ""),
+                label: roleDisplayName(role.name, role.displayName),
+                tag: role.instanceWide ? onEveryHost : undefined,
                 description: role.description,
                 avatarSrc: role.avatar && Number.isFinite(hostIdNum) ? roleAvatarUrl(hostIdNum, role.name) : null,
                 hue: role.colorHue ?? undefined,
@@ -1026,11 +1042,21 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
                 onChange={handleRolesChange}
                 loading={!rolesReady || agentHosts.some((h) => !shownHostRoles[h.id]?.known)}
                 disabled={birthing}
-                onNewRole={() => {
+                machinesFirst={multiHost}
+                // Where to open waits for the seeded picks; the one-machine "No roles" default isn't one.
+                arrivalReady={seeded}
+                arrivalKey={
+                  selectedHost && (selectedRoles.length > 0 || (noRoles && !noRolesIsDefaultRef.current))
+                    ? String(selectedHost.id)
+                    : null
+                }
+                onNewRole={(machineKey) => {
+                  // From inside a machine the role goes on that machine.
+                  const hopHost = (machineKey && agentHosts.find((h) => String(h.id) === machineKey)) || selectedHost;
                   console.log(
-                    `[new-conversation] new-role hop tabId=${tabId} hostId=${selectedHost?.id ?? "-"} roles=${selectedRoles.join(",") || "-"}`,
+                    `[new-conversation] new-role hop tabId=${tabId} hostId=${hopHost?.id ?? "-"} from=${machineKey ? "machine" : "list"} roles=${selectedRoles.join(",") || "-"}`,
                   );
-                  setHop({ open: true, host: selectedHost });
+                  setHop({ open: true, host: hopHost });
                 }}
               />
             </div>

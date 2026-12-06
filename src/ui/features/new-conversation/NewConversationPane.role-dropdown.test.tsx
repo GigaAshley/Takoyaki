@@ -30,8 +30,9 @@ import { fireEvent, waitFor, screen, act } from "@testing-library/react";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string, opts?: { defaultValue?: string }) =>
-      opts?.defaultValue ?? key,
+    // Fills {{placeholders}} from the options, as i18next does.
+    t: (key: string, opts?: { defaultValue?: string } & Record<string, unknown>) =>
+      (opts?.defaultValue ?? key).replace(/\{\{(\w+)\}\}/g, (m, k: string) => (opts && k in opts ? String(opts[k]) : m)),
     i18n: { language: "en", changeLanguage: () => Promise.resolve() },
   }),
 }));
@@ -133,6 +134,12 @@ import {
   pillLabel,
   nameValue,
   lastReportedPicks,
+  machineRows,
+  machineRow,
+  openMachine,
+  backToMachines,
+  queryBackToMachines,
+  openMachineKey,
   NO_ROLES_VALUE,
 } from "./NewConversationPane.roles-test-helpers";
 import type { HostFolder, NewConversationPicks } from "@/types/ui-types";
@@ -780,9 +787,14 @@ describe("NewConversationPane roles: per-host loading and errors", () => {
     });
     await waitFor(() => expect(roleOptionValues()).toEqual(["2/tina"]));
     expect(rolesLoading()).toBe(true);
+    // The slow machine says so on its row, and can still be opened: the line sits under its (empty) roles.
+    expect(rowDescription(machineRow("1")!)).toBe("Loading roles…");
+    expect(rowDescription(machineRow("2")!)).toBe("1 role");
+    openMachine("1");
     const loadingLine = screen.getByTestId("role-pick-loading");
-    const lastGroup = screen.getByTestId("role-pick-group-2");
-    expect(lastGroup.compareDocumentPosition(loadingLine) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const group = screen.getByTestId("role-pick-group-1");
+    expect(group.compareDocumentPosition(loadingLine) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    backToMachines();
     toggleRole("tina");
     await waitFor(() => expect(pickedRoleValues()).toEqual(["2/tina"]));
 
@@ -833,20 +845,26 @@ describe("NewConversationPane roles: per-host loading and errors", () => {
     warn.mockRestore();
   });
 
-  it("one host failing still lists the other hosts' roles, with no error line", async () => {
+  it("one host failing still lists the other hosts' roles; it stays on the machines list, greyed, saying it can't be reached", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     mockListRolesForHost.mockImplementation(rolesByHost({ 1: new Error("connect ETIMEDOUT"), 2: [role("tina")] }));
     renderDefault();
     await waitFor(() => expect(roleOptionValues()).toEqual(["2/tina"]));
     expect(screen.queryByTestId("role-pick-group-1")).toBeNull();
-    expect(roleListRows()).toEqual([`2/${NO_ROLES_VALUE}`, "2/tina"]);
+    expect(roleListRows()).toEqual(["# bravo", `2/${NO_ROLES_VALUE}`, "2/tina"]);
+    const unreachable = machineRow("1") as HTMLButtonElement;
+    expect(rowLabel(unreachable)).toBe("alpha");
+    expect(rowDescription(unreachable)).toBe("Couldn't reach this machine");
+    expect(unreachable.disabled).toBe(true);
+    fireEvent.click(unreachable);
+    expect(queryBackToMachines()).toBeNull();
     expect(screen.queryByText(/couldn't load roles/i)).toBeNull();
     expect(screen.queryByText(/ETIMEDOUT/)).toBeNull();
     expect(screen.queryByText(/no roles (on this host )?yet/i)).toBeNull();
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/roles fetch failed hostId=1/));
   });
 
-  it("every host failing → no error lines and no zero-roles hint", async () => {
+  it("every host failing → each machine greyed as unreachable, no error lines and no zero-roles hint", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     mockListRolesForHost.mockImplementation(rolesByHost({ 1: new Error("boom-a"), 2: new Error("boom-b") }));
     renderDefault();
@@ -856,7 +874,10 @@ describe("NewConversationPane roles: per-host loading and errors", () => {
     expect(screen.queryByText(/couldn't load roles/i)).toBeNull();
     expect(screen.queryByText(/no roles (on this host )?yet/i)).toBeNull();
     expect(screen.queryByTestId("role-pick-no-matches")).toBeNull();
-    expect(screen.getByTestId("role-pick-empty").textContent).toBe("No roles to pick from right now");
+    expect(machineRows().map((r) => [rowLabel(r), rowDescription(r), (r as HTMLButtonElement).disabled])).toEqual([
+      ["alpha", "Couldn't reach this machine", true],
+      ["bravo", "Couldn't reach this machine", true],
+    ]);
   });
 
   it("one machine: No roles is preselected while its roles are still loading, and shows with them", async () => {
@@ -996,5 +1017,221 @@ describe("NewConversationPane roles: Test 27 — hidden when an admin picks Shel
     expect(screen.getByLabelText(/search hosts/i)).toBeTruthy();
     expect(screen.getByText("alpha")).toBeTruthy();
     expect(screen.getByText("bravo")).toBeTruthy();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Machines first: with several machines the list opens on one row per machine
+// (name + role count / what's picked there / loading / unreachable); tapping
+// one shows its roles with "‹ Machines" back. Search spans every machine.
+// ─────────────────────────────────────────────────────────────────────────────
+describe("NewConversationPane roles: machines first (several machines)", () => {
+  const searchBox = () => screen.getByLabelText("Search roles") as HTMLInputElement;
+
+  it("opens on the machines list: one row each with its role count, no roles showing, no back link", async () => {
+    mockListRolesForHost.mockImplementation(
+      rolesByHost({ 1: [role("box-maintainer"), role("tina")], 2: [role("ops")], 3: [] }),
+    );
+    renderDefault({ hostTree: mixedTree });
+    await waitFor(() => expect(machineRows()).toHaveLength(3));
+    await waitFor(() => expect(rolesLoading()).toBe(false));
+    expect(machineRows().map((r) => [rowLabel(r), rowDescription(r)])).toEqual([
+      ["Alpha", "1 role"],
+      ["mike", "0 roles"],
+      ["zulu", "2 roles"],
+    ]);
+    expect(document.querySelector('[data-testid^="role-pick-group-"]')).toBeNull();
+    expect(queryBackToMachines()).toBeNull();
+    expect(document.querySelector('[data-testid="role-pick-machines"] img')).toBeNull();
+  });
+
+  it("tapping a machine shows its roles under its name; ‹ Machines goes back and focuses that machine", async () => {
+    mockListRolesForHost.mockImplementation(rolesByHost({ 1: [role("box-maintainer"), role("tina")], 2: [role("ops")] }));
+    renderDefault();
+    await waitFor(() => expect(rowDescription(machineRow("2")!)).toBe("1 role"));
+    fireEvent.click(machineRow("2")!);
+    expect(openMachineKey()).toBe("2");
+    expect(machineRows()).toEqual([]);
+    expect(document.activeElement).toBe(queryBackToMachines());
+    const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="role-pick-group-"] .k-group-title, [data-testid^="role-pick-group-"] [data-testid^="role-pick-"]'));
+    expect(rows.map((el) => (el.classList.contains("k-group-title") ? `# ${el.textContent}` : el.dataset.testid))).toEqual([
+      "# bravo", `role-pick-2/${NO_ROLES_VALUE}`, "role-pick-2/ops",
+    ]);
+    backToMachines();
+    expect(openMachineKey()).toBeNull();
+    expect(document.activeElement).toBe(machineRow("2"));
+  });
+
+  it("several roles picked inside a machine; its row then names them (without the shared tag)", async () => {
+    mockListRolesForHost.mockImplementation(
+      rolesByHost({ 1: [role("box-maintainer"), role("tina", { instanceWide: true })], 2: [role("ops")] }),
+    );
+    renderDefault();
+    await waitFor(() => expect(machineRows()).toHaveLength(2));
+    openMachine("1");
+    expect(rowLabel(roleRow("1/tina")!)).toBe("Tina · shared");
+    fireEvent.click(roleRow("1/tina")!);
+    fireEvent.click(roleRow("1/box-maintainer")!);
+    expect(openMachineKey()).toBe("1");
+    backToMachines();
+    expect(rowDescription(machineRow("1")!)).toBe("Picked: Box Maintainer, Tina");
+    expect(rowDescription(machineRow("2")!)).toBe("1 role");
+  });
+
+  it("No roles picked shows on the machine's row too", async () => {
+    mockListRolesForHost.mockImplementation(rolesByHost({ 1: [role("tina")], 2: [role("ops")] }));
+    renderDefault();
+    await waitFor(() => expect(machineRows()).toHaveLength(2));
+    toggleNoRoles("2");
+    backToMachines();
+    expect(rowDescription(machineRow("2")!)).toBe("Picked: No roles");
+  });
+
+  it("picking on a second machine drops the first machine's picks without asking; the rows show it", async () => {
+    mockListRolesForHost.mockImplementation(rolesByHost({ 1: [role("tina")], 2: [role("ops")] }));
+    renderDefault();
+    await waitFor(() => expect(machineRows()).toHaveLength(2));
+    openMachine("1");
+    fireEvent.click(roleRow("1/tina")!);
+    openMachine("2");
+    fireEvent.click(roleRow("2/ops")!);
+    expect(pickedRoleValues()).toEqual(["2/ops"]);
+    backToMachines();
+    expect(rowDescription(machineRow("1")!)).toBe("1 role");
+    expect(rowDescription(machineRow("2")!)).toBe("Picked: Ops");
+  });
+
+  it("search spans every machine, even from inside one; picking from results works; clearing returns to that machine", async () => {
+    mockListRolesForHost.mockImplementation(
+      rolesByHost({ 1: [role("tina"), role("box-maintainer")], 2: [role("tina-ops"), role("ops")] }),
+    );
+    renderDefault();
+    await waitFor(() => expect(machineRows()).toHaveLength(2));
+    openMachine("1");
+    fireEvent.change(searchBox(), { target: { value: "tina" } });
+    expect(queryBackToMachines()).toBeNull();
+    expect(roleListRows()).toEqual(["# alpha", "1/tina", "# bravo", "2/tina-ops"]);
+    fireEvent.click(screen.getByTestId("role-pick-2/tina-ops"));
+    expect(pickedRoleValues()).toEqual(["2/tina-ops"]);
+    fireEvent.change(searchBox(), { target: { value: "" } });
+    expect(openMachineKey()).toBe("1");
+  });
+
+  it("search from the machines list returns to the machines list when cleared", async () => {
+    mockListRolesForHost.mockImplementation(rolesByHost({ 1: [role("tina")], 2: [role("ops")] }));
+    renderDefault();
+    await waitFor(() => expect(machineRows()).toHaveLength(2));
+    fireEvent.change(searchBox(), { target: { value: "ops" } });
+    expect(machineRows()).toEqual([]);
+    expect(roleListRows()).toEqual(["# bravo", "2/ops"]);
+    fireEvent.change(searchBox(), { target: { value: "" } });
+    expect(machineRows()).toHaveLength(2);
+  });
+
+  it("arriving with a pick (e.g. Start a conversation from a role) opens that role's machine", async () => {
+    mockListRolesForHost.mockImplementation(rolesByHost({ 1: [role("tina")], 2: [role("ops")] }));
+    renderDefault({ picks: { hostId: 2, roles: ["ops"] } });
+    await waitFor(() => expect(openMachineKey()).toBe("2"));
+    expect(pickedRoleValues()).toEqual(["2/ops"]);
+  });
+
+  it("arriving with a pick opens its machine even when the roles are already there from last time", async () => {
+    mockListRolesForHost.mockImplementation(rolesByHost({ 1: [role("tina")], 2: [role("ops")] }));
+    const first = renderDefault();
+    await waitFor(() => expect(rowDescription(machineRow("2")!)).toBe("1 role"));
+    first.unmount();
+    renderDefault({ picks: { hostId: 2, roles: ["ops"] } });
+    await waitFor(() => expect(openMachineKey()).toBe("2"));
+    expect(pickedRoleValues()).toEqual(["2/ops"]);
+  });
+
+  it("a machine whose fresh answer fails while it's open goes back to the machines list, greyed", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockListRolesForHost.mockImplementation(rolesByHost({ 1: [role("tina")], 2: [role("ops")] }));
+    const first = renderDefault();
+    await waitFor(() => expect(rowDescription(machineRow("1")!)).toBe("1 role"));
+    first.unmount();
+    const alpha = deferred<ReturnType<typeof role>[]>();
+    mockListRolesForHost.mockImplementation(rolesByHost({ 1: alpha.promise, 2: [role("ops")] }));
+    renderDefault();
+    openMachine("1");
+    expect(openMachineKey()).toBe("1");
+    await act(async () => {
+      alpha.reject(new Error("connect ETIMEDOUT"));
+    });
+    await waitFor(() => expect(openMachineKey()).toBeNull());
+    expect(rowDescription(machineRow("1")!)).toBe("Couldn't reach this machine");
+    warn.mockRestore();
+  });
+
+  it("a pick on a machine that then can't be reached still shows on its row", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockListRolesForHost.mockImplementation(rolesByHost({ 1: [role("tina")], 2: [role("ops")] }));
+    const first = renderDefault();
+    await waitFor(() => expect(rowDescription(machineRow("1")!)).toBe("1 role"));
+    first.unmount();
+    const alpha = deferred<ReturnType<typeof role>[]>();
+    mockListRolesForHost.mockImplementation(rolesByHost({ 1: alpha.promise, 2: [role("ops")] }));
+    renderDefault();
+    openMachine("1");
+    fireEvent.click(roleRow("1/tina")!);
+    await act(async () => {
+      alpha.reject(new Error("connect ETIMEDOUT"));
+    });
+    await waitFor(() => expect(openMachineKey()).toBeNull());
+    expect(rowDescription(machineRow("1")!)).toBe("Picked: Tina · Couldn't reach this machine");
+    warn.mockRestore();
+  });
+
+  it("New role… while searching ignores the machine opened before the search", async () => {
+    mockListRolesForHost.mockImplementation(rolesByHost({ 1: [role("tina")], 2: [role("ops")] }));
+    renderDefault();
+    await waitFor(() => expect(machineRows()).toHaveLength(2));
+    openMachine("2");
+    fireEvent.change(searchBox(), { target: { value: "tina" } });
+    fireEvent.click(queryNewRoleRow()!);
+    expect(rolesWindow.props!.start.host).toBeNull();
+  });
+
+  it("the back link names where it goes for screen readers", async () => {
+    mockListRolesForHost.mockImplementation(rolesByHost({ 1: [role("tina")], 2: [role("ops")] }));
+    renderDefault();
+    await waitFor(() => expect(machineRows()).toHaveLength(2));
+    openMachine("1");
+    expect(screen.getByRole("button", { name: "Back to machines" })).toBe(queryBackToMachines());
+  });
+
+  it("arriving with nothing picked opens on the machines list", async () => {
+    mockListRolesForHost.mockImplementation(rolesByHost({ 1: [role("tina")], 2: [role("ops")] }));
+    renderDefault({ picks: { hostId: 2 } });
+    await waitFor(() => expect(machineRows()).toHaveLength(2));
+    expect(openMachineKey()).toBeNull();
+  });
+
+  it("New role… inside a machine opens the roles window on that machine, even with picks elsewhere", async () => {
+    mockListRolesForHost.mockImplementation(rolesByHost({ 1: [role("tina")], 2: [role("ops")] }));
+    renderDefault();
+    await waitFor(() => expect(machineRows()).toHaveLength(2));
+    toggleRole("tina");
+    openMachine("2");
+    fireEvent.click(queryNewRoleRow()!);
+    expect(rolesWindow.props!.open).toBe(true);
+    expect(rolesWindow.props!.start.host!.id).toBe("2");
+  });
+
+  it("New role… on the machines list uses the machine already picked on, else asks (host: null)", async () => {
+    mockListRolesForHost.mockImplementation(rolesByHost({ 1: [role("tina")], 2: [role("ops")] }));
+    renderDefault();
+    await waitFor(() => expect(machineRows()).toHaveLength(2));
+    fireEvent.click(queryNewRoleRow()!);
+    expect(rolesWindow.props!.start.host).toBeNull();
+  });
+
+  it("one machine: no machines list and no back link", async () => {
+    mockListRolesForHost.mockImplementation(rolesByHost({ 1: [role("tina")] }));
+    renderDefault({ hostTree: oneHostTree });
+    await waitFor(() => expect(roleOptionValues()).toEqual(["tina"]));
+    expect(machineRows()).toEqual([]);
+    expect(queryBackToMachines()).toBeNull();
   });
 });

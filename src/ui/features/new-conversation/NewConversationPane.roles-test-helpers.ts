@@ -7,6 +7,14 @@
 // per machine (`[data-testid="role-pick-group-<hostId>"]`), titled with the
 // machine's name only when there is more than one machine.
 //
+// With several machines the list opens on the machines first: one row per
+// machine (`[data-testid="role-pick-machine-<hostId>"]`), tapped to show that
+// machine's group with a back link (`role-pick-back`). The list-wide helpers
+// below (values, picks, headings, rows) read every machine by tapping through
+// them the way a user would and then return to the view they started in; the
+// toggles open the right machine first. A search shows every machine's
+// groups at once, as before.
+//
 // With one machine a row's value is the bare slug; with several it is
 // `${hostId}/${slug}`. Each machine's group starts with "No roles", whose
 // value is NO_ROLES_VALUE (`${hostId}/${NO_ROLES_VALUE}` with several).
@@ -62,13 +70,96 @@ export function getRolesGroup(): HTMLElement {
   return list;
 }
 
-/** The list is showing its "Loading roles…" line (some machine hasn't answered). */
+/**
+ * The list is showing its "Loading roles…" line (some machine hasn't
+ * answered) — on the machines list, a machine row saying so.
+ */
 export function rolesLoading(): boolean {
   const list = queryList();
-  return !!list && !!queryLoadingLine(list);
+  if (!list) return false;
+  if (queryLoadingLine(list)) return true;
+  return machineRows().some((r) => rowDescription(r) === "Loading roles…");
 }
 
-/** Every role row (including "No roles"), in list order. */
+/** The machine rows (machines list), in list order; empty when not showing. */
+export function machineRows(): HTMLElement[] {
+  const list = queryList();
+  if (!list) return [];
+  return Array.from(list.querySelectorAll<HTMLElement>('[data-testid^="role-pick-machine-"]'));
+}
+
+/** The machine row for `hostId`, or null. */
+export function machineRow(hostId: string): HTMLElement | null {
+  return machineRows().find((r) => r.dataset.testid === `role-pick-machine-${hostId}`) ?? null;
+}
+
+/** The "‹ Machines" back link, or null (not inside a machine). */
+export function queryBackToMachines(): HTMLElement | null {
+  return screen.queryByTestId("role-pick-back");
+}
+
+/** The machine being shown (inside one), or null. */
+export function openMachineKey(): string | null {
+  if (!queryBackToMachines()) return null;
+  const g = queryList()?.querySelector<HTMLElement>('[data-testid^="role-pick-group-"]');
+  return g ? (g.dataset.testid ?? "").slice("role-pick-group-".length) : null;
+}
+
+/** Tap a machine on the machines list (going back first when inside another). */
+export function openMachine(hostId: string): void {
+  if (openMachineKey() === hostId) return;
+  if (queryBackToMachines()) fireEvent.click(queryBackToMachines()!);
+  const row = machineRow(hostId);
+  if (!row)
+    throw new Error(
+      `openMachine: no machine row "${hostId}" (have: ${
+        machineRows()
+          .map((r) => r.dataset.testid)
+          .join(", ") || "none"
+      })`,
+    );
+  fireEvent.click(row);
+}
+
+/** Tap "‹ Machines". */
+export function backToMachines(): void {
+  const back = queryBackToMachines();
+  if (!back) throw new Error("backToMachines: not inside a machine");
+  fireEvent.click(back);
+}
+
+/**
+ * Run `read` over every machine's roles: once when the whole list is showing
+ * (one machine, or a search), else once per openable machine, tapping through
+ * them, and back to the view it started in.
+ */
+function acrossMachines<T>(read: () => T[]): T[] {
+  const startedIn = openMachineKey();
+  if (startedIn !== null) backToMachines();
+  const machines = machineRows();
+  if (machines.length === 0) return read();
+  const keys = machines
+    .filter((r) => !(r as HTMLButtonElement).disabled)
+    .map((r) => (r.dataset.testid ?? "").slice("role-pick-machine-".length));
+  const out: T[] = [];
+  for (const k of keys) {
+    openMachine(k);
+    out.push(...read());
+  }
+  backToMachines();
+  if (startedIn !== null) openMachine(startedIn);
+  return out;
+}
+
+/** Make a value's row reachable: with machines first, open its machine. */
+function revealMachineOf(value: string): void {
+  const slash = value.indexOf("/");
+  if (slash < 0) return;
+  if (machineRows().length === 0 && !queryBackToMachines()) return;
+  openMachine(value.slice(0, slash));
+}
+
+/** The role rows (including "No roles") showing right now, in list order. */
 export function roleRows(): HTMLElement[] {
   const list = queryList();
   if (!list) return [];
@@ -81,8 +172,9 @@ export function roleRows(): HTMLElement[] {
 
 const rowValue = (el: HTMLElement) => (el.dataset.testid ?? "").slice("role-pick-".length);
 
-/** The row for a value, or null. */
+/** The row for a value (opening its machine first when needed), or null. */
 export function roleRow(value: string): HTMLElement | null {
+  revealMachineOf(value);
   return roleRows().find((r) => rowValue(r) === value) ?? null;
 }
 
@@ -112,7 +204,7 @@ export function isRowDisabled(row: HTMLElement): boolean {
  * multi-host). "No roles" entries are left out.
  */
 export function roleOptionValues(): string[] {
-  return roleRows().map(rowValue).filter((v) => !isNoRolesValue(v));
+  return acrossMachines(() => roleRows().map(rowValue)).filter((v) => !isNoRolesValue(v));
 }
 
 /** Toggle the "No roles" entry — the lone one, or `hostId`'s with several hosts. */
@@ -125,7 +217,7 @@ export function toggleNoRoles(hostId?: string): void {
 
 /** Picked values, in list order. */
 export function pickedRoleValues(): string[] {
-  return roleRows().filter(isPicked).map(rowValue);
+  return acrossMachines(() => roleRows().filter(isPicked).map(rowValue));
 }
 
 /**
@@ -134,8 +226,7 @@ export function pickedRoleValues(): string[] {
  * host's copy when the same role is on several hosts.
  */
 export function toggleRole(slug: string, hostId?: string): void {
-  const matches = roleRows().filter((r) => {
-    const v = rowValue(r);
+  const matches = acrossMachines(() => roleRows().map(rowValue)).filter((v) => {
     if (hostId !== undefined) return v === `${hostId}/${slug}`;
     return v === slug || v.endsWith(`/${slug}`);
   });
@@ -145,11 +236,11 @@ export function toggleRole(slug: string, hostId?: string): void {
     );
   }
   if (matches.length > 1) {
-    throw new Error(
-      `toggleRole: role "${slug}" is on several hosts (${matches.map(rowValue).join(", ")}) — pass a hostId`,
-    );
+    throw new Error(`toggleRole: role "${slug}" is on several hosts (${matches.join(", ")}) — pass a hostId`);
   }
-  fireEvent.click(matches[0]);
+  const row = roleRow(matches[0]);
+  if (!row) throw new Error(`toggleRole: row "${matches[0]}" vanished`);
+  fireEvent.click(row);
 }
 
 /** Picked role slugs with any `${hostId}/` prefix stripped, in list order. */
@@ -169,16 +260,16 @@ export function rowDescription(row: HTMLElement): string | null {
 
 /** Names of the picked rows, in list order. */
 export function pickedRoleLabels(): string[] {
-  return roleRows().filter(isPicked).map(rowLabel);
+  return acrossMachines(() => roleRows().filter(isPicked).map(rowLabel));
 }
 
 /** Machine headings in the roles list, in list order. */
 export function roleGroupHeaders(): string[] {
-  const list = queryList();
-  if (!list) return [];
-  return Array.from(list.querySelectorAll<HTMLElement>(".k-group-title")).map(
-    (el) => el.textContent ?? "",
-  );
+  return acrossMachines(() => {
+    const list = queryList();
+    if (!list) return [];
+    return Array.from(list.querySelectorAll<HTMLElement>(".k-group-title")).map((el) => el.textContent ?? "");
+  });
 }
 
 /**
@@ -186,13 +277,15 @@ export function roleGroupHeaders(): string[] {
  * otherwise. Pins grouping + ordering in one assert.
  */
 export function roleListRows(): string[] {
-  const list = queryList();
-  if (!list) return [];
-  return Array.from(
-    list.querySelectorAll<HTMLElement>(
-      '[data-testid^="role-pick-group-"] .k-group-title, [data-testid^="role-pick-group-"] [data-testid^="role-pick-"]',
-    ),
-  ).map((el) => (el.classList.contains("k-group-title") ? `# ${el.textContent ?? ""}` : rowValue(el)));
+  return acrossMachines(() => {
+    const list = queryList();
+    if (!list) return [];
+    return Array.from(
+      list.querySelectorAll<HTMLElement>(
+        '[data-testid^="role-pick-group-"] .k-group-title, [data-testid^="role-pick-group-"] [data-testid^="role-pick-"]',
+      ),
+    ).map((el) => (el.classList.contains("k-group-title") ? `# ${el.textContent ?? ""}` : rowValue(el)));
+  });
 }
 
 /** The "New role…" row, or null. */
