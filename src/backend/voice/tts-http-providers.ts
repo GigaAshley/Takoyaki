@@ -1,7 +1,6 @@
 /**
  * Hosted TTS providers reached over plain HTTPS, streaming raw PCM back:
  *
- *   openai      POST https://api.openai.com/v1/audio/speech            (24 kHz PCM)
  *   elevenlabs  POST https://api.elevenlabs.io/v1/text-to-speech/{voice}/stream
  *                                                 ?output_format=pcm_24000
  *   gemini      POST https://generativelanguage.googleapis.com/v1beta/interactions
@@ -106,8 +105,8 @@ async function postForAudio(
 }
 
 /**
- * A 429 that means "out of credit", not "slow down": OpenAI reports exhausted
- * quota as 429 insufficient_quota, ElevenLabs as quota_exceeded. Retrying
+ * A 429 that means "out of credit", not "slow down": ElevenLabs reports
+ * exhausted quota as 429 quota_exceeded, OpenAI-style APIs as insufficient_quota. Retrying
  * can't help, so it's treated as unavailable.
  */
 function isQuotaExhausted(err: TtsHttpError): boolean {
@@ -127,44 +126,6 @@ function isUnavailableHttpError(err: unknown): boolean {
   if (!(err instanceof TtsHttpError)) return false;
   return err.status === 401 || err.status === 402 || err.status === 403 || isQuotaExhausted(err);
 }
-
-// --- OpenAI -------------------------------------------------------------------
-
-/**
- * OpenAI's built-in voices. Fixed by OpenAI (no list endpoint). The older
- * tts-1 / tts-1-hd models support a subset; with TTS_MODEL pointing at one of
- * those, the extra voices fail loudly at speak time rather than silently.
- */
-const OPENAI_VOICES: readonly TtsVoice[] = [
-  "alloy", "ash", "ballad", "cedar", "coral", "echo", "fable",
-  "marin", "nova", "onyx", "sage", "shimmer", "verse",
-].map((id) => ({ id, name: id.charAt(0).toUpperCase() + id.slice(1) }));
-
-const OPENAI_VOICE_IDS = new Set(OPENAI_VOICES.map((v) => v.id));
-const OPENAI_DEFAULT_MODEL = "gpt-4o-mini-tts";
-
-export const openAiTtsProvider: TtsProvider = {
-  id: "openai",
-  // OpenAI's `pcm` response format is fixed at 24 kHz.
-  sampleRate: 24000,
-  // Documented input cap is 4096 characters per request.
-  maxCharsPerRequest: 4000,
-  defaultVoiceId: "marin",
-  model: () => modelOr("openai", OPENAI_DEFAULT_MODEL),
-  staticVoices: OPENAI_VOICES,
-  listVoices: async () => [...OPENAI_VOICES],
-  isOwnVoiceId: (id) => OPENAI_VOICE_IDS.has(id),
-  // async so a missing key rejects (never throws synchronously).
-  synthesize: async (text, voiceId) =>
-    postForAudio(
-      "openai",
-      "https://api.openai.com/v1/audio/speech",
-      { Authorization: `Bearer ${readApiKey("openai", "OPENAI_API_KEY")}` },
-      { model: modelOr("openai", OPENAI_DEFAULT_MODEL), input: text, voice: voiceId, response_format: "pcm" },
-    ),
-  isRetriable: isRetriableHttpError,
-  isUnavailable: isUnavailableHttpError,
-};
 
 // --- ElevenLabs ---------------------------------------------------------------
 
@@ -410,7 +371,7 @@ async function synthesizeGemini(text: string, voiceId: string): Promise<Readable
 export const geminiTtsProvider: TtsProvider = {
   id: "gemini",
   sampleRate: GEMINI_SAMPLE_RATE,
-  // No documented character cap; kept in line with OpenAI's so a long
+  // No documented character cap; kept near ElevenLabs' so a long
   // message is split into similar-sized requests.
   maxCharsPerRequest: 4000,
   defaultVoiceId: "Kore",

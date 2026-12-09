@@ -82,7 +82,7 @@ function resumeUnits(text: string): string[] {
 /**
  * The text still to speak after the selected provider stopped.
  *
- * `chunks` are the message's chunk texts (without tail-guard filler),
+ * `chunks` are the message's chunk texts,
  * `failedChunk` the one that stopped, `playedSec` how much of THAT chunk's
  * audio reached the listener. Later chunks are always unplayed. Within the
  * failed chunk the guess backs up to the start of the unit BEFORE the one it

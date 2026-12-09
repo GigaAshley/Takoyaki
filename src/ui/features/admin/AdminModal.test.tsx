@@ -90,7 +90,7 @@ vi.mock("@/api/system-status-api", () => ({
 
 vi.mock("@/api/voice-api", () => ({
   getTtsProviders: vi.fn(async () => ({
-    primary: { id: "openai", label: "OpenAI" },
+    primary: { id: "gemini", label: "Google Gemini" },
     backup: { id: null, label: null },
     stt: { primary: { id: "bedrock", label: "Amazon Nova Sonic" }, backup: { id: null, label: null } },
   })),

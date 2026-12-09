@@ -325,7 +325,7 @@ function generationFailed(step: "draft" | "render" | "gamma", detail: string): G
   systemLogger.warn("avatar generation: step failed", {
     operation: "avatar_generation_step_failed",
     step,
-    model: step === "render" ? IMAGE_GEN_MODEL : step === "draft" ? "gpt-4o-mini" : undefined,
+    model: step === "render" ? IMAGE_GEN_MODEL : step === "draft" ? "gpt-5.4-mini" : undefined,
     detail: detail.slice(0, 500),
   });
   return GENERATION_FAILED;
@@ -380,7 +380,7 @@ export async function generateAvatarImages(
           Authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify({
-          model: "gpt-4o-mini",
+          model: "gpt-5.4-mini",
           messages: [
             { role: "system", content: directorSpec },
             {

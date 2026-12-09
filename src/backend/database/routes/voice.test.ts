@@ -111,7 +111,6 @@ import {
 } from "./voice.js";
 import { clearProviderBench } from "../../voice/tts-fallback.js";
 import { clearVoiceListCache } from "../../voice/tts-provider.js";
-import { TAIL_GUARD_FILLER } from "../../voice/tail-guard.js";
 import { fetchSkillCatalog } from "../../voice/skill-catalog.js";
 import { webmToPcm16k } from "../../voice/audio-transcode.js";
 import { transcribeNovaSonic } from "../../voice/nova-sonic-adapter.js";
@@ -995,123 +994,47 @@ describe("TTS_PROVIDER selection", () => {
     return JSON.parse(String(fetchMock.mock.calls[callIndex]?.[1]?.body));
   }
 
-  it("TTS_PROVIDER=openai: streams OpenAI PCM with a 24 kHz RIFF header, default voice marin, no Polly", async () => {
-    process.env.TTS_PROVIDER = "openai";
-    process.env.OPENAI_API_KEY = "oa-key";
+  it("TTS_PROVIDER=elevenlabs: streams PCM with a 24 kHz RIFF header in the default voice, no Polly", async () => {
+    process.env.TTS_PROVIDER = "elevenlabs";
+    process.env.ELEVENLABS_API_KEY = "el-key";
     fetchMock.mockResolvedValueOnce(pcmResponse(6));
 
     const res = await speakStream({ text: "Hello there." });
 
     expect(res._status).toBe(200);
     expect(pollySendMock).not.toHaveBeenCalled();
-    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("https://api.openai.com/v1/audio/speech");
-    expect(sentBody()).toEqual({
-      model: "gpt-4o-mini-tts",
-      input: `Hello there. ${TAIL_GUARD_FILLER}`,
-      voice: "marin",
-      response_format: "pcm",
-    });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+      "https://api.elevenlabs.io/v1/text-to-speech/SAz9YHcvj6GT2YYXdXww/stream?output_format=pcm_24000",
+    );
+    expect(sentBody()).toEqual({ text: "Hello there.", model_id: "eleven_multilingual_v2" });
     const header = Buffer.from(res._writes[0]);
     expect(header.readUInt32LE(24)).toBe(24000);
     expect(res._writes.slice(1).reduce((n, w) => n + w.length, 0)).toBe(6);
   });
 
-  it("openai: a saved Polly voice is skipped for the next candidate the provider offers", async () => {
-    process.env.TTS_PROVIDER = "openai";
-    process.env.OPENAI_API_KEY = "oa-key";
-    fetchMock.mockResolvedValueOnce(pcmResponse());
-
-    await speakStream({ text: "Hi.", voices: ["Joanna", "nova"] });
-
-    expect(sentBody().voice).toBe("nova");
-  });
-
   it("TTS_MODEL and TTS_DEFAULT_VOICE override the provider's model and default voice", async () => {
-    process.env.TTS_PROVIDER = "openai";
-    process.env.OPENAI_API_KEY = "oa-key";
-    process.env.TTS_MODEL = "tts-1-hd";
-    process.env.TTS_DEFAULT_VOICE = "onyx";
-    fetchMock.mockResolvedValueOnce(pcmResponse());
+    process.env.TTS_PROVIDER = "gemini";
+    process.env.GEMINI_API_KEY = "g-key";
+    process.env.TTS_MODEL = "gemini-3.8-flash-lite-tts";
+    process.env.TTS_DEFAULT_VOICE = "Puck";
+    fetchMock.mockResolvedValueOnce(
+      new Response(`event: x\ndata: ${JSON.stringify({ event_type: "step.delta", index: 0, delta: { type: "audio", mime_type: "audio/l16;rate=24000", data: "AAAA" } })}\n\n`, { status: 200 }),
+    );
 
     await speakStream({ text: "Hi.", voices: ["Joanna"] });
 
-    expect(sentBody()).toMatchObject({ model: "tts-1-hd", voice: "onyx", input: "Hi." });
-  });
-
-  describe("tail guard (gpt-4o-mini-tts drops final sentences)", () => {
-    const SR = 24000;
-    // Speech = 440 Hz tone; pause = digital silence.
-    function synthPcm(segs: Array<["speech" | "pause", number]>): Uint8Array {
-      const total = segs.reduce((n, [, s]) => n + Math.round(s * SR), 0);
-      const buf = Buffer.alloc(total * 2);
-      let i = 0;
-      for (const [kind, s] of segs) {
-        for (let k = 0; k < Math.round(s * SR); k++, i++) {
-          buf.writeInt16LE(kind === "speech" ? Math.round(8000 * Math.sin((2 * Math.PI * 440 * i) / SR)) : 0, i * 2);
-        }
-      }
-      return new Uint8Array(buf);
-    }
-    // The provider body arrives in several reads, odd-sized, like a real stream.
-    function streamedResponse(bytes: Uint8Array): Response {
-      const parts: Uint8Array[] = [];
-      for (let off = 0; off < bytes.length; off += 4801) parts.push(bytes.subarray(off, off + 4801));
-      return new Response(new ReadableStream({ start(c) { parts.forEach((p) => c.enqueue(p)); c.close(); } }), { status: 200 });
-    }
-    const streamedPcmBytes = (res: MockRes) => res._writes.slice(1).reduce((n, w) => n + w.length, 0);
-
-    beforeEach(() => {
-      process.env.TTS_PROVIDER = "openai";
-      process.env.OPENAI_API_KEY = "oa-key";
-    });
-
-    it("cuts the filler off a short single-chunk message", async () => {
-      fetchMock.mockResolvedValueOnce(streamedResponse(synthPcm([["speech", 2], ["pause", 0.5], ["speech", 4.5], ["pause", 0.3]])));
-      const res = await speakStream({ text: "Want me to push?" });
-      expect(streamedPcmBytes(res)).toBe(Math.round(2.15 * SR) * 2);
-    });
-
-    it("streams everything before the held-back tail and cuts the filler off a long message", async () => {
-      fetchMock.mockResolvedValueOnce(streamedResponse(synthPcm([["speech", 14], ["pause", 0.5], ["speech", 4.5], ["pause", 0.3]])));
-      const res = await speakStream({ text: "A long message. Want me to push?" });
-      expect(res._writes.length).toBeGreaterThan(3);
-      expect(streamedPcmBytes(res)).toBe(Math.round(14.15 * SR) * 2);
-    });
-
-    it("ends unpunctuated text with a period so the model pauses before the filler", async () => {
-      fetchMock.mockResolvedValueOnce(streamedResponse(synthPcm([["speech", 8]])));
-      await speakStream({ text: "Next step:" });
-      expect(sentBody().input).toBe(`Next step:. ${TAIL_GUARD_FILLER}`);
-      fetchMock.mockResolvedValueOnce(streamedResponse(synthPcm([["speech", 8]])));
-      await speakStream({ text: 'He said "go."' });
-      expect(sentBody(1).input).toBe(`He said "go." ${TAIL_GUARD_FILLER}`);
-    });
-
-    it("plays untrimmed when no pause fits the filler", async () => {
-      const pcm = synthPcm([["speech", 8]]);
-      fetchMock.mockResolvedValueOnce(streamedResponse(pcm));
-      const res = await speakStream({ text: "Hi." });
-      expect(streamedPcmBytes(res)).toBe(pcm.length);
-    });
-
-    it("cuts the filler on the non-streaming speak route too", async () => {
-      fetchMock.mockResolvedValueOnce(streamedResponse(synthPcm([["speech", 2], ["pause", 0.5], ["speech", 4.5]])));
-      const res = makeRes();
-      await handleSpeak(
-        makeSpeakReq({ text: "Sample." }) as unknown as import("express").Request,
-        res as unknown as import("express").Response,
-      );
-      expect(sentBody().input).toBe(`Sample. ${TAIL_GUARD_FILLER}`);
-      expect(res._endedBuf?.length).toBe(Math.round(2.15 * SR) * 2);
+    expect(sentBody()).toMatchObject({
+      model: "gemini-3.8-flash-lite-tts",
+      generation_config: { speech_config: [{ voice: "Puck" }] },
     });
   });
 
   it("splits long text at the active provider's own per-request limit", async () => {
     const sentence = `${"word ".repeat(379)}end.`; // 1899 chars
-    const text = `${sentence} ${sentence}`; // 3799 chars: one OpenAI request, two Polly requests
+    const text = `${sentence} ${sentence}`; // 3799 chars: one ElevenLabs request, two Polly requests
 
-    process.env.TTS_PROVIDER = "openai";
-    process.env.OPENAI_API_KEY = "oa-key";
+    process.env.TTS_PROVIDER = "elevenlabs";
+    process.env.ELEVENLABS_API_KEY = "el-key";
     fetchMock.mockImplementation(async () => pcmResponse());
     await speakStream({ text });
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -1136,8 +1059,8 @@ describe("TTS_PROVIDER selection", () => {
   });
 
   it("selected provider without its API key → 503, no request sent", async () => {
-    process.env.TTS_PROVIDER = "openai";
-    delete process.env.OPENAI_API_KEY;
+    process.env.TTS_PROVIDER = "elevenlabs";
+    delete process.env.ELEVENLABS_API_KEY;
 
     const res = await speakStream({ text: "Hi." });
 
@@ -1146,8 +1069,8 @@ describe("TTS_PROVIDER selection", () => {
   });
 
   it("provider rejecting the key (401) or out of credits (402) → 503 voice TTS unavailable", async () => {
-    process.env.TTS_PROVIDER = "openai";
-    process.env.OPENAI_API_KEY = "oa-key";
+    process.env.TTS_PROVIDER = "elevenlabs";
+    process.env.ELEVENLABS_API_KEY = "el-key";
     for (const status of [401, 402]) {
       fetchMock.mockResolvedValueOnce(new Response("no", { status }));
       const res = await speakStream({ text: "Hi." });
@@ -1155,11 +1078,11 @@ describe("TTS_PROVIDER selection", () => {
     }
   });
 
-  it("out of credit (429 insufficient_quota) → 503 straight away, no retries", async () => {
-    process.env.TTS_PROVIDER = "openai";
-    process.env.OPENAI_API_KEY = "oa-key";
+  it("out of credit (429 quota_exceeded) → 503 straight away, no retries", async () => {
+    process.env.TTS_PROVIDER = "elevenlabs";
+    process.env.ELEVENLABS_API_KEY = "el-key";
     fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ error: { code: "insufficient_quota" } }), { status: 429 }),
+      new Response(JSON.stringify({ detail: { status: "quota_exceeded" } }), { status: 429 }),
     );
 
     const res = await speakStream({ text: "Hi." });
@@ -1169,8 +1092,8 @@ describe("TTS_PROVIDER selection", () => {
   });
 
   it("TTS_DEFAULT_VOICE from another provider → 503 on speak and on the voice list, nothing sent", async () => {
-    process.env.TTS_PROVIDER = "openai";
-    process.env.OPENAI_API_KEY = "oa-key";
+    process.env.TTS_PROVIDER = "elevenlabs";
+    process.env.ELEVENLABS_API_KEY = "el-key";
     process.env.TTS_DEFAULT_VOICE = "Joanna";
 
     const speakRes = await speakStream({ text: "Hi." });
@@ -1182,8 +1105,8 @@ describe("TTS_PROVIDER selection", () => {
   });
 
   it("retries a 429 from the provider before any audio, then streams", async () => {
-    process.env.TTS_PROVIDER = "openai";
-    process.env.OPENAI_API_KEY = "oa-key";
+    process.env.TTS_PROVIDER = "elevenlabs";
+    process.env.ELEVENLABS_API_KEY = "el-key";
     fetchMock
       .mockResolvedValueOnce(new Response("slow down", { status: 429 }))
       .mockResolvedValueOnce(pcmResponse(4));
@@ -1194,7 +1117,7 @@ describe("TTS_PROVIDER selection", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  describe("provider stream stalls (OpenAI goes quiet mid-body)", () => {
+  describe("provider stream stalls (the provider goes quiet mid-body)", () => {
     // Some bytes, then nothing — the connection stays open.
     function stallingResponse(bytes: number): Response {
       return new Response(
@@ -1205,15 +1128,14 @@ describe("TTS_PROVIDER selection", () => {
     const pcmBytesOut = (res: MockRes) => res._writes.slice(1).reduce((n, w) => n + w.length, 0);
 
     beforeEach(() => {
-      process.env.TTS_PROVIDER = "openai";
-      process.env.OPENAI_API_KEY = "oa-key";
+      process.env.TTS_PROVIDER = "elevenlabs";
+      process.env.ELEVENLABS_API_KEY = "el-key";
       process.env.TTS_STALL_TIMEOUT_MS = "40";
     });
 
     it("stalls before any audio reached the listener → retried from scratch, then streams", async () => {
-      // Tail guard holds back 10s, so this stall's few bytes never went out.
       fetchMock
-        .mockResolvedValueOnce(stallingResponse(4800))
+        .mockResolvedValueOnce(stallingResponse(0))
         .mockResolvedValueOnce(pcmResponse(6));
 
       const res = await speakStream({ text: "Hi." });
@@ -1236,7 +1158,6 @@ describe("TTS_PROVIDER selection", () => {
     });
 
     it("stalls after audio is out → ends the message there, no retry, no later chunks", async () => {
-      process.env.TTS_MODEL = "tts-1"; // no tail guard: audio streams straight through
       const sentence = `${"word ".repeat(700)}end.`; // ~3504 chars → one chunk each
       fetchMock
         .mockResolvedValueOnce(stallingResponse(10))
@@ -1261,7 +1182,6 @@ describe("TTS_PROVIDER selection", () => {
     });
 
     it("a stalled prefetched chunk is retried", async () => {
-      process.env.TTS_MODEL = "tts-1";
       const sentence = `${"word ".repeat(700)}end.`;
       fetchMock
         .mockResolvedValueOnce(pcmResponse(4))
@@ -1423,8 +1343,8 @@ describe("TTS_PROVIDER selection", () => {
   });
 
   it("listener hangs up mid-message → no further chunks are requested from the provider", async () => {
-    process.env.TTS_PROVIDER = "openai";
-    process.env.OPENAI_API_KEY = "oa-key";
+    process.env.TTS_PROVIDER = "elevenlabs";
+    process.env.ELEVENLABS_API_KEY = "el-key";
     const sentence = `${"word ".repeat(700)}end.`; // ~3504 chars → one chunk each
     const text = [sentence, sentence, sentence].join(" ");
     // Chunk 0's audio never finishes; chunk 1's prefetch answers normally.
@@ -1529,7 +1449,7 @@ describe("TTS_PROVIDER selection", () => {
     });
     // Names for saved voices of any provider: the active list + every fixed list.
     const labels = (res._body as { labels: Record<string, string> }).labels;
-    expect(labels).toMatchObject({ SAz9YHcvj6GT2YYXdXww: "River", Joanna: "Joanna", marin: "Marin" });
+    expect(labels).toMatchObject({ SAz9YHcvj6GT2YYXdXww: "River", Joanna: "Joanna", Kore: "Kore" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -1567,18 +1487,17 @@ describe("TTS_PROVIDER selection", () => {
 describe("TTS_FALLBACK_PROVIDER (backup provider takes over)", () => {
   const savedEnv = { ...process.env };
   const fetchMock = vi.fn<typeof fetch>();
-  const OPENAI = "https://api.openai.com/v1/audio/speech";
+  const GEMINI = "https://generativelanguage.googleapis.com/v1beta/interactions";
   const isEleven = (url: unknown) => String(url).includes("/text-to-speech/");
 
   beforeEach(() => {
     vi.stubGlobal("fetch", fetchMock);
     fetchMock.mockReset();
     clearProviderBench();
-    process.env.TTS_PROVIDER = "openai";
-    process.env.OPENAI_API_KEY = "oa-key";
-    process.env.TTS_MODEL = "tts-1"; // no tail guard: OpenAI audio streams straight through
-    process.env.TTS_FALLBACK_PROVIDER = "elevenlabs";
+    process.env.TTS_PROVIDER = "elevenlabs";
     process.env.ELEVENLABS_API_KEY = "el-key";
+    process.env.TTS_FALLBACK_PROVIDER = "gemini";
+    process.env.GEMINI_API_KEY = "g-key";
     process.env.TTS_STALL_TIMEOUT_MS = "40";
   });
 
@@ -1593,17 +1512,43 @@ describe("TTS_FALLBACK_PROVIDER (backup provider takes over)", () => {
   const stalling = (bytes: number) =>
     new Response(new ReadableStream({ start(c) { if (bytes > 0) c.enqueue(new Uint8Array(bytes)); } }), { status: 200 });
   const pcmBytesOut = (res: MockRes) => res._writes.slice(1).reduce((n, w) => n + w.length, 0);
-  const openAiCalls = () => fetchMock.mock.calls.filter((c) => String(c[0]) === OPENAI);
-  const elevenCalls = () => fetchMock.mock.calls.filter((c) => isEleven(c[0]));
-  const elevenText = (k = 0) => JSON.parse(String(elevenCalls()[k]?.[1]?.body)).text as string;
+  const mainCalls = () => fetchMock.mock.calls.filter((c) => isEleven(c[0]));
+  const backupCalls = () => fetchMock.mock.calls.filter((c) => String(c[0]) === GEMINI);
+  const backupText = (k = 0) =>
+    (JSON.parse(String(backupCalls()[k]?.[1]?.body)) as { input: Array<{ content: Array<{ text: string }> }> }).input[0].content[0].text;
 
-  /** Route fetch by URL: OpenAI answers come from `openai` in order; ElevenLabs from `eleven`. */
-  function answer(openai: Array<() => Response>, eleven: Array<() => Response> = [() => pcm(8)]) {
+  /**
+   * The backup's audio as Gemini sends it: each piece of the raw PCM body
+   * becomes one server-sent audio event, so the answers below stay plain byte
+   * counts. A body that never closes stays open here too.
+   */
+  function asGeminiEvents(res: Response): Response {
+    if (!res.ok || !res.body) return res;
+    const enc = new TextEncoder();
+    const event = (data: unknown) => enc.encode(`event: x\ndata: ${JSON.stringify(data)}\n\n`);
+    return new Response(
+      res.body.pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+          transform(chunk, c) {
+            c.enqueue(event({
+              event_type: "step.delta",
+              index: 0,
+              delta: { type: "audio", mime_type: "audio/l16;rate=24000", data: Buffer.from(chunk).toString("base64") },
+            }));
+          },
+        }),
+      ),
+      { status: 200 },
+    );
+  }
+
+  /** Route fetch by URL: ElevenLabs (main) answers come from `main` in order; Gemini (backup) from `backup`. */
+  function answer(main: Array<() => Response>, backup: Array<() => Response> = [() => pcm(8)]) {
     let o = 0;
     let e = 0;
     fetchMock.mockImplementation(async (url) => {
-      if (String(url) === OPENAI) return (openai[o++] ?? openai[openai.length - 1])();
-      if (isEleven(url)) return (eleven[e++] ?? eleven[eleven.length - 1])();
+      if (isEleven(url)) return (main[o++] ?? main[main.length - 1])();
+      if (String(url) === GEMINI) return asGeminiEvents((backup[e++] ?? backup[backup.length - 1])());
       throw new Error(`unexpected fetch ${String(url)}`);
     });
   }
@@ -1625,13 +1570,13 @@ describe("TTS_FALLBACK_PROVIDER (backup provider takes over)", () => {
 
     expect(res._status).toBe(200);
     expect(Buffer.from(res._writes[0]).readUInt32LE(24)).toBe(24000);
-    expect(elevenText()).toBe("Hello there. How are you?");
+    expect(backupText()).toBe("Hello there. How are you?");
     expect(pcmBytesOut(res)).toBe(8);
     expect(res._streamedEnded).toBe(true);
     expect(res._destroyed).toBe(false);
   });
 
-  const openAiText = (k: number) => JSON.parse(String(openAiCalls()[k]?.[1]?.body)).input as string;
+  const mainText = (k: number) => JSON.parse(String(mainCalls()[k]?.[1]?.body)).text as string;
 
   it("primary stalls early → retried on the primary from the first sentence; the backup isn't asked", async () => {
     const sentences = Array.from({ length: 10 }, (_, k) => `This is sentence number ${k} here.`); // 32-33 chars
@@ -1640,9 +1585,9 @@ describe("TTS_FALLBACK_PROVIDER (backup provider takes over)", () => {
 
     const res = await speakStream({ text: sentences.join(" ") });
 
-    expect(openAiCalls()).toHaveLength(2);
-    expect(openAiText(1)).toBe(sentences.join(" ")); // nothing skipped: sentence 0 is repeated
-    expect(elevenCalls()).toHaveLength(0);
+    expect(mainCalls()).toHaveLength(2);
+    expect(mainText(1)).toBe(sentences.join(" ")); // nothing skipped: sentence 0 is repeated
+    expect(backupCalls()).toHaveLength(0);
     expect(pcmBytesOut(res)).toBe(120_000 + 6);
     expect(res._streamedEnded).toBe(true);
     expect(res._destroyed).toBe(false);
@@ -1654,7 +1599,7 @@ describe("TTS_FALLBACK_PROVIDER (backup provider takes over)", () => {
 
     await speakStream({ text: sentences.join(" ") });
 
-    expect(openAiText(1)).toBe(sentences.slice(2).join(" "));
+    expect(mainText(1)).toBe(sentences.slice(2).join(" "));
   });
 
   it("primary stalls on every retry → the backup takes over, nothing skipped", async () => {
@@ -1663,22 +1608,22 @@ describe("TTS_FALLBACK_PROVIDER (backup provider takes over)", () => {
 
     const res = await speakStream({ text: sentences.join(" ") });
 
-    expect(openAiCalls()).toHaveLength(3);
-    expect(elevenText()).toBe(sentences.join(" "));
+    expect(mainCalls()).toHaveLength(3);
+    expect(backupText()).toBe(sentences.join(" "));
     expect(pcmBytesOut(res)).toBe(8);
     expect(res._streamedEnded).toBe(true);
   });
 
   it("a later chunk stalls → retried on the primary starting exactly at that chunk", async () => {
     const a = `${"alpha ".repeat(600)}end.`;
-    const b = `${"bravo ".repeat(600)}end.`; // ~3600 chars each → one OpenAI chunk each
+    const b = `${"bravo ".repeat(600)}end.`; // ~3600 chars each → one ElevenLabs chunk each
     answer([() => pcm(4), () => stalling(2), () => pcm(6)]);
 
     const res = await speakStream({ text: `${a} ${b}` });
 
-    expect(openAiCalls()).toHaveLength(3);
-    expect(openAiText(2)).toBe(b);
-    expect(elevenCalls()).toHaveLength(0);
+    expect(mainCalls()).toHaveLength(3);
+    expect(mainText(2)).toBe(b);
+    expect(backupCalls()).toHaveLength(0);
     expect(pcmBytesOut(res)).toBe(4 + 6);
     expect(res._streamedEnded).toBe(true);
   });
@@ -1690,8 +1635,8 @@ describe("TTS_FALLBACK_PROVIDER (backup provider takes over)", () => {
 
     const res = await speakStream({ text: `${a} ${b}` });
 
-    expect(openAiCalls()).toHaveLength(2);
-    expect(elevenText()).toBe(b);
+    expect(mainCalls()).toHaveLength(2);
+    expect(backupText()).toBe(b);
     expect(pcmBytesOut(res)).toBe(4 + 8);
   });
 
@@ -1701,19 +1646,19 @@ describe("TTS_FALLBACK_PROVIDER (backup provider takes over)", () => {
 
     await speakStream({ text: "Second." });
 
-    expect(openAiCalls()).toHaveLength(3);
-    expect(elevenCalls()).toHaveLength(0);
+    expect(mainCalls()).toHaveLength(3);
+    expect(backupCalls()).toHaveLength(0);
   });
 
   it("after a takeover the primary is benched: the next message goes straight to the backup", async () => {
     answer([() => new Response("bad key", { status: 401 })]);
     await speakStream({ text: "First." });
-    expect(openAiCalls()).toHaveLength(1);
+    expect(mainCalls()).toHaveLength(1);
 
     const res = await speakStream({ text: "Second." });
 
-    expect(openAiCalls()).toHaveLength(1);
-    expect(elevenText(1)).toBe("Second.");
+    expect(mainCalls()).toHaveLength(1);
+    expect(backupText(1)).toBe("Second.");
     expect(res._status).toBe(200);
   });
 
@@ -1724,8 +1669,8 @@ describe("TTS_FALLBACK_PROVIDER (backup provider takes over)", () => {
 
     const res = await speakStream({ text: "Second." });
 
-    expect(openAiCalls()).toHaveLength(2);
-    expect(elevenCalls()).toHaveLength(1);
+    expect(mainCalls()).toHaveLength(2);
+    expect(backupCalls()).toHaveLength(1);
     expect(pcmBytesOut(res)).toBe(6);
   });
 
@@ -1734,7 +1679,7 @@ describe("TTS_FALLBACK_PROVIDER (backup provider takes over)", () => {
 
     const res = await speakStream({ text: "One sentence. Another sentence." });
 
-    expect(openAiCalls()).toHaveLength(4);
+    expect(mainCalls()).toHaveLength(4);
     expect(pcmBytesOut(res)).toBe(48_000 + 10 + 6);
     expect(res._streamedEnded).toBe(true);
     expect(res._destroyed).toBe(false);
@@ -1749,8 +1694,8 @@ describe("TTS_FALLBACK_PROVIDER (backup provider takes over)", () => {
     const res = await speakStream({ text: "Hello there." });
 
     expect(res._status).toBe(200);
-    expect(openAiCalls()).toHaveLength(4);
-    expect(elevenCalls()).toHaveLength(1);
+    expect(mainCalls()).toHaveLength(4);
+    expect(backupCalls()).toHaveLength(1);
     expect(pcmBytesOut(res)).toBe(6);
     expect(res._streamedEnded).toBe(true);
   });
@@ -1760,14 +1705,14 @@ describe("TTS_FALLBACK_PROVIDER (backup provider takes over)", () => {
       [() => new Response("bad key", { status: 401 }), () => new Response("bad key", { status: 401 }), () => pcm(6)],
       [() => new Response("quota_exceeded", { status: 401 })],
     );
-    await speakStream({ text: "First." }); // OpenAI refuses and is benched; ElevenLabs refuses and is benched too
+    await speakStream({ text: "First." }); // ElevenLabs refuses and is benched; Gemini refuses and is benched too
 
     const res = await speakStream({ text: "Second." });
 
     expect(res._status).toBe(200);
     expect(pcmBytesOut(res)).toBe(6);
-    expect(openAiCalls()).toHaveLength(3);
-    expect(elevenCalls()).toHaveLength(1); // not asked again for the second message
+    expect(mainCalls()).toHaveLength(3);
+    expect(backupCalls()).toHaveLength(1); // not asked again for the second message
   });
 
   it("primary benched, backup refuses → the primary still speaks the message", async () => {
@@ -1775,13 +1720,13 @@ describe("TTS_FALLBACK_PROVIDER (backup provider takes over)", () => {
       () => pcm(8),
       () => new Response("quota_exceeded", { status: 401 }),
     ]);
-    await speakStream({ text: "First." }); // OpenAI benched, ElevenLabs speaks
-    expect(elevenCalls()).toHaveLength(1);
+    await speakStream({ text: "First." }); // ElevenLabs benched, Gemini speaks
+    expect(backupCalls()).toHaveLength(1);
 
     const res = await speakStream({ text: "Second." });
 
     expect(res._status).toBe(200);
-    expect(elevenCalls()).toHaveLength(2);
+    expect(backupCalls()).toHaveLength(2);
     expect(pcmBytesOut(res)).toBe(6);
   });
 
@@ -1798,14 +1743,16 @@ describe("TTS_FALLBACK_PROVIDER (backup provider takes over)", () => {
   });
 
   it("the backup ignores TTS_MODEL and TTS_DEFAULT_VOICE (they belong to the primary)", async () => {
-    process.env.TTS_DEFAULT_VOICE = "marin";
+    process.env.TTS_MODEL = "eleven_flash_v2_5";
+    process.env.TTS_DEFAULT_VOICE = "EXAVITQu4vr4xnSDxMaL";
     answer([() => new Response("bad key", { status: 401 })]);
 
     await speakStream({ text: "Hi." });
 
-    const call = elevenCalls()[0];
-    expect(String(call?.[0])).toContain("/text-to-speech/SAz9YHcvj6GT2YYXdXww/");
-    expect(JSON.parse(String(call?.[1]?.body)).model_id).toBe("eleven_multilingual_v2");
+    expect(JSON.parse(String(backupCalls()[0]?.[1]?.body))).toMatchObject({
+      model: "gemini-3.8-flash-tts",
+      generation_config: { speech_config: [{ voice: "Kore" }] },
+    });
   });
 
   it("main audio cut mid-sample → padded so the backup's samples stay on the frame grid", async () => {
@@ -1820,12 +1767,12 @@ describe("TTS_FALLBACK_PROVIDER (backup provider takes over)", () => {
   it("a failure specific to the message (400) still hands off but doesn't bench the main provider", async () => {
     answer([() => new Response("bad input", { status: 400 }), () => pcm(6)]);
     await speakStream({ text: "First." });
-    expect(elevenText()).toBe("First.");
+    expect(backupText()).toBe("First.");
 
     await speakStream({ text: "Second." });
 
-    expect(openAiCalls()).toHaveLength(2);
-    expect(elevenCalls()).toHaveLength(1);
+    expect(mainCalls()).toHaveLength(2);
+    expect(backupCalls()).toHaveLength(1);
   });
 
   it("misconfigured TTS_PROVIDER stays a 503 — the backup is not used", async () => {
@@ -1873,13 +1820,13 @@ describe("TTS_FALLBACK_PROVIDER (backup provider takes over)", () => {
   });
 
   it("backup set to the primary itself is ignored → single-provider behaviour (503)", async () => {
-    process.env.TTS_FALLBACK_PROVIDER = "openai";
+    process.env.TTS_FALLBACK_PROVIDER = "elevenlabs";
     answer([() => new Response("bad key", { status: 401 })]);
 
     const res = await speakStream({ text: "Hi." });
 
     expect(res._status).toBe(503);
-    expect(elevenCalls()).toHaveLength(0);
+    expect(backupCalls()).toHaveLength(0);
   });
 
   it("GET /voice/providers reports what the server resolves", () => {
@@ -1889,12 +1836,12 @@ describe("TTS_FALLBACK_PROVIDER (backup provider takes over)", () => {
       return res._body;
     };
     expect(run()).toMatchObject({
-      primary: { id: "openai", label: "OpenAI" },
-      backup: { id: "elevenlabs", label: "ElevenLabs" },
+      primary: { id: "elevenlabs", label: "ElevenLabs" },
+      backup: { id: "gemini", label: "Google Gemini" },
     });
     process.env.TTS_FALLBACK_PROVIDER = "none";
     expect(run()).toMatchObject({ backup: { id: null, label: null } });
-    process.env.TTS_FALLBACK_PROVIDER = "openai";
+    process.env.TTS_FALLBACK_PROVIDER = "elevenlabs";
     expect(run()).toMatchObject({ backup: { id: null, error: "Same as the main service — ignored" } });
     process.env.TTS_FALLBACK_PROVIDER = "bogus";
     process.env.TTS_PROVIDER = "nope";

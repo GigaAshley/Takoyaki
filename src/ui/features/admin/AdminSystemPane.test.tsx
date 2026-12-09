@@ -30,13 +30,13 @@ beforeEach(() => {
 describe("AdminSystemPane — Voice", () => {
   it("shows the main and backup services, with no controls", async () => {
     m.getTtsProviders.mockResolvedValue({
-      primary: { id: "openai", label: "OpenAI" },
+      primary: { id: "gemini", label: "Google Gemini" },
       backup: { id: "elevenlabs", label: "ElevenLabs" },
       ...STT_UNSET,
     });
     render(<AdminSystemPane />);
 
-    await waitFor(() => expect(screen.getByTestId("admin-system-tts-primary").textContent).toBe("OpenAI"));
+    await waitFor(() => expect(screen.getByTestId("admin-system-tts-primary").textContent).toBe("Google Gemini"));
     expect(screen.getByTestId("admin-system-tts-backup").textContent).toBe("ElevenLabs");
     const section = screen.getByTestId("admin-system-voice");
     expect(within(section).queryAllByRole("button")).toHaveLength(0);
@@ -56,7 +56,7 @@ describe("AdminSystemPane — Voice", () => {
 
   it("an ignored backup setting says why", async () => {
     m.getTtsProviders.mockResolvedValue({
-      primary: { id: "openai", label: "OpenAI" },
+      primary: { id: "gemini", label: "Google Gemini" },
       backup: { id: null, label: null, error: "Same as the main service — ignored" },
       ...STT_UNSET,
     });

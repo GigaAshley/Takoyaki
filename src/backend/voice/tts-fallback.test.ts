@@ -61,12 +61,12 @@ describe("bench", () => {
 
   it("benches for BENCH_MS, then lets the provider be tried again", () => {
     const t0 = 1_000_000;
-    expect(isProviderBenched("openai", "r", t0)).toBe(false);
-    benchProvider("openai", "r", "stall", t0);
-    expect(isProviderBenched("openai", "r", t0 + BENCH_MS - 1)).toBe(true);
+    expect(isProviderBenched("gemini", "r", t0)).toBe(false);
+    benchProvider("gemini", "r", "stall", t0);
+    expect(isProviderBenched("gemini", "r", t0 + BENCH_MS - 1)).toBe(true);
     expect(isProviderBenched("elevenlabs", "r", t0 + 1)).toBe(false);
-    expect(isProviderBenched("openai", "r", t0 + BENCH_MS)).toBe(false);
-    expect(isProviderBenched("openai", "r", t0 + BENCH_MS + 1)).toBe(false);
+    expect(isProviderBenched("gemini", "r", t0 + BENCH_MS)).toBe(false);
+    expect(isProviderBenched("gemini", "r", t0 + BENCH_MS + 1)).toBe(false);
   });
 });
 

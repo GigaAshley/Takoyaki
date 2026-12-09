@@ -14,7 +14,6 @@
  *
  *   polly       (default) Amazon Polly, generative engine. Keeps audio inside
  *               AWS for instances covered by an AWS BAA. IMDS credentials.
- *   openai      OpenAI speech.        Needs OPENAI_API_KEY.
  *   elevenlabs  ElevenLabs.           Needs ELEVENLABS_API_KEY.
  *   gemini      Google Gemini TTS.    Needs GEMINI_API_KEY.
  *
@@ -37,7 +36,7 @@ import type { Readable } from "node:stream";
 import { databaseLogger } from "../utils/logger.js";
 import { TtsNotConfiguredError, TtsStallError } from "./tts-errors.js";
 import { pollyTtsProvider } from "./tts-polly.js";
-import { elevenLabsTtsProvider, geminiTtsProvider, openAiTtsProvider } from "./tts-http-providers.js";
+import { elevenLabsTtsProvider, geminiTtsProvider } from "./tts-http-providers.js";
 
 /** One entry in a provider's voice list, as the app's pickers render it. */
 export interface TtsVoice {
@@ -81,19 +80,17 @@ export interface TtsProvider {
   isUnavailable(err: unknown): boolean;
 }
 
-export const TTS_PROVIDER_IDS = ["polly", "openai", "elevenlabs", "gemini"] as const;
+export const TTS_PROVIDER_IDS = ["polly", "elevenlabs", "gemini"] as const;
 export type TtsProviderId = (typeof TTS_PROVIDER_IDS)[number];
 
 const PROVIDERS: Record<TtsProviderId, TtsProvider> = {
   polly: pollyTtsProvider,
-  openai: openAiTtsProvider,
   elevenlabs: elevenLabsTtsProvider,
   gemini: geminiTtsProvider,
 };
 
 export const TTS_PROVIDER_LABELS: Record<TtsProviderId, string> = {
   polly: "Amazon Polly",
-  openai: "OpenAI",
   elevenlabs: "ElevenLabs",
   gemini: "Google Gemini",
 };
@@ -378,8 +375,7 @@ export function ttsStallTimeoutMs(env: NodeJS.ProcessEnv = process.env, opts: { 
 
 /**
  * Destroy `stream` with a TtsStallError when it delivers no bytes for the
- * stall timeout while flowing. OpenAI's speech endpoint sometimes sends a few
- * seconds of audio and then nothing, with the connection left open — without
+ * stall timeout while flowing. A provider can send a few seconds of audio and then nothing, with the connection left open — without
  * this the speak request hangs until the listener gives up.
  *
  * The clock only runs while the stream is flowing: a stream paused by our own

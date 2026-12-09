@@ -41,12 +41,6 @@ import { SttNotConfiguredError } from "../../voice/stt-errors.js";
 import { splitIntoSentences, packChunks } from "../../voice/chunk-and-stitch.js";
 import { buildRiffHeader } from "../../voice/riff-header-builder.js";
 import { maybePruneRecordings } from "../../voice/recording-retention.js";
-import {
-  TAIL_GUARD_FILLER,
-  TAIL_GUARD_HOLD_SEC,
-  findTailGuardCut,
-  tailGuardApplies,
-} from "../../voice/tail-guard.js";
 
 // Voice list: GET /voices serves the ACTIVE provider's list — the app keeps
 // no copy of its own (supersedes Phase 98 Plan 03's inlined Polly list).
@@ -303,49 +297,9 @@ function pcmBytesPerSec(provider: TtsProvider): number {
   return provider.sampleRate * 2;
 }
 
-// --- Tail guard (see voice/tail-guard.ts) ---
-// gpt-4o-mini-tts intermittently drops the final sentence. When the guard
-// applies, the last chunk carries a filler sentence that is cut off the PCM
-// afterwards; chunks are packed short enough to leave room for it.
-function planSpeakChunks(provider: TtsProvider, text: string): { chunks: string[]; plain: string[]; guard: boolean } {
-  const guard = tailGuardApplies(provider.id, provider.model());
-  // Room for the filler, its leading space and a possibly added period.
-  const maxChars = guard
-    ? provider.maxCharsPerRequest - TAIL_GUARD_FILLER.length - 2
-    : provider.maxCharsPerRequest;
-  // `plain` keeps the chunk texts without the filler (rate logs, resume point).
-  const plain = packChunks(splitIntoSentences(text), maxChars);
-  const chunks = [...plain];
-  if (guard && chunks.length > 0) {
-    // The cut relies on the sentence-break pause before the filler; text
-    // ending on a colon or bare phrase would run straight into it.
-    const last = chunks[chunks.length - 1];
-    const ended = /[.!?]["'”’)\]]*$/.test(last);
-    chunks[chunks.length - 1] = `${last}${ended ? "" : "."} ${TAIL_GUARD_FILLER}`;
-  }
-  return { chunks, plain, guard };
-}
-
-/**
- * Cut the filler off the last chunk's PCM. `pcm` may be the whole chunk or
- * just its held-back tail; returns the bytes to play. Refusal plays untrimmed
- * (filler audible, nothing lost) and is logged so drift in the model's timing
- * shows up in the logs.
- */
-function applyTailGuard(pcm: Buffer, provider: TtsProvider, reqId: string): Buffer {
-  const d = findTailGuardCut(pcm, provider.sampleRate);
-  if (d.decision === "cut") {
-    databaseLogger.info(
-      `[voice-server] speak-tail-guard reqId=${reqId} decision=cut pauseSec=${d.pauseSec.toFixed(3)} fillerSec=${d.fillerSec.toFixed(3)} trimmedBytes=${pcm.length - d.cutByte}`,
-      { operation: "voice_speak_tail_guard", reqId, decision: "cut" },
-    );
-    return pcm.subarray(0, d.cutByte);
-  }
-  databaseLogger.warn(
-    `[voice-server] speak-tail-guard reqId=${reqId} decision=refused reason=${d.reason} speechEndSec=${d.speechEndSec.toFixed(3)} pcmBytes=${pcm.length}`,
-    { operation: "voice_speak_tail_guard", reqId, decision: "refused", reason: d.reason },
-  );
-  return pcm;
+/** Split `text` into chunks under the provider's per-request limit. */
+function planSpeakChunks(provider: TtsProvider, text: string): string[] {
+  return packChunks(splitIntoSentences(text), provider.maxCharsPerRequest);
 }
 
 // --- handleSpeak — POST /voice/speak (non-streaming) ---
@@ -384,7 +338,7 @@ export async function handleSpeak(req: Request, res: Response): Promise<Response
 
     // (c) Synthesize each ≤maxCharsPerRequest chunk in order and collect the
     //     ENTIRE PCM so pcmBuf.length is known before the RIFF header.
-    const { chunks, guard } = planSpeakChunks(provider, text);
+    const chunks = planSpeakChunks(provider, text);
     const pcmChunks: Buffer[] = [];
     const voice = choice.voice;
     for (let i = 0; i < chunks.length; i++) {
@@ -393,7 +347,7 @@ export async function handleSpeak(req: Request, res: Response): Promise<Response
       const chunkPcm = await drainStreamToBuffer(
         synthesizeWithRetries(provider, chunks[i], voice, { reqId, chunkIndex: i }),
       );
-      pcmChunks.push(guard && i === chunks.length - 1 ? applyTailGuard(chunkPcm, provider, reqId) : chunkPcm);
+      pcmChunks.push(chunkPcm);
     }
     const pcmBuf = Buffer.concat(pcmChunks);
     const dataSize = pcmBuf.length;
@@ -666,7 +620,7 @@ export async function handleSpeakStream(req: Request, res: Response): Promise<vo
   let totalAudioSec = 0;
 
   // Listener stopped / navigated away: stop asking the provider for audio
-  // nobody will hear (paid characters on OpenAI / ElevenLabs). Streams in
+  // nobody will hear (paid characters on ElevenLabs / Gemini). Streams in
   // flight are abandoned; no further chunks are requested.
   let clientGone = false;
   const liveStreams = new Set<import("node:stream").Readable>();
@@ -705,7 +659,7 @@ export async function handleSpeakStream(req: Request, res: Response): Promise<vo
       err instanceof TtsStallError ? "stall" : `error:${err instanceof Error ? err.name : "unknown"}`;
     // Provider trouble (outage, throttling, network, key / credit) benches it;
     // anything else is treated as this message's own problem. A stall doesn't
-    // bench: OpenAI's stalls are per-request and a fresh request usually works.
+    // bench: stalls are per-request and a fresh request usually works.
     const benchFor = (err: unknown) => p.isRetriable(err) || p.isUnavailable(err);
 
     try {
@@ -722,7 +676,7 @@ export async function handleSpeakStream(req: Request, res: Response): Promise<vo
     );
 
     // (c) Split + pack into chunks under the provider's per-request limit
-    const { chunks, plain, guard } = planSpeakChunks(p, passText);
+    const chunks = planSpeakChunks(p, passText);
 
     if (chunks.length === 0) {
       // Defensive: SPEAK_TEXT_MAX + non-empty-text validation should prevent this,
@@ -734,7 +688,7 @@ export async function handleSpeakStream(req: Request, res: Response): Promise<vo
     // Log the chunk plan up front so a suspected loss can be traced back to
     // exactly which char range fed which synth call.
     databaseLogger.info(
-      `[voice-server] speak-stream-plan reqId=${reqId} provider=${p.id} chunkCount=${chunks.length} chunkLens=[${chunks.map((c) => c.length).join(",")}] totalTextLen=${passText.length} tailGuard=${guard}`,
+      `[voice-server] speak-stream-plan reqId=${reqId} provider=${p.id} chunkCount=${chunks.length} chunkLens=[${chunks.map((c) => c.length).join(",")}] totalTextLen=${passText.length}`,
       { operation: "voice_speak_stream_plan", reqId, chunkCount: chunks.length },
     );
 
@@ -807,8 +761,7 @@ export async function handleSpeakStream(req: Request, res: Response): Promise<vo
 
     for (let i = 0; i < chunks.length; i++) {
       if (clientGone) break;
-      // Rate logs measure the real text only (the filler is cut off the audio).
-      const chunkTextLen = plain[i].length;
+      const chunkTextLen = chunks[i].length;
       const chunkPcmBuffers: Buffer[] = [];
       let chunkPcmBytes = 0;
 
@@ -850,18 +803,8 @@ export async function handleSpeakStream(req: Request, res: Response): Promise<vo
         }
         if (headerRate !== p.sampleRate) resampler = new PcmResampler(p.sampleRate, headerRate);
 
-        // Tail guard on a single-chunk request: hold back the last
-        // TAIL_GUARD_HOLD_SEC of PCM so the filler can be cut once the
-        // provider finishes. Everything older streams through unchanged.
-        const holdTail = guard && chunks.length === 1;
-        const holdBytes = TAIL_GUARD_HOLD_SEC * bytesPerSec;
-        let held: Buffer[] = [];
-        let heldBytes = 0;
         // Provider bytes that reached the listener (before any resampling).
         let streamedBytes = 0;
-        // Only a cleanly ended stream has the filler at its tail; a provider
-        // stream that merely closed was cut short and plays as-is.
-        let providerEnded = false;
         const writeOut = (buf: Buffer) => {
           streamedBytes += buf.length;
           if (!send(buf)) {
@@ -883,22 +826,9 @@ export async function handleSpeakStream(req: Request, res: Response): Promise<vo
           await new Promise<void>((resolve, reject) => {
             stream.on("data", (buf: Buffer) => {
               if (TTS_BANK_ENABLED) chunkPcmBuffers.push(buf);
-              if (!holdTail) {
-                writeOut(buf);
-                return;
-              }
-              held.push(buf);
-              heldBytes += buf.length;
-              while (held.length > 1 && heldBytes - held[0].length >= holdBytes) {
-                const out = held.shift()!;
-                heldBytes -= out.length;
-                writeOut(out);
-              }
+              writeOut(buf);
             });
-            stream.on("end", () => {
-              providerEnded = true;
-              resolve();
-            });
+            stream.on("end", () => resolve());
             // destroy() on client hang-up ends the stream with "close", not "end".
             stream.on("close", () => resolve());
             stream.on("error", (err) => {
@@ -919,7 +849,7 @@ export async function handleSpeakStream(req: Request, res: Response): Promise<vo
           if (canHandOff && (stalled || failure !== null)) {
             const playedSec = streamedBytes / bytesPerSec;
             databaseLogger.warn(
-              `[voice-server] speak-stall reqId=${reqId} chunk=0 provider=${p.id} attempt=${attempt}/${STALL_MAX_ATTEMPTS} streamedBytes=${streamedBytes} heldBytes=${heldBytes} action=handoff reason=${stalled ? "stall" : reasonOf(failure)}`,
+              `[voice-server] speak-stall reqId=${reqId} chunk=0 provider=${p.id} attempt=${attempt}/${STALL_MAX_ATTEMPTS} streamedBytes=${streamedBytes} action=handoff reason=${stalled ? "stall" : reasonOf(failure)}`,
               { operation: "voice_speak_stall", reqId, provider: p.id, attempt, action: "handoff" },
             );
             totalAudioSec += playedSec;
@@ -929,7 +859,7 @@ export async function handleSpeakStream(req: Request, res: Response): Promise<vo
             if (streamedBytes % 2 === 1) res.write(Buffer.alloc(1));
             // A stall or a broken stream mid-body is provider trouble either way.
             return abandon(
-              resumeText(plain, 0, playedSec),
+              resumeText(chunks, 0, playedSec),
               stalled ? "stall" : reasonOf(failure),
               playedSec,
               !stalled,
@@ -939,15 +869,13 @@ export async function handleSpeakStream(req: Request, res: Response): Promise<vo
 
           const retry = streamedBytes === 0 && attempt < STALL_MAX_ATTEMPTS;
           databaseLogger.warn(
-            `[voice-server] speak-stall reqId=${reqId} chunk=0 provider=${p.id} attempt=${attempt}/${STALL_MAX_ATTEMPTS} streamedBytes=${streamedBytes} heldBytes=${heldBytes} action=${retry ? "retry" : "end"}`,
+            `[voice-server] speak-stall reqId=${reqId} chunk=0 provider=${p.id} attempt=${attempt}/${STALL_MAX_ATTEMPTS} streamedBytes=${streamedBytes} action=${retry ? "retry" : "end"}`,
             { operation: "voice_speak_stall", reqId, provider: p.id, attempt, action: retry ? "retry" : "end" },
           );
           if (!retry) {
             truncated = true;
             break;
           }
-          held = [];
-          heldBytes = 0;
           chunkPcmBuffers.length = 0;
           currentStream = await synth(0);
           liveStreams.add(currentStream);
@@ -955,16 +883,6 @@ export async function handleSpeakStream(req: Request, res: Response): Promise<vo
             currentStream.destroy();
             break;
           }
-        }
-        if (holdTail && !clientGone && heldBytes > 0) {
-          // Provider chunks can split a sample; re-align the held tail to the
-          // stream's frame grid before analysing it.
-          const tail = Buffer.concat(held, heldBytes);
-          const skew = streamedBytes % 2;
-          const kept = providerEnded ? applyTailGuard(tail.subarray(skew), p, reqId) : tail.subarray(skew);
-          const out = tail.subarray(0, skew + kept.length);
-          streamedBytes += out.length;
-          if (!send(out)) await waitDrain();
         }
         chunkPcmBytes = streamedBytes;
       } else {
@@ -987,15 +905,14 @@ export async function handleSpeakStream(req: Request, res: Response): Promise<vo
               `[voice-server] speak-stall reqId=${reqId} chunk=${i} provider=${p.id} streamedBytes=0 action=handoff reason=${reasonOf(err)}`,
               { operation: "voice_speak_stall", reqId, provider: p.id, action: "handoff" },
             );
-            return abandon(resumeText(plain, i, 0), reasonOf(err), 0, benchFor(err));
+            return abandon(resumeText(chunks, i, 0), reasonOf(err), 0, benchFor(err));
           }
           throw err;
         }
         if (clientGone) break;
         if (TTS_BANK_ENABLED) chunkPcmBuffers.push(raw);
-        const buf = guard && i === chunks.length - 1 ? applyTailGuard(raw, p, reqId) : raw;
-        chunkPcmBytes = buf.length;
-        if (!send(buf)) {
+        chunkPcmBytes = raw.length;
+        if (!send(raw)) {
           await waitDrain();
         }
       }

@@ -45,22 +45,22 @@ beforeEach(() => {
 describe("resolveTtsProvider", () => {
   it("defaults to polly, picks named providers, refuses unknown values", () => {
     expect(resolveTtsProvider({}).id).toBe("polly");
-    expect(resolveTtsProvider({ TTS_PROVIDER: " OpenAI " }).id).toBe("openai");
-    expect(resolveTtsProvider({ TTS_PROVIDER: "elevenlabs" }).id).toBe("elevenlabs");
+    expect(resolveTtsProvider({ TTS_PROVIDER: " ElevenLabs " }).id).toBe("elevenlabs");
     expect(resolveTtsProvider({ TTS_PROVIDER: "Gemini" }).id).toBe("gemini");
     expect(() => resolveTtsProvider({ TTS_PROVIDER: "chatterbox" })).toThrow(TtsNotConfiguredError);
+    expect(() => resolveTtsProvider({ TTS_PROVIDER: "openai" })).toThrow(TtsNotConfiguredError);
   });
 });
 
 describe("isRecognizedVoiceId (write-side gate for saved voices)", () => {
   it("accepts a voice of ANY provider, regardless of which is active", () => {
-    for (const id of ["Joanna", "Matthew", "marin", "nova", "SAz9YHcvj6GT2YYXdXww", "Kore", "Zubenelgenubi"]) {
+    for (const id of ["Joanna", "Matthew", "SAz9YHcvj6GT2YYXdXww", "Kore", "Zubenelgenubi"]) {
       expect(isRecognizedVoiceId(id)).toBe(true);
     }
   });
 
   it("rejects legacy, unknown, over-long and non-string values", () => {
-    for (const id of ["Elena.wav", "joanna", "NotAVoice", "", "x".repeat(65), 42, null, undefined]) {
+    for (const id of ["Elena.wav", "marin", "joanna", "NotAVoice", "", "x".repeat(65), 42, null, undefined]) {
       expect(isRecognizedVoiceId(id)).toBe(false);
     }
   });
@@ -151,7 +151,7 @@ describe("watchForStall", () => {
   const manual = () => new Readable({ read() {} });
 
   it("destroys a flowing stream with TtsStallError once it goes quiet", async () => {
-    const stream = watchForStall(manual(), "openai", 30);
+    const stream = watchForStall(manual(), "elevenlabs", 30);
     const got: Buffer[] = [];
     const err = new Promise<unknown>((resolve) => stream.on("error", resolve));
     stream.on("data", (b: Buffer) => got.push(b));
@@ -159,12 +159,12 @@ describe("watchForStall", () => {
 
     const e = await err;
     expect(e).toBeInstanceOf(TtsStallError);
-    expect((e as TtsStallError).provider).toBe("openai");
+    expect((e as TtsStallError).provider).toBe("elevenlabs");
     expect(Buffer.concat(got)).toEqual(Buffer.from([1, 2]));
   });
 
   it("keeps steady audio alive, and never times out while the consumer has it paused", async () => {
-    const stream = watchForStall(manual(), "openai", 40);
+    const stream = watchForStall(manual(), "elevenlabs", 40);
     const onError = vi.fn();
     stream.on("error", onError);
     stream.on("data", () => {});
@@ -182,7 +182,7 @@ describe("watchForStall", () => {
   });
 
   it("does not start the flow itself — bytes pushed before the consumer attaches are kept", async () => {
-    const stream = watchForStall(manual(), "openai", 1000);
+    const stream = watchForStall(manual(), "elevenlabs", 1000);
     stream.push(Buffer.from([7, 8, 9]));
     stream.push(null);
     await new Promise((r) => setTimeout(r, 10));
@@ -214,7 +214,7 @@ describe("defaultVoiceFor", () => {
   });
 
   it("ignores the override on a provider that isn't the selected one (a backup uses its own default)", () => {
-    expect(defaultVoiceFor(fakeProvider(), { TTS_PROVIDER: "openai", TTS_DEFAULT_VOICE: "marin" })).toBe("DEFAULT");
+    expect(defaultVoiceFor(fakeProvider(), { TTS_PROVIDER: "gemini", TTS_DEFAULT_VOICE: "Puck" })).toBe("DEFAULT");
   });
 });
 
@@ -226,17 +226,17 @@ describe("resolveTtsFallback", () => {
   });
 
   it("a known provider other than the selected one is the backup", () => {
-    const fb = resolveTtsFallback({ TTS_PROVIDER: "openai", TTS_FALLBACK_PROVIDER: " ElevenLabs " });
+    const fb = resolveTtsFallback({ TTS_PROVIDER: "gemini", TTS_FALLBACK_PROVIDER: " ElevenLabs " });
     expect(fb.kind === "ok" && fb.provider.id).toBe("elevenlabs");
-    const polly = resolveTtsFallback({ TTS_FALLBACK_PROVIDER: "openai" }); // primary defaults to polly
-    expect(polly.kind === "ok" && polly.provider.id).toBe("openai");
+    const polly = resolveTtsFallback({ TTS_FALLBACK_PROVIDER: "gemini" }); // primary defaults to polly
+    expect(polly.kind === "ok" && polly.provider.id).toBe("gemini");
   });
 
   it("an unknown value or the selected provider itself is ignored, never mapped elsewhere", () => {
     expect(resolveTtsFallback({ TTS_FALLBACK_PROVIDER: "azure" })).toEqual({ kind: "ignored", raw: "azure", reason: "unknown" });
-    expect(resolveTtsFallback({ TTS_PROVIDER: "openai", TTS_FALLBACK_PROVIDER: "openai" })).toEqual({
+    expect(resolveTtsFallback({ TTS_PROVIDER: "gemini", TTS_FALLBACK_PROVIDER: "gemini" })).toEqual({
       kind: "ignored",
-      raw: "openai",
+      raw: "gemini",
       reason: "same-as-primary",
     });
     expect(resolveTtsFallback({ TTS_FALLBACK_PROVIDER: "polly" })).toMatchObject({ reason: "same-as-primary" });
