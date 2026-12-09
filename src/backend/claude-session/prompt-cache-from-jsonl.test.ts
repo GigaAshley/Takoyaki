@@ -79,11 +79,35 @@ const CASES: Array<{ name: string; tail: string; want: { lastCallAt: number; ttl
     tail: jsonl(
       user(T0),
       answer(T0 + 1_000, "m1", { h1: 10 }),
-      user(T0 + 100_000),
       answer(T0 + 101_000, "s1", { m5: 10 }, { isSidechain: true }),
       answer(T0 + 102_000, "x1", { m5: 10 }, {}, "<synthetic>"),
     ),
     want: { lastCallAt: T0, ttlSeconds: 3600 },
+  },
+  {
+    name: "one answer with tool results between its lines counts from before its first line",
+    tail: jsonl(
+      user(T0),
+      answer(T0 + 240_000, "m1", { m5: 10 }),
+      user(T0 + 241_000, { toolUseResult: {} }),
+      answer(T0 + 242_000, "m1", { m5: 10 }),
+    ),
+    want: { lastCallAt: T0, ttlSeconds: 300 },
+  },
+  {
+    name: "a message or tool result after the last answer means the next request has gone out",
+    tail: jsonl(user(T0), answer(T0 + 1_000, "m1", { m5: 10 }), user(T0 + 400_000, { toolUseResult: {} })),
+    want: { lastCallAt: T0 + 400_000, ttlSeconds: 300 },
+  },
+  {
+    name: "an interrupt notice or a meta line after the last answer sends nothing",
+    tail: jsonl(
+      user(T0),
+      answer(T0 + 1_000, "m1", { m5: 10 }),
+      { type: "user", timestamp: iso(T0 + 50_000), message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] } },
+      user(T0 + 60_000, { isMeta: true }),
+    ),
+    want: { lastCallAt: T0, ttlSeconds: 300 },
   },
   {
     name: "a line too long before the answer isn't its trigger — the answer's own time stands",

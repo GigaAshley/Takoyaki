@@ -9,9 +9,15 @@
  * - The call time is when its request went out: the timestamp of the line
  *   just before the answer's first line (the user message or tool result that
  *   triggered it). An answer can take minutes to write and the cache is
- *   refreshed when the request arrives, not when the answer ends. A gap
- *   longer than PROMPT_CACHE_MAX_REQUEST_LEAD_MS means that line isn't the
+ *   refreshed when the request arrives, not when the answer ends. One answer
+ *   is written as several lines that can have tool results between them
+ *   (tools run while it streams), so its first line is the earliest line in
+ *   the tail with its message id. A gap longer than
+ *   PROMPT_CACHE_MAX_REQUEST_LEAD_MS means the line before isn't the
  *   trigger, so the answer's own timestamp stands.
+ * - A user message or tool result logged after the last answer means the
+ *   next request has already gone out: the call time is that line's.
+ *   (Interrupt notices and meta lines don't send one.)
  * - The lifetime comes from the newest call that wrote to the cache; a call
  *   that only read it doesn't say.
  * - Side-chain and synthetic answers (no real model call) are skipped.
@@ -45,6 +51,21 @@ function cacheTtl(usage: Entry): 300 | 3600 | null {
   if ((Number(c.ephemeral_1h_input_tokens) || 0) > 0) return 3600;
   if ((Number(c.ephemeral_5m_input_tokens) || 0) > 0) return 300;
   return null;
+}
+
+/** A user line that sends a request: a real message or a tool result. */
+function sendsRequest(e: Entry): boolean {
+  if (e.type !== "user" || e.isSidechain === true || e.isMeta === true) return false;
+  const m = e.message;
+  if (typeof m !== "object" || m === null) return false;
+  const content = (m as Entry).content;
+  const text =
+    typeof content === "string"
+      ? content
+      : Array.isArray(content)
+        ? content.map((c) => (typeof c === "object" && c !== null ? String((c as Entry).text ?? "") : "")).join("")
+        : "";
+  return !text.startsWith("[Request interrupted");
 }
 
 function tsMs(v: unknown): number | null {
@@ -84,15 +105,21 @@ export function scanPromptCache(tailOutput: string): PromptCacheReading | null {
   }
   if (ttl === null) return null;
 
+  // A request sent after the last answer (its trigger is already logged).
+  for (let i = entries.length - 1; i > lastIdx; i--) {
+    if (!sendsRequest(entries[i])) continue;
+    const ts = tsMs(entries[i].timestamp);
+    if (ts !== null) return { lastCallAt: ts, ttlSeconds: ttl };
+  }
+
   const lastMsgId = realCall(entries[lastIdx])!.message.id;
   let firstIdx = lastIdx;
   if (lastMsgId) {
-    while (firstIdx > 0) {
-      const prev = entries[firstIdx - 1];
-      const prevMsg = prev.type === "assistant" ? prev.message : null;
-      if (typeof prevMsg === "object" && prevMsg !== null && (prevMsg as Entry).id === lastMsgId) {
-        firstIdx--;
-      } else {
+    for (let i = 0; i < lastIdx; i++) {
+      const e = entries[i];
+      const m = e.type === "assistant" ? e.message : null;
+      if (typeof m === "object" && m !== null && (m as Entry).id === lastMsgId) {
+        firstIdx = i;
         break;
       }
     }

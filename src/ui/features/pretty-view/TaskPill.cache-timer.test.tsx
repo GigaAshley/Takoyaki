@@ -104,6 +104,22 @@ describe("TaskPill prompt-cache timer", () => {
     );
   });
 
+  it("stops ticking once cold — and a new call starts it again", () => {
+    setPromptCacheTimerEnabled(true);
+    __setSessionPromptCacheForTests(1, "willow", { lastCallAt: NOW - 299_000, ttlSeconds: 300 });
+    renderPill();
+    act(() => {
+      vi.advanceTimersByTime(3_000);
+    });
+    expect(screen.queryByTestId("pv-cache-ring")).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+    act(() => {
+      __setSessionPromptCacheForTests(1, "willow", { lastCallAt: Date.now(), ttlSeconds: 300 });
+    });
+    expect(screen.getByTestId("pv-cache-ring")).toBeTruthy();
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
   it("a new model call fills the ring again", () => {
     setPromptCacheTimerEnabled(true);
     __setSessionPromptCacheForTests(1, "willow", { lastCallAt: NOW - 400_000, ttlSeconds: 300 });

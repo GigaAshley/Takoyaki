@@ -88,7 +88,8 @@ export function cacheTimerLine(state: CacheTimerState | null): string | null {
 
 /**
  * The live timer state for a reading while the setting is on — re-rendered
- * once a second (cheap: a few numbers), and not at all while off or unknown.
+ * once a second while warm (cheap: a few numbers), and not at all while off,
+ * unknown or cold (a new reading starts it again).
  */
 export function useCacheTimer(
   reading: { lastCallAt: number; ttlSeconds: number } | null,
@@ -96,12 +97,17 @@ export function useCacheTimer(
   const on = usePromptCacheTimerEnabled();
   const [now, setNow] = useState(() => Date.now());
   const live = on && reading !== null;
+  const expiresAt = reading ? reading.lastCallAt + reading.ttlSeconds * 1000 : 0;
   useEffect(() => {
     if (!live) return;
     setNow(Date.now());
-    const t = setInterval(() => setNow(Date.now()), 1000);
+    const t = setInterval(() => {
+      const n = Date.now();
+      setNow(n);
+      if (n >= expiresAt) clearInterval(t);
+    }, 1000);
     return () => clearInterval(t);
-  }, [live, reading?.lastCallAt]);
+  }, [live, expiresAt]);
   if (!live) return null;
   return cacheTimerState(reading, now);
 }

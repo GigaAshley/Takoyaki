@@ -1226,7 +1226,7 @@ describe("promptCacheTimer GET/PUT", () => {
     expect((off._body as Record<string, unknown>).promptCacheTimer).toBe(false);
   });
 
-  it.each([1, "true", null, {}])("PCT-03: PUT promptCacheTimer: %j returns 400", async (v) => {
+  it.each([1, "true", {}])("PCT-03: PUT promptCacheTimer: %j returns 400", async (v) => {
     const res = makeRes();
     await handlePutPreferences(USER_ID, { promptCacheTimer: v }, res as unknown as Response);
     expect(res._status).toBe(400);

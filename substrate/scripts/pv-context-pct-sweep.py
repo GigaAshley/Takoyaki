@@ -301,7 +301,7 @@ def _parse_ts_ms(value):
     frac_ms = 0
     if "." in body:
         body, frac = body.split(".", 1)
-        if not frac.isdigit():
+        if not re.match(r"^[0-9]+$", frac):
             return None
         frac_ms = int((frac + "000")[:3])
     try:
@@ -356,6 +356,22 @@ def _scan_prompt_cache(tail_output):
         usage = message.get("usage")
         return (message, usage) if isinstance(usage, dict) else None
 
+    def sends_request(obj):
+        # A user line that sends a request: a real message or a tool result.
+        if obj.get("type") != "user" or obj.get("isSidechain") is True or obj.get("isMeta") is True:
+            return False
+        message = obj.get("message")
+        if not isinstance(message, dict):
+            return False
+        content = message.get("content")
+        if isinstance(content, str):
+            text = content
+        elif isinstance(content, list):
+            text = "".join(str(c.get("text") or "") if isinstance(c, dict) else "" for c in content)
+        else:
+            text = ""
+        return not text.startswith("[Request interrupted")
+
     last_idx = None
     for i in range(len(entries) - 1, -1, -1):
         if real_call(entries[i]) is not None:
@@ -374,15 +390,23 @@ def _scan_prompt_cache(tail_output):
     if ttl is None:
         return None
 
+    # A request sent after the last answer (its trigger is already logged).
+    for i in range(len(entries) - 1, last_idx, -1):
+        if not sends_request(entries[i]):
+            continue
+        ts = _parse_ts_ms(entries[i].get("timestamp"))
+        if ts is not None:
+            return {"last_call_at": ts, "ttl_s": ttl}
+
+    # The answer's first line: the earliest with its message id (tool results
+    # can sit between the lines of one answer).
     last_msg_id = real_call(entries[last_idx])[0].get("id")
     first_idx = last_idx
     if last_msg_id:
-        while first_idx > 0:
-            prev = entries[first_idx - 1]
-            prev_msg = prev.get("message") if prev.get("type") == "assistant" else None
-            if isinstance(prev_msg, dict) and prev_msg.get("id") == last_msg_id:
-                first_idx -= 1
-            else:
+        for i in range(0, last_idx):
+            m = entries[i].get("message") if entries[i].get("type") == "assistant" else None
+            if isinstance(m, dict) and m.get("id") == last_msg_id:
+                first_idx = i
                 break
     answer_at = _parse_ts_ms(entries[first_idx].get("timestamp"))
     if answer_at is None:
@@ -398,6 +422,15 @@ def _scan_prompt_cache(tail_output):
             sent_at = ts
         break
     return {"last_call_at": sent_at, "ttl_s": ttl}
+
+
+def _scan_prompt_cache_safe(tail_output):
+    """_scan_prompt_cache, but a failure in it never costs the memory pie."""
+    try:
+        return _scan_prompt_cache(tail_output)
+    except Exception:
+        _log("scan_prompt_cache_error", err=traceback.format_exc(limit=1).strip())
+        return None
 
 
 def _compute_readings(jsonl_path):
@@ -441,7 +474,7 @@ def _compute_readings(jsonl_path):
                 # Found a usage turn — same formula as context-pct-from-jsonl.ts.
                 displayed = round(token_sum / MODEL_CONTEXT_WINDOW * 100)
                 # Defensive range clamp against float edge cases.
-                return max(0, min(100, displayed)), _scan_prompt_cache(tail_output)
+                return max(0, min(100, displayed)), _scan_prompt_cache_safe(tail_output)
             # No usage turn in this window — try the next larger step.
 
         # Exhausted all expansion steps without finding an assistant usage turn.

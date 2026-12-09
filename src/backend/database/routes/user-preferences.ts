@@ -283,9 +283,10 @@ export async function handlePutPreferences(
     });
   }
 
-  // promptCacheTimer: the task pill's prompt-cache timer, on or off.
-  if (promptCacheTimer !== undefined && typeof promptCacheTimer !== "boolean") {
-    return res.status(400).json({ error: "promptCacheTimer must be true or false" });
+  // promptCacheTimer: the task pill's prompt-cache timer, on or off (null
+  // resets to off, the default).
+  if (promptCacheTimer !== undefined && promptCacheTimer !== null && typeof promptCacheTimer !== "boolean") {
+    return res.status(400).json({ error: "promptCacheTimer must be true or false, or null to reset" });
   }
 
   // voiceModeSendPhrase: null resets to "over"; otherwise a short phrase
@@ -317,7 +318,7 @@ export async function handlePutPreferences(
   if (voiceModeEndOfTurn !== undefined) updates.voiceModeEndOfTurn = voiceModeEndOfTurn as string | null;
   if (sendPhrase !== undefined) updates.voiceModeSendPhrase = sendPhrase;
   if (voiceModePauseSeconds !== undefined) updates.voiceModePauseSeconds = voiceModePauseSeconds as number | null;
-  if (promptCacheTimer !== undefined) updates.promptCacheTimer = promptCacheTimer ? 1 : 0;
+  if (promptCacheTimer !== undefined) updates.promptCacheTimer = promptCacheTimer === true ? 1 : 0;
 
   // Function-scope scratch for the disk-authoritative echo the response emits
   // for the pin fanout slice. Populated inside the try block below.
