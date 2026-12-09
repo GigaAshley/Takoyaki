@@ -63,6 +63,7 @@ import {
   type RequestHandler,
 } from "http-proxy-middleware";
 import { emitHeaderAudit } from "./header-audit-sampler.js";
+import { capMediaRange } from "./media-range-cap.js";
 import { HEADER_ALLOWLIST } from "./types.js";
 import type { ServeAppInfo, ServeTarget } from "./types.js";
 import { renderInterstitial, writeInterstitial } from "./interstitial.js";
@@ -262,8 +263,9 @@ export function getOrCreateProxyForTarget(
     ws: true,
     on: {
       // Outbound HTTP requests — strip first, then audit.
-      proxyReq: (proxyReq) => {
+      proxyReq: (proxyReq, req) => {
         stripToAllowlist(proxyReq);
+        capMediaRange(proxyReq, req);
         emitHeaderAudit(target, "req", proxyReq);
       },
       // Outbound WebSocket upgrade requests — strip first, then force

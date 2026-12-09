@@ -81,6 +81,7 @@ import {
   type RequestHandler,
 } from "http-proxy-middleware";
 import { emitHeaderAudit } from "../serve-url/header-audit-sampler.js";
+import { capMediaRange } from "../serve-url/media-range-cap.js";
 import { HEADER_ALLOWLIST } from "../serve-url/types.js";
 import type { ServeTarget } from "../serve-url/types.js";
 import {
@@ -244,8 +245,9 @@ export function getOrCreateAppPaneProxyForTarget(
     on: {
       // Outbound HTTP request — strip first, then audit. Same shape as
       // serve-url/proxy-factory.ts:204-207.
-      proxyReq: (proxyReq) => {
+      proxyReq: (proxyReq, req) => {
         stripToAllowlist(proxyReq);
+        capMediaRange(proxyReq, req);
         emitHeaderAudit(target, "req", proxyReq);
       },
 

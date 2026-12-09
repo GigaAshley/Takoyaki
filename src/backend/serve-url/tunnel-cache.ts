@@ -41,6 +41,7 @@ import { connectOneShot } from "../ssh/ssh-one-shot.js";
 import { getHostSemaphore } from "../ssh/host-semaphore-registry.js";
 import { sshLogger } from "../utils/logger.js";
 import type { ServeTarget } from "./types.js";
+import { bridgeSocketToChannel } from "./channel-bridge.js";
 
 /* ------------------------------------------------------------------------ */
 /*  Constants                                                               */
@@ -302,9 +303,8 @@ class TunnelCache {
                 stream.destroy();
                 return;
               }
-              sock.pipe(stream).pipe(sock);
-              sock.on("error", () => stream.destroy());
-              stream.on("error", () => sock.destroy());
+              // Never destroy the channel mid-send — see channel-bridge.ts.
+              bridgeSocketToChannel(sock, stream, cacheKey);
             });
           } catch (err) {
             if (isRetry) {

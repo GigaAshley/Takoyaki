@@ -439,6 +439,22 @@ describe("proxyReq hook (HEADER_ALLOWLIST strip on HTTP outbound)", () => {
     expect(removeHeaderCalls).not.toContain("accept");
     expect(removeHeaderCalls).not.toContain("accept-encoding");
   });
+
+  it("caps a video element's open-ended Range so an abandoned request is small", async () => {
+    const { getOrCreateAppPaneProxyForTarget } = await import(
+      "../app-pane-proxy-factory.js"
+    );
+    getOrCreateAppPaneProxyForTarget(makeTarget(), 12345, 1, "videos");
+    const opts = lastOptions() as { on: { proxyReq: Function } };
+    const { req, headers } = makeProxyReq({ host: "127.0.0.1:12345", range: "bytes=1000-" });
+    opts.on.proxyReq(
+      req,
+      { headers: { range: "bytes=1000-", "sec-fetch-dest": "video" } } as unknown as Request,
+      {} as unknown as Response,
+      {} as unknown as import("http-proxy-middleware").Options,
+    );
+    expect(headers.range).toBe(`bytes=1000-${1000 + 8 * 1024 * 1024 - 1}`);
+  });
 });
 
 /* ------------------------------------------------------------------------ */
