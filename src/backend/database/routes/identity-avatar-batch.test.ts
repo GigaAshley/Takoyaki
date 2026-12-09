@@ -937,15 +937,18 @@ describe("Phase 74 Plan 03: config-driven avatar batch", () => {
     mockConfig.avatarDirectorSpec = SENTINEL_SPEC;
 
     let capturedSystemContent: string | null = null;
+    let capturedModel: string | null = null;
 
     vi.stubGlobal(
       "fetch",
       buildMockFetch(async (_url, opts) => {
         const parsed = JSON.parse(opts.body as string) as {
+          model: string;
           messages: Array<{ role: string; content: string }>;
         };
         // messages[0] is the system slot per the /batch handler
         capturedSystemContent = parsed.messages[0].content;
+        capturedModel = parsed.model;
         return {
           ok: true,
           status: 200,
@@ -966,6 +969,7 @@ describe("Phase 74 Plan 03: config-driven avatar batch", () => {
     // The system-message content MUST equal the mocked spec byte-for-byte.
     // No prefix, no suffix, no wrapping — verbatim.
     expect(capturedSystemContent).toBe(SENTINEL_SPEC);
+    expect(capturedModel).toBe("gpt-5.4-mini");
   });
 
   it("Test 11: gamma value comes from avatarGammaDefault (not hardcoded 0.7)", async () => {

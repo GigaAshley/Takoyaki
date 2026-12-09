@@ -1142,7 +1142,7 @@ describe("TTS_PROVIDER selection", () => {
 
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(res._status).toBe(200);
-      expect(pcmBytesOut(res)).toBe(6); // only the retry's audio — the stalled attempt's held bytes are dropped
+      expect(pcmBytesOut(res)).toBe(6); // only the retry's audio
       expect(res._streamedEnded).toBe(true);
       expect(res._destroyed).toBe(false);
     });
@@ -1329,6 +1329,24 @@ describe("TTS_PROVIDER selection", () => {
 
     expect(res._status).toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("gemini: goes quiet after audio is out → the message ends there instead of hanging", async () => {
+    process.env.TTS_PROVIDER = "gemini";
+    process.env.GEMINI_API_KEY = "g-key";
+    process.env.TTS_STALL_TIMEOUT_MS = "40";
+    // One audio event, then the connection stays open with nothing more.
+    const event = `event: x\ndata: ${JSON.stringify(geminiAudio(4))}\n\n`;
+    fetchMock.mockResolvedValueOnce(
+      new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(event)); } }), { status: 200 }),
+    );
+
+    const res = await speakStream({ text: "Hi." });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(res._writes.slice(1).reduce((n, w) => n + w.length, 0)).toBe(4);
+    expect(res._streamedEnded).toBe(true);
+    expect(res._destroyed).toBe(false);
   });
 
   it("gemini: a stream that ends without audio is retried, not spoken as silence", async () => {

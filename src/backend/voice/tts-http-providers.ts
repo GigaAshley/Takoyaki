@@ -346,14 +346,29 @@ async function synthesizeGemini(text: string, voiceId: string): Promise<Readable
   // never emits error or close until that read settles, so a Gemini stream
   // gone quiet would swallow the stall watchdog's destroy and hang the speak.
   // Destroying aborts first, and the generator races every read against it.
-  const aborted = new Promise<never>((_, reject) =>
-    controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true }),
-  );
-  aborted.catch(() => {});
+  const signal = controller.signal;
+  // One abort listener per read, removed once the read settles (a chunk can
+  // be thousands of audio events; a shared race promise would keep them all).
+  const nextOrAbort = () =>
+    new Promise<IteratorResult<Buffer>>((resolve, reject) => {
+      if (signal.aborted) return reject(signal.reason);
+      const onAbort = () => reject(signal.reason);
+      signal.addEventListener("abort", onAbort, { once: true });
+      pcm.next().then(
+        (r) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(r);
+        },
+        (err: unknown) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(err);
+        },
+      );
+    });
   async function* all(): AsyncGenerator<Buffer> {
     yield firstChunk;
     for (;;) {
-      const r = await Promise.race([pcm.next(), aborted]);
+      const r = await nextOrAbort();
       if (r.done) return;
       yield r.value;
     }
