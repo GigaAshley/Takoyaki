@@ -381,11 +381,28 @@ async function synthesizeGemini(text: string, voiceId: string): Promise<Readable
   }
   if (first.done) throw new TtsHttpError("gemini", 502, "stream ended without audio");
   const firstChunk = first.value;
+  // A Readable.from stream destroyed while its generator awaits a body read
+  // never emits error or close until that read settles, so a Gemini stream
+  // gone quiet would swallow the stall watchdog's destroy and hang the speak.
+  // Destroying aborts first, and the generator races every read against it.
+  const aborted = new Promise<never>((_, reject) =>
+    controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true }),
+  );
+  aborted.catch(() => {});
   async function* all(): AsyncGenerator<Buffer> {
     yield firstChunk;
-    yield* pcm;
+    for (;;) {
+      const r = await Promise.race([pcm.next(), aborted]);
+      if (r.done) return;
+      yield r.value;
+    }
   }
   const out = Readable.from(all(), { objectMode: false });
+  const destroyFrom = out._destroy.bind(out);
+  out._destroy = (err, cb) => {
+    controller.abort();
+    destroyFrom(err, cb);
+  };
   out.once("close", () => controller.abort());
   return out;
 }
