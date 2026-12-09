@@ -329,6 +329,21 @@ button.pv-float:focus-visible { outline: 2px solid var(--k-acc); outline-offset:
 .pv-mem[data-condensing="true"][data-compact="true"] .pv-mem-pie { animation: pv-mem-breathe 1.6s ease-in-out infinite; }
 @keyframes pv-mem-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
+/* The prompt-cache timer: a segmented ring over the task pill's picture
+   (prompt-cache-timer.tsx). The agent's colour while warm; steady amber near
+   the end. Sits 4px outside the picture, centred on it. */
+.pv-cache-pic { position: relative; display: inline-flex; flex-shrink: 0; }
+.pv-cache-ring {
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  pointer-events: none;
+  overflow: visible;
+  --pv-cache-ring-amber: #f0b53d;
+}
+.pv-cache-ring path { fill: none; stroke: var(--pv-cache-ring-c); stroke-width: 2; stroke-linecap: round; }
+.pv-cache-ring[data-band="warn"] path { stroke: var(--pv-cache-ring-amber); }
+
 /* ── Messages ── */
 /* The agent: a solid bubble in its own colour. */
 .pv-bubble-agent {

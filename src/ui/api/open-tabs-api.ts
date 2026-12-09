@@ -102,6 +102,7 @@ export interface UserPreferences {
   voiceModeEndOfTurn?: "timed" | "phrase" | null; // hands-free voice mode turn end; null resolves to "timed"
   voiceModeSendPhrase?: string | null; // spoken send phrase for "phrase" mode; null resolves to "over"
   voiceModePauseSeconds?: number | null; // "timed" mode silence length in whole seconds (2-3600); null resolves to 3
+  promptCacheTimer?: boolean; // show the task pill's prompt-cache timer (off by default)
 }
 
 export async function getUserPreferences(): Promise<UserPreferences> {

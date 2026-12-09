@@ -22,7 +22,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Volume2, Bell, Sparkles, Phone, Info } from "lucide-react";
+import { Volume2, Bell, Sparkles, Phone, Info, MessagesSquare } from "lucide-react";
 import {
   Modal,
   ModalHead,
@@ -34,6 +34,7 @@ import {
 import { KitSectionHero } from "@/components/kit";
 import { PreferencesAccountPane, PreferencesAccountCard } from "./PreferencesAccountPane";
 import { PreferencesVoicePane } from "./PreferencesVoicePane";
+import { PreferencesConversationsPane } from "./PreferencesConversationsPane";
 import { PreferencesNotificationsPane } from "./PreferencesNotificationsPane";
 import { PreferencesAboutYouPane } from "./PreferencesAboutYouPane";
 import { PreferencesPhonePane } from "./PreferencesPhonePane";
@@ -47,6 +48,7 @@ import type { HostFolder } from "@/types/ui-types";
 
 const NAV_SECTIONS = [
   { value: "about-you",     label: "About you",     Icon: Sparkles },
+  { value: "conversations", label: "Conversations", Icon: MessagesSquare },
   { value: "voice",         label: "Voice",         Icon: Volume2  },
   { value: "notifications", label: "Notifications", Icon: Bell     },
   { value: "phone",         label: "Phone",         Icon: Phone    },
@@ -60,6 +62,7 @@ const PINNED_ITEMS: ReadonlyArray<ModalSidebarTabDef<SectionValue>> = [
 
 /** What each section is for — the line under its name. */
 const HERO_COPY: Partial<Record<SectionValue, string>> = {
+  conversations: "How conversations look and behave.",
   voice: "How your agents sound when they read replies aloud, and how voice mode listens.",
   notifications: "Where notifications from agents reach you outside the app.",
   phone: "Agents can call you at this number when they need you.",
@@ -236,6 +239,12 @@ export default function PreferencesModal({
           {activeSection === "voice" && (
             <PreferencesVoicePane
               userId={userId}
+              userPrefs={userPrefs}
+              onUserPrefsChanged={onUserPrefsChanged}
+            />
+          )}
+          {activeSection === "conversations" && (
+            <PreferencesConversationsPane
               userPrefs={userPrefs}
               onUserPrefsChanged={onUserPrefsChanged}
             />

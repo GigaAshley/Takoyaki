@@ -460,6 +460,14 @@ export const SessionStateSchema = z.object({
   // which is dual-written by the two `context_pct` WS emission sites in
   // claude-session-server.ts. See block comment above.
   contextPct: z.number().nullable().optional(),
+  // The conversation's prompt cache — when its last model call was sent
+  // (epoch ms) and the cache lifetime in seconds (300 or 3600). Stamped
+  // beside contextPct from the same store; null = unknown. Feeds the task
+  // pill's cache timer.
+  promptCache: z
+    .object({ lastCallAt: z.number(), ttlSeconds: z.number() })
+    .nullable()
+    .optional(),
   // Phase 111 Plan 111-02 — resolved identity appearance (see block comment above).
   identityAppearance: IdentityAppearanceSchema.nullable().optional(),
 });

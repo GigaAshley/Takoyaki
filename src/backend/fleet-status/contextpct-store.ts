@@ -113,6 +113,7 @@ export function deleteContextPct(
 ): void {
   const key = buildKey(hostId, tmuxSession);
   store.delete(key);
+  promptCacheStore.delete(key);
 }
 
 // ---------------------------------------------------------------------------
@@ -122,4 +123,37 @@ export function deleteContextPct(
 /** TEST ONLY — empties the entire store so each test starts from a clean slate. */
 export function __clearAllContextPctForTests(): void {
   store.clear();
+  promptCacheStore.clear();
+}
+
+// ---------------------------------------------------------------------------
+// Prompt cache — the task pill's cache timer. Written beside contextPct from
+// the same JSONL read; same key, same last-writer-wins rules. A null write
+// keeps the previous reading (a transient read failure shouldn't make the
+// timer vanish); an entry only goes with deleteContextPct.
+// ---------------------------------------------------------------------------
+
+export interface PromptCacheState {
+  /** Epoch ms the conversation's last model call was sent. */
+  lastCallAt: number;
+  /** The cache lifetime it runs on, in seconds (300 or 3600). */
+  ttlSeconds: number;
+}
+
+const promptCacheStore = new Map<string, PromptCacheState>();
+
+export function setPromptCache(
+  hostId: string | number,
+  tmuxSession: string,
+  reading: PromptCacheState | null,
+): void {
+  if (reading === null) return;
+  promptCacheStore.set(buildKey(hostId, tmuxSession), reading);
+}
+
+export function getPromptCache(
+  hostId: string | number,
+  tmuxSession: string,
+): PromptCacheState | null {
+  return promptCacheStore.get(buildKey(hostId, tmuxSession)) ?? null;
 }

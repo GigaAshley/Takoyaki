@@ -32,7 +32,7 @@ import {
 // dual-written by the two `context_pct` WS emission sites in
 // claude-session-server.ts (L3219 dormant + L7074 primary timer branch).
 // See contextpct-store.ts docblock for the D-10 correctness invariant.
-import { getContextPct } from "./contextpct-store.js";
+import { getContextPct, getPromptCache } from "./contextpct-store.js";
 
 type SendFrame = (frame: FrontendOutboundFrameType) => void;
 
@@ -645,6 +645,7 @@ export function createSubscriptionRegistry(
           Array.from(state.values()).map((s) => ({
             ...s,
             contextPct: getContextPct(s.hostId, s.tmuxSession ?? "") ?? null,
+            promptCache: getPromptCache(s.hostId, s.tmuxSession ?? ""),
           })),
         );
         try {
@@ -738,6 +739,7 @@ export function createSubscriptionRegistry(
                 ...s,
                 contextPct:
                   getContextPct(s.hostId, s.tmuxSession ?? "") ?? null,
+                promptCache: getPromptCache(s.hostId, s.tmuxSession ?? ""),
               })),
             );
             try {
@@ -988,6 +990,7 @@ export function createSubscriptionRegistry(
         ...sessionState,
         ...carried,
         contextPct: getContextPct(hostId, sessionState.tmuxSession ?? "") ?? null,
+        promptCache: getPromptCache(hostId, sessionState.tmuxSession ?? ""),
       };
       state.set(key, stampedState);
       const frame = makeUpdateFrame(stampedState);
@@ -1007,8 +1010,17 @@ export function createSubscriptionRegistry(
       // republishing it would blink the meter to its loading placeholder.
       // Nulls still ride the next status-driven frame, as before.
       if (pct === null) return;
-      if (cached.contextPct === pct) return;
-      const stampedState: SessionState = { ...cached, contextPct: pct };
+      // The prompt cache rides along: a new model call moves its time even
+      // when the percentage holds still.
+      const promptCache = getPromptCache(hostId, tmuxSession);
+      const cacheSame =
+        (cached.promptCache ?? null) === null
+          ? promptCache === null
+          : promptCache !== null &&
+            cached.promptCache!.lastCallAt === promptCache.lastCallAt &&
+            cached.promptCache!.ttlSeconds === promptCache.ttlSeconds;
+      if (cached.contextPct === pct && cacheSame) return;
+      const stampedState: SessionState = { ...cached, contextPct: pct, promptCache };
       state.set(key, stampedState);
       systemLogger.info("Fleet-status: contextPct change republished", {
         operation: "fleet_status_context_pct_republished",
@@ -1016,6 +1028,8 @@ export function createSubscriptionRegistry(
         tmuxSession,
         previousPct: cached.contextPct ?? null,
         pct,
+        promptCacheLastCallAt: promptCache?.lastCallAt ?? null,
+        promptCacheTtlSeconds: promptCache?.ttlSeconds ?? null,
       });
       const frame = makeUpdateFrame(stampedState);
       if (appFrameFilter !== undefined) {
@@ -1267,6 +1281,7 @@ export function createSubscriptionRegistry(
       return Array.from(state.values()).map((s) => ({
         ...s,
         contextPct: getContextPct(s.hostId, s.tmuxSession ?? "") ?? null,
+        promptCache: getPromptCache(s.hostId, s.tmuxSession ?? ""),
       }));
     },
 

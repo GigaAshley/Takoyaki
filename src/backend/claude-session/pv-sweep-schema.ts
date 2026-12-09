@@ -80,6 +80,10 @@ export interface PvSweepLine {
   "identity": string;
   "context_pct": number | null;
   "jsonl_path": string | null;
+  /** The conversation's prompt cache — when the last model call was sent
+   *  (epoch ms) and its cache lifetime. Optional: absent from sweeps that
+   *  pre-date it; null when unknown. Parsed by promptCacheFromWire. */
+  "prompt_cache"?: { "last_call_at": number; "ttl_s": number } | null;
 }
 
 // ---------------------------------------------------------------------------

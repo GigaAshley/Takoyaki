@@ -88,6 +88,7 @@ import { PrettyConversationsPanel } from "@/features/pretty-conversations/Pretty
 import { setTtsPlaybackRate } from "@/features/pretty-view/webAudioStreamPlayer";
 import { setFileSpeakVoice } from "@/features/pretty-view/file-viewers/file-speak";
 import { setVoiceModeSettings } from "@/features/pretty-view/voice-mode-settings";
+import { setPromptCacheTimerEnabled } from "@/features/pretty-view/prompt-cache-timer";
 import {
   DESKTOP_DRAG_MIME,
   OPEN_DESKTOP_PANE_EVENT,
@@ -1698,6 +1699,11 @@ export function AppShell({
       pauseSeconds: userPrefs.voiceModePauseSeconds,
     });
   }, [userPrefs.voiceModeEndOfTurn, userPrefs.voiceModeSendPhrase, userPrefs.voiceModePauseSeconds]);
+
+  // The task pill's prompt-cache timer → its setting module.
+  useEffect(() => {
+    setPromptCacheTimerEnabled(userPrefs.promptCacheTimer);
+  }, [userPrefs.promptCacheTimer]);
 
   // Load real hosts from API
   const loadHosts = useCallback(async () => {

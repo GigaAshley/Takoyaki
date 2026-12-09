@@ -309,6 +309,10 @@ export interface SessionState {
   // consumer); `undefined` → emitting backend pre-dates Phase 90 Plan 00,
   // frontend treats as null. Mirrors backend `SessionStateSchema.contextPct`.
   contextPct?: number | null;
+  // The conversation's prompt cache: when its last model call was sent (epoch
+  // ms) and the cache lifetime in seconds (300 or 3600). Stamped beside
+  // contextPct; null/undefined = unknown. Feeds the task pill's cache timer.
+  promptCache?: { lastCallAt: number; ttlSeconds: number } | null;
   // Phase 111 Plan 111-02 (2026-09-16): resolved identity appearance from the
   // host-side sweep — display name, title, colorHue, voice, task, coordinator,
   // role, roleDefaults, avatarUrl, pinned. Populated by

@@ -65,10 +65,12 @@ Constraints:
 """
 
 import argparse
+import calendar
 import json
 import os
 import re
 import sys
+import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -281,8 +283,128 @@ def _reverse_scan_for_assistant_usage_sum(tail_output):
     return None
 
 
-def _compute_context_pct(jsonl_path):
-    """Port of readContextPctFromJsonl in context-pct-from-jsonl.ts.
+# ---------------------------------------------------------------------------
+# Section — prompt cache (the conversation's cache timer).
+# Mirror of scanPromptCache in src/backend/claude-session/prompt-cache-from-jsonl.ts.
+# ---------------------------------------------------------------------------
+
+# How far before an answer's first line the request that produced it may have
+# been sent. A longer gap means the line before isn't that request's trigger.
+PROMPT_CACHE_MAX_REQUEST_LEAD_S = 15 * 60
+
+
+def _parse_ts_ms(value):
+    """ISO-8601 UTC ('2026-12-09T08:58:08.202Z') -> epoch ms, or None."""
+    if not isinstance(value, str) or not value.endswith("Z"):
+        return None
+    body = value[:-1]
+    frac_ms = 0
+    if "." in body:
+        body, frac = body.split(".", 1)
+        if not frac.isdigit():
+            return None
+        frac_ms = int((frac + "000")[:3])
+    try:
+        st = time.strptime(body, "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return None
+    return calendar.timegm(st) * 1000 + frac_ms
+
+
+def _cache_ttl_s(usage):
+    """The cache lifetime a call wrote: 3600, 300, or None when it wrote none."""
+    cc = usage.get("cache_creation")
+    if not isinstance(cc, dict):
+        return None
+    one_h = cc.get("ephemeral_1h_input_tokens") or 0
+    five_m = cc.get("ephemeral_5m_input_tokens") or 0
+    if isinstance(one_h, (int, float)) and one_h > 0:
+        return 3600
+    if isinstance(five_m, (int, float)) and five_m > 0:
+        return 300
+    return None
+
+
+def _scan_prompt_cache(tail_output):
+    """When the conversation's last model call was sent, and which cache
+    lifetime it runs on.
+
+    Returns {"last_call_at": <epoch ms>, "ttl_s": 300 | 3600} or None when the
+    tail holds no model call, or no call in it wrote to the cache (lifetime
+    unknown). The call time is when its request went out: the timestamp of
+    the line just before the answer's first line (the user message or tool
+    result that triggered it), falling back to the answer's own timestamp.
+    Side-chain and synthetic (no real call) answers are skipped. NEVER throws.
+    """
+    entries = []
+    for line in tail_output.split("\n"):
+        if not line.strip():
+            continue
+        try:
+            parsed = json.loads(line)
+        except Exception:
+            continue
+        if isinstance(parsed, dict):
+            entries.append(parsed)
+
+    def real_call(obj):
+        if obj.get("type") != "assistant" or obj.get("isSidechain") is True:
+            return None
+        message = obj.get("message")
+        if not isinstance(message, dict) or message.get("model") == "<synthetic>":
+            return None
+        usage = message.get("usage")
+        return (message, usage) if isinstance(usage, dict) else None
+
+    last_idx = None
+    for i in range(len(entries) - 1, -1, -1):
+        if real_call(entries[i]) is not None:
+            last_idx = i
+            break
+    if last_idx is None:
+        return None
+
+    ttl = None
+    for i in range(last_idx, -1, -1):
+        call = real_call(entries[i])
+        if call is not None:
+            ttl = _cache_ttl_s(call[1])
+            if ttl is not None:
+                break
+    if ttl is None:
+        return None
+
+    last_msg_id = real_call(entries[last_idx])[0].get("id")
+    first_idx = last_idx
+    if last_msg_id:
+        while first_idx > 0:
+            prev = entries[first_idx - 1]
+            prev_msg = prev.get("message") if prev.get("type") == "assistant" else None
+            if isinstance(prev_msg, dict) and prev_msg.get("id") == last_msg_id:
+                first_idx -= 1
+            else:
+                break
+    answer_at = _parse_ts_ms(entries[first_idx].get("timestamp"))
+    if answer_at is None:
+        answer_at = _parse_ts_ms(entries[last_idx].get("timestamp"))
+    if answer_at is None:
+        return None
+    sent_at = answer_at
+    for i in range(first_idx - 1, -1, -1):
+        ts = _parse_ts_ms(entries[i].get("timestamp"))
+        if ts is None:
+            continue
+        if answer_at - PROMPT_CACHE_MAX_REQUEST_LEAD_S * 1000 <= ts <= answer_at:
+            sent_at = ts
+        break
+    return {"last_call_at": sent_at, "ttl_s": ttl}
+
+
+def _compute_readings(jsonl_path):
+    """Port of readJsonlReadings in context-pct-from-jsonl.ts.
+
+    Returns (context_pct, prompt_cache) — prompt_cache read from the same
+    tail as context_pct (see _scan_prompt_cache), None when unknown.
 
     Iterates TAIL_EXPANSION_STEPS until an assistant usage turn is found,
     divides by the full context window, returns 0-100 int or None.
@@ -303,32 +425,32 @@ def _compute_context_pct(jsonl_path):
                     data = fh.read()
             except OSError:
                 # File read failure — bail out entirely (retrying wider won't help).
-                return None
+                return None, None
 
             try:
                 tail_output = data.decode("utf-8", errors="replace")
             except Exception:
-                return None
+                return None, None
 
             if tail_output.strip() == "":
                 # Empty or whitespace-only tail — bail (file is genuinely empty).
-                return None
+                return None, None
 
             token_sum = _reverse_scan_for_assistant_usage_sum(tail_output)
             if token_sum is not None:
                 # Found a usage turn — same formula as context-pct-from-jsonl.ts.
                 displayed = round(token_sum / MODEL_CONTEXT_WINDOW * 100)
                 # Defensive range clamp against float edge cases.
-                return max(0, min(100, displayed))
+                return max(0, min(100, displayed)), _scan_prompt_cache(tail_output)
             # No usage turn in this window — try the next larger step.
 
         # Exhausted all expansion steps without finding an assistant usage turn.
         _log("no_asst_usage", jsonl_path=jsonl_path)
-        return None
+        return None, None
     except Exception:
         _log("compute_context_pct_error", jsonl_path=jsonl_path,
              err=traceback.format_exc(limit=1).strip())
-        return None
+        return None, None
 
 
 # ---------------------------------------------------------------------------
@@ -346,6 +468,7 @@ def _sweep_one_identity(identity_name, home):
             "identity": "<name>",
             "context_pct": <int 0-100 or null>,
             "jsonl_path": "<path or null>",
+            "prompt_cache": {"last_call_at": <epoch ms>, "ttl_s": 300|3600} or null,
         }
 
     Never throws — any exception produces a line with context_pct: null.
@@ -353,14 +476,16 @@ def _sweep_one_identity(identity_name, home):
     try:
         jsonl_path = discover_identity_jsonl_path(identity_name, home)
         context_pct = None
+        prompt_cache = None
         if jsonl_path is not None:
-            context_pct = _compute_context_pct(jsonl_path)
+            context_pct, prompt_cache = _compute_readings(jsonl_path)
         return {
             "line_kind": "identity",
             "schema_version": SCHEMA_VERSION,
             "identity": identity_name,
             "context_pct": context_pct,
             "jsonl_path": jsonl_path,
+            "prompt_cache": prompt_cache,
         }
     except Exception:
         _log("sweep_one_identity_error", identity=identity_name,

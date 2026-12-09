@@ -54,7 +54,8 @@ import {
   createPaneStateEmitter,
   type PaneStateEmitter,
 } from "./pane-state-emitter.js";
-import { readContextPctFromJsonl } from "./context-pct-from-jsonl.js";
+import { readContextPctFromJsonl, readJsonlReadings, type JsonlReadings } from "./context-pct-from-jsonl.js";
+import { promptCacheFromWire, type PromptCacheReading } from "./prompt-cache-from-jsonl.js";
 import { parseSweepJsonl } from "./pv-sweep-schema.js";
 // Phase 90 Plan 00 (Wave 0, 2026-09-08 — D-10 delivery mechanism, user 2026-09-08
 // D-03 waiver): dual-write every `context_pct` emission into the fleet-status
@@ -64,7 +65,7 @@ import { parseSweepJsonl } from "./pv-sweep-schema.js";
 // emissions BELOW are PRESERVED unchanged for backwards compat during
 // transition — nothing else consumes them after Task 2, but the safety
 // net stays until the transition is fully validated.
-import { setContextPct } from "../fleet-status/contextpct-store.js";
+import { setContextPct, setPromptCache } from "../fleet-status/contextpct-store.js";
 import { getSubscriptionRegistry } from "../fleet-status/subscription-registry.js";
 import { execCommand } from "../ssh/tmux-helper.js";
 import { workNarrationHub } from "./work-narration.js";
@@ -4036,6 +4037,9 @@ export async function __applyDormantPollWithRediscoveryForTests(
     // frontend last held. The `dormant:true` flag stops the frontend's live-
     // frame auto-dismiss from wiping the DormancyOverlay (PrettyView.tsx L1149).
     readJsonlPct?: (conn: unknown, sessionFile: string) => Promise<number | null>;
+    /** readJsonlPct plus the prompt-cache reading from the same tail; used
+     *  in its place when given. */
+    readJsonlReadings?: (conn: unknown, sessionFile: string) => Promise<JsonlReadings>;
     dormantSessionFile?: () => string | null;
     // Phase 90 Plan 00 (Wave 0, D-10 delivery mechanism): OPTIONAL dual-write
     // hook — when set, the dormant-branch context_pct emit ALSO writes the
@@ -4053,7 +4057,7 @@ export async function __applyDormantPollWithRediscoveryForTests(
     wakeTriggerTs: () => number | null;
   },
 ): Promise<void> {
-  const { connSnapshot, escapedName, execCommand: exec, discoverSession, wsSend, startActiveFlow, markerCommand, now, readJsonlPct, dormantSessionFile, hostId, onArchived } = deps;
+  const { connSnapshot, escapedName, execCommand: exec, discoverSession, wsSend, startActiveFlow, markerCommand, now, readJsonlPct, readJsonlReadings: readReadings, dormantSessionFile, hostId, onArchived } = deps;
   try {
     // Poll the .dormant sentinel (reuse exact command from seam line 956-961)
     const statOut = await exec(
@@ -4078,11 +4082,14 @@ export async function __applyDormantPollWithRediscoveryForTests(
       // this stays correct even though claude is not running. Silent-skip
       // when either injectable is absent (getter returns null before the
       // tail-open discovery completes, or a test omits readJsonlPct).
-      if (readJsonlPct && dormantSessionFile) {
+      if ((readReadings || readJsonlPct) && dormantSessionFile) {
         const sessionFile = dormantSessionFile();
         if (sessionFile !== null) {
           try {
-            const pct = await readJsonlPct(connSnapshot, sessionFile);
+            const readings: JsonlReadings = readReadings
+              ? await readReadings(connSnapshot, sessionFile)
+              : { pct: await readJsonlPct!(connSnapshot, sessionFile), promptCache: null };
+            const pct = readings.pct;
             if (pct !== null) {
               // Phase 90 Plan 00 (Wave 0, D-10 delivery mechanism): dual-write
               // into the fleet-status shared map so PrettyView (post D-03
@@ -4090,6 +4097,7 @@ export async function __applyDormantPollWithRediscoveryForTests(
               // appendage both read contextPct from the same source of
               // truth. WS emission BELOW preserved for backwards compat.
               if (hostId !== undefined) {
+                setPromptCache(hostId, escapedName, readings.promptCache);
                 setContextPct(hostId, escapedName, pct);
                 getSubscriptionRegistry()?.republishContextPct(String(hostId), escapedName);
               }
@@ -7261,8 +7269,16 @@ wss.on("connection", async (ws: WebSocket, req) => {
       connSnapshot: SSHClientType,
       sessionFileSnapshot: string | null,
     ): Promise<number | null> {
-      if (!sessionFileSnapshot) return null;
-      return readContextPctFromJsonl(connSnapshot, sessionFileSnapshot);
+      return (await computeReadingsLegacy(connSnapshot, sessionFileSnapshot)).pct;
+    }
+
+    // computeContextPctLegacy plus the prompt-cache reading from the same tail.
+    async function computeReadingsLegacy(
+      connSnapshot: SSHClientType,
+      sessionFileSnapshot: string | null,
+    ): Promise<JsonlReadings> {
+      if (!sessionFileSnapshot) return { pct: null, promptCache: null };
+      return readJsonlReadings(connSnapshot, sessionFileSnapshot);
     }
 
     // computeContextPctBatch: dispatch the pv-context-pct-sweep script on the
@@ -7280,7 +7296,7 @@ wss.on("connection", async (ws: WebSocket, req) => {
       connSnapshot: SSHClientType,
       tmuxSessionSnapshot: string,
     ): Promise<
-      | { ok: true; pct: number | null }
+      | { ok: true; pct: number | null; promptCache: PromptCacheReading | null }
       | { ok: false; reason: "null-exec" | "schema-mismatch" | "identity-missing" }
     > {
       // G6 belt-and-suspenders safe-char guard — mirrors pv-context-pct-sweep.py's
@@ -7295,7 +7311,7 @@ wss.on("connection", async (ws: WebSocket, req) => {
       if (parsed.schemaMismatch) return { ok: false, reason: "schema-mismatch" };
       const line = parsed.lines.find((l) => l.identity === tmuxSessionSnapshot);
       if (!line) return { ok: false, reason: "identity-missing" };
-      return { ok: true, pct: line.context_pct };
+      return { ok: true, pct: line.context_pct, promptCache: promptCacheFromWire(line.prompt_cache) };
     }
 
     // Export the two helpers under a test-seam symbol so
@@ -7366,12 +7382,14 @@ wss.on("connection", async (ws: WebSocket, req) => {
           }
 
           let pct: number | null = null;
+          let promptCache: PromptCacheReading | null = null;
 
           // Batch-first dispatch.
           if (sweepScriptPresent && !sweepSchemaMismatch) {
             const result = await computeContextPctBatch(connSnapshot, tmuxSessionSnapshot);
             if (result.ok === true) {
               pct = result.pct;
+              promptCache = result.promptCache;
             } else {
               // Extract the failure narrow explicitly — tsconfig.node.json's
               // non-strict mode doesn't always discriminate `ok: true | false`
@@ -7392,11 +7410,11 @@ wss.on("connection", async (ws: WebSocket, req) => {
               // Schema-mismatch: latch for connection lifetime (no more batch attempts).
               if (failure.reason === "schema-mismatch") sweepSchemaMismatch = true;
               // This-tick fallback to legacy path.
-              pct = await computeContextPctLegacy(connSnapshot, sessionFileSnapshot);
+              ({ pct, promptCache } = await computeReadingsLegacy(connSnapshot, sessionFileSnapshot));
             }
           } else {
             // Legacy path (script absent OR schema-mismatch latched).
-            pct = await computeContextPctLegacy(connSnapshot, sessionFileSnapshot);
+            ({ pct, promptCache } = await computeReadingsLegacy(connSnapshot, sessionFileSnapshot));
           }
 
           // Phase 90 Plan 00 (Wave 0, D-10 delivery mechanism): dual-write
@@ -7407,6 +7425,7 @@ wss.on("connection", async (ws: WebSocket, req) => {
           // closure via startActiveSessionFlow. WS emission BELOW preserved
           // for backwards compat. Phase 95 Part B: null pct also emits
           // (no guard) — frontend renders loading placeholder.
+          setPromptCache(activeHostId, activeTmuxSession, promptCache);
           setContextPct(activeHostId, activeTmuxSession, pct);
           getSubscriptionRegistry()?.republishContextPct(String(activeHostId), activeTmuxSession);
           if (!stopped && ws.readyState === WebSocket.OPEN && sshConn === connSnapshot) {
@@ -8257,6 +8276,8 @@ wss.on("connection", async (ws: WebSocket, req) => {
                         now: () => Date.now(),
                         // Dormant-branch context-pct plumbing (piggyback on this tick).
                         readJsonlPct: readContextPctFromJsonl,
+                        readJsonlReadings: (conn: unknown, file: string) =>
+                          readJsonlReadings(conn as import("ssh2").Client, file),
                         dormantSessionFile: () => dormantSessionFile,
                         onArchived: () => {
                           if (!tickCurrent()) return;

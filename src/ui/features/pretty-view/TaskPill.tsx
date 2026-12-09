@@ -11,6 +11,9 @@
 //   - hover → tooltip with the full task, then name, roles, project
 //   - just before the ⋮, the agent memory pie (not on archived agents) — tap
 //     for how full it is and Compact conversation
+//   - with the prompt-cache timer switched on (Preferences → Conversations),
+//     the ring around the picture counts down the prompt cache and the
+//     tooltip says how long is left (prompt-cache-timer.tsx)
 //
 // Beside it, outside the pill, round buttons appear only while their
 // condition holds, each a shortcut into the agent window:
@@ -26,14 +29,14 @@
 // not they show; the pill's width reserves room only for the ones showing, so
 // a phone with none gets the room for its task line.
 
-import { type DragEvent as ReactDragEvent } from "react";
+import { type DragEvent as ReactDragEvent, type ReactElement } from "react";
 import { AppWindow, GitPullRequestDraft, Monitor } from "lucide-react";
 import { useIdentities } from "@/state/identities-store";
 import type { Identity } from "@/api/identities-api";
 import { useProjects } from "@/state/conversation-store";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useTrappedWork } from "@/state/trapped-work-store";
-import { useSessionDesktopRunning } from "@/api/fleet-status-client";
+import { useSessionDesktopRunning, useSessionPromptCache } from "@/api/fleet-status-client";
 import { useAppTiles } from "@/state/app-tiles-store";
 import {
   hasNeutralLook,
@@ -47,6 +50,7 @@ import { desktopOpensFullScreen, requestDesktopPane, writeDesktopDragData } from
 import type { RowKebabMenuItem } from "@/features/pretty-conversations/RowKebabMenu";
 import { isCoarsePointer } from "@/features/pretty-conversations/row-touch-gestures";
 import { MemoryGauge } from "./MemoryGauge";
+import { CacheTimerRing, cacheTimerLine, useCacheTimer } from "./prompt-cache-timer";
 import { PILL_SIDE_BUTTON_PX, PillFrame } from "./PillFrame";
 import { useAgentCondense } from "./use-agent-condense";
 import { conversationAppsFor } from "./AppsTab";
@@ -99,6 +103,9 @@ export function TaskPill({
   const memory = useAgentCondense(hostId, identityKey, tmuxSession, hostName);
   const allApps = useAppTiles();
   const projects = useProjects();
+  const promptCache = useSessionPromptCache(hostId, tmuxSession);
+  // Not on archived agents — nothing is running.
+  const cacheTimer = useCacheTimer(archivedIdentity ? null : promptCache);
 
   if (!identity) return null;
 
@@ -119,9 +126,14 @@ export function TaskPill({
     [identity.displayName, [roles, projectName].filter(Boolean).join(" · ")]
       .filter(Boolean)
       .join(" — "),
+    cacheTimerLine(cacheTimer),
   ]
     .filter(Boolean)
     .join("\n");
+  // Warm (or amber near the end): the segmented ring replaces the plain one.
+  // Cold or unknown: the plain ring, exactly as with the timer off.
+  const ringTimer = cacheTimer && cacheTimer.band !== "cold" ? cacheTimer : null;
+  const ringShadow = ringTimer ? "none" : `0 0 0 1.5px ${tint(60, 60, 0.55)}`;
   const hasUnpushed = trappedWork?.hasTrappedWork === true;
   const apps = conversationAppsFor(allApps, hostId, identity.identityKey);
   const soleApp = apps.length === 1 ? apps[0] : null;
@@ -208,26 +220,29 @@ export function TaskPill({
         archivedIdentity ? 0 : [desktopRunning, apps.length > 0, hasUnpushed].filter(Boolean).length
       }
       picture={
-        <AvatarImage
-          src={identity.avatarUrl}
-          name={identity.displayName}
-          className="shrink-0 object-cover"
-          style={{
-            width: 26,
-            height: 26,
-            borderRadius: "50%",
-            boxShadow: `0 0 0 1.5px ${tint(60, 60, 0.55)}`,
-          }}
-          initialClassName="shrink-0 inline-flex items-center justify-center font-semibold"
-          initialStyle={{
-            width: 26,
-            height: 26,
-            borderRadius: "50%",
-            fontSize: 12,
-            background: tint(45, 35, 0.9),
-            boxShadow: `0 0 0 1.5px ${tint(60, 60, 0.55)}`,
-          }}
-        />
+        withCacheRing(
+          <AvatarImage
+            src={identity.avatarUrl}
+            name={identity.displayName}
+            className="shrink-0 object-cover"
+            style={{
+              width: 26,
+              height: 26,
+              borderRadius: "50%",
+              boxShadow: ringShadow,
+            }}
+            initialClassName="shrink-0 inline-flex items-center justify-center font-semibold"
+            initialStyle={{
+              width: 26,
+              height: 26,
+              borderRadius: "50%",
+              fontSize: 12,
+              background: tint(45, 35, 0.9),
+              boxShadow: ringShadow,
+            }}
+          />,
+          ringTimer && <CacheTimerRing state={ringTimer} size={26} color={tint(60, 62, 1)} />,
+        )
       }
       label={label}
       beforeMenu={(narrow) =>
@@ -365,5 +380,16 @@ function SideButton({
     >
       {children}
     </button>
+  );
+}
+
+/** The picture, with the cache timer's ring over it while it shows. */
+function withCacheRing(picture: ReactElement, ring: ReactElement | null | false) {
+  if (!ring) return picture;
+  return (
+    <span className="pv-cache-pic" data-testid="pv-cache-pic">
+      {picture}
+      {ring}
+    </span>
   );
 }

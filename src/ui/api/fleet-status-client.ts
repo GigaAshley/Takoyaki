@@ -269,6 +269,7 @@ export function createFleetStatusClient(
           // session-waiting-store, session-tmux-store all publish first.
           for (const s of parsed.states) {
             publishSessionContextPct(s.hostId, s.tmuxSession, s.contextPct ?? null);
+            publishSessionPromptCache(s.hostId, s.tmuxSession, s.promptCache);
             publishLastFinishAt(s.hostId, s.tmuxSession, s.lastFinishAt);
           }
           // Every (re)connect: catch up on read marks cleared elsewhere
@@ -298,6 +299,11 @@ export function createFleetStatusClient(
             parsed.state.tmuxSession,
             parsed.state.lastFinishAt,
           );
+          publishSessionPromptCache(
+            parsed.state.hostId,
+            parsed.state.tmuxSession,
+            parsed.state.promptCache,
+          );
           publishSessionDesktopRunning(
             parsed.state.hostId,
             parsed.state.tmuxSession,
@@ -316,6 +322,7 @@ export function createFleetStatusClient(
           // Clean up the contextPct entry so a session-not-in-fleet returns
           // null on the hook (D-10 correctness — no stale reading).
           publishSessionContextPctGone(parsed.hostId, parsed.tmuxSession);
+          publishSessionPromptCacheGone(parsed.hostId, parsed.tmuxSession);
           publishSessionDesktopRunningGone(parsed.hostId, parsed.tmuxSession);
           onGone(parsed.hostId, parsed.tmuxSession, parsed.sessionId, parsed.reason);
           break;
@@ -945,6 +952,69 @@ export function __setSessionContextPctForTests(
   pct: number | null,
 ): void {
   publishSessionContextPct(hostId, tmuxSession, pct);
+}
+
+// ---------------------------------------------------------------------------
+// Prompt-cache store — per (hostId, tmuxSession), fed by the same frames as
+// contextPct. Backs the task pill's cache timer. A frame without a reading
+// (older server, or a read that failed) keeps the last one; `gone` clears it.
+// ---------------------------------------------------------------------------
+
+export interface SessionPromptCache {
+  /** Epoch ms the conversation's last model call was sent. */
+  lastCallAt: number;
+  /** The cache lifetime, in seconds (300 or 3600). */
+  ttlSeconds: number;
+}
+
+const promptCacheStore = new Map<string, SessionPromptCache>();
+const promptCacheListeners = new Set<() => void>();
+
+function publishSessionPromptCache(
+  hostId: string,
+  tmuxSession: string | null,
+  reading: SessionPromptCache | null | undefined,
+): void {
+  if (reading == null) return;
+  const key = contextPctKey(hostId, tmuxSession);
+  const prior = promptCacheStore.get(key);
+  if (prior && prior.lastCallAt === reading.lastCallAt && prior.ttlSeconds === reading.ttlSeconds) return;
+  promptCacheStore.set(key, { lastCallAt: reading.lastCallAt, ttlSeconds: reading.ttlSeconds });
+  for (const cb of promptCacheListeners) cb();
+}
+
+function publishSessionPromptCacheGone(hostId: string, tmuxSession: string | null): void {
+  if (!promptCacheStore.delete(contextPctKey(hostId, tmuxSession))) return;
+  for (const cb of promptCacheListeners) cb();
+}
+
+function subscribePromptCache(cb: () => void): () => void {
+  promptCacheListeners.add(cb);
+  return () => {
+    promptCacheListeners.delete(cb);
+  };
+}
+
+/** The conversation's prompt cache, or null while unknown. */
+export function useSessionPromptCache(
+  hostId: string | number,
+  tmuxSession: string | null | undefined,
+): SessionPromptCache | null {
+  const key = contextPctKey(String(hostId), tmuxSession ?? null);
+  const getSnapshot = (): SessionPromptCache | null => promptCacheStore.get(key) ?? null;
+  return useSyncExternalStore(subscribePromptCache, getSnapshot, getSnapshot);
+}
+
+/** TEST ONLY — set or clear a prompt-cache reading without a WS. */
+export function __setSessionPromptCacheForTests(
+  hostId: string | number,
+  tmuxSession: string,
+  reading: SessionPromptCache | null,
+): void {
+  const key = contextPctKey(String(hostId), tmuxSession);
+  if (reading === null) promptCacheStore.delete(key);
+  else promptCacheStore.set(key, reading);
+  for (const cb of promptCacheListeners) cb();
 }
 
 // ---------------------------------------------------------------------------

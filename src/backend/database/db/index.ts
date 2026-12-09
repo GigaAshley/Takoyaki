@@ -546,6 +546,7 @@ async function initializeCompleteDatabase(): Promise<void> {
         voice_mode_end_of_turn TEXT,                           -- voice mode turn end: 'timed' | 'phrase'; NULL → 'timed'
         voice_mode_send_phrase TEXT,                           -- voice mode send phrase; NULL → 'over'
         voice_mode_pause_seconds INTEGER,                      -- voice mode timed silence length; NULL → 3
+        prompt_cache_timer INTEGER,                            -- 1 → show the prompt-cache timer; NULL/0 → off
         whats_new_seen TEXT,                                   -- JSON array of seen what's-new note ids; NULL → not yet counted
         skills_switched_off TEXT,                              -- JSON array of the app's own skills switched out of the Skills menu; NULL → none
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -1208,6 +1209,7 @@ const migrateSchema = async () => {
   addColumnIfNotExists("user_preferences", "voice_mode_end_of_turn", "TEXT");
   addColumnIfNotExists("user_preferences", "voice_mode_send_phrase", "TEXT");
   addColumnIfNotExists("user_preferences", "voice_mode_pause_seconds", "INTEGER");
+  addColumnIfNotExists("user_preferences", "prompt_cache_timer", "INTEGER");
   addColumnIfNotExists("user_preferences", "whats_new_seen", "TEXT");
   addColumnIfNotExists("user_preferences", "skills_switched_off", "TEXT");
   try {

@@ -62,6 +62,7 @@ type Row = {
   voiceModeEndOfTurn?: string | null;
   voiceModeSendPhrase?: string | null;
   voiceModePauseSeconds?: number | null;
+  promptCacheTimer?: number | null;
   pinnedConversationIds: string | null;
   updatedAt: string;
 };
@@ -107,6 +108,7 @@ const insertChain = {
           voiceModeEndOfTurn: v.voiceModeEndOfTurn ?? existing?.voiceModeEndOfTurn ?? null,
           voiceModeSendPhrase: v.voiceModeSendPhrase ?? existing?.voiceModeSendPhrase ?? null,
           voiceModePauseSeconds: v.voiceModePauseSeconds ?? existing?.voiceModePauseSeconds ?? null,
+          promptCacheTimer: v.promptCacheTimer ?? existing?.promptCacheTimer ?? null,
           pinnedConversationIds:
             v.pinnedConversationIds ?? existing?.pinnedConversationIds ?? null,
           updatedAt: v.updatedAt ?? new Date().toISOString(),
@@ -1197,5 +1199,37 @@ describe("handlePutPreferences: pin fanout honours the per-host semaphore", () =
     expect(peak).toBeGreaterThan(1);
     expect(live).toBe(0);
     __resetHostSemaphoreRegistryForTests();
+  });
+});
+
+// ===========================================================================
+// promptCacheTimer — the task pill's prompt-cache timer (off by default)
+// ===========================================================================
+
+describe("promptCacheTimer GET/PUT", () => {
+  it("PCT-01: GET for a user with no row says off", () => {
+    const res = makeRes();
+    handleGetPreferences(USER_ID, res as unknown as Response);
+    expect((res._body as Record<string, unknown>).promptCacheTimer).toBe(false);
+  });
+
+  it("PCT-02: PUT true turns it on and GET then says on; PUT false turns it off", async () => {
+    const on = makeRes();
+    await handlePutPreferences(USER_ID, { promptCacheTimer: true }, on as unknown as Response);
+    expect(on._status).toBe(200);
+    expect((on._body as Record<string, unknown>).promptCacheTimer).toBe(true);
+    const get = makeRes();
+    handleGetPreferences(USER_ID, get as unknown as Response);
+    expect((get._body as Record<string, unknown>).promptCacheTimer).toBe(true);
+    const off = makeRes();
+    await handlePutPreferences(USER_ID, { promptCacheTimer: false }, off as unknown as Response);
+    expect((off._body as Record<string, unknown>).promptCacheTimer).toBe(false);
+  });
+
+  it.each([1, "true", null, {}])("PCT-03: PUT promptCacheTimer: %j returns 400", async (v) => {
+    const res = makeRes();
+    await handlePutPreferences(USER_ID, { promptCacheTimer: v }, res as unknown as Response);
+    expect(res._status).toBe(400);
+    expect((res._body as { error?: string }).error).toContain("promptCacheTimer");
   });
 });

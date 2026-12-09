@@ -34,6 +34,8 @@ import { systemLogger } from "../utils/logger.js";
 // Phase 90 Plan 00 Wave 0 — contextPct promotion.
 import {
   setContextPct,
+  setPromptCache,
+  getPromptCache,
   __clearAllContextPctForTests,
 } from "./contextpct-store.js";
 
@@ -685,7 +687,7 @@ describe("subscription-registry", () => {
       expect(updateFrames).toHaveLength(2);
       const republished = updateFrames[1];
       if (republished.type === "update") {
-        expect(republished.state).toEqual({ ...state, contextPct: 14 });
+        expect(republished.state).toEqual({ ...state, contextPct: 14, promptCache: null });
       }
     });
 
@@ -712,6 +714,36 @@ describe("subscription-registry", () => {
       setContextPct("host-42", "copper", null);
       registry.republishContextPct("host-42", "copper");
       expect(received).toHaveLength(0);
+    });
+
+    it("Test 13: the prompt cache rides every frame beside contextPct, and a new model call republishes even when the percentage holds", () => {
+      const registry = createSubscriptionRegistry();
+      const received: FrontendOutboundFrameType[] = [];
+      registry.subscribe((f) => received.push(f));
+      received.length = 0;
+
+      setContextPct("host-42", "copper", 30);
+      setPromptCache("host-42", "copper", { lastCallAt: 1000, ttlSeconds: 3600 });
+      registry.publishSessionState("host-42", makeState("host-42", "copper", "session-a"));
+      expect(registry.getSnapshot()[0].promptCache).toEqual({ lastCallAt: 1000, ttlSeconds: 3600 });
+
+      // Same call — nothing to send.
+      registry.republishContextPct("host-42", "copper");
+      expect(received.filter((f) => f.type === "update")).toHaveLength(1);
+
+      // A new call at the same percentage — republished.
+      setPromptCache("host-42", "copper", { lastCallAt: 2000, ttlSeconds: 3600 });
+      registry.republishContextPct("host-42", "copper");
+      const updates = received.filter((f) => f.type === "update");
+      expect(updates).toHaveLength(2);
+      if (updates[1].type === "update") {
+        expect(updates[1].state.promptCache).toEqual({ lastCallAt: 2000, ttlSeconds: 3600 });
+        expect(updates[1].state.contextPct).toBe(30);
+      }
+
+      // A failed read (null) keeps the last reading.
+      setPromptCache("host-42", "copper", null);
+      expect(getPromptCache("host-42", "copper")).toEqual({ lastCallAt: 2000, ttlSeconds: 3600 });
     });
   });
 

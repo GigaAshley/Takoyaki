@@ -86,6 +86,7 @@ const pickPreferences = (row?: typeof userPreferences.$inferSelect) => ({
   voiceModeEndOfTurn: row?.voiceModeEndOfTurn ?? null,
   voiceModeSendPhrase: row?.voiceModeSendPhrase ?? null,
   voiceModePauseSeconds: row?.voiceModePauseSeconds ?? null,
+  promptCacheTimer: row?.promptCacheTimer === 1,
   // Phase 92 Plan 92-02: pinnedConversationIds NO LONGER surfaces on the GET
   // response body — the row is not consulted for pins (D-03 no DB mirror).
   // The frontend Plan 04 projects pinned state from GET /identities' per-
@@ -188,6 +189,7 @@ export async function handlePutPreferences(
     voiceModeEndOfTurn,
     voiceModeSendPhrase,
     voiceModePauseSeconds,
+    promptCacheTimer,
     pinnedConversationIds,
     identityHosts: identityHostsRaw,
   } = (body ?? {}) as {
@@ -201,6 +203,7 @@ export async function handlePutPreferences(
     voiceModeEndOfTurn?: unknown;
     voiceModeSendPhrase?: unknown;
     voiceModePauseSeconds?: unknown;
+    promptCacheTimer?: unknown;
     pinnedConversationIds?: unknown;
     identityHosts?: unknown;
   };
@@ -280,6 +283,11 @@ export async function handlePutPreferences(
     });
   }
 
+  // promptCacheTimer: the task pill's prompt-cache timer, on or off.
+  if (promptCacheTimer !== undefined && typeof promptCacheTimer !== "boolean") {
+    return res.status(400).json({ error: "promptCacheTimer must be true or false" });
+  }
+
   // voiceModeSendPhrase: null resets to "over"; otherwise a short phrase
   // containing at least one letter or digit (it is matched against speech).
   let sendPhrase: string | null | undefined;
@@ -309,6 +317,7 @@ export async function handlePutPreferences(
   if (voiceModeEndOfTurn !== undefined) updates.voiceModeEndOfTurn = voiceModeEndOfTurn as string | null;
   if (sendPhrase !== undefined) updates.voiceModeSendPhrase = sendPhrase;
   if (voiceModePauseSeconds !== undefined) updates.voiceModePauseSeconds = voiceModePauseSeconds as number | null;
+  if (promptCacheTimer !== undefined) updates.promptCacheTimer = promptCacheTimer ? 1 : 0;
 
   // Function-scope scratch for the disk-authoritative echo the response emits
   // for the pin fanout slice. Populated inside the try block below.

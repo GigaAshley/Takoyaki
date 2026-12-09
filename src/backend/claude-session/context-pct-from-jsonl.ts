@@ -2,6 +2,7 @@ import path from "node:path";
 import type { Client } from "ssh2";
 import { execCommand } from "../ssh/tmux-helper.js";
 import { sshLogger } from "../utils/logger.js";
+import { scanPromptCache, type PromptCacheReading } from "./prompt-cache-from-jsonl.js";
 
 /**
  * Read Claude Code's context-usage % directly from the JSONL session file
@@ -52,6 +53,8 @@ const MODEL_CONTEXT_WINDOW = 1_000_000;
 // returned null → context_pct frame never emitted → meter stayed blank.
 // Midna's 302 KB JSONL had an assistant usage turn in its last 10 KB
 // → her meter worked. Iterative expansion resolves all four.
+const NONE: JsonlReadings = { pct: null, promptCache: null };
+
 const TAIL_EXPANSION_STEPS = [10_000, 50_000, 200_000, 512_000] as const;
 const MAX_TAIL_BYTES = TAIL_EXPANSION_STEPS[TAIL_EXPANSION_STEPS.length - 1];
 
@@ -134,8 +137,26 @@ export async function readContextPctFromJsonl(
   conn: Client,
   sessionFile: string,
 ): Promise<number | null> {
+  return (await readJsonlReadings(conn, sessionFile)).pct;
+}
+
+export interface JsonlReadings {
+  pct: number | null;
+  /** The conversation's prompt cache, read from the same tail (null = unknown). */
+  promptCache: PromptCacheReading | null;
+}
+
+/**
+ * readContextPctFromJsonl plus the prompt-cache reading (scanPromptCache)
+ * from the same tail — one read for both. NEVER THROWS.
+ */
+export async function readJsonlReadings(
+  conn: Client,
+  sessionFile: string,
+): Promise<JsonlReadings> {
   const sessionFileBasename = path.basename(sessionFile);
   let sum: number | null = null;
+  let tailWithUsage = "";
 
   for (const tailStepBytes of TAIL_EXPANSION_STEPS) {
     // Single-quote wrap for the path. sessionFile is validated upstream by
@@ -164,7 +185,7 @@ export async function readContextPctFromJsonl(
         tailStepBytes,
         err: err instanceof Error ? err.message : String(err),
       });
-      return null;
+      return NONE;
     }
 
     // execCommand may resolve to a falsy value (null / undefined) on SSH
@@ -178,7 +199,7 @@ export async function readContextPctFromJsonl(
           tailStepBytes,
         },
       );
-      return null;
+      return NONE;
     }
 
     // Empty tail = file is genuinely empty or truncated. Retrying with a
@@ -190,11 +211,14 @@ export async function readContextPctFromJsonl(
         sessionFileBasename,
         tailStepBytes,
       });
-      return null;
+      return NONE;
     }
 
     sum = reverseScanForAssistantUsageSum(tailOutput);
-    if (sum !== null) break; // found a usage turn — stop expanding.
+    if (sum !== null) {
+      tailWithUsage = tailOutput;
+      break;
+    } // found a usage turn — stop expanding.
     // No usage turn in this window; try the next larger step.
   }
 
@@ -210,11 +234,14 @@ export async function readContextPctFromJsonl(
         maxTailBytes: MAX_TAIL_BYTES,
       },
     );
-    return null;
+    return NONE;
   }
 
   const displayed = Math.round((sum / MODEL_CONTEXT_WINDOW) * 100);
 
   // Defensive range clamp against float edge cases.
-  return Math.max(0, Math.min(100, displayed));
+  return {
+    pct: Math.max(0, Math.min(100, displayed)),
+    promptCache: scanPromptCache(tailWithUsage),
+  };
 }

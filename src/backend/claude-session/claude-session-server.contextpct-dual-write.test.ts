@@ -47,6 +47,8 @@ vi.mock("../utils/logger.js", () => {
 // setContextPct is a spy we can assert on.
 vi.mock("../fleet-status/contextpct-store.js", () => ({
   setContextPct: vi.fn(),
+  setPromptCache: vi.fn(),
+  getPromptCache: vi.fn(() => null),
   getContextPct: vi.fn(() => null),
   deleteContextPct: vi.fn(),
   __clearAllContextPctForTests: vi.fn(),
