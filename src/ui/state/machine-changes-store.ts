@@ -28,7 +28,7 @@ export type MachineChange = {
   id: string;
   kind: string;
   state: MachineChangeState;
-  target: { type: "agent" | "app" | "project" | "role"; name: string | null; displayName?: string };
+  target: { type: "agent" | "app" | "project" | "role"; name: string | null; displayName?: string; task?: string };
   /** Where a move goes; `hidden` = somewhere this person can't see. */
   to?: { project?: string | null; parent?: string | null; pinned?: boolean; hidden?: boolean };
   at: number | null;
@@ -36,7 +36,7 @@ export type MachineChange = {
   code?: string;
   /** This person asked for it. */
   mine: boolean;
-  card?: { displayName: string; project: string | null };
+  card?: { displayName: string; project: string | null; task?: string };
 };
 
 const OPEN_STATES: ReadonlySet<MachineChangeState> = new Set(["waiting", "running", "returning"]);

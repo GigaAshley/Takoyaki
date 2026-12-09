@@ -1,72 +1,58 @@
 /**
  * `resolveAgentLabel` — what a notification calls the agent that sent it.
  *
- * The label is the identity's `displayName` plus the `displayName` of every
- * role it holds — e.g. `{ name: "Mitzi", roles: "General Assistant" }` —
- * read from the box the identity actually lives on (`agentHostId`, already
- * resolved by the push-trigger loop). Sources, cheapest first:
+ * The app names agents by what they're working on, never by their identity
+ * name: the identity's task line, else its `displayName`, else "A
+ * conversation" (as lib/agent-label does in the browser). Read from the box
+ * the identity actually lives on (`agentHostId`, already resolved by the
+ * push-trigger loop). Sources, cheapest first:
  *
  *   1. The user's fleet-status orchestrator cache — sweep-fresh cosmetics,
  *      no I/O. Only populated while the user has Skynet open.
  *   2. This box's disk, when the host is local.
- *   3. A one-shot SSH read of the identity + role files on the peer box.
+ *   3. A one-shot SSH read of the identity file on the peer box.
  *
  * Results from 2 and 3 are cached per (userId, hostId, identity) so a chatty
- * agent costs one read per LABEL_TTL_MS, not one per message.
- *
- * Fallbacks: no identity `displayName` → capitalized identity key (same as
- * the sidebar); a role without a `displayName` → its de-slugged name; any
- * failure → the capitalized mxid local-part with no roles. Never throws.
+ * agent costs one read per LABEL_TTL_MS, not one per message. Any failure →
+ * "A conversation". Never throws.
  */
 
 import {
   readIdentityFile,
-  readRoleFileByName,
   extractCosmeticsFromFrontmatter,
-  extractRolesFromMarkdown,
   isLocalHostId,
   IDENTITY_KEY_RE,
 } from "../claude-session/identity-artifact-reader.js";
-import {
-  capitalizeFirstIdentityKey,
-  type RawCosmetics,
-} from "../fleet-status/identity-appearance.js";
+import type { RawCosmetics } from "../fleet-status/identity-appearance.js";
 import { getOrchestrator } from "../fleet-status/orchestrator-holder.js";
 import { systemLogger } from "../utils/logger.js";
 import { withRemoteHost, type OneShotConn } from "./remote-host-exec.js";
 
 export interface AgentLabel {
-  /** Identity display name, e.g. "Mitzi". */
+  /** The agent's task line, else its display name, else "A conversation". */
   name: string;
-  /** Role display names joined with ", ", or null when none resolved. */
-  roles: string | null;
 }
 
-/** Keeps a multi-role label from swamping the notification. */
-const NAME_MAX_LEN = 40;
-const ROLES_MAX_LEN = 60;
+/** Keeps a long task line from swamping the notification. */
+const NAME_MAX_LEN = 80;
+const FALLBACK = "A conversation";
 
 export const LABEL_TTL_MS = 10 * 60_000;
 const REMOTE_READ_TIMEOUT_MS = 5000;
 
 const MXID_PATTERN = /^@([^:]+):(.+)$/;
 
-/** The identity's cosmetics and, per role, its slug + cosmetics. */
+/** The identity's cosmetics (task line, display name). */
 export interface AgentCosmetics {
   identity: RawCosmetics | null;
-  roles: Array<{ slug: string; cosmetics: RawCosmetics | null }>;
 }
 
 export interface AgentLabelDeps {
   /** Sweep cache lookup; null on miss. */
   readCached(userId: string, hostId: number, identityKey: string): AgentCosmetics | null;
-  /** Read the identity + role files from the host. Null when unreachable. May throw. */
+  /** Read the identity file from the host. Null when unreachable. May throw. */
   readFiles(userId: string, hostId: number, identityKey: string): Promise<AgentCosmetics | null>;
   now(): number;
-}
-
-function deslug(slug: string): string {
-  return capitalizeFirstIdentityKey(slug.replace(/[-_]+/g, " "));
 }
 
 function nonEmpty(v: unknown): string | null {
@@ -78,12 +64,12 @@ function cap(s: string, max: number): string {
 }
 
 export function buildAgentLabel(identityKey: string, c: AgentCosmetics): AgentLabel {
-  const name = nonEmpty(c.identity?.displayName) ?? capitalizeFirstIdentityKey(identityKey);
-  const roleNames = c.roles.map((r) => nonEmpty(r.cosmetics?.displayName) ?? deslug(r.slug));
-  return {
-    name: cap(name, NAME_MAX_LEN),
-    roles: roleNames.length > 0 ? cap(roleNames.join(", "), ROLES_MAX_LEN) : null,
-  };
+  const shown = nonEmpty(c.identity?.displayName);
+  const name =
+    nonEmpty(c.identity?.task) ??
+    (shown !== null && shown !== identityKey ? shown : null) ??
+    FALLBACK;
+  return { name: cap(name, NAME_MAX_LEN) };
 }
 
 export function createAgentLabelResolver(
@@ -92,13 +78,9 @@ export function createAgentLabelResolver(
   const cache = new Map<string, { label: AgentLabel; expiresAt: number }>();
 
   return async function resolveAgentLabel(mxid, userId, hostId) {
-    const localPart = mxid.replace(/^@/, "").split(":")[0];
-    const fallback: AgentLabel = {
-      name: cap(capitalizeFirstIdentityKey(localPart), NAME_MAX_LEN),
-      roles: null,
-    };
+    const fallback: AgentLabel = { name: FALLBACK };
     if (!MXID_PATTERN.test(mxid)) return fallback;
-    const identityKey = localPart.toLowerCase();
+    const identityKey = mxid.replace(/^@/, "").split(":")[0].toLowerCase();
     if (!IDENTITY_KEY_RE.test(identityKey)) return fallback;
 
     try {
@@ -115,7 +97,7 @@ export function createAgentLabelResolver(
       cache.set(key, { label, expiresAt: deps.now() + LABEL_TTL_MS });
       return label;
     } catch (err) {
-      systemLogger.warn("resolveAgentLabel failed — using mxid local-part", {
+      systemLogger.warn("resolveAgentLabel failed — using the fallback label", {
         operation: "resolve_agent_label_failed",
         mxid,
         hostId,
@@ -137,33 +119,12 @@ function readCachedFromOrchestrator(
 ): AgentCosmetics | null {
   const entry = getOrchestrator(userId)?.getCachedIdentityCosmetics(String(hostId), identityKey);
   if (!entry) return null;
-  const slugs = entry.roles ?? (entry.role !== null ? [entry.role] : []);
-  return {
-    identity: entry.identityCosmetics,
-    roles: slugs.map((slug, i) => ({
-      slug,
-      cosmetics:
-        slugs.length === 1 && entry.rolesCosmetics === undefined
-          ? entry.roleCosmetics
-          : (entry.rolesCosmetics?.[i] ?? null),
-    })),
-  };
+  return { identity: entry.identityCosmetics };
 }
 
 async function readCosmetics(conn: OneShotConn | null, identityKey: string): Promise<AgentCosmetics> {
   const { markdown } = await readIdentityFile(conn, identityKey);
-  const slugs = extractRolesFromMarkdown(markdown);
-  const roles = await Promise.all(
-    slugs.map(async (slug) => {
-      try {
-        const { markdown: roleMd } = await readRoleFileByName(conn, slug);
-        return { slug, cosmetics: roleMd ? extractCosmeticsFromFrontmatter(roleMd) : null };
-      } catch {
-        return { slug, cosmetics: null };
-      }
-    }),
-  );
-  return { identity: markdown ? extractCosmeticsFromFrontmatter(markdown) : null, roles };
+  return { identity: markdown ? extractCosmeticsFromFrontmatter(markdown) : null };
 }
 
 async function readFilesFromHost(

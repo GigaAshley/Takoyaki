@@ -37,8 +37,6 @@ export interface WaitingBubbleProps {
   secondsLeft?: number | null;
   answer?: PermissionAnswerState | null;
   onAnswer?: (choice: "allow" | "deny") => void;
-  /** Agent's display name for the headline; falls back to "The agent". */
-  agentName?: string | null;
 }
 
 // The agent asking: an agent bubble in its colour (conversation.css
@@ -94,7 +92,6 @@ export function WaitingBubble({
   secondsLeft = null,
   answer = null,
   onAnswer,
-  agentName = null,
 }: WaitingBubbleProps) {
   const [showDetails, setShowDetails] = useState(false);
   const displayReason = reason && reason.length > 0 ? reason : "Waiting on you";
@@ -115,8 +112,8 @@ export function WaitingBubble({
     );
   }
 
-  const who = agentName && agentName.length > 0 ? agentName : "The agent";
-  const headline = `${who} ${describeAction(prompt.title)}`;
+  // It's in the agent's own conversation: no need to name it.
+  const headline = `The agent ${describeAction(prompt.title)}`;
   const locked = answer !== null && answer.status !== "error";
 
   return (

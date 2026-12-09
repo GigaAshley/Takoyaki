@@ -149,7 +149,8 @@ describe("failure marks", () => {
     expect(screen.getByTestId("pv-machine-mark-failed").textContent).toBe("Not filed");
     fireEvent.click(screen.getByTestId("pv-machine-mark-failed"));
     await waitFor(() => expect(dialogs.calls).toHaveLength(1));
-    expect(dialogs.calls[0].opts.title).toBe("Finch is in Conversations");
+    expect(dialogs.calls[0].opts.title).toBe("Finch couldn't go into its project");
+    expect(dialogs.calls[0].opts.body).toBe("That project is gone. It's in Conversations.");
   });
 });
 
@@ -204,13 +205,13 @@ describe("pop-ups for notices with no row", () => {
     render(<MachineNoticePopups />);
     act(() =>
       setMachineChanges("1", [
-        change({ id: "a1", kind: "project-archive", state: "stuck", mine: true, target: { type: "agent", name: "finch" }, reason: "couldn't switch the chat account off" }),
-        change({ id: "a1", kind: "project-archive", state: "stuck", mine: true, target: { type: "agent", name: "wren" }, reason: "couldn't switch the chat account off" }),
+        change({ id: "a1", kind: "project-archive", state: "stuck", mine: true, target: { type: "agent", name: "finch", displayName: "finch", task: "Relay fix" }, reason: "couldn't switch the chat account off" }),
+        change({ id: "a1", kind: "project-archive", state: "stuck", mine: true, target: { type: "agent", name: "wren", displayName: "Wren" }, reason: "couldn't switch the chat account off" }),
       ]),
     );
     await waitFor(() => expect(dialogs.calls).toHaveLength(1));
     expect(http.post).toHaveBeenCalledWith("/machine-changes/1/a1%3Astuck/seen", {});
-    expect(dialogs.calls[0].opts.title).toBe("Archiving finch and wren is still finishing");
+    expect(dialogs.calls[0].opts.title).toBe('Archiving "Relay fix" and Wren is still finishing');
     expect(dialogs.calls[0].opts.body).toBe("Couldn't switch the chat account off. It keeps retrying on its own.");
   });
 
@@ -219,12 +220,12 @@ describe("pop-ups for notices with no row", () => {
     render(<MachineNoticePopups />);
     act(() =>
       setMachineChanges("1", [
-        change({ id: "a1.0", kind: "agent-archive", state: "taken", mine: false, target: { type: "agent", name: "bea" }, reason: 'it was archived with the project "Shared" by ann' }),
+        change({ id: "a1.0", kind: "agent-archive", state: "taken", mine: false, target: { type: "agent", name: "bea", displayName: "Bea", task: "Pantheon: setup plan" }, reason: 'it was archived with the project "Shared" by ann' }),
       ]),
     );
     await waitFor(() => expect(dialogs.calls).toHaveLength(1));
     expect(http.post).toHaveBeenCalledWith("/machine-changes/1/a1.0/seen", {});
-    expect(dialogs.calls[0].opts.title).toBe("bea was archived");
+    expect(dialogs.calls[0].opts.title).toBe('"Pantheon: setup plan" was archived');
     expect(dialogs.calls[0].opts.body).toBe('It was archived with the project "Shared" by ann.');
   });
 
@@ -234,7 +235,7 @@ describe("pop-ups for notices with no row", () => {
     render(<MachineNoticePopups />);
     act(() =>
       setMachineChanges("1", [
-        change({ id: "a2.0", kind: "agent-archive", state: "taken", mine: false, target: { type: "agent", name: "bea" }, reason: 'it was archived with the project "Shared" by ann' }),
+        change({ id: "a2.0", kind: "agent-archive", state: "taken", mine: false, target: { type: "agent", name: "bea", displayName: "Bea", task: "Pantheon: setup plan" }, reason: 'it was archived with the project "Shared" by ann' }),
       ]),
     );
     await waitFor(() => expect(dialogs.calls).toHaveLength(1));

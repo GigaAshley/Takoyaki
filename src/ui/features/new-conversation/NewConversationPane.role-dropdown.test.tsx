@@ -408,12 +408,12 @@ describe("NewConversationPane roles: Test 23 — Start blocked without a roles p
     expect(composeText().placeholder).toBe("Pick a role above first…");
     expect(createBtn().disabled).toBe(true);
     toggleRole("box-maintainer");
-    await waitFor(() => expect(composeText().placeholder).toBe("What should it do first?"));
+    await waitFor(() => expect(composeText().placeholder).toBe("Write a message..."));
     // Picked, but still no name: Start waits for one.
     expect(createBtn().disabled).toBe(true);
     typeCustomName();
     await waitFor(() => expect(createBtn().disabled).toBe(false));
-    expect(composeText().placeholder).toBe("What should Alicia do first?");
+    expect(composeText().placeholder).toBe("Write a message...");
   });
 
   it("Test 23b: one host with a single role → \"No roles\" preselected, Start enabled without touching the roles", async () => {

@@ -14,7 +14,7 @@
  *   5. Filter Step 4 rejects classifier decision !== "exclude" (group_room
  *      passes classifier but with wrong decision — must not push).
  *   6. Happy path — all four filters pass → sendPushToUser called with
- *      expected shape (title = label.name, subtitle = label.roles, body = derived preview,
+ *      expected shape (title = label.name, subtitle = null, body = derived preview,
  *      roomId + agentMxid populated).
  *   7. Per-user isolation — user A's fetchLive throws → user B's tick still
  *      runs, user A's cursor state unchanged.
@@ -119,7 +119,7 @@ function makeDeps(
     recordDm: vi.fn(),
     publishToTabs: vi.fn(),
     derivePreviewText: vi.fn(() => "hey"),
-    resolveAgentLabel: vi.fn(async () => ({ name: "Fanny", roles: "Scout" })),
+    resolveAgentLabel: vi.fn(async () => ({ name: "Fanny" })),
     resolveAgentHostId: vi.fn(async () => 42),
     now: vi.fn(() => Date.now()),
     ...overrides,
@@ -287,7 +287,7 @@ describe("runPushTriggerTick — filter pipeline", () => {
     expect(deps.sendPushToUser).toHaveBeenCalledTimes(1);
     expect(deps.sendPushToUser).toHaveBeenCalledWith(USER_A, {
       title: "Fanny",
-      subtitle: "Scout",
+      subtitle: null,
       body: "hey",
       agentMxid: AGENT_MXID,
       agentHostId: 42,

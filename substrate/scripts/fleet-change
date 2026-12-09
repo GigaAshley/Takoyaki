@@ -305,6 +305,16 @@ class Lock:
 # Reading the machine
 # ---------------------------------------------------------------------------
 
+def agent_label(name):
+    """An agent as a person reads it in a reason: its quoted task line, else its display name,
+    else "a conversation" — never its identity name (the app names agents the same way)."""
+    fm = frontmatter(os.path.join(IDENTITIES, name, name + ".md")) or {}
+    if fm.get("task"):
+        return '"%s"' % fm["task"]
+    shown = fm.get("displayName")
+    return shown if shown and shown != name else "a conversation"
+
+
 def frontmatter(path, cap=65536):
     """Top-level `key: value` pairs of a markdown file's leading --- block."""
     try:
@@ -710,7 +720,7 @@ def plan_extras(plan):
     for name in idents:
         fm = frontmatter(os.path.join(IDENTITIES, name, name + ".md"))
         if fm and fm.get("project") in remaining and name not in plan["agents"] and not agent_claimed(name):
-            extras.append("the agent '%s'" % name)
+            extras.append(agent_label(name))
     return extras
 
 
@@ -963,7 +973,7 @@ def do_agent_archive(args, entry, save_plan):
     if not os.path.isfile(os.path.join(d, name + ".md")):
         if os.path.isdir(os.path.join(IDENTITIES_ARCHIVE, name)):
             return {"name": name, "claimed": [], "alreadyArchived": True}
-        raise Refused("not_found", "there's no agent '%s' on this machine" % name)
+        raise Refused("not_found", "that agent couldn't be found")
     by = "user"
     if args.get("dormant") is True:
         # The 180-day sleep sweep: its guards are checked again now, not when it looked —
@@ -1010,7 +1020,7 @@ def do_agent_unarchive(args, entry, save_plan):
             return {"name": name, "already": True}
         raise Refused("name_collision", "a live agent named '%s' already exists on this machine" % name)
     if not still_archiving and not os.path.isdir(arch):
-        raise Refused("archive_not_found", "'%s' isn't in the archive" % name)
+        raise Refused("archive_not_found", "that agent isn't in the archive")
     md = os.path.join(live if still_archiving else arch, name + ".md")
     if not os.path.isfile(md):
         raise Refused("identity_unreadable", "the archived agent file %s.md is missing" % name)
@@ -1067,7 +1077,7 @@ def do_role_archive(args, entry, save_plan):
         back = []
     for a in back:
         if name in returning_roles(a):
-            raise Refused("agent_returning", "'%s' is still being un-archived; try again in a minute" % a)
+            raise Refused("agent_returning", "an agent holding it is still being un-archived; try again in a minute")
     current = role_contents(name)
     expected = args.get("expected")
     if expected is not None:
@@ -1535,7 +1545,7 @@ def agent_file(name):
     if not os.path.isfile(path):
         if os.path.isdir(os.path.join(IDENTITIES_ARCHIVE, name)):
             raise Refused("archived", "it's archived")
-        raise Refused("not_found", "there's no agent '%s' on this machine" % name)
+        raise Refused("not_found", "that agent couldn't be found")
     return path
 
 

@@ -916,6 +916,7 @@ export const MachineChangeSchema = z.object({
     type: z.enum(["agent", "app", "project", "role"]),
     name: z.string().nullable(),
     displayName: z.string().optional(),
+    task: z.string().optional(),
   }),
   to: z
     .object({
@@ -929,7 +930,7 @@ export const MachineChangeSchema = z.object({
   reason: z.string().optional(),
   code: z.string().optional(),
   mine: z.boolean(),
-  card: z.object({ displayName: z.string(), project: z.string().nullable() }).optional(),
+  card: z.object({ displayName: z.string(), project: z.string().nullable(), task: z.string().optional() }).optional(),
 });
 
 export type MachineChange = z.infer<typeof MachineChangeSchema>;

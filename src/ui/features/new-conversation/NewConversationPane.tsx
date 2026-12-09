@@ -697,8 +697,8 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
         if (notFiled !== undefined) {
           console.info(`[new-conversation] not filed tabId=${tabId} name=${bornName} project=${project} reason=${notFiled}`);
           void kitAlert({
-            title: "It's in Conversations",
-            body: `The agent was made, but ${notFiled}, so it isn't in that project.`,
+            title: "This conversation couldn't go into its project",
+            body: `It was made, but ${notFiled}, so it's in Conversations.`,
           });
         }
         return;
@@ -784,7 +784,6 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
       : selectedRoles.length === 1
         ? { hue: firstRole?.colorHue ?? DEFAULT_IDENTITY_HUE, className: "" }
         : { hue: NEUTRAL_HUE, className: "pv-neutral" };
-  const shownName = name.trim() !== "" ? name.trim().charAt(0).toUpperCase() + name.trim().slice(1) : "";
   // The pill is where a conversation's task shows, so it names the kind of
   // thing being started, not the agent; the name has its own field.
   const pillLabel = shellOnly
@@ -872,7 +871,7 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
   const composePlaceholder = shellOnly
     ? "Press send to open the shell"
     : noRoles || selectedRoles.length > 0
-      ? `What should ${shownName || "it"} do first?`
+      ? "Write a message..."
       : "Pick a role above first…";
 
   const hello = shellOnly

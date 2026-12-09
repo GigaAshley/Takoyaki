@@ -403,7 +403,7 @@ export interface SweepChangeEntry {
   seq: number | null;
   kind: string;
   state: SweepChangeState;
-  target: { type: "agent" | "app" | "project" | "role"; name: string | null; display_name?: string };
+  target: { type: "agent" | "app" | "project" | "role"; name: string | null; display_name?: string; task?: string };
   /** Who can see the target: null = everyone on the machine. */
   audience: string[] | null;
   at: number | null;
@@ -415,7 +415,7 @@ export interface SweepChangeEntry {
   reason?: string;
   code?: string;
   /** An agent on its way back: what its row shows, and where it lands. */
-  card?: { display_name: string; project: string | null };
+  card?: { display_name: string; project: string | null; task?: string };
   /** Who can see the project an agent coming back lands in (gate-only). */
   card_audience?: string[] | null;
 }

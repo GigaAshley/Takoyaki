@@ -131,9 +131,9 @@ const PROMPT: PermissionPromptInfo = {
 describe("WaitingBubble — permission prompt form", () => {
   it("says in plain words what the agent wants and why", () => {
     render(
-      <WaitingBubble reason="permission prompt" prompt={PROMPT} onAnswer={() => {}} agentName="Leopard" />,
+      <WaitingBubble reason="permission prompt" prompt={PROMPT} onAnswer={() => {}} />,
     );
-    expect(screen.getByText("Leopard wants to run a command")).toBeTruthy();
+    expect(screen.getByText("The agent wants to run a command")).toBeTruthy();
     expect(screen.getByText(/Stop dev server, remove scratch DB/)).toBeTruthy();
     expect(screen.getByText(/possibly risky delete/)).toBeTruthy();
     expect(screen.queryByText("permission prompt")).toBeNull();

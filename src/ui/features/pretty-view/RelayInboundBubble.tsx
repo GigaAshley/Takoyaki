@@ -90,6 +90,7 @@ export function RelayInboundBubble({
           hue: selfIdentity.colorHue,
           you: false,
           avatarUrl: selfIdentity.avatarUrl || null,
+          task: selfIdentity.task ?? null,
         }
       : null,
   );

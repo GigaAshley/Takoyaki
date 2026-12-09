@@ -367,7 +367,7 @@ describe("NewConversationPane: the first message", () => {
     renderPane({ hostTree: oneHostTree, firstMessage: "" });
     await waitFor(() => expect(pickedRoleValues()).toEqual([NO_ROLES_VALUE]));
     typeName("alicia");
-    await waitFor(() => expect(composeText().placeholder).toBe("What should Alicia do first?"));
+    await waitFor(() => expect(composeText().placeholder).toBe("Write a message..."));
     expect(startButton().disabled).toBe(true);
     pressEnterInCompose();
     fireEvent.click(startButton());
@@ -386,9 +386,9 @@ describe("NewConversationPane: the first message", () => {
     expect(composeText().value).toBe("Tidy up the logs please");
   });
 
-  it("the compose box's placeholder follows the picks and the name", async () => {
+  it("the compose box asks for a message once a pick is made", async () => {
     await ready();
-    expect(composeText().placeholder).toBe("What should Alicia do first?");
+    expect(composeText().placeholder).toBe("Write a message...");
   });
 });
 

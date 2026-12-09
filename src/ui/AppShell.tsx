@@ -1,5 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 /* eslint-disable react-hooks/exhaustive-deps */
+import { agentInSentence } from "@/lib/agent-label";
 import { useFollowBrowserTimeZone } from "@/lib/my-time-zone";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
@@ -2706,11 +2707,10 @@ export function AppShell({
       localpartMatch !== null ? localpartMatch[1].toLowerCase() : null;
     const identity =
       identityKey !== null ? identitiesByKey.get(identityKey) ?? null : null;
-    const displayLabel = identity?.displayName ?? identityKey ?? mxid;
 
     const host = hostsById.get(hostId);
     if (!host || identityKey === null) {
-      toast.error(`Couldn't open ${displayLabel}`);
+      toast.error(`Couldn't open ${agentInSentence(identity ? { ...identity, identityKey } : null)}`);
       return;
     }
 
@@ -2733,7 +2733,7 @@ export function AppShell({
       });
       selectConversationDeferred(newTabId);
     } catch {
-      toast.error(`Couldn't open ${displayLabel}`);
+      toast.error(`Couldn't open ${agentInSentence(identity ? { ...identity, identityKey } : null)}`);
     }
   }, [
     pendingHarnessTarget,
@@ -2889,7 +2889,7 @@ export function AppShell({
       identitiesByKey.get(target.identityKey);
     confirmAndArchiveIdentityPane({
       ...target,
-      label: resolved?.task || resolved?.displayName || target.identityKey,
+      label: agentInSentence(resolved ? { ...resolved, identityKey: target.identityKey } : null),
       // Latest close: tabs may change while the confirm is up.
       closePane: () => doCloseTabRef.current(badge.tabId),
     });

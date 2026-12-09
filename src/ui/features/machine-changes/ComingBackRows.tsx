@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useProjects } from "@/state/conversation-store";
 import { useIdentities } from "@/state/identities-store";
 import { useMachineChanges, type MachineChange } from "@/state/machine-changes-store";
+import { agentTitle } from "@/lib/agent-label";
 
 /**
  * Agents on their way back from the archive, as greyed "Coming back…" rows where each
@@ -47,19 +48,24 @@ export function ComingBackRows({
   return (
     <>
       {rows.map(({ hostId: h, change }) => {
-        const name = change.card?.displayName || change.target.name || "";
+        const label = agentTitle({
+          task: change.card?.task,
+          displayName: change.card?.displayName,
+          identityKey: change.target.name,
+        });
+        const initialFrom = change.card?.displayName || change.target.name || label;
         return (
           <div className="relative" key={`coming-back:${h}:${change.target.name}`} data-machine-mark="returning">
             <div
               className={`pv-row ${variant === "mobile" ? "pv-row--mobile" : "pv-row--desktop"} pv-row--coming-back`}
               data-testid="pv-coming-back-row"
-              aria-label={`${name} is coming back`}
+              aria-label={`${label} is coming back`}
             >
               <div className="pv-avatar">
-                <span className="pv-avatar-initial">{name.trim().charAt(0).toUpperCase() || "?"}</span>
+                <span className="pv-avatar-initial">{initialFrom.trim().charAt(0).toUpperCase() || "?"}</span>
               </div>
               <div className="pv-body">
-                <span className="pv-label">{name}</span>
+                <span className="pv-label">{label}</span>
               </div>
               <span className="pv-machine-mark pv-machine-mark--returning">Coming back…</span>
             </div>

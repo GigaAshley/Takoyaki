@@ -62,6 +62,9 @@ export function sharedWithLabel(s: Loaded): string {
   return `${names.slice(0, 2).join(", ")} and ${names.length - 2} others`;
 }
 
+/** A label written for mid-sentence, leading one: its first letter raised. */
+const atStart = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
 const count = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
 
 /** "the Prints sub-project, 2 agents (A and B), the Painter role and 1 more you can't see". */
@@ -88,7 +91,7 @@ const hasReach = (r: { projects: string[]; agents: string[]; roles?: string[]; h
 
 function keptLine(plan: SharePlanSummary): string {
   const lines = plan.keptShared.map(
-    (k) => `${k.agent} stays shared with ${joinAnd(k.people)}, since nobody else is on its list, and shows in their Conversations.`,
+    (k) => `${atStart(k.agent)} stays shared with ${joinAnd(k.people)}, since nobody else is on its list, and shows in their Conversations.`,
   );
   if (plan.keptHidden > 0) {
     lines.push(
@@ -119,7 +122,7 @@ async function confirmChange(
         body:
           kind === "task"
             ? `The conversations ${itemLabel} starts show up only for people who can see its ${roleWord}. Sharing just the scheduled conversation won't make them show up for ${person}.`
-            : `${itemLabel} shows up only for people who can see its ${roleWord}. Sharing just the agent won't make it show up for ${person}.`,
+            : `${atStart(itemLabel)} shows up only for people who can see its ${roleWord}. Sharing just the agent won't make it show up for ${person}.`,
         confirmLabel: "Share both",
       });
       return { go, shareRoles: go };
@@ -152,13 +155,13 @@ async function confirmChange(
   if (person === you) {
     const extra = [
       reachLine ? `It also takes you off ${reachLine}.` : "",
-      gone ? `${gone} ${goneCount === 1 ? "disappears" : "disappear"} for you too.` : "",
+      gone ? `${atStart(gone)} ${goneCount === 1 ? "disappears" : "disappear"} for you too.` : "",
       kept,
     ]
       .filter(Boolean)
       .join(" ");
     const go = await kitConfirm({
-      title: `Take yourself off ${itemLabel}?`,
+      title: kind === "agent" ? `Remove yourself from ${itemLabel}?` : `Take yourself off ${itemLabel}?`,
       body: `It leaves your ${kind === "task" ? "scheduled conversations" : "sidebar"} right away.${extra ? ` ${extra}` : ""} Anyone it's still shared with can add you back.`,
       confirmLabel: "Take me off",
       destructive: true,
@@ -177,7 +180,7 @@ async function confirmChange(
   if (gone) {
     const go = await kitConfirm({
       title: `Stop sharing ${itemLabel} with ${person}?`,
-      body: `${gone} ${goneCount === 1 ? "disappears" : "disappear"} for ${person}, since agents with this role show up only for people it's shared with.`,
+      body: `${atStart(gone)} ${goneCount === 1 ? "disappears" : "disappear"} for ${person}, since agents with this role show up only for people it's shared with.`,
       confirmLabel: "Stop sharing",
       destructive: true,
     });

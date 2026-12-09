@@ -466,7 +466,7 @@ test_role_archive_refused_while_an_agent_is_coming_back() {
   serve_once "$s"
   local r; r=$(fc "$s" status r1)
   assert_eq agent_returning "$(field "$r" code)" "refused"
-  assert_eq "'ann' is still being un-archived; try again in a minute" "$(field "$r" reason)" "names the agent"
+  assert_eq "an agent holding it is still being un-archived; try again in a minute" "$(field "$r" reason)" "says why"
   assert_absent "$s/fleet/roles/eng/.archiving" "nothing archived"
   rm -rf "$s"
 }

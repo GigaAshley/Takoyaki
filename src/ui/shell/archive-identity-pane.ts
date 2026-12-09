@@ -30,7 +30,7 @@ import {
 export function confirmAndArchiveIdentityPane(args: {
   hostId: number;
   identityKey: string;
-  /** Sidebar-row label for the confirm copy: task, else displayName, else key. */
+  /** The agent as named in a sentence (lib/agent-label): its quoted task line, else its display name. */
   label: string;
   closePane: () => void;
 }): void {
@@ -50,7 +50,7 @@ async function confirmThenArchive(args: {
     // The confirm opens at once; Archive waits for the check, which then
     // fills in the wake-up warning.
     ok = await kitConfirm({
-      title: `Archive "${label}"?`,
+      title: `Archive ${label}?`,
       body: ARCHIVE_AGENT_BODY,
       ready: checkActiveWakeups(hostId, identityKey).then((check) => ({ body: singleAgentArchiveBody(check) })),
       confirmLabel: "Archive",
@@ -68,7 +68,7 @@ async function confirmThenArchive(args: {
   void (async () => {
     try {
       const answer = await archiveIdentity(hostId, identityKey, () => {
-        toast(`Still archiving "${label}"`, { description: "The machine is still working on it." });
+        toast(`Still archiving ${label}`, { description: "The host is still working on it." });
       });
       const ended = await whenMachineDone(hostId, answer);
       clearMark();

@@ -308,7 +308,7 @@ export async function editSharedMachines(opts: {
     const agents = opts.agentsOn?.(m) ?? [];
     return agents.length === 0
       ? `${m.hostName}`
-      : `${m.hostName}: ${agents.length} agent${agents.length === 1 ? " holds" : "s hold"} this role there (${agents.join(", ")}) — they'll keep running without it`;
+      : `${m.hostName}: ${agents.length} conversation${agents.length === 1 ? " involves" : "s involve"} this role there (${agents.join(", ")}) — they'll keep running without it`;
   });
 
   // Down to one machine: instance-wide means more than one, so it stops

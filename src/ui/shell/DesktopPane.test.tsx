@@ -22,7 +22,7 @@ vi.mock("@/hooks/use-is-touch-device", () => ({
 vi.mock("@/state/identities-store", () => ({
   useIdentities: () => ({
     byKey: new Map(),
-    byHostKey: new Map([["7::sahara", { identityKey: "sahara", displayName: "Sahara", hostId: 7 }]]),
+    byHostKey: new Map([["7::sahara", { identityKey: "sahara", displayName: "Sahara", task: "Dune survey", hostId: 7 }]]),
   }),
 }));
 
@@ -93,11 +93,11 @@ afterEach(() => {
 });
 
 describe("DesktopPane", () => {
-  it("shows the agent's name, says view only, and streams view-only", async () => {
+  it("shows the agent's task line, says view only, and streams view-only", async () => {
     const { getByTestId } = renderPane();
     await screen.findByTestId("guac-display");
     expect(connectDesktop).toHaveBeenCalledWith("sahara", 7);
-    expect(getByTestId("desktop-pane-title").textContent).toContain("Sahara");
+    expect(getByTestId("desktop-pane-title").textContent).toContain("Dune survey");
     expect(getByTestId("desktop-pane-subtitle").textContent).toBe("Desktop · View only");
     expect(displayProps[displayProps.length - 1].viewOnly).toBe(true);
   });
@@ -112,7 +112,7 @@ describe("DesktopPane", () => {
     expect(payload.descriptor).toEqual({
       tabType: "desktop",
       desktop: { hostId: 7, identityKey: "sahara" },
-      label: "Sahara",
+      label: "Dune survey",
     });
   });
 

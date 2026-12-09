@@ -279,7 +279,7 @@ describe("ConversationSearchModal: sidebar-parity look + passages", () => {
     const passages = row.querySelectorAll("[data-part='passage']");
     expect(passages).toHaveLength(3);
     expect(passages[0].querySelector("[data-part='speaker']")).toHaveTextContent("You");
-    expect(passages[1].querySelector("[data-part='speaker']")).toHaveTextContent("Soprano");
+    expect(passages[1].querySelector("[data-part='speaker']")).toHaveTextContent("Agent");
     expect(passages[2].querySelector("[data-part='speaker']")).toHaveTextContent("Quinn → Soprano");
     expect(passages[0].querySelectorAll("span[data-part='hit']")).toHaveLength(2);
     expect(row.querySelector("[data-part='more']")).toHaveTextContent(

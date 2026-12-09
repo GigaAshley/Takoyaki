@@ -127,7 +127,7 @@ describe("editSharedMachines", () => {
     });
     const removal = kit.confirm.mock.calls[1][0];
     expect(removal.title).toBe("Take Helper off beta?");
-    expect(String(removal.body)).toContain("beta: 2 agents hold this role there (Sam, Ola) — they'll keep running without it");
+    expect(String(removal.body)).toContain("beta: 2 conversations involve this role there (Sam, Ola) — they'll keep running without it");
     expect(removal.confirmLabel).toBe("Take it off");
     expect(api.saveMachines).toHaveBeenCalledWith("role", "helper", { targets: ["1", "3"], writeBack: [] });
     // Host row 5 reaches beta, which lost it.
@@ -235,7 +235,7 @@ describe("editSharedMachines", () => {
     const ask = kit.confirm.mock.calls[1][0];
     expect(ask.title).toBe("Stop sharing Helper?");
     expect(String(ask.body)).toContain("It stays on beta as that machine's own role");
-    expect(String(ask.body)).toContain("gamma: 1 agent holds this role there (Willa)");
+    expect(String(ask.body)).toContain("gamma: 1 conversation involves this role there (Willa)");
     expect(ask.confirmLabel).toBe("Stop sharing");
     expect(api.removeInstanceWide).toHaveBeenCalledWith("role", "helper", "2");
     expect(api.saveMachines).not.toHaveBeenCalled();

@@ -814,7 +814,7 @@ export async function runPushTriggerTick(
           }
           await deps.sendPushToUser(userId, {
             title: label.name,
-            subtitle: label.roles,
+            subtitle: null,
             body,
             agentMxid: event.sender,
             agentHostId,

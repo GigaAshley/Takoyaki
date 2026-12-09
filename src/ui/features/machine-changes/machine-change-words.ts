@@ -2,7 +2,7 @@ import { kitAlert, kitConfirm } from "@/components/kit/dialogs";
 import { markNoticeSeen, reasonSentence } from "@/api/machine-changes-api";
 import type { MachineChange } from "@/state/machine-changes-store";
 
-// ─── How the sidebar words a machine's open changes and notices ──────────────
+// ─── How the sidebar words a host's open changes and notices ─────────────────
 
 /** What the change does, as a verb: "Couldn't <verb>". */
 export function verbFor(c: MachineChange): string {
@@ -59,17 +59,22 @@ export function failureLabel(c: MachineChange): string {
   return c.state === "unfiled" ? "Not filed" : `Couldn't ${verbFor(c)}`;
 }
 
+/** `thing` is written for the middle of a sentence; leading it, its first letter is raised. */
+function atStart(thing: string): string {
+  return thing.charAt(0).toUpperCase() + thing.slice(1);
+}
+
 function noticeTitle(c: MachineChange, thing: string): string {
-  if (c.state === "unfiled") return `${thing} is in Conversations`;
-  if (c.state === "taken") return `${thing} was archived`;
+  if (c.state === "unfiled") return `${atStart(thing)} couldn't go into its project`;
+  if (c.state === "taken") return `${atStart(thing)} was archived`;
   return `Couldn't ${verbFor(c)} ${thing}`;
 }
 
 function noticeBody(c: MachineChange): string {
   const why = c.reason ? reasonSentence(c.reason) : "";
-  if (c.state === "unfiled") return why ? `${why} It was left in Conversations.` : "It was left in Conversations.";
+  if (c.state === "unfiled") return why ? `${why} It's in Conversations.` : "It's in Conversations.";
   if (c.state === "taken") return why || "It was archived with its project.";
-  return why || "The machine didn't say why.";
+  return why || "The host didn't say why.";
 }
 
 /**

@@ -181,6 +181,25 @@ test_nothing_named_to_people_who_cant_see_it() {
   rm -rf "$h"
 }
 
+test_agents_carry_their_task_line() {
+  local h; h=$(setup)
+  project "$h" shared "ann, bob"
+  mkdir -p "$h/fleet/identities/bea"
+  printf -- '---\nroles: []\ndisplayName: Bea\ntask: "Pantheon: setup plan"\nproject: shared\nusers: [bob]\n---\n' > "$h/fleet/identities/bea/bea.md"
+  fc "$h" submit project-archive '{"slug":"shared","asker":"ann","expected":{"projects":["shared"],"agents":["bea"],"apps":[]}}' --id a1 --by user:u_ann --wait 0 >/dev/null
+  serve_once "$h"
+  local e; e=$(q "$(changes "$h")" '[e for e in d["changes"] if e["state"] == "taken"][0]')
+  assert_eq '{"display_name": "Bea", "name": "bea", "task": "Pantheon: setup plan", "type": "agent"}' "$(q "$e" 'd["target"]')" \
+    "the taken notice names bea by her task line, read from the archive"
+  mkdir -p "$h/fleet/identities-archive/wren"
+  printf -- '---\nroles: []\ndisplayName: Wren\ntask: Relay fix\n---\n' > "$h/fleet/identities-archive/wren/wren.md"
+  fc "$h" submit agent-unarchive '{"name":"wren"}' --id u1 --by user:u7 --wait 0 >/dev/null
+  serve_once "$h"
+  e=$(q "$(changes "$h")" '[e for e in d["changes"] if e["state"] == "returning"][0]')
+  assert_eq "Relay fix" "$(q "$e" 'd["card"]["task"]')" "the row coming back shows its task line"
+  rm -rf "$h"
+}
+
 run_test test_no_front_door_no_line
 run_test test_waiting_move_says_where_and_for_whom
 run_test test_notices_and_what_is_still_open
@@ -189,6 +208,7 @@ run_test test_stuck_archive_names_who_to_tell
 run_test test_agent_coming_back_carries_its_row
 run_test test_role_archive_marks_its_agents
 run_test test_nothing_named_to_people_who_cant_see_it
+run_test test_agents_carry_their_task_line
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if [ "$FAIL" -gt 0 ]; then

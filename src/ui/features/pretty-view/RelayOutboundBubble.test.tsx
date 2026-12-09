@@ -243,7 +243,7 @@ describe("RelayOutboundBubble", () => {
     expect(screen.queryByTestId("relay-outbound-preview")).toBeNull();
     fireEvent.click(screen.getByTestId("relay-outbound-header"));
     expect(screen.getByTestId("relay-outbound-body").textContent).toBe(
-      "Aster sent a message here, but its text couldn't be shown.",
+      "A message was sent here, but its text couldn't be shown.",
     );
     expect(screen.queryByRole("button", { name: "Speak message" })).toBeNull();
   });

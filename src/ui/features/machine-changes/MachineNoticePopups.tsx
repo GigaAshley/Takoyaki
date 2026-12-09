@@ -3,6 +3,8 @@ import { markNoticeSeen } from "@/api/machine-changes-api";
 import { useAppTiles } from "@/state/app-tiles-store";
 import { useProjects } from "@/state/conversation-store";
 import { useIdentities } from "@/state/identities-store";
+import type { Identity } from "@/api/identities-api";
+import { agentInSentence } from "@/lib/agent-label";
 import { useMachineChanges, isNotice, type MachineChange } from "@/state/machine-changes-store";
 import { showNoticePopup, showStuckPopup } from "./machine-change-words";
 
@@ -61,7 +63,7 @@ export function MachineNoticePopups(): null {
         if (isNotice(c) && c.state !== "taken" && notices.has(c.id) && hasRow(hostId, c)) notices.delete(c.id);
       }
       for (const [id, c] of notices) {
-        claimThen(hostId, id, () => showNoticePopup(c, thingName(c)));
+        claimThen(hostId, id, () => showNoticePopup(c, thingName(c, identityOf(hostId, c))));
       }
       const stuck = new Map<string, MachineChange[]>();
       for (const c of changes) {
@@ -69,8 +71,15 @@ export function MachineNoticePopups(): null {
         stuck.set(c.id, [...(stuck.get(c.id) ?? []), c]);
       }
       for (const [id, group] of stuck) {
-        claimThen(hostId, `${id}:stuck`, () => showStuckPopup(group, group.map(thingName)));
+        claimThen(hostId, `${id}:stuck`, () =>
+          showStuckPopup(group, group.map((c) => thingName(c, identityOf(hostId, c)))),
+        );
       }
+    }
+
+    function identityOf(hostId: string, c: MachineChange): Identity | undefined {
+      const name = c.target.name;
+      return c.target.type === "agent" && name !== null ? byHostKey.get(`${hostId}::${name.toLowerCase()}`) : undefined;
     }
 
     function claimThen(hostId: string, key: string, show: () => Promise<void>): void {
@@ -98,9 +107,16 @@ export function MachineNoticePopups(): null {
   return null;
 }
 
-function thingName(c: MachineChange): string {
+/** What a notice is about, for the middle of a sentence. An agent goes by its task line. */
+function thingName(c: MachineChange, identity?: Identity): string {
   if (c.target.type === "project" && c.target.name === null) return `the project "${c.target.displayName ?? ""}"`;
-  if (c.card?.displayName) return c.card.displayName;
+  if (c.target.type === "agent") {
+    return agentInSentence({
+      task: c.card?.task ?? c.target.task ?? identity?.task,
+      displayName: c.card?.displayName ?? c.target.displayName ?? identity?.displayName,
+      identityKey: c.target.name,
+    });
+  }
   const name = c.target.displayName ?? c.target.name ?? "it";
   return c.target.type === "role" ? `the role ${name}` : name;
 }

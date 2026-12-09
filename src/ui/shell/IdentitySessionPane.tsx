@@ -1,4 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
+import { agentInSentence } from "@/lib/agent-label";
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { useInjectedTurnRelay } from "./use-injected-turn-relay";
 import { CommandHistoryProvider } from "@/features/terminal/command-history/CommandHistoryContext";
@@ -391,9 +392,8 @@ export const IdentitySessionPane = forwardRef<IdentityPaneHandle, IdentitySessio
           (Number.isFinite(hostIdNum)
             ? identitiesByHostKey?.get(`${hostIdNum}::${identityKey}`)
             : undefined) ?? identitiesByKey.get(identityKey);
-        // Mirror the sidebar row's label preference + panel-side handler:
-        // task if present, else displayName, else identityKey.
-        const label = resolved?.task || resolved?.displayName || identityKey;
+        // Named by its task line, as in every sentence about an agent (lib/agent-label).
+        const label = agentInSentence(resolved ? { ...resolved, identityKey } : null);
         items.push({
           label: "Archive",
           danger: true,

@@ -12,7 +12,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-library/react";
 import type { Wakeup } from "@/api/claude-session-api";
-import { WakeupsTab, wakeupsNote } from "./WakeupsTab";
+import { WakeupsTab, WAKEUPS_NOTE } from "./WakeupsTab";
 
 const NOW = Math.floor(Date.now() / 1000);
 
@@ -54,7 +54,6 @@ function renderTab(
   render(
     <WakeupsTab
       state={{ status: "ready", data }}
-      agentName="Wren"
       isCoordinator={opts.isCoordinator ?? false}
       onToggle={onToggle}
       onOpen={onOpen}
@@ -76,9 +75,9 @@ describe("WakeupsTab — list", () => {
       { ...BASE_WAKEUP, slug: "second", name: "second", scheduleHuman: "every 1h", lastFiredAt: null },
     ]);
     expect(
-      screen.getByText("Each run comes back to Wren, in this conversation. They stop when Wren is archived."),
+      screen.getByText("Each run comes back to this conversation. They stop when this conversation is archived."),
     ).toBeTruthy();
-    expect(wakeupsNote("Wren")).toBe("Each run comes back to Wren, in this conversation.");
+    expect(WAKEUPS_NOTE).toBe("Each run comes back to this conversation.");
 
     const first = screen.getByTestId("wakeup-row-daily-box-check");
     expect(within(first).getByText("daily-box-check")).toBeTruthy();

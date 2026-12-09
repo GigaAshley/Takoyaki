@@ -5,7 +5,7 @@
 
 /**
  *   title:        agent display name (bold first line)
- *   subtitle:     the agent's role display names, or null
+ *   subtitle:     a second line under the title, or null (agent notifications have none)
  *   body:         preview text (from preview-text.ts)
  *   agentMxid:    sender mxid (for the deep link's openHarness param)
  *   agentHostId:  fleet hostId (for the deep link's host param) — null → host param omitted

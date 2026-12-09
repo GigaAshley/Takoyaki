@@ -332,7 +332,7 @@ type Contents = {
 const contentsOf = (slug: string, agents: string[] = [], apps: Array<[string, string]> = []): Contents => ({
   project: slug,
   projects: [{ slug, displayName: slug, parent: null }],
-  agents: agents.map((name) => ({ name, displayName: name, task: "", project: slug })),
+  agents: agents.map((name) => ({ name, displayName: name[0].toUpperCase() + name.slice(1), task: "", project: slug })),
   apps: apps.map(([a, title]) => ({ slug: a, title, project: slug })),
 });
 let mockPreflightRooms: Array<{ roomId: string; project: string }> = [];
@@ -1600,8 +1600,8 @@ describe("PrettyConversationsPanel: archive-project cascade (117-09 Task 2)", ()
     const opts = kitCalls("confirm")[0] as KitConfirmOptions;
     expect(opts.body).toBe(
       "This also archives the 3 agents in it.\n\n" +
-        "1 of these agents has scheduled wake-ups that will stop: wren (2).\n\n" +
-        "Couldn't check the scheduled wake-ups of finch — any they have will stop.\n\n" +
+        "1 of these agents has scheduled wake-ups that will stop: Wren (2).\n\n" +
+        "Couldn't check the scheduled wake-ups of Finch — any they have will stop.\n\n" +
         "If this work should keep running, set it up as a scheduled conversation (clock icon) first.\n\n" +
         "This can't be undone. Move conversations and apps out first to keep them.",
     );

@@ -12,6 +12,7 @@
 // Every per-field save merges one frontmatter key into the server-echoed
 // role file and writes the whole file back (see role-frontmatter.ts).
 
+import { agentInSentence } from "@/lib/agent-label";
 import { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -592,7 +593,7 @@ export function RoleView({
       agentsOn: (m) =>
         agents
           .filter((a) => a.hostId != null && m.hostRowIds.includes(String(a.hostId)))
-          .map((a) => a.displayName || a.identityKey),
+          .map((a) => agentInSentence(a)),
     });
     if (!result) return;
     onSharingChanged();

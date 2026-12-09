@@ -49,7 +49,9 @@ import {
   mxidLocalpart,
   partyForAddressee,
   partyForMxid,
+  partyText,
   type RelayAddressing,
+  type RelayParty,
 } from "@/features/pretty-view/relay-addressing";
 import {
   useRelayRoomMembers,
@@ -120,20 +122,22 @@ function highlightAll(text: string, query: string): Array<string | JSX.Element> 
 
 /** "Sender → To" / "Sender → group with A, B" / "Sender sent a DM" — the
  *  relay card's who-line as text. */
-function whoLine(sender: string, addressing: RelayAddressing): string {
-  if (addressing.kind === "dm") return `${sender} → ${addressing.to.name}`;
+function whoLine(sender: RelayParty, addressing: RelayAddressing): string {
+  const from = partyText(sender);
+  if (addressing.kind === "dm") return `${from} → ${partyText(addressing.to)}`;
   if (addressing.kind === "group") {
-    return `${sender} → group with ${addressing.to.map((p) => p.name).join(", ")}`;
+    return `${from} → group with ${addressing.to.map(partyText).join(", ")}`;
   }
-  return `${sender} sent a DM`;
+  return `${from} sent a DM`;
 }
 
-/** The passage's label, worded the way the conversation labels the bubble.
- *  Relay messages name their parties the way the relay cards do, from the
- *  room's members when they're known (`members`), else the same fallbacks. */
+/** The passage's label: "You", "Agent" for the conversation's own agent (the
+ *  result's title already says which), and relay messages named the way the
+ *  relay cards name their parties, from the room's members when they're known
+ *  (`members`), else the same fallbacks. */
 export function speakerLabel(
   passage: ConversationSearchPassage,
-  agent: { name: string; key: string },
+  agent: { name: string; key: string; task?: string | null },
   byKey: Map<string, Identity>,
   viewerMxid: string | null,
   members: RelayRoomMember[] | null,
@@ -142,15 +146,12 @@ export function speakerLabel(
     case "user":
       return "You";
     case "agent":
-      return agent.name;
+      return "Agent";
     case "relay": {
+      const self: RelayParty = { name: agent.name, hue: null, you: false, task: agent.task ?? null };
       if (passage.relayFrom) {
-        const addressing = addressingFor(mxidLocalpart(passage.relayFrom), members, byKey, {
-          name: agent.name,
-          hue: null,
-          you: false,
-        });
-        return whoLine(partyForMxid(passage.relayFrom, byKey).name, addressing);
+        const addressing = addressingFor(mxidLocalpart(passage.relayFrom), members, byKey, self);
+        return whoLine(partyForMxid(passage.relayFrom, byKey), addressing);
       }
       const addressing = addressingFor(
         agent.key.toLowerCase(),
@@ -159,8 +160,8 @@ export function speakerLabel(
         passage.relayTo ? partyForAddressee(passage.relayTo, byKey, viewerMxid) : null,
       );
       // A message to you shows as the agent's own bubble.
-      if (addressing.kind === "dm" && addressing.to.you) return agent.name;
-      return whoLine(agent.name, addressing);
+      if (addressing.kind === "dm" && addressing.to.you) return "Agent";
+      return whoLine(self, addressing);
     }
   }
 }
@@ -171,7 +172,7 @@ function PassageSpeaker({
   hostId,
 }: {
   passage: ConversationSearchPassage;
-  agent: { name: string; key: string };
+  agent: { name: string; key: string; task?: string | null };
   hostId: number;
 }): JSX.Element {
   const { byKey } = useIdentities();
@@ -223,7 +224,7 @@ export function ConversationSearchRow({
           >
             <PassageSpeaker
               passage={p}
-              agent={{ name, key: result.identityKey }}
+              agent={{ name, key: result.identityKey, task: result.task }}
               hostId={result.hostId}
             />
             <span className={SNIPPET_CLASS}>{highlightAll(p.text, query)}</span>

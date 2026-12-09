@@ -42,7 +42,7 @@ describe("confirmAndArchiveIdentityPane — wake-ups", () => {
     await vi.waitFor(() => expect(kitConfirmSpy).toHaveBeenCalledTimes(1));
     expect(wakeupCheckMock.calls).toEqual([[3, "wren"]]);
     const o = kitConfirmSpy.mock.calls[0][0];
-    expect(o.title).toBe('Archive "Wren"?');
+    expect(o.title).toBe("Archive Wren?");
     expect(o.body).toBe(
       "The agent is retired and its conversation leaves the sidebar. You can't undo this here.",
     );

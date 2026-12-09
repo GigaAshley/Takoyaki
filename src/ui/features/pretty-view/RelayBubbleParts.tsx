@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Volume2, Loader2, Pause, Play, ChevronRight, Mail } from "lucide-react";
-import type { RelayAddressing, RelayParty } from "./relay-addressing";
+import { partyText, type RelayAddressing, type RelayParty } from "./relay-addressing";
 import type { SpeakState } from "./useSpeakPlayback";
 import { QUOTE_NAME_ATTR, QUOTE_SOURCE_ATTR } from "./quote-selection";
 
@@ -132,11 +132,14 @@ function NotSent({ reason }: { reason: string }) {
   );
 }
 
+/** An agent by its task line (cut to fit), its name in brackets; a person by name. */
 function PartyName({ party }: { party: RelayParty }) {
-  return <b>{party.name}</b>;
+  const task = party.task?.trim();
+  const text = partyText(party);
+  return <b title={task && !text.startsWith(`${task} (`) ? task : undefined}>{text}</b>;
 }
 
-/** "Aster → Tina" / "Aster → group with Tina, Pixel" / "Aster sent a DM". */
+/** "Relay fix (Aster) → Pantheon: setup plan (Tina)" / "… → group with …" / "… sent a DM". */
 function WhoLine({
   sender,
   addressing,

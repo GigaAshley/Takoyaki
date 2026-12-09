@@ -5309,7 +5309,6 @@ export function PrettyView({
               secondsLeft={permissionPrompt.secondsLeft}
               answer={permissionPrompt.answer}
               onAnswer={permissionPrompt.onAnswer}
-              agentName={pvIdentity?.displayName ?? null}
             />
           )}
           {/* Phase 56 (2026-08-23): former dormant-overlay mount site DELETED.

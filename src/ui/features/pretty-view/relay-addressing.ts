@@ -1,3 +1,4 @@
+import { shortAgentTitle } from "@/lib/agent-label";
 import type { Identity } from "@/api/identities-api";
 import { MXID_REGEX, resolveMxidToIdentity } from "./relay-mxid-resolve";
 import type { RelayRoomMember } from "./relay-room-members";
@@ -10,6 +11,18 @@ export interface RelayParty {
   you: boolean;
   /** Identity avatar URL; absent/empty falls back to the initial letter. */
   avatarUrl?: string | null;
+  /** The agent's task line: folded agent-to-agent cards lead with it, the name in brackets. */
+  task?: string | null;
+}
+
+/**
+ * A party as folded agent-to-agent cards name it: an agent by its task line (cut
+ * to fit), its name in brackets — "Relay fix (Aster)"; a person, or an agent with
+ * no task line, by name.
+ */
+export function partyText(p: RelayParty): string {
+  const task = p.task?.trim();
+  return task ? `${shortAgentTitle({ task })} (${p.name})` : p.name;
 }
 
 /**
@@ -48,6 +61,7 @@ export function partyForMxid(mxid: string, byKey: Map<string, Identity>): RelayP
     hue: colorHue,
     you: false,
     avatarUrl: identity?.avatarUrl || null,
+    task: identity?.task ?? null,
   };
 }
 
@@ -113,6 +127,7 @@ export function partyForAddressee(
       hue: identity.colorHue,
       you: false,
       avatarUrl: identity.avatarUrl || null,
+      task: identity.task ?? null,
     };
   }
   if (viewerMxid && key === mxidLocalpart(viewerMxid)) return you;

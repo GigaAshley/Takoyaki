@@ -161,7 +161,7 @@ describe("SharedWithButton", () => {
     fireEvent.click(await screen.findByTestId("shared-with-button"));
     fireEvent.click(await screen.findByLabelText("ana (you)"));
     await waitFor(() => expect(onGone).toHaveBeenCalled());
-    expect(dialogs.calls[0].opts.title).toBe("Take yourself off Scout?");
+    expect(dialogs.calls[0].opts.title).toBe("Remove yourself from Scout?");
   });
 
   it("says when a role hides it from someone ticked, and shares just that role", async () => {

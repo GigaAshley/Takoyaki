@@ -32,9 +32,7 @@ import { SENSOR_MARK, SensorStateChip, lastFiredLabel, trippedReasonText } from 
 import { isOnceSensorSchedule, isSensorSchedule } from "./WakeupFormShared";
 
 /** The where-it-lands line. */
-export function wakeupsNote(agentName: string): string {
-  return `Each run comes back to ${agentName}, in this conversation.`;
-}
+export const WAKEUPS_NOTE = "Each run comes back to this conversation.";
 
 /** An archived agent's scheduled wake-ups: kept on disk, never fired. */
 export const WAKEUPS_ARCHIVED_NOTE = "This agent is archived, so none of these fire. Un-archive it to use them again.";
@@ -99,7 +97,6 @@ function NewWakeupButton({ onClick, variant }: { onClick: () => void; variant: "
 
 export function WakeupsTab({
   state,
-  agentName,
   isCoordinator,
   onToggle,
   onOpen,
@@ -108,8 +105,6 @@ export function WakeupsTab({
   readOnly = false,
 }: {
   state: TabState<Wakeup[]>;
-  /** Shown in the where-it-lands line. */
-  agentName: string;
   /** Coordinators manage wake-ups from their roles: no button on an empty list. */
   isCoordinator: boolean;
   onToggle: (slug: string, enabled: boolean) => Promise<void>;
@@ -172,7 +167,7 @@ export function WakeupsTab({
       <KitEmpty
         icon={<AlarmClock />}
         title="No scheduled wake-ups yet"
-        body={`${wakeupsNote(agentName)} Ask the agent to make one, or add one here.`}
+        body={`${WAKEUPS_NOTE} Ask the agent to make one, or add one here.`}
         action={<NewWakeupButton variant="primary" onClick={onNew} />}
       />
     );
@@ -214,7 +209,7 @@ export function WakeupsTab({
 
   return (
     <div className="flex flex-col gap-3">
-      <KitSettingsGroup note={`${wakeupsNote(agentName)} They stop when ${agentName} is archived.`} data-testid="wakeups-list">
+      <KitSettingsGroup note={`${WAKEUPS_NOTE} They stop when this conversation is archived.`} data-testid="wakeups-list">
         {state.data.map((w) => (
           <RowGestures
             key={w.slug}

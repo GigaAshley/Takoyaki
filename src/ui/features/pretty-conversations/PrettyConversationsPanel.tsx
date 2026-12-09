@@ -52,6 +52,7 @@
 // NO diagnostic spew — Patch #111e F3-diag scoped to the old panel is being
 // retired in Wave 4 and NOT ported forward here.
 
+import { agentInSentence } from "@/lib/agent-label";
 import { announceAgentArchived } from "@/features/archived-view/archived-identity";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 // Phase 41 Plan 01: `Server` icon retired alongside the per-host divider chips.
@@ -1983,9 +1984,8 @@ export function PrettyConversationsPanel({
     const identityKey = row.targetTmuxSession;
     const resolved =
       identitiesByHostKey?.get(`${hostIdNum}::${identityKey}`) ?? identitiesByKey.get(identityKey);
-    // Mirror the sidebar row's label preference (PrettyConversationRow.tsx):
-    // task if present, else displayName, else identityKey.
-    const label = resolved?.task || resolved?.displayName || identityKey;
+    // Named by its task line, as in every sentence about an agent (lib/agent-label).
+    const label = agentInSentence(resolved ? { ...resolved, identityKey } : null);
     return { hostIdNum, identityKey, label };
   };
 
@@ -1996,7 +1996,7 @@ export function PrettyConversationsPanel({
     const clearMark = markArchivingHere(hostIdNum, "agent", identityKey);
     try {
       const answer = await archiveIdentity(hostIdNum, identityKey, () => {
-        toast(`Still archiving "${label ?? identityKey}"`, { description: "The machine is still working on it." });
+        toast(`Still archiving ${label ?? "a conversation"}`, { description: "The host is still working on it." });
       });
       const ended = await whenMachineDone(hostIdNum, answer);
       clearMark();
@@ -2043,7 +2043,7 @@ export function PrettyConversationsPanel({
     try {
       // Opens at once; Archive waits for the check, which fills in the warning.
       ok = await kitConfirm({
-        title: `Archive "${label}"?`,
+        title: `Archive ${label}?`,
         body: ARCHIVE_AGENT_BODY,
         ready: getCheck().then((check) => ({ body: singleAgentArchiveBody(check) })),
         confirmLabel: "Archive",
@@ -2111,7 +2111,7 @@ export function PrettyConversationsPanel({
         setPending(false);
         // The bar went before a failed check could say so on it: say it now.
         if (check.status === "unknown" && !checkFailureShown) {
-          toast(`Archived "${label}"`, { description: "Couldn't check its scheduled wake-ups first — any it had have stopped." });
+          toast(`Archived ${label}`, { description: "Couldn't check its scheduled wake-ups first — any it had have stopped." });
         }
         // The Undo window is over: the row comes back greyed while the machine has it.
         undoRemove();
@@ -2131,7 +2131,7 @@ export function PrettyConversationsPanel({
       onAutoClose: commit,
       onDismiss: commit,
     };
-    const toastId = toast(`Archived "${label}"`, toastOpts);
+    const toastId = toast(`Archived ${label}`, toastOpts);
     void checkPromise.then((check) => {
       if (settled) return; // the bar already went; commit() acts on this check
       if (hasActiveWakeups(check)) {
@@ -2140,7 +2140,7 @@ export function PrettyConversationsPanel({
         warnInstead(check);
       } else if (check.status === "unknown") {
         checkFailureShown = true;
-        toast(`Archived "${label}"`, {
+        toast(`Archived ${label}`, {
           ...toastOpts,
           id: toastId,
           description: "Couldn't check its scheduled wake-ups — any it has will stop.",
@@ -3207,7 +3207,7 @@ export function PrettyConversationsPanel({
         const agentTargets = contents.agents.map((a) => ({
           hostId: projHostIdNum,
           identityKey: a.name,
-          label: a.task || a.displayName || a.name,
+          label: agentInSentence({ ...a, identityKey: a.name }),
         }));
         const ready = checkActiveWakeupsForAgents(agentTargets).then((wakeupChecks) => {
           console.info({

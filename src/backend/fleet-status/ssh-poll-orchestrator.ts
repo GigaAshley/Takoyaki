@@ -110,6 +110,7 @@ export function adaptChangeEntry(e: SweepChangeEntry): GatedMachineChange {
       type: e.target.type,
       name: e.target.name,
       ...(typeof e.target.display_name === "string" ? { displayName: e.target.display_name } : {}),
+      ...(typeof e.target.task === "string" ? { task: e.target.task } : {}),
     },
     at: typeof e.at === "number" ? e.at : null,
     mine: false,
@@ -128,7 +129,11 @@ export function adaptChangeEntry(e: SweepChangeEntry): GatedMachineChange {
   if (typeof e.by_user === "string") out.byUser = e.by_user;
   if (typeof e.by_agent === "string") out.byAgent = e.by_agent;
   if (e.card && typeof e.card.display_name === "string") {
-    out.card = { displayName: e.card.display_name, project: typeof e.card.project === "string" ? e.card.project : null };
+    out.card = {
+      displayName: e.card.display_name,
+      project: typeof e.card.project === "string" ? e.card.project : null,
+      ...(typeof e.card.task === "string" ? { task: e.card.task } : {}),
+    };
     if (e.card_audience !== undefined) out.cardAudience = e.card_audience;
   }
   return out;

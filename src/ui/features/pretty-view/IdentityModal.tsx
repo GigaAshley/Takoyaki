@@ -62,7 +62,8 @@ import type { GitCommit } from "@/api/workspace-git-api";
 import { cn } from "@/lib/utils";
 import type { TabState } from "./IdentityFileTab";
 import { MarkdownEditor } from "./MarkdownEditor";
-import { WakeupsTab } from "./WakeupsTab";
+import { WakeupsTab, WAKEUPS_NOTE } from "./WakeupsTab";
+import { agentTitle } from "@/lib/agent-label";
 import { WakeupView, type WakeupUpdates } from "./WakeupView";
 import { sensorStatusUnreachable } from "@/api/sensor-status-types";
 import WorkspaceTab from "./WorkspaceTab";
@@ -793,56 +794,60 @@ export function IdentityModal({
     onOpenRoleModal(identity, roleName);
   };
 
+  // The task line is the title; the name is a quiet reference line under the roles and
+  // project — it's only for pointing another agent at this one, never the headline.
+  // With no task line, the display name stands in as the title.
+  const titleText = identity.task || identity.displayName;
+  const titleClass = "text-[24px] max-sm:text-[21px] font-bold tracking-[-0.025em] leading-[1.2]";
   const hero = (
     <div className="px-6 max-sm:px-5 pb-4 flex gap-[18px] max-sm:gap-3.5 items-center max-sm:items-start flex-shrink-0" data-testid="identity-modal-hero">
       <div className="shrink-0 max-sm:hidden">{avatar(76)}</div>
       <div className="shrink-0 sm:hidden">{avatar(64)}</div>
       <div className="flex-1 min-w-0 flex flex-col gap-1.5">
         {isArchived ? (
-          <div className="text-[24px] max-sm:text-[21px] font-bold tracking-[-0.025em] truncate" aria-hidden="true">
-            {identity.displayName}
+          <div className={cn(titleClass, "line-clamp-2")} data-testid="identity-modal-task-value">
+            {titleText}
           </div>
-        ) : editingName ? (
+        ) : editingTask ? (
           <KitInput
             type="text"
-            value={nameDraft}
-            maxLength={IDENTITY_NAME_MAX}
-            onChange={(e) => setNameDraft(e.target.value)}
-            onFocus={(e) => e.target.select()}
-            onBlur={() => void saveName()}
+            value={taskDraft}
+            onChange={(e) => setTaskDraft(e.target.value)}
+            onBlur={() => void saveTask()}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+              if (e.key === "Enter") {
                 e.preventDefault();
-                void saveName();
-              } else if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+                void saveTask();
+              } else if (e.key === "Escape") {
                 e.preventDefault();
-                nameCancelled.current = true;
-                setEditingName(false);
-                setNameDraft(identity.displayName);
+                setEditingTask(false);
+                setTaskDraft(identity.task ?? "");
               }
             }}
             // Esc cancels the edit, not the modal.
             data-modal-esc-local=""
             autoFocus
-            disabled={savingName}
-            aria-label="Name"
+            disabled={savingTask}
+            placeholder="What is this agent working on?"
+            aria-label="Task"
             className="text-[20px] max-sm:text-[18px] font-bold tracking-[-0.025em]"
-            data-testid="identity-modal-name-input"
+            data-testid="identity-modal-task-input"
           />
         ) : (
           <button
             type="button"
             onClick={() => {
-              nameCancelled.current = false;
-              setNameDraft(identity.displayName);
-              setEditingName(true);
+              setTaskDraft(identity.task ?? "");
+              setEditingTask(true);
             }}
-            title="Rename"
-            aria-label={`Rename ${identity.displayName}`}
-            className="group self-start max-w-full inline-flex items-center gap-2 text-left cursor-pointer bg-transparent border-0 p-0"
-            data-testid="identity-modal-name"
+            title="Edit task"
+            aria-label="Edit task"
+            className="group self-start max-w-full inline-flex items-baseline gap-2 text-left cursor-pointer bg-transparent border-0 p-0"
+            data-testid="identity-modal-task-pencil"
           >
-            <span className="text-[24px] max-sm:text-[21px] font-bold tracking-[-0.025em] truncate">{identity.displayName}</span>
+            <span className={cn(titleClass, "line-clamp-2")} data-testid="identity-modal-task-value">
+              {titleText}
+            </span>
             <Pencil
               className="size-3.5 shrink-0 text-[var(--k-t3)] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 max-sm:opacity-100"
               aria-hidden="true"
@@ -877,69 +882,58 @@ export function IdentityModal({
             ))}
           </div>
         )}
+        {lineage.length > 0 && (
+          <div className="text-[12.5px] text-[var(--k-t3)] truncate" data-testid="identity-modal-project-line">
+            In {lineage.join(" › ")}
+          </div>
+        )}
         {isArchived ? (
-          <span
-            className={cn(
-              "self-start max-w-full line-clamp-2 text-[13.5px] leading-[1.45]",
-              identity.task ? "text-[var(--k-t2)]" : "italic text-[var(--k-t3)]",
-            )}
-            data-testid="identity-modal-task-value"
-          >
-            {identity.task || "No task set"}
-          </span>
-        ) : editingTask ? (
+          <div className="text-[12.5px] text-[var(--k-t3)] truncate" data-testid="identity-modal-name">
+            Name: {identity.displayName}
+          </div>
+        ) : editingName ? (
           <KitInput
             size="sm"
             type="text"
-            value={taskDraft}
-            onChange={(e) => setTaskDraft(e.target.value)}
-            onBlur={() => void saveTask()}
+            value={nameDraft}
+            maxLength={IDENTITY_NAME_MAX}
+            onChange={(e) => setNameDraft(e.target.value)}
+            onFocus={(e) => e.target.select()}
+            onBlur={() => void saveName()}
             onKeyDown={(e) => {
-              if (e.key === "Enter") {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                void saveTask();
-              } else if (e.key === "Escape") {
+                void saveName();
+              } else if (e.key === "Escape" && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                setEditingTask(false);
-                setTaskDraft(identity.task ?? "");
+                nameCancelled.current = true;
+                setEditingName(false);
+                setNameDraft(identity.displayName);
               }
             }}
             // Esc cancels the edit, not the modal.
             data-modal-esc-local=""
             autoFocus
-            disabled={savingTask}
-            placeholder="What is this agent working on?"
-            aria-label="Task"
-            data-testid="identity-modal-task-input"
+            disabled={savingName}
+            aria-label="Name"
+            data-testid="identity-modal-name-input"
           />
         ) : (
           <button
             type="button"
             onClick={() => {
-              setTaskDraft(identity.task ?? "");
-              setEditingTask(true);
+              nameCancelled.current = false;
+              setNameDraft(identity.displayName);
+              setEditingName(true);
             }}
-            title="Edit task"
-            aria-label="Edit task"
-            className="group self-start max-w-full inline-flex items-baseline gap-[7px] text-left text-[13.5px] leading-[1.45] cursor-pointer bg-transparent border-0 p-0"
-            data-testid="identity-modal-task-pencil"
+            title="Rename"
+            aria-label={`Rename ${identity.displayName}`}
+            className="group self-start max-w-full inline-flex items-baseline gap-[7px] text-left text-[12.5px] text-[var(--k-t3)] hover:text-[var(--k-t2)] cursor-pointer bg-transparent border-0 p-0"
+            data-testid="identity-modal-name"
           >
-            <span
-              className={cn(
-                "line-clamp-2",
-                identity.task ? "text-[var(--k-t2)] group-hover:text-[var(--k-t1)]" : "italic text-[var(--k-t3)]",
-              )}
-              data-testid="identity-modal-task-value"
-            >
-              {identity.task || "No task set"}
-            </span>
-            <Pencil className="size-3 shrink-0 text-[var(--k-t3)] group-hover:text-[var(--k-t1)] relative top-px" aria-hidden="true" />
+            <span className="truncate">Name: {identity.displayName}</span>
+            <Pencil className="size-3 shrink-0 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 max-sm:opacity-100 relative top-px" aria-hidden="true" />
           </button>
-        )}
-        {lineage.length > 0 && (
-          <div className="text-[12.5px] text-[var(--k-t3)] truncate" data-testid="identity-modal-project-line">
-            In {lineage.join(" › ")}
-          </div>
         )}
         <div className="relative mt-0.5 flex flex-wrap items-center gap-2" ref={voiceRef}>
           <KitButton
@@ -971,7 +965,7 @@ export function IdentityModal({
               hostId={hostId}
               kind="agent"
               slug={identity.identityKey}
-              itemLabel={identity.displayName}
+              itemLabel="this conversation"
               onGone={() => onOpenChange(false)}
             />
           )}
@@ -1032,14 +1026,14 @@ export function IdentityModal({
     <>
       {onDesktop ? (
         <ModalHead
-          title={<span className="text-[16px] font-semibold">{identity.displayName}</span>}
+          title={<span className="text-[16px] font-semibold truncate">{titleText}</span>}
           leading={avatar(28)}
           closeTestId="identity-modal-close"
           className="pb-2"
         />
       ) : (
         <>
-          <ModalHead title={<span className="sr-only">{identity.displayName}</span>} closeTestId="identity-modal-close" className="pb-0" />
+          <ModalHead title={<span className="sr-only">{titleText}</span>} closeTestId="identity-modal-close" className="pb-0" />
           {hero}
         </>
       )}
@@ -1066,7 +1060,6 @@ export function IdentityModal({
         >
           <WakeupsTab
             state={identityWakeupsState}
-            agentName={identity.displayName}
             readOnly={isArchived}
             isCoordinator={identity.coordinator}
             onToggle={(slug, enabled) => updateWakeup(slug, { enabled })}
@@ -1126,7 +1119,7 @@ export function IdentityModal({
                 requestDesktopPane({
                   hostId,
                   identityKey: identity.identityKey.toLowerCase(),
-                  label: identity.displayName || identity.identityKey,
+                  label: agentTitle(identity),
                 });
                 onOpenChange(false);
               }}
@@ -1175,7 +1168,7 @@ export function IdentityModal({
   // ── One level (or more) deeper ───────────────────────────────────────────
   let deepView: JSX.Element | null = null;
   if (deep) {
-    const backLabel = stack.length === 1 ? identity.displayName : stack[stack.length - 2].title;
+    const backLabel = stack.length === 1 ? "Back" : stack[stack.length - 2].title;
     const head = (title: React.ReactNode, subtitle?: React.ReactNode) => (
       <ModalHead
         title={title}
@@ -1220,7 +1213,7 @@ export function IdentityModal({
           <>
             {head(
               deep.view === "new-wakeup" ? "New scheduled wake-up" : wakeup!.name,
-              deep.view === "new-wakeup" ? `Each run comes back to ${identity.displayName}, in this conversation.` : "Scheduled wake-up",
+              deep.view === "new-wakeup" ? WAKEUPS_NOTE : "Scheduled wake-up",
             )}
             <WakeupView
               key={deep.view === "wakeup" ? deep.slug : "new"}

@@ -18,7 +18,7 @@ describe("partyForAddressee", () => {
     expect(partyForAddressee("robin", byKey, viewer).you).toBe(true);
   });
   it("an identity name → that identity", () => {
-    expect(partyForAddressee("Tina", byKey, viewer)).toEqual({ name: "Tina", hue: 200, you: false, avatarUrl: null });
+    expect(partyForAddressee("Tina", byKey, viewer)).toEqual({ name: "Tina", hue: 200, you: false, avatarUrl: null, task: null });
   });
   it("an agent's mxid → resolved through identities", () => {
     expect(partyForAddressee("@aster:harbor.example", byKey, viewer).name).toBe("Aster");
@@ -47,7 +47,7 @@ describe("relay-addressing", () => {
       byKey,
       null,
     );
-    expect(a).toEqual({ kind: "dm", to: { name: "Tina", hue: 200, you: false, avatarUrl: null } });
+    expect(a).toEqual({ kind: "dm", to: { name: "Tina", hue: 200, you: false, avatarUrl: null, task: null } });
   });
 
   it("sender match is case-insensitive on the localpart", () => {

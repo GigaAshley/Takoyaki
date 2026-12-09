@@ -130,6 +130,7 @@ import {
   NEUTRAL_HUE,
 } from "@/lib/identity-roles";
 import { AvatarImage } from "@/components/avatar-image";
+import { agentInSentence } from "@/lib/agent-label";
 
 // The row's actions live in a RowKebabMenu inside the row body: ⋮ on hover
 // and right-click on desktop; press-and-hold on touch screens, where the ⋮ is
@@ -905,7 +906,7 @@ function PrettyConversationRowImpl({
         <MachineChangeMark
           mark={machineMark}
           hostId={Number.isFinite(rowHostIdNum) ? rowHostIdNum : null}
-          thing={identity?.displayName || row.label}
+          thing={agentInSentence(identity)}
         />
 
         {/* Unread: a small off-white dot at the row's end

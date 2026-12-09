@@ -21,8 +21,7 @@ function makeDeps(overrides: Partial<AgentLabelDeps> = {}) {
   const deps = {
     readCached: vi.fn<AgentLabelDeps["readCached"]>(() => null),
     readFiles: vi.fn<AgentLabelDeps["readFiles"]>(async () => ({
-      identity: { displayName: "Mitzi" },
-      roles: [{ slug: "general-purpose", cosmetics: { displayName: "General Assistant" } }],
+      identity: { displayName: "Mitzi", task: "Pantheon: setup plan" },
     })),
     now: () => clock,
     ...overrides,
@@ -31,43 +30,22 @@ function makeDeps(overrides: Partial<AgentLabelDeps> = {}) {
 }
 
 describe("buildAgentLabel", () => {
-  it("joins identity and role display names", () => {
-    const c: AgentCosmetics = {
-      identity: { displayName: "Meridian" },
-      roles: [
-        { slug: "orchestrator", cosmetics: { displayName: "Orchestrator" } },
-        { slug: "box-maintainer", cosmetics: { displayName: "Skynet" } },
-      ],
-    };
-    expect(buildAgentLabel("meridian-orchestrator", c)).toEqual({
-      name: "Meridian",
-      roles: "Orchestrator, Skynet",
+  it("uses the task line", () => {
+    expect(buildAgentLabel("mitzi", { identity: { displayName: "Mitzi", task: "Pantheon: setup plan" } })).toEqual({
+      name: "Pantheon: setup plan",
     });
   });
 
-  it("falls back to the capitalized key and de-slugged role names", () => {
-    const c: AgentCosmetics = {
-      identity: null,
-      roles: [{ slug: "news-watcher", cosmetics: {} }],
-    };
-    expect(buildAgentLabel("rowan-news-watcher", c)).toEqual({
-      name: "Rowan-news-watcher",
-      roles: "News watcher",
-    });
+  it("falls back to the display name, then 'A conversation' — never the identity name", () => {
+    expect(buildAgentLabel("mitzi", { identity: { displayName: "Mitzi" } })).toEqual({ name: "Mitzi" });
+    expect(buildAgentLabel("rowan-news-watcher", { identity: null })).toEqual({ name: "A conversation" });
+    expect(buildAgentLabel("rowan", { identity: { displayName: "rowan" } })).toEqual({ name: "A conversation" });
   });
 
-  it("has null roles when the identity holds none", () => {
-    expect(buildAgentLabel("x", { identity: { displayName: "X" }, roles: [] }).roles).toBeNull();
-  });
-
-  it("caps long names with an ellipsis", () => {
-    const label = buildAgentLabel("x", {
-      identity: { displayName: "N".repeat(80) },
-      roles: [{ slug: "r", cosmetics: { displayName: "R".repeat(100) } }],
-    });
-    expect(label.name).toHaveLength(40);
+  it("caps long task lines with an ellipsis", () => {
+    const label = buildAgentLabel("x", { identity: { task: "T".repeat(120) } });
+    expect(label.name).toHaveLength(80);
     expect(label.name.endsWith("…")).toBe(true);
-    expect(label.roles).toHaveLength(60);
   });
 });
 
@@ -76,10 +54,10 @@ describe("createAgentLabelResolver", () => {
 
   it("uses the sweep cache when it has the identity, without reading files", async () => {
     const { deps } = makeDeps({
-      readCached: vi.fn(() => ({ identity: { displayName: "Cached" }, roles: [] })),
+      readCached: vi.fn(() => ({ identity: { displayName: "Cached" } })),
     });
     const label = await createAgentLabelResolver(deps)(MXID, "u1", 7);
-    expect(label).toEqual({ name: "Cached", roles: null });
+    expect(label).toEqual({ name: "Cached" });
     expect(deps.readCached).toHaveBeenCalledWith("u1", 7, "mitzi");
     expect(deps.readFiles).not.toHaveBeenCalled();
   });
@@ -87,7 +65,7 @@ describe("createAgentLabelResolver", () => {
   it("reads files from the agent's host on a cache miss", async () => {
     const { deps } = makeDeps();
     const label = await createAgentLabelResolver(deps)(MXID, "u1", 7);
-    expect(label).toEqual({ name: "Mitzi", roles: "General Assistant" });
+    expect(label).toEqual({ name: "Pantheon: setup plan" });
     expect(deps.readFiles).toHaveBeenCalledWith("u1", 7, "mitzi");
   });
 
@@ -102,11 +80,10 @@ describe("createAgentLabelResolver", () => {
     expect(deps.readFiles).toHaveBeenCalledTimes(2);
   });
 
-  it("falls back to the local-part when the host is unreachable", async () => {
+  it("falls back to 'A conversation' when the host is unreachable", async () => {
     const { deps } = makeDeps({ readFiles: vi.fn(async () => null) });
     expect(await createAgentLabelResolver(deps)(MXID, "u1", 7)).toEqual({
-      name: "Mitzi",
-      roles: null,
+      name: "A conversation",
     });
   });
 
@@ -117,8 +94,7 @@ describe("createAgentLabelResolver", () => {
       }),
     });
     expect(await createAgentLabelResolver(deps)(MXID, "u1", 7)).toEqual({
-      name: "Mitzi",
-      roles: null,
+      name: "A conversation",
     });
     expect(systemLogger.warn).toHaveBeenCalledWith(
       expect.any(String),
@@ -126,11 +102,10 @@ describe("createAgentLabelResolver", () => {
     );
   });
 
-  it("returns the local-part for a malformed mxid without any lookup", async () => {
+  it("returns 'A conversation' for a malformed mxid without any lookup", async () => {
     const { deps } = makeDeps();
     expect(await createAgentLabelResolver(deps)("no-colon", "u1", 7)).toEqual({
-      name: "No-colon",
-      roles: null,
+      name: "A conversation",
     });
     expect(deps.readCached).not.toHaveBeenCalled();
     expect(deps.readFiles).not.toHaveBeenCalled();

@@ -2,6 +2,7 @@
 // swipe on the row in their lists: archive a role ("Archive role…") and
 // delete a role skill ("Delete skill…").
 
+import { agentTitle, agentInSentence } from "@/lib/agent-label";
 import { toast } from "sonner";
 import { kitAlert, kitConfirm } from "@/components/kit";
 import { archiveRole, getRoleArchivePreflight, type RoleArchiveContents } from "@/api/role-archive-api";
@@ -21,7 +22,7 @@ function plural(n: number, word: string): string {
 export async function confirmAndArchiveRole(args: { hostId: number; name: string; label: string }): Promise<boolean> {
   const { hostId, name, label } = args;
   type Agent = RoleArchiveContents["agents"][number];
-  const agentLabel = (i: Agent) => i.task || i.displayName || i.name;
+  const agentLabel = (i: Agent) => agentTitle({ ...i, identityKey: i.name });
   const body = (agents: Agent[], wakeupWarning: string) =>
     agents.length === 0
       ? "No agents hold it. This can't be undone from here — archived roles can be brought back from Archived roles."
@@ -41,7 +42,7 @@ export async function confirmAndArchiveRole(args: { hostId: number; name: string
       agents = list;
       if (list.length === 0) return { body: body(list, "") };
       const results = await checkActiveWakeupsForAgents(
-        list.map((i) => ({ hostId, identityKey: i.name, label: agentLabel(i) })),
+        list.map((i) => ({ hostId, identityKey: i.name, label: agentInSentence({ ...i, identityKey: i.name }) })),
       );
       wakeupChecks = results;
       return { body: body(list, multiAgentWakeupWarning(results.map(({ agent, check }) => ({ label: agent.label, check })))) };
@@ -63,7 +64,7 @@ export async function confirmAndArchiveRole(args: { hostId: number; name: string
     if (!choice.ok) return false;
     try {
       await archiveRole(hostId, name, choice.agents.map((a) => a.name), () => {
-        toast(`Still archiving ${label}`, { description: "The machine is still working on it." });
+        toast(`Still archiving ${label}`, { description: "The host is still working on it." });
       });
       console.info({
         operation: "role_archived",

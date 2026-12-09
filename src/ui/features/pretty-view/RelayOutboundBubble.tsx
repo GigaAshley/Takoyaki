@@ -80,6 +80,7 @@ export function RelayOutboundBubble({
         hue: selfIdentity.colorHue,
         you: false,
         avatarUrl: selfIdentity.avatarUrl || null,
+        task: selfIdentity.task ?? null,
       }
     : alwaysExpanded
       ? { name: "You", hue: null, you: true }
@@ -111,7 +112,7 @@ export function RelayOutboundBubble({
       linkifyText(body)
     ) : (
       <div className="text-xs italic text-[color:var(--k-t3)] whitespace-normal">
-        {sender.name} sent a message here, but its text couldn't be shown.
+        A message was sent here, but its text couldn't be shown.
       </div>
     );
   const content = posted && file ? (

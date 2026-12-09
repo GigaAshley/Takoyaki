@@ -442,11 +442,11 @@ describe("agent window — deeper views", () => {
     return spies;
   }
 
-  it("depth 1: the back control is labelled with the agent's name; back returns to the top", async () => {
+  it("depth 1: the back control reads Back; back returns to the top", async () => {
     await openGitTab();
     fireEvent.click(await screen.findByTestId("git-root-stub"));
     await screen.findByTestId("git-repo-stub");
-    expect(backLabel()).toBe("Tabitha");
+    expect(backLabel()).toBe("Back");
     // The deeper view replaces the agent's top (no hero, no tabs).
     expect(screen.queryByTestId("identity-modal-hero")).toBeNull();
     expect(screen.queryByTestId("identity-modal-nav")).toBeNull();
@@ -486,7 +486,7 @@ describe("agent window — deeper views", () => {
       fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     });
     await screen.findByTestId("git-repo-stub");
-    expect(backLabel()).toBe("Tabitha");
+    expect(backLabel()).toBe("Back");
 
     act(() => {
       fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });

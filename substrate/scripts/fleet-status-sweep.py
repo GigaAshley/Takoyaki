@@ -2052,7 +2052,23 @@ def _enumerate_changes(home, projects, app_records):
         return None
     role_memo = {}
     agent_memo = {}
+    label_memo = {}
     apps = {a.get("slug"): a for a in app_records or []}
+
+    def agent_label(n):
+        """An agent's display name and task line, wherever its file is now: the app names
+        agents by their task line, never by their identity name."""
+        if n not in label_memo:
+            path = _agent_file(home, n)
+            cos, _r = _read_frontmatter_cosmetics(path, ("displayName", "task")) if path else (None, None)
+            cos = cos or {}
+            label = {}
+            if isinstance(cos.get("displayName"), str) and cos["displayName"]:
+                label["display_name"] = cos["displayName"][:200]
+            if isinstance(cos.get("task"), str) and cos["task"]:
+                label["task"] = cos["task"][:500]
+            label_memo[n] = label
+        return label_memo[n]
     projects = projects or []
 
     def audience_of(target):
@@ -2103,6 +2119,8 @@ def _enumerate_changes(home, projects, app_records):
             if len(into) >= CHANGES_CAP:
                 return
             audience = audience_of(target)
+            if target["type"] == "agent" and target.get("name"):
+                target = {**target, **agent_label(target["name"])}
             if kind == "project-create":
                 # A project not made yet: only whoever asked (on a machine several people
                 # share), else whoever can see the project it goes into.
@@ -2154,7 +2172,7 @@ def _enumerate_changes(home, projects, app_records):
             continue
         returning_names.add(name)
         path = _agent_file(home, name)
-        cos, _role = _read_frontmatter_cosmetics(path, ("displayName", "project", "users")) if path else (None, None)
+        cos, _role = _read_frontmatter_cosmetics(path, ("displayName", "task", "project", "users")) if path else (None, None)
         cos = cos or {}
         ids = [i for i in r.get("ids") or [] if isinstance(i, str)]
         first = (_read_json_file(os.path.join(root, "background", ids[0] + ".json")) or {}) if ids else {}
@@ -2162,6 +2180,7 @@ def _enumerate_changes(home, projects, app_records):
         add(ids[0] if ids else "returning-" + name, req, "returning", r.get("accepted_at"), {"card": {
             "display_name": cos.get("displayName") or name,
             "project": cos.get("project") if isinstance(cos.get("project"), str) else None,
+            **({"task": cos["task"][:500]} if isinstance(cos.get("task"), str) and cos["task"] else {}),
         }})
     notices = []
     for n in _json_names(os.path.join(root, "notices")):

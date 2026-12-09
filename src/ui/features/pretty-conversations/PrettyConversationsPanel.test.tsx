@@ -2553,7 +2553,7 @@ const kitText = (o: { title?: unknown; body?: unknown }) =>
 const flushKit = () => new Promise((r) => setTimeout(r, 0));
 function expectArchiveConfirm(o: KitConfirmOptions, label: string): void {
   expect(String(o.title)).toMatch(/archive/i);
-  expect(String(o.title)).toContain(`"${label}"`);
+  expect(String(o.title)).toBe(`Archive ${label}?`);
   expect(String(o.body)).toMatch(/can't undo/i);
   expect(o.destructive).toBe(true);
 }
@@ -2773,7 +2773,8 @@ describe("PrettyConversationsPanel: Phase 115 Plan 115-06 handleArchive", () => 
     await waitFor(() => expect(kitConfirms(dialogs)).toHaveLength(1));
     // D-03 facts: the dialog names the identity, says it can't be undone,
     // and is styled destructive.
-    expectArchiveConfirm(kitConfirms(dialogs)[0], "wren");
+    // No task line and no display name of its own: never the identity name.
+    expectArchiveConfirm(kitConfirms(dialogs)[0], "a conversation");
   });
 
   // A5c: a row with no agent behind it (a plain shell, or an agent whose
@@ -2865,7 +2866,7 @@ describe("PrettyConversationsPanel: Phase 115 Plan 115-06 handleArchive", () => 
     fireEvent.click(archiveItem);
 
     await waitFor(() => expect(kitConfirms(dialogs)).toHaveLength(1));
-    expectArchiveConfirm(kitConfirms(dialogs)[0], "Fixing the auth bug");
+    expectArchiveConfirm(kitConfirms(dialogs)[0], "\"Fixing the auth bug\"");
     expect(String(kitConfirms(dialogs)[0].title)).not.toMatch(/"wren"/);
   });
 
@@ -4485,7 +4486,7 @@ describe("PrettyConversationsPanel (shape-sidebar): swipe to archive with Undo",
     );
     const opts = await swipe(container);
 
-    expect((toastSpy as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0]).toBe('Archived "Wren"');
+    expect((toastSpy as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0]).toBe('Archived Wren');
     expect(opts.duration).toBe(5000);
     expect(opts.action.label).toBe("Undo");
     expect(typeof opts.action.onClick).toBe("function");
@@ -4864,7 +4865,7 @@ describe("PrettyConversationsPanel (shape-sidebar): swipe to archive with Undo",
       const spy = toastSpy as unknown as ReturnType<typeof vi.fn>;
       await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
       const updated = spy.mock.calls[1][1] as ToastOpts & { id: unknown; description: string };
-      expect(spy.mock.calls[1][0]).toBe('Archived "Wren"');
+      expect(spy.mock.calls[1][0]).toBe('Archived Wren');
       expect(updated.description).toBe("Couldn't check its scheduled wake-ups — any it has will stop.");
       expect("id" in updated).toBe(true); // replaces the bar in place (the mock returns no id)
       expect(kitConfirms(dialogs)).toHaveLength(0);

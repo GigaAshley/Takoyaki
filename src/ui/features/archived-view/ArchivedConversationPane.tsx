@@ -222,7 +222,7 @@ export function ArchivedConversationPane({
       <StatusOverlay
         icon={<Archive className="pv-status-icon" aria-hidden="true" />}
         title="No history was kept"
-        subline={`${look.displayName}'s conversation wasn't kept when it was archived.`}
+        subline="This conversation wasn't kept when it was archived."
         testId="archived-no-history"
       />
     ) : folder === "gone" ? (

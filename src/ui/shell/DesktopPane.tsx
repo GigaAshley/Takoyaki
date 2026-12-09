@@ -1,3 +1,4 @@
+import { agentTitle } from "@/lib/agent-label";
 import type { ReactElement } from "react";
 import { useMemo, useRef } from "react";
 import { Hand, Monitor, RotateCw, Undo2 } from "lucide-react";
@@ -28,7 +29,7 @@ import { PANE_BAR_BUTTON_CLASS, PaneBar } from "./PaneBar";
 //   - Reconnect (circular arrow), then Take control (hand) — or, while in
 //     control, Hand back to agent (undo arrow) and, on a touch screen, the
 //     touch-mode switch and the keyboard button.
-//   - Title: monitor glyph + the agent's name; subtitle says whether this is
+//   - Title: monitor glyph + the agent's task line; subtitle says whether this is
 //     view only, under the user's control, or paused by someone else.
 //   - Menu: Move to new tab (desktop) → Close (desktop).
 //
@@ -66,7 +67,8 @@ export function DesktopPane({
   const displayRef = useRef<GuacamoleDisplayHandle | null>(null);
   const { byHostKey } = useIdentities();
   const identity = byHostKey?.get(`${hostId}::${identityKey}`);
-  const name = identity?.displayName || identityKey;
+  // Named by its task line, as everywhere outside the agent window (lib/agent-label).
+  const name = agentTitle(identity ? { ...identity, identityKey } : null);
 
   const session = useDesktopSession({
     identityKey,

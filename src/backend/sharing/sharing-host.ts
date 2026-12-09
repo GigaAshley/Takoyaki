@@ -115,11 +115,23 @@ async function readFolder(
 const listOrNull = (u: string[] | undefined): string[] | null =>
   Array.isArray(u) && u.length > 0 ? u : null;
 
+/**
+ * An agent as the share confirms name it mid-sentence: its quoted task line, else its
+ * display name, else "a conversation" — never its identity name (as lib/agent-label in
+ * the app).
+ */
+function agentShareLabel(name: string, cos: { task?: string; displayName?: string }): string {
+  const task = cos.task?.trim();
+  if (task) return `"${task}"`;
+  const shown = cos.displayName?.trim();
+  return shown && shown !== name ? shown : "a conversation";
+}
+
 export function agentFromMarkdown(name: string, markdown: string): ShareAgent {
   const cos = extractCosmeticsFromFrontmatter(markdown);
   return {
     name,
-    label: cos.displayName?.trim() || name,
+    label: agentShareLabel(name, cos),
     roles: extractRolesFromMarkdown(markdown),
     project: cos.project ?? null,
     users: listOrNull(cos.users),

@@ -183,6 +183,25 @@ describe("IdentityModal head — task pencil", () => {
     expect(value.textContent).toContain("Unify modals");
   });
 
+  it("the task line is the title; the name is a quiet line after the roles and project", async () => {
+    renderModal({ task: "Unify modals" });
+    await waitFor(() => {
+      expect(document.querySelector('[role="dialog"]')).toBeTruthy();
+    });
+    const hero = screen.getByTestId("identity-modal-hero");
+    const order = Array.from(hero.querySelectorAll("[data-testid]")).map((el) => el.getAttribute("data-testid"));
+    expect(order.indexOf("identity-modal-task-value")).toBeLessThan(order.indexOf("identity-modal-name"));
+    expect(screen.getByTestId("identity-modal-name").textContent).toBe("Name: Tabitha");
+  });
+
+  it("with no task line, the display name stands in as the title", async () => {
+    renderModal({ task: null });
+    await waitFor(() => {
+      expect(document.querySelector('[role="dialog"]')).toBeTruthy();
+    });
+    expect(screen.getByTestId("identity-modal-task-value").textContent).toBe("Tabitha");
+  });
+
   it("Test 2: click pencil → input appears → Enter saves via updateIdentity({ task })", async () => {
     renderModal({ task: "Old task" });
     await waitFor(() => {
@@ -255,7 +274,7 @@ describe("IdentityModal head — name inline edit", () => {
     await waitFor(() => {
       expect(document.querySelector('[data-testid="identity-modal-name-input"]')).toBeNull();
     });
-    expect(screen.getByTestId("identity-modal-name").textContent).toBe("Tabitha");
+    expect(screen.getByTestId("identity-modal-name").textContent).toBe("Name: Tabitha");
     expect(mockUpdateIdentity).not.toHaveBeenCalled();
   });
 
