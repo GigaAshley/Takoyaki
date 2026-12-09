@@ -1,8 +1,9 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { Slot } from "radix-ui";
-import { MoreVertical, MoreHorizontal, Check } from "lucide-react";
+import { MoreVertical, MoreHorizontal, Check, ChevronLeft, ChevronRight } from "lucide-react";
 import { useKitScope } from "@/components/kit/scope";
+import { useIsMobile } from "@/hooks/use-mobile";
 
 // ─── Phase 143 Plan 143-05 (D-12 / D-13 / D-14) — RowKebabMenu ──────────────
 //
@@ -51,6 +52,10 @@ import { useKitScope } from "@/components/kit/scope";
 //   assigned project in the Move-to-project picker). Submenu nesting is
 //   intentionally limited to ONE level — multi-level drill-ins add UX
 //   complexity and no existing consumer needs them.
+//   On a phone there's no room beside the menu for a flyout, so a submenu
+//   parent instead swaps the menu's own content for the submenu's items,
+//   headed by a "Back" row. The desktop flyout stays, capped to the space
+//   the window has and scrolling past it.
 //
 // Purely presentational — this component is NOT responsible for state management
 // (row removal, alert copy, etc.). It emits item.onClick() and stops. Callers
@@ -129,6 +134,42 @@ export interface RowKebabMenuProps {
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
+/** One submenu item — shared by the desktop flyout and the phone drill-in. */
+function SubmenuItem({ sub }: { sub: RowKebabSubmenuItem }): React.JSX.Element {
+  return (
+    <DropdownMenuItem
+      onSelect={() => {
+        sub.onClick();
+      }}
+      onClick={(e) => {
+        e.stopPropagation();
+      }}
+      disabled={sub.disabled}
+      data-testid={sub.testId}
+      data-danger={sub.danger ? "true" : undefined}
+      className={cn(
+        ITEM_CLASS_BASE,
+        "flex items-center gap-2",
+        sub.danger && ITEM_CLASS_DANGER,
+      )}
+    >
+      {sub.checked === true ? (
+        <Check className="size-[14px] shrink-0" aria-hidden="true" />
+      ) : (
+        <span className="inline-block size-[14px] shrink-0" aria-hidden="true" />
+      )}
+      {sub.indent ? (
+        <span
+          className="inline-block shrink-0"
+          style={{ width: `${sub.indent * 12}px` }}
+          aria-hidden="true"
+        />
+      ) : null}
+      <span className="min-w-0 break-words">{sub.label}</span>
+    </DropdownMenuItem>
+  );
+}
+
 // Shared classNames so the submenu's content/items match the primary surface.
 // `w-auto` overrides the shared DropdownMenuContent default of
 // `w-(--radix-dropdown-menu-trigger-width)`, which pins content width to the
@@ -137,6 +178,12 @@ export interface RowKebabMenuProps {
 // large screens. Letting it be `auto` sizes to the widest item.
 const CONTENT_CLASS = "w-auto rounded-lg bg-[#1f1f24] border border-white/10 shadow-xl p-1 min-w-[140px]";
 const ITEM_CLASS_BASE = "cursor-pointer rounded-md px-3 py-1.5 text-[12.5px] max-md:px-[14px] max-md:py-[14px] max-md:text-[14px] text-[#e8e4d8] focus:bg-white/10 focus:text-white";
+// Keeps a menu inside the window: never wider or taller than the room Radix
+// measured on its side, scrolling when the list is longer than that.
+const SUB_CONTENT_FIT_CLASS = "max-h-(--radix-dropdown-menu-content-available-height) max-w-(--radix-dropdown-menu-content-available-width) overflow-y-auto";
+const PHONE_CONTENT_FIT_CLASS = "max-w-[calc(100vw-16px)]";
+/** Gap kept between a menu and the window's edge. */
+const MENU_EDGE_PADDING = 8;
 const ITEM_CLASS_DANGER = "text-[hsla(0,60%,76%,1)] focus:bg-[hsla(0,60%,40%,0.18)] focus:text-[hsla(0,60%,86%,1)]";
 
 /**
@@ -164,10 +211,12 @@ function KebabMenuContent({
   const kit = useKitScope();
   const contentClass = cn(CONTENT_CLASS, "k-menu k-hued");
   const kitStyle = kit ? ({ "--pv-id-hue": String(kit.hue) } as React.CSSProperties) : undefined;
+  const isPhone = useIsMobile();
   return (
     <DropdownMenuContent
-      className={contentClass}
+      className={cn(contentClass, isPhone && PHONE_CONTENT_FIT_CLASS)}
       style={kitStyle}
+      collisionPadding={isPhone ? MENU_EDGE_PADDING : undefined}
       {...contentProps}
       onContextMenu={(e) => {
         // Right-clicking inside an open menu must not re-open it at the new
@@ -183,7 +232,87 @@ function KebabMenuContent({
         e.stopPropagation();
       }}
     >
-      {items.map((item) => {
+      <KebabMenuItems items={items} isPhone={isPhone} contentClass={contentClass} kitStyle={kitStyle} />
+    </DropdownMenuContent>
+  );
+}
+
+/**
+ * The menu's rows. Rendered inside DropdownMenuContent, so it unmounts when
+ * the menu closes — a reopened menu always starts at the top level.
+ */
+function KebabMenuItems({
+  items,
+  isPhone,
+  contentClass,
+  kitStyle,
+}: {
+  items: RowKebabMenuItem[];
+  isPhone: boolean;
+  contentClass: string;
+  kitStyle: React.CSSProperties | undefined;
+}): React.JSX.Element {
+  // Phone only: the submenu parent drilled into (by label), or null for the
+  // top level.
+  const [drilled, setDrilled] = React.useState<string | null>(null);
+  const drilledItem = isPhone && drilled !== null
+    ? items.find((i) => i.label === drilled && i.submenu && i.submenu.length > 0)
+    : undefined;
+  return (
+    <>
+      {drilledItem ? (
+        <>
+          <DropdownMenuItem
+            data-testid="row-kebab-submenu-back"
+            onSelect={(e) => {
+              // Stay open — Back returns to the top level, it doesn't close.
+              e.preventDefault();
+              systemLogger.info("row menu: submenu back", { operation: "row_menu_submenu_back", submenu: drilledItem.label });
+              setDrilled(null);
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+            }}
+            className={cn(ITEM_CLASS_BASE, "flex items-center gap-2 text-[#a39b8a]")}
+          >
+            <ChevronLeft className="size-[16px] shrink-0" aria-hidden="true" />
+            <span>{drilledItem.label}</span>
+          </DropdownMenuItem>
+          <DropdownMenuSeparator className="my-1 bg-white/10" />
+          {drilledItem.submenu!.map((sub, subIdx) => (
+            <SubmenuItem key={sub.testId ?? `${subIdx}:${sub.label}`} sub={sub} />
+          ))}
+        </>
+      ) : items.map((item) => {
+        if (item.submenu && item.submenu.length > 0 && isPhone) {
+          // Phone: no room for a flyout beside the menu — the parent drills
+          // in, swapping this menu's content for the submenu's items.
+          return (
+            <DropdownMenuItem
+              key={item.label}
+              disabled={item.disabled}
+              data-testid={item.testId}
+              data-danger={item.danger ? "true" : undefined}
+              data-submenu-parent=""
+              onSelect={(e) => {
+                e.preventDefault();
+                systemLogger.info("row menu: submenu drill-in", { operation: "row_menu_submenu_drill", submenu: item.label, count: item.submenu?.length ?? 0 });
+                setDrilled(item.label);
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+              }}
+              className={cn(
+                ITEM_CLASS_BASE,
+                "flex items-center gap-2",
+                item.danger && ITEM_CLASS_DANGER,
+              )}
+            >
+              <span className="flex-1">{item.label}</span>
+              <ChevronRight className="size-[16px] shrink-0 ml-auto" aria-hidden="true" />
+            </DropdownMenuItem>
+          );
+        }
         if (item.submenu && item.submenu.length > 0) {
           // Submenu parent — DropdownMenuSub with SubTrigger + SubContent.
           // The SubContent inherits the same CONTENT_CLASS so the drilled
@@ -203,7 +332,8 @@ function KebabMenuContent({
               </DropdownMenuSubTrigger>
               <DropdownMenuPortal>
                 <DropdownMenuSubContent
-                  className={contentClass}
+                  className={cn(contentClass, SUB_CONTENT_FIT_CLASS)}
+                  collisionPadding={MENU_EDGE_PADDING}
                   style={kitStyle}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -213,43 +343,7 @@ function KebabMenuContent({
                   }}
                 >
                   {item.submenu.map((sub, subIdx) => (
-                    <DropdownMenuItem
-                      key={sub.testId ?? `${subIdx}:${sub.label}`}
-                      onSelect={() => {
-                        sub.onClick();
-                      }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                      }}
-                      disabled={sub.disabled}
-                      data-testid={sub.testId}
-                      data-danger={sub.danger ? "true" : undefined}
-                      className={cn(
-                        ITEM_CLASS_BASE,
-                        "flex items-center gap-2",
-                        sub.danger && ITEM_CLASS_DANGER,
-                      )}
-                    >
-                      {sub.checked === true ? (
-                        <Check
-                          className="size-[14px] shrink-0"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <span
-                          className="inline-block size-[14px] shrink-0"
-                          aria-hidden="true"
-                        />
-                      )}
-                      {sub.indent ? (
-                        <span
-                          className="inline-block shrink-0"
-                          style={{ width: `${sub.indent * 12}px` }}
-                          aria-hidden="true"
-                        />
-                      ) : null}
-                      <span>{sub.label}</span>
-                    </DropdownMenuItem>
+                    <SubmenuItem key={sub.testId ?? `${subIdx}:${sub.label}`} sub={sub} />
                   ))}
                 </DropdownMenuSubContent>
               </DropdownMenuPortal>
@@ -308,7 +402,7 @@ function KebabMenuContent({
           </React.Fragment>
         );
       })}
-    </DropdownMenuContent>
+    </>
   );
 }
 
