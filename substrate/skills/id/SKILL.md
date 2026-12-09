@@ -1403,6 +1403,11 @@ crown, then gear.
     the user makes in **About you** land as edits to that file, and the
     § User-wide file (`~/.claude/CLAUDE.md`) rules apply to agent-side
     changes (propose + wait for greenlight).
+  - **Conversations** — one switch, **Show prompt-cache timer** (off by
+    default, follows the account): the ring around an agent's picture in
+    the task pill counts down how long the conversation's prompt cache
+    stays warm — 12 ticks for the 1-hour cache, 5 for the 5-minute one.
+    *Agent-side: none.*
   - **Voice** — the voice used by the per-bubble speak button on agent
     messages (with a play button to hear it; a saved voice the current
     voice service doesn't have says what plays instead), a **speed
