@@ -248,6 +248,20 @@ vi.mock("../../ssh/ssh-connection-pool.js", () => ({
 }));
 
 /* --------------------------------------------------------------------- */
+/*  Files-tab file addresses — handed to workspace-routes                */
+/* --------------------------------------------------------------------- */
+
+const workspaceFile = vi.hoisted(() => ({
+  read: vi.fn(),
+  stream: vi.fn(),
+}));
+vi.mock("./workspace-routes.js", () => ({
+  WORKSPACE_FILE_HOST: ".workspace",
+  readWorkspaceFileAt: workspaceFile.read,
+  streamWorkspaceFileAt: workspaceFile.stream,
+}));
+
+/* --------------------------------------------------------------------- */
 /*  Import module under test AFTER all vi.mock declarations              */
 /* --------------------------------------------------------------------- */
 
@@ -1183,5 +1197,42 @@ describe("Split-router ghost-alias absence (W-3)", () => {
       path: "/pretty-view/file/boreal/etc/hostname",
     });
     expect(res.status).toBe(404);
+  });
+});
+
+describe("Files-tab file addresses (.workspace)", () => {
+  it("POST reads through the Files tab and answers in the modal's shape", async () => {
+    workspaceFile.read.mockResolvedValue({ ok: true, bytes: Buffer.from("# hi"), filename: "plan.md" });
+    const res = await httpRequest(server, {
+      method: "POST",
+      path: "/pretty-view/fetch-host-file",
+      body: JSON.stringify({ hostname: ".workspace", absolutePath: "/42/identity/echo/plan.md" }),
+    });
+    expect(res.status).toBe(200);
+    expect(workspaceFile.read).toHaveBeenCalledWith("user-A", "/42/identity/echo/plan.md", expect.any(Number));
+    expect(res.body).toMatchObject({ contentBase64: Buffer.from("# hi").toString("base64"), filename: "plan.md", isTextByExt: true });
+    expect(resolveHostByName).not.toHaveBeenCalled();
+  });
+
+  it("POST passes a refusal on as its error class", async () => {
+    workspaceFile.read.mockResolvedValue({ ok: false, status: 403, error: "permission_denied" });
+    const res = await httpRequest(server, {
+      method: "POST",
+      path: "/pretty-view/fetch-host-file",
+      body: JSON.stringify({ hostname: ".workspace", absolutePath: "/42/identity/echo/plan.md" }),
+    });
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ error: "permission_denied" });
+  });
+
+  it("GET streams through the Files tab; its failures come back as the file route's text", async () => {
+    workspaceFile.stream.mockImplementation(
+      async (_req: unknown, _res: unknown, _u: string, _p: string, onError: (s: number, c: string) => void) => onError(404, "not_found"),
+    );
+    const res = await httpRequest(server, { method: "GET", path: "/file/.workspace/42/role/gardener/a%20b.md" });
+    expect(workspaceFile.stream.mock.calls[0][2]).toBe("user-A");
+    expect(workspaceFile.stream.mock.calls[0][3]).toBe("/42/role/gardener/a b.md");
+    expect(res.status).toBe(404);
+    expect(res.rawBody).toMatch(/^not_found:/);
   });
 });

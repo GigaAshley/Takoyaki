@@ -150,18 +150,19 @@ export function parseFileChipPayload(json: string): FileChipDragPayload | null {
 }
 
 /**
- * Window event a file pane fires to have its source conversation open the
- * file modal (so Save attaches to that conversation). Cancelable: the
- * conversation that takes it calls preventDefault(), so the pane knows it
- * was handled.
+ * Window event a Files tab's "Open in split view" fires; AppShell opens a
+ * file pane for `file` — to the right of `beside`'s conversation when given
+ * (the agent window), else beside the focused pane.
  */
-export const OPEN_FILE_IN_CONVERSATION_EVENT = "skynet:open-file-in-conversation";
+export const OPEN_FILE_PANE_EVENT = "skynet:open-file-pane";
 
-export interface OpenFileInConversationDetail {
-  /** Encoded tab spec of the conversation (see lib/tab-url.ts). */
-  origin: string;
-  url: string;
-  filename: string;
+export interface OpenFilePaneDetail {
+  file: FileChipDragPayload;
+  beside?: { hostId: number; identityKey: string } | null;
+}
+
+export function requestFilePane(detail: OpenFilePaneDetail): void {
+  window.dispatchEvent(new CustomEvent(OPEN_FILE_PANE_EVENT, { detail }));
 }
 
 /** Start of a markdown link destination that is a Skynet file URL. */

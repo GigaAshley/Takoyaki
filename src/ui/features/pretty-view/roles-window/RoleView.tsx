@@ -125,6 +125,8 @@ export interface RoleViewProps {
   /** The "N scheduled tasks" shortcut: the window closes and the scheduled
    *  tasks window opens on this role's tasks. */
   onOpenScheduledTasks: () => void | Promise<void>;
+  /** A Files-tab file is going to split view: close the window; resolves whether it closed. Absent = files don't open in split view. */
+  onCloseForSplitView?: () => Promise<boolean>;
   registerGuard: (g: LeaveGuard | null) => void;
   registerEscape: (h: EscapeHandler | null) => void;
 }
@@ -146,6 +148,7 @@ export function RoleView({
   onArchived,
   onStartConversation,
   onOpenScheduledTasks,
+  onCloseForSplitView,
   registerGuard,
   registerEscape,
 }: RoleViewProps): JSX.Element {
@@ -1047,6 +1050,7 @@ export function RoleView({
             hue={hueDraft}
             hiddenNames={[`${name}.md`]}
             readOnly={readOnly}
+            splitView={onCloseForSplitView ? { close: onCloseForSplitView } : undefined}
             introCopy="Everything in this role's folder — the role file itself is on its own tab."
           />
         </TabsContent>

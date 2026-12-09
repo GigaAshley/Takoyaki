@@ -938,6 +938,192 @@ export function classifyErrorToClass(err: unknown): string {
 /*  Router                                                                  */
 /* ------------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------------ */
+/*  Reading one file — shared by /read-file, /download and Files-tab file   */
+/*  addresses (a file opened in its own pane from a Files tab).             */
+/* ------------------------------------------------------------------------ */
+
+type WorkspaceReadAccess =
+  | { ok: true; host: NonNullable<Awaited<ReturnType<typeof resolveHostById>>> }
+  | { ok: false; status: number; error: string };
+
+/** The machine behind `hostId`, when this user may read from it. */
+async function workspaceReadAccess(userId: string, hostId: number): Promise<WorkspaceReadAccess> {
+  const host = await resolveHostById(hostId, userId);
+  if (!host) return { ok: false, status: 404, error: "unknown_host" };
+  const accessInfo = await permissionManager.canAccessHost(userId, hostId, "read");
+  if (!accessInfo.hasAccess) return { ok: false, status: 403, error: "permission_denied" };
+  return { ok: true, host };
+}
+
+/**
+ * The real path of a file inside a target's folder, checked: it must stay
+ * inside the folder (shortcuts included), be a regular file and be no larger
+ * than `maxBytes`. Throws the error class otherwise.
+ */
+async function locateWorkspaceFile(
+  sftp: SftpLike,
+  target: TargetSpec,
+  relativePath: string,
+  maxBytes: number,
+): Promise<{ resolved: string; size: number; homeDir: string }> {
+  const homeDir = await sftpRealpath(sftp, ".");
+  const workspaceRoot = await settleTargetRoot(sftp, homeDir, target);
+  const absolutePath = buildAbsolutePath(workspaceRoot, relativePath);
+
+  const resolved = await sftpRealpath(sftp, absolutePath);
+  assertResolvedUnderRoot(resolved, workspaceRoot);
+  if (FORBIDDEN_PATH_RE.test(resolved)) throw new Error("path_forbidden");
+
+  const stat = await sftpStat(sftp, resolved);
+  if (!stat.isFile()) throw new Error("not_a_file");
+  if (stat.size > maxBytes) throw new Error("too_large");
+  return { resolved, size: stat.size, homeDir };
+}
+
+/**
+ * Host segment of a Files-tab file address:
+ * `/file/.workspace/<hostId>/<kind>/<key>/<path inside the folder>`, kind
+ * being identity, archived-identity, role or project. Lets a file from a
+ * Files tab open in a file pane (and come back after a reload) like a chat
+ * file, read through the same checks as the Files tab itself.
+ */
+export const WORKSPACE_FILE_HOST = ".workspace";
+
+const WORKSPACE_FILE_KINDS = new Set(["identity", "archived-identity", "role", "project"]);
+
+export function parseWorkspaceFilePath(
+  absolutePath: string,
+): { hostId: number; target: TargetSpec; relativePath: string } | null {
+  const segs = absolutePath.split("/").filter((seg) => seg !== "");
+  if (segs.length < 4) return null;
+  const [hostSeg, kind, key, ...rest] = segs;
+  if (!/^[1-9][0-9]{0,9}$/.test(hostSeg) || !WORKSPACE_FILE_KINDS.has(kind)) return null;
+  const fields: Record<string, unknown> =
+    kind === "role" ? { kind, roleSlug: key } : kind === "project" ? { kind, projectSlug: key } : { kind, identityKey: key };
+  const targetResult = extractTarget(fields);
+  if (targetResult.ok === false) return null;
+  const relativePath = rest.join("/");
+  try {
+    validateRelativePath(relativePath);
+  } catch {
+    return null;
+  }
+  return { hostId: Number(hostSeg), target: targetResult.target, relativePath };
+}
+
+/**
+ * POST /file for a Files-tab file address: the file's bytes, as the
+ * file-route's JSON reader expects them. `onError` sends a failure in the
+ * caller's own shape.
+ */
+export async function readWorkspaceFileAt(
+  userId: string,
+  absolutePath: string,
+  maxBytes: number,
+): Promise<{ ok: true; bytes: Buffer; filename: string } | { ok: false; status: number; error: string }> {
+  const addr = parseWorkspaceFilePath(absolutePath);
+  if (!addr) return { ok: false, status: 404, error: "not_found" };
+  const access = await workspaceReadAccess(userId, addr.hostId);
+  if (access.ok === false) return access;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), SFTP_OP_TIMEOUT_MS);
+  try {
+    const bytes = await getHostSemaphore(addr.hostId).run(() =>
+      withConnection(
+        hostPoolKey(access.host),
+        () => connectOneShot(access.host, SSH_CONNECT_TIMEOUT_MS),
+        (client) =>
+          runWithAbort(ctrl.signal, () =>
+            withSftp(client, async (sftp) => {
+              const { resolved } = await locateWorkspaceFile(sftp, addr.target, addr.relativePath, maxBytes);
+              return sftpReadFile(sftp, resolved);
+            }),
+          ),
+      ),
+    );
+    return { ok: true, bytes, filename: addr.relativePath.split("/").pop() ?? "" };
+  } catch (err) {
+    sshLogger.warn("workspace file address read error", {
+      operation: "workspace_file_address_read",
+      hostId: addr.hostId,
+      kind: addr.target.kind,
+      errorName: err instanceof Error ? err.name : "unknown",
+      userId,
+    });
+    return { ok: false, status: classifyErrorToStatus(err), error: classifyErrorToClass(err) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * GET /file for a Files-tab file address: streamed in place, with Range
+ * support. Failures before any bytes go out are handed to `onError` in the
+ * caller's own shape.
+ */
+export async function streamWorkspaceFileAt(
+  req: Request,
+  res: Response,
+  userId: string,
+  absolutePath: string,
+  onError: (status: number, errorClass: string) => void,
+): Promise<void> {
+  const addr = parseWorkspaceFilePath(absolutePath);
+  if (!addr) {
+    onError(404, "not_found");
+    return;
+  }
+  const access = await workspaceReadAccess(userId, addr.hostId);
+  if (access.ok === false) {
+    onError(access.status, access.error);
+    return;
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), SFTP_OP_TIMEOUT_MS);
+  let releaseSlot: () => void = () => {};
+  try {
+    releaseSlot = await acquireHostSlot(addr.hostId);
+    await withConnection(
+      hostPoolKey(access.host),
+      () => connectOneShot(access.host, SSH_CONNECT_TIMEOUT_MS),
+      async (client) => {
+        await runWithAbort(ctrl.signal, () =>
+          withSftp(client, async (sftp) => {
+            const { resolved, size } = await locateWorkspaceFile(sftp, addr.target, addr.relativePath, MAX_DOWNLOAD_BYTES);
+            await sendSftpFile({
+              req,
+              res,
+              sftp,
+              path: resolved,
+              size,
+              filename: addr.relativePath.split("/").pop() ?? "file",
+              disposition: "auto",
+              onStreamStart: () => {
+                clearTimeout(timer);
+                releaseSlot();
+              },
+            });
+          }),
+        );
+      },
+    );
+  } catch (err) {
+    if (!res.headersSent) onError(classifyErrorToStatus(err), classifyErrorToClass(err));
+    else res.destroy();
+    sshLogger.warn("workspace file address stream error", {
+      operation: "workspace_file_address_stream",
+      hostId: addr.hostId,
+      kind: addr.target.kind,
+      errorName: err instanceof Error ? err.name : "unknown",
+      userId,
+    });
+  } finally {
+    clearTimeout(timer);
+    releaseSlot();
+  }
+}
+
 export const workspaceRoutes = express.Router();
 
 /* ---- POST /list ---- */
@@ -1091,17 +1277,12 @@ workspaceRoutes.post(
       return;
     }
 
-    const host = await resolveHostById(Number(hostId), userId);
-    if (!host) {
-      res.status(404).json({ error: "unknown_host" });
+    const access = await workspaceReadAccess(userId, Number(hostId));
+    if (access.ok === false) {
+      res.status(access.status).json({ error: access.error });
       return;
     }
-
-    const accessInfo = await permissionManager.canAccessHost(userId, Number(hostId), "read");
-    if (!accessInfo.hasAccess) {
-      res.status(403).json({ error: "permission_denied" });
-      return;
-    }
+    const host = access.host;
 
     const poolKey = hostPoolKey(host);
     const ctrl = new AbortController();
@@ -1113,17 +1294,7 @@ workspaceRoutes.post(
           () => connectOneShot(host, SSH_CONNECT_TIMEOUT_MS),
           async (client) => {
             return await runWithAbort(ctrl.signal, () => withSftp(client, async (sftp) => {
-              const homeDir = await sftpRealpath(sftp, ".");
-              const workspaceRoot = await settleTargetRoot(sftp, homeDir, target);
-              const absolutePath = buildAbsolutePath(workspaceRoot, relativePath);
-
-              const resolved = await sftpRealpath(sftp, absolutePath);
-              assertResolvedUnderRoot(resolved, workspaceRoot);
-              if (FORBIDDEN_PATH_RE.test(resolved)) throw new Error("path_forbidden");
-
-              const stat = await sftpStat(sftp, resolved);
-              if (!stat.isFile()) throw new Error("not_a_file");
-              if (stat.size > MAX_READ_BYTES) throw new Error("too_large");
+              const { resolved, homeDir } = await locateWorkspaceFile(sftp, target, relativePath, MAX_READ_BYTES);
 
               const data = await sftpReadFile(sftp, resolved);
               const filename = relativePath.split("/").pop() ?? "";
@@ -1972,17 +2143,12 @@ workspaceRoutes.get(
       return;
     }
 
-    const host = await resolveHostById(Number(hostId), userId);
-    if (!host) {
-      res.status(404).json({ error: "unknown_host" });
+    const access = await workspaceReadAccess(userId, Number(hostId));
+    if (access.ok === false) {
+      res.status(access.status).json({ error: access.error });
       return;
     }
-
-    const accessInfo = await permissionManager.canAccessHost(userId, Number(hostId), "read");
-    if (!accessInfo.hasAccess) {
-      res.status(403).json({ error: "permission_denied" });
-      return;
-    }
+    const host = access.host;
 
     const poolKey = hostPoolKey(host);
     const ctrl = new AbortController();
@@ -1997,17 +2163,7 @@ workspaceRoutes.get(
           () => connectOneShot(host, SSH_CONNECT_TIMEOUT_MS),
           async (client) => {
             await runWithAbort(ctrl.signal, () => withSftp(client, async (sftp) => {
-              const homeDir = await sftpRealpath(sftp, ".");
-              const workspaceRoot = await settleTargetRoot(sftp, homeDir, target);
-              const absolutePath = buildAbsolutePath(workspaceRoot, relativePath);
-
-              const resolved = await sftpRealpath(sftp, absolutePath);
-              assertResolvedUnderRoot(resolved, workspaceRoot);
-              if (FORBIDDEN_PATH_RE.test(resolved)) throw new Error("path_forbidden");
-
-              const stat = await sftpStat(sftp, resolved);
-              if (!stat.isFile()) throw new Error("not_a_file");
-              if (stat.size > MAX_DOWNLOAD_BYTES) throw new Error("too_large");
+              const { resolved, size } = await locateWorkspaceFile(sftp, target, relativePath, MAX_DOWNLOAD_BYTES);
 
               // Streams with Range support. `inline=1` lets the browser show
               // media / PDF / text in place (viewers use it as a src); html,
@@ -2017,7 +2173,7 @@ workspaceRoutes.get(
                 res,
                 sftp,
                 path: resolved,
-                size: stat.size,
+                size,
                 filename: relativePath.split("/").pop() ?? "file",
                 disposition: inline ? "auto" : "attachment",
                 // The setup timeout must not cut off a long transfer.

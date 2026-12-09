@@ -339,7 +339,9 @@ vi.mock("../../instance-wide/admin.js", () => ({
 
 import { resolveHostById } from "../../ssh/host-resolver.js";
 
-const { workspaceRoutes } = await import("./workspace-routes.js");
+const { workspaceRoutes, parseWorkspaceFilePath, readWorkspaceFileAt, streamWorkspaceFileAt } = await import(
+  "./workspace-routes.js"
+);
 
 /* --------------------------------------------------------------------- */
 /*  HTTP helpers                                                         */
@@ -1893,5 +1895,89 @@ describe("what the machine owns is kept out of the Files tabs", () => {
     expect(res.status).toBe(200);
     // The stub's file is "hello".
     expect((res.body as { version: string }).version).toBe("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
+  });
+});
+
+/* --------------------------------------------------------------------- */
+/*  Files-tab file addresses — /file/.workspace/<hostId>/<kind>/<key>/…  */
+/* --------------------------------------------------------------------- */
+
+describe("Files-tab file addresses", () => {
+  it("parses agent, archived agent, role and project addresses", () => {
+    expect(parseWorkspaceFilePath("/42/identity/echo/notes/a.md")).toEqual({
+      hostId: 42,
+      target: { kind: "identity", identityKey: "echo" },
+      relativePath: "notes/a.md",
+    });
+    expect(parseWorkspaceFilePath("/42/archived-identity/echo/a.md")?.target).toEqual({
+      kind: "archived-identity",
+      identityKey: "echo",
+    });
+    expect(parseWorkspaceFilePath("/42/role/gardener/a.md")?.target).toEqual({ kind: "role", roleSlug: "gardener" });
+    expect(parseWorkspaceFilePath("/42/project/garden/a.md")?.target).toEqual({ kind: "project", projectSlug: "garden" });
+  });
+
+  it("refuses anything else: the whole-machine target, bad ids, traversal, no file", () => {
+    for (const p of [
+      "/42/host/x/a.md",
+      "/0/identity/echo/a.md",
+      "/abc/identity/echo/a.md",
+      "/42/role/Bad_Slug/a.md",
+      "/42/project/archive/a.md",
+      "/42/identity/echo/../../etc/passwd",
+      "/42/identity/echo",
+    ]) {
+      expect(parseWorkspaceFilePath(p)).toBeNull();
+    }
+  });
+
+  it("reads a file through the Files tab's checks", async () => {
+    const read = await readWorkspaceFileAt("user-A", "/42/identity/echo/notes.txt", 2_000_000);
+    expect(read).toEqual({ ok: true, bytes: Buffer.from("hello"), filename: "notes.txt" });
+    expect(stubSftp.realpath).toHaveBeenCalledWith("./fleet/identities/echo/workspace/notes.txt", expect.any(Function));
+  });
+
+  it("refuses a machine the person can't read, an unknown machine, and a shortcut out of the folder", async () => {
+    mockCanAccessHost = async () => ({ hasAccess: false });
+    expect(await readWorkspaceFileAt("user-A", "/42/identity/echo/notes.txt", 2_000_000)).toEqual({
+      ok: false,
+      status: 403,
+      error: "permission_denied",
+    });
+    mockCanAccessHost = async () => ({ hasAccess: true });
+    expect(await readWorkspaceFileAt("user-A", "/7/identity/echo/notes.txt", 2_000_000)).toMatchObject({
+      ok: false,
+      error: "unknown_host",
+    });
+    stubSftp.realpath.mockImplementation((p: string, cb: (err: Error | null, resolved: string) => void) =>
+      queueMicrotask(() => cb(null, p === "." ? "." : "/etc/passwd")),
+    );
+    expect(await readWorkspaceFileAt("user-A", "/42/identity/echo/escape.txt", 2_000_000)).toMatchObject({
+      ok: false,
+      error: "path_traversal",
+    });
+  });
+
+  it("streams a file in place with Range support; failures go to the caller's own shape", async () => {
+    const app = express();
+    app.get("/f/*path", (req, res) => {
+      const segs = (req.params as unknown as { path: string[] }).path;
+      void streamWorkspaceFileAt(req, res, "user-A", "/" + segs.join("/"), (status, cls) => {
+        res.status(status).send(`${cls}: test`);
+      });
+    });
+    const s = http.createServer(app);
+    s.listen(0);
+    try {
+      const ok = await httpRequest(s, { method: "GET", path: "/f/42/project/garden/clip.mp4", headers: { Range: "bytes=1-3" } });
+      expect(ok.status).toBe(206);
+      expect(ok.rawBody).toBe("ell");
+      expect(ok.headers["content-type"]).toBe("video/mp4");
+      const bad = await httpRequest(s, { method: "GET", path: "/f/42/host/x/a.md" });
+      expect(bad.status).toBe(404);
+      expect(bad.rawBody).toBe("not_found: test");
+    } finally {
+      await new Promise<void>((resolve) => s.close(() => resolve()));
+    }
   });
 });

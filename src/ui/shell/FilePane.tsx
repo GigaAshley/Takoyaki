@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, RotateCw } from "lucide-react";
 
 import type { RowKebabMenuItem } from "@/features/pretty-conversations/RowKebabMenu";
-import EditableFileModal from "@/features/pretty-view/EditableFileModal";
 import { FileView } from "@/features/pretty-view/file-viewers/FileView";
 import { FileViewSwitch, useMarkdownSwitchHost } from "@/features/pretty-view/file-viewers/FileWindowHead";
 import { MarkdownPlainOnlyContext, MarkdownSwitchHostContext } from "@/features/pretty-view/markdown-mode-switch";
@@ -14,12 +13,11 @@ import {
   resolveFileViewer,
 } from "@/features/pretty-view/file-viewers/registry";
 import {
-  OPEN_FILE_IN_CONVERSATION_EVENT,
   buildSkynetFileUrl,
   fileNameOfPath,
   withFileVersion,
-  type OpenFileInConversationDetail,
 } from "@/features/pretty-view/file-url";
+import { workspaceFileDisplayPath } from "@/features/pretty-view/workspace-file";
 import {
   describeFileUrlError,
   probeFileUrl,
@@ -35,10 +33,11 @@ import { saveFile } from "@/lib/save-file";
 
 // ─── FilePane — a file shown read-only in its own pane ─────────────────────
 //
-// A chat-shared file (a Skynet file URL, `/file/<host>/<path>`) dragged out
-// of a conversation into split view. The body is the shared FileView — the
-// same viewers the file modal uses — opened read-only: no typing, cell edits
-// or annotations, and no Save. Editing stays in the modal (⋯ → Open in modal).
+// A file in its own pane: a chat-shared file (a Skynet file URL,
+// `/file/<host>/<path>`) dragged out of a conversation, or a file from a
+// Files tab (its `.workspace` address — see workspace-file.ts). The body is
+// the shared FileView — the same viewers the file modal uses — opened
+// read-only: no typing, cell edits or annotations, and no Save.
 //
 // Bar (PaneBar, same family as app and remote-desktop panes):
 //   - Left: Reload (re-reads the file from its machine) and Download.
@@ -46,25 +45,20 @@ import { saveFile } from "@/lib/save-file";
 //     in the menu has where it lives).
 //   - Right: read aloud (prose files — .md / .txt — once read), the view
 //     switcher (types with more than one view), then ⋯.
-//   - Menu (also right-click): Open in modal → Copy path → Download →
-//     Move to new tab (desktop) → Close (desktop).
+//   - Menu (also right-click): Copy path → Download → Move to new tab
+//     (desktop) → Close (desktop).
 //
 // When the file can't be shown (deleted, too large, no access) the pane stays
 // with a notice saying why; Reload tries again. Views that load straight from
 // the URL (images, PDFs, …) never see a read error, so the pane checks the
 // URL still serves before trusting them.
-//
-// Open in modal: the modal's Save attaches the edited copy to a conversation,
-// so the pane asks the conversation the file came from (`origin`) to open its
-// own modal (OPEN_FILE_IN_CONVERSATION_EVENT). When that conversation isn't
-// open in this window, the pane opens the modal itself, without Save.
 
 export interface FilePaneProps {
   /** The file URL's host segment. */
   host: string;
   /** Absolute path on that host. */
   path: string;
-  /** Encoded tab spec of the conversation the file was dragged from. */
+  /** Encoded tab spec of the conversation the file was dragged from (kept with the pane). */
   origin?: string | null;
   tabId: string;
   isVisible: boolean;
@@ -154,33 +148,13 @@ export function FilePane({
     saveFile({ filename, source: { url } });
   };
 
-  // Fallback modal (no source conversation in this window): view-only.
-  const [localModalOpen, setLocalModalOpen] = useState(false);
-  const openInModal = () => {
-    let handled = false;
-    if (origin) {
-      const detail: OpenFileInConversationDetail = { origin, url, filename };
-      handled = !window.dispatchEvent(
-        new CustomEvent(OPEN_FILE_IN_CONVERSATION_EVENT, { cancelable: true, detail }),
-      );
-    }
-    systemLogger.info("[file-pane] open in modal", {
-      operation: "file_pane_open_in_modal",
-      hasOrigin: origin !== null,
-      handledByConversation: handled,
-      ...logCtx,
-    });
-    if (!handled) setLocalModalOpen(true);
-  };
-
   const menuItems = useMemo<RowKebabMenuItem[]>(() => {
     const items: RowKebabMenuItem[] = [
-      { label: "Open in modal", testId: "file-pane-menu-open-modal", onClick: openInModal },
       {
         label: "Copy path",
         testId: "file-pane-menu-copy-path",
         onClick: () => {
-          void navigator.clipboard?.writeText(path).then(
+          void navigator.clipboard?.writeText(workspaceFileDisplayPath(host, path) ?? path).then(
             () => systemLogger.info("[file-pane] copy path", { operation: "file_pane_copy_path", ...logCtx }),
             (err: unknown) =>
               systemLogger.warn(`[file-pane] copy path failed: ${(err as Error)?.message}`, {
@@ -374,16 +348,6 @@ export function FilePane({
           </MarkdownSwitchHostContext.Provider>
         )}
       </div>
-      {localModalOpen && (
-        <EditableFileModal
-          open={localModalOpen}
-          onOpenChange={setLocalModalOpen}
-          messageEventId=""
-          url={url}
-          filename={filename}
-          agentIdentityName={null}
-        />
-      )}
     </div>
   );
 }

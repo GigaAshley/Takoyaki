@@ -98,6 +98,8 @@ import {
 } from "@/shell/desktop-drag";
 import {
   FILE_CHIP_MIME,
+  OPEN_FILE_PANE_EVENT,
+  type OpenFilePaneDetail,
   fileNameOfPath,
   parseFileChipPayload,
   type FileChipDragPayload,
@@ -4217,25 +4219,22 @@ export function AppShell({
     },
     selectedConversationId,
   );
-  openDesktopBesideRef.current = (payload: DesktopDragPayload) => {
-    const convTab = tabs.find(
+  const findConversationTab = (hostId: number, identityKey: string) =>
+    tabs.find(
       (t) =>
         t.type === "terminal" &&
-        t.host?.id === String(payload.hostId) &&
-        t.targetTmuxSession?.toLowerCase() === payload.identityKey,
+        t.host?.id === String(hostId) &&
+        t.targetTmuxSession?.toLowerCase() === identityKey.toLowerCase(),
     );
-    const newTabId = openDesktopTab(payload);
-    // A phone: the desktop takes the whole screen (no split).
-    if (desktopOpensFullScreen()) {
-      phoneDesktop.openFullScreen(newTabId, payload, selectedConversationId);
-      return;
-    }
+  // Puts a freshly opened pane to the right of `convTab`'s pane — or, without
+  // one in the split, beside the focused (else largest) pane; with no split
+  // open, the shown conversation (if any) splits, else the pane fills the area.
+  const placePaneBeside = (newTabId: string, convTab: Tab | undefined, logTag: string, operation: string, logCtx: Record<string, unknown>) => {
     const convPath =
       splitTree !== null && convTab !== undefined ? findLeaf(splitTree, convTab.id) : null;
-    systemLogger.info("[desktop-pane] open beside conversation", {
-      operation: "desktop_pane_open_beside",
-      hostId: payload.hostId,
-      identityKey: payload.identityKey,
+    systemLogger.info(logTag, {
+      operation,
+      ...logCtx,
       convTabId: convTab?.id ?? null,
       convInTree: convPath !== null,
       hadSplitTree: splitTree !== null,
@@ -4261,6 +4260,46 @@ export function AppShell({
     selectConversationDeferred(newTabId);
     setFocusedTabId(newTabId);
   };
+  openDesktopBesideRef.current = (payload: DesktopDragPayload) => {
+    const convTab = findConversationTab(payload.hostId, payload.identityKey);
+    const newTabId = openDesktopTab(payload);
+    // A phone: the desktop takes the whole screen (no split).
+    if (desktopOpensFullScreen()) {
+      phoneDesktop.openFullScreen(newTabId, payload, selectedConversationId);
+      return;
+    }
+    placePaneBeside(newTabId, convTab, "[desktop-pane] open beside conversation", "desktop_pane_open_beside", {
+      hostId: payload.hostId,
+      identityKey: payload.identityKey,
+    });
+  };
+  // "Open in split view" on a file in a Files tab (agent, role or project
+  // window). Desktop only — the menu item isn't offered on a phone.
+  const openFileBesideRef = useRef<(detail: OpenFilePaneDetail) => void>(() => {});
+  openFileBesideRef.current = (detail: OpenFilePaneDetail) => {
+    const convTab = detail.beside ? findConversationTab(detail.beside.hostId, detail.beside.identityKey) : undefined;
+    const newTabId = openFileTab(detail.file);
+    placePaneBeside(newTabId, convTab, "[file-pane] open in split view", "file_pane_open_split_view", {
+      host: detail.file.host,
+      filename: detail.file.filename,
+      beside: detail.beside ? detail.beside.identityKey : null,
+    });
+  };
+  useEffect(() => {
+    const handle = (e: Event) => {
+      const detail = (e as CustomEvent<OpenFilePaneDetail | null>).detail;
+      const file = parseFileChipPayload(JSON.stringify(detail?.file ?? null));
+      if (file === null) return;
+      const b = detail?.beside;
+      const beside =
+        b && typeof b.hostId === "number" && typeof b.identityKey === "string"
+          ? { hostId: b.hostId, identityKey: b.identityKey }
+          : null;
+      openFileBesideRef.current({ file, beside });
+    };
+    window.addEventListener(OPEN_FILE_PANE_EVENT, handle);
+    return () => window.removeEventListener(OPEN_FILE_PANE_EVENT, handle);
+  }, []);
   useEffect(() => {
     const handle = (e: Event) => {
       const payload = parseDesktopDragPayload(

@@ -107,6 +107,13 @@ export function describeFileUrlError(errorClass: string, url: string): FileError
   }
   if (errorClass === "permission_denied") {
     const hostMatch = url.match(FILE_URL_HOSTNAME_RE);
+    // A Files-tab file: refused because the person can't reach its machine.
+    if (hostMatch?.[1] === ".workspace") {
+      return {
+        heading: "Permission denied",
+        body: "You don't have access to the machine this file is on.",
+      };
+    }
     const host = hostMatch ? hostMatch[1] : "the host";
     return {
       heading: "Permission denied",

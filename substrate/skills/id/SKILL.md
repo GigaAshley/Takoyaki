@@ -1083,7 +1083,10 @@ not something agents drive.
   another, even for a file already open). Dragging the green **monitor**
   button beside a conversation's task pill does the same for that agent's
   virtual desktop: it opens in a new **desktop pane**. Dragging the ✏️
-  pencil opens a fresh **new conversation** there. Each open conversation pane has a **task pill** (relay rooms: a **badge** per participant), each
+  pencil opens a fresh **new conversation** there.
+  A file in a Files tab (agent, role or project window) drags out the
+  same way, or opens beside with **Open in split view** in its row menu;
+  the window steps aside while it's dragged. Each open conversation pane has a **task pill** (relay rooms: a **badge** per participant), each
   open app pane its **app bar**, each remote-desktop pane its
   **remote-desktop bar**, each file pane its **file bar**, and each desktop
   pane its **desktop bar** (all below); dragging it to a different spot in
@@ -1207,7 +1210,7 @@ not something agents drive.
   user's review. When you hand back a revised version, write it without marks.
 
 - **File bar (top of every open file pane).** A file dragged out of a
-  conversation, shown **view-only** with the same viewers the file window
+  conversation or a Files tab, shown **view-only** with the same viewers the file window
   uses (nothing can be typed, edited or annotated, and there's no Save).
   The same bar as an app's. Left: **reload** (circular-arrow —
   re-reads the file from its machine, e.g. after you've changed it) and
@@ -1216,10 +1219,7 @@ not something agents drive.
   for prose files (.md / .txt — same as the file window's), the view
   switcher for types with more than one view (e.g. Rendered / Source, and
   Formatted / Plain text for markdown), then the **⋯**
-  menu — **Open in modal** (the file window, opened in the
-  conversation the file came from so Save attaches the edited copy there;
-  when that conversation isn't open in this browser tab the modal opens
-  view-only), **Copy path**, **Download**, **Move to new tab** and
+  menu — **Copy path**, **Download**, **Move to new tab** and
   **Close** (both desktop only) — also on right-click. The **whole bar is
   the drag handle**, same as the app bar. If the file can't be shown
   (deleted, too large, no access) the pane stays with a notice saying why;
@@ -1623,8 +1623,8 @@ crown, then gear.
     (`sensor-development` skill).
   - **Files** — full workspace explorer for the identity's `workspace/`
     folder: browse, download, upload, create files and folders, and
-    open any file in the file window (§ File window) to read or edit it. Each file/folder row has a **three-dots menu** — Rename,
-    Download (files only), Delete — also opened by right-clicking the row,
+    open any file in the file window (§ File window) to read or edit it. Each file/folder row has a **three-dots menu** — Open in
+    split view (files, desktop only), Rename, Download (files only), Delete — also opened by right-clicking the row,
     or holding it on a touch screen.
     A **search box** (magnifier, with a ✕ to clear) on its own row under the toolbar
     finds files and folders by name in the folder being viewed and every

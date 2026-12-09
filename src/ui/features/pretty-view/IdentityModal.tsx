@@ -1085,6 +1085,14 @@ export function IdentityModal({
             hostId={hostId}
             hue={hue}
             readOnly={isArchived}
+            splitView={{
+              beside: { hostId, identityKey: identity.identityKey },
+              close: async () => {
+                if (!(await leave())) return false;
+                onOpenChange(false);
+                return true;
+              },
+            }}
           />
         </TabsContent>
 

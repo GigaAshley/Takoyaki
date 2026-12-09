@@ -37,13 +37,8 @@ import {
   type InputFrameRecord,
 } from "./unsent-input-frames";
 import { ChatMessage } from "./ChatMessage";
-import {
-  FILE_CHIP_MIME,
-  OPEN_FILE_IN_CONVERSATION_EVENT,
-  type OpenFileInConversationDetail,
-} from "./file-url";
+import { FILE_CHIP_MIME } from "./file-url";
 import { encodeTabSpec } from "@/lib/tab-url";
-import { systemLogger } from "@/lib/frontend-logger";
 import EditableFileModal from "./EditableFileModal";
 import { ImageBubble, stripImagePasteMarkers } from "./ImageBubble";
 import { RelayOutboundBubble } from "./RelayOutboundBubble";
@@ -2809,37 +2804,12 @@ export function PrettyView({
   );
 
   // Encoded tab spec of this conversation. Rides file-chip drags so a file
-  // pane remembers where its file came from, and is how a file pane's
-  // "Open in modal" finds this conversation: the modal opens here, so Save
-  // attaches the edited copy to this conversation's compose box.
+  // pane remembers where its file came from.
   const fileDragOrigin = useMemo(() => {
     if (source.kind === "relay") return encodeTabSpec({ protocol: "relay", roomId: source.roomId });
     if (!hostName || !source.tmuxSession) return null;
     return encodeTabSpec({ protocol: "tmux", host: hostName, session: source.tmuxSession });
   }, [source, hostName]);
-  useEffect(() => {
-    if (!fileDragOrigin) return;
-    const onOpenFromPane = (e: Event) => {
-      const ev = e as CustomEvent<OpenFileInConversationDetail>;
-      if (ev.defaultPrevented || !ev.detail) return;
-      if (ev.detail.origin.toLowerCase() !== fileDragOrigin.toLowerCase()) return;
-      ev.preventDefault();
-      systemLogger.info("[file-pane] open in modal handled by conversation", {
-        operation: "pv_open_file_from_pane",
-        tabId: tabId ?? null,
-        filename: ev.detail.filename,
-      });
-      setEditorOpenState({
-        messageEventId: "",
-        url: ev.detail.url,
-        filename: ev.detail.filename,
-        agentIdentityName: pvIdentity?.displayName ?? null,
-      });
-    };
-    window.addEventListener(OPEN_FILE_IN_CONVERSATION_EVENT, onOpenFromPane);
-    return () => window.removeEventListener(OPEN_FILE_IN_CONVERSATION_EVENT, onOpenFromPane);
-  }, [fileDragOrigin, pvIdentity?.displayName, tabId]);
-
   // Stable identities for the per-bubble handlers handed to the memoized
   // ChatMessage. handleThumbsUp/Down depend on effectiveMessages (new on every
   // message), so passing them

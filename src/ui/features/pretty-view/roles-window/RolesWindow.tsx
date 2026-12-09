@@ -84,7 +84,7 @@ type Nav =
 /** Why the window closed, when it wasn't simply dismissed. */
 /** Why the window closed itself — either way it went somewhere else, so an
  *  agent window it was opened from doesn't come back. */
-export type RolesWindowCloseReason = "start-conversation" | "open-scheduled-tasks";
+export type RolesWindowCloseReason = "start-conversation" | "open-scheduled-tasks" | "open-split-view";
 
 export interface RolesWindowProps {
   open: boolean;
@@ -422,6 +422,17 @@ export function RolesWindow({
           onOpenChange(false, "open-scheduled-tasks");
           requestOpenScheduledTasks({ role: nav.role.name, hostId });
         }}
+        // Not while picking roles for a new conversation: closing there
+        // gives up the new conversation.
+        onCloseForSplitView={
+          newRoleHop
+            ? undefined
+            : async () => {
+                if (!(await leave())) return false;
+                onOpenChange(false, "open-split-view");
+                return true;
+              }
+        }
         onStartConversation={async () => {
           if (!(await leave())) return;
           requestNewConversation({ hostId, role: nav.role.name });

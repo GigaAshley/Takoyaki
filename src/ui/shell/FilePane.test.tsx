@@ -4,9 +4,9 @@
  * Covers: the bar (file name only, view switcher for
  * multi-view types), the read-only body (editor locked, no Save), the
  * can't-show notice for read errors and for URL-sourced views whose URL no
- * longer serves, Reload re-reading, the ⋯ menu per platform, Open in modal
- * (handed to the source conversation, else a view-only modal here), Copy
- * path, the bar's drag payload, and the drag shield over the body.
+ * longer serves, Reload re-reading, the ⋯ menu per platform (no Open in
+ * modal), Copy path (a Files-tab file's as `~/fleet/…`), the bar's drag
+ * payload, and the drag shield over the body.
  */
 
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
@@ -37,11 +37,7 @@ vi.mock("@mdxeditor/editor", async () =>
 
 import { FilePane } from "./FilePane";
 import { fetchHostFileUrl } from "@/api/editable-file-api";
-import {
-  FILE_CHIP_MIME,
-  OPEN_FILE_IN_CONVERSATION_EVENT,
-  type OpenFileInConversationDetail,
-} from "@/features/pretty-view/file-url";
+import { FILE_CHIP_MIME } from "@/features/pretty-view/file-url";
 
 const mockedFetch = vi.mocked(fetchHostFileUrl);
 const origin = window.location.origin;
@@ -227,17 +223,17 @@ describe("FilePane — can't show the file", () => {
 });
 
 describe("FilePane — menu", () => {
-  it("desktop: Open in modal, Copy path, Download, Move to new tab, Close", async () => {
+  it("desktop: Copy path, Download, Move to new tab, Close", async () => {
     mockedFetch.mockResolvedValue(ok("x"));
     renderPane();
-    expect(await menuLabels()).toEqual(["Open in modal", "Copy path", "Download", "Move to new tab", "Close"]);
+    expect(await menuLabels()).toEqual(["Copy path", "Download", "Move to new tab", "Close"]);
   });
 
   it("phone: no Move to new tab or Close", async () => {
     mobileState.isMobile = true;
     mockedFetch.mockResolvedValue(ok("x"));
     renderPane();
-    expect(await menuLabels()).toEqual(["Open in modal", "Copy path", "Download"]);
+    expect(await menuLabels()).toEqual(["Copy path", "Download"]);
   });
 
   it("Close closes this pane", async () => {
@@ -262,6 +258,19 @@ describe("FilePane — menu", () => {
     expect(writeText).toHaveBeenCalledWith("/home/ubuntu/notes/todo.txt");
   });
 
+  it("Copy path on a Files-tab file copies where it lives in the folder", async () => {
+    mockedFetch.mockResolvedValue(ok("x"));
+    renderPane({ host: ".workspace", path: "/3/identity/morpheus/notes/todo.txt" });
+    await userEvent.setup().click(screen.getByTestId("file-pane-kebab-trigger"));
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const item = Array.from(screen.getByRole("menu").querySelectorAll('[role="menuitem"]')).find(
+      (el) => el.textContent?.trim() === "Copy path",
+    ) as HTMLElement;
+    fireEvent.click(item);
+    expect(writeText).toHaveBeenCalledWith("~/fleet/identities/morpheus/workspace/notes/todo.txt");
+  });
+
   it("Move to new tab opens the file alone in a new Skynet tab and closes this pane", async () => {
     mockedFetch.mockResolvedValue(ok("x"));
     const open = vi.spyOn(window, "open").mockReturnValue({} as Window);
@@ -274,37 +283,6 @@ describe("FilePane — menu", () => {
     expect(params.get("only")).toBe("1");
     expect(onCloseTab).toHaveBeenCalledWith("file-tab-1");
     open.mockRestore();
-  });
-});
-
-describe("FilePane — Open in modal", () => {
-  it("hands the file to its source conversation when that conversation takes it", async () => {
-    mockedFetch.mockResolvedValue(ok("x"));
-    const seen: OpenFileInConversationDetail[] = [];
-    const listener = (e: Event) => {
-      seen.push((e as CustomEvent<OpenFileInConversationDetail>).detail);
-      e.preventDefault();
-    };
-    window.addEventListener(OPEN_FILE_IN_CONVERSATION_EVENT, listener);
-    renderPane({ origin: "tmux:Skynet:sahara" });
-    await clickMenuItem("Open in modal");
-    window.removeEventListener(OPEN_FILE_IN_CONVERSATION_EVENT, listener);
-    expect(seen).toEqual([
-      {
-        origin: "tmux:Skynet:sahara",
-        url: `${origin}/file/Skynet/home/ubuntu/notes/todo.txt`,
-        filename: "todo.txt",
-      },
-    ]);
-    expect(screen.queryByTestId("editable-file-modal")).toBeNull();
-  });
-
-  it("opens a view-only modal here when no conversation takes it", async () => {
-    mockedFetch.mockResolvedValue(ok("x"));
-    renderPane({ origin: "tmux:Skynet:gone" });
-    await clickMenuItem("Open in modal");
-    expect(await screen.findByTestId("editable-file-modal-view-only-note")).toBeTruthy();
-    expect(screen.queryByTestId("editable-file-modal-save")).toBeNull();
   });
 });
 

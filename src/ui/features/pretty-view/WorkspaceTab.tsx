@@ -120,6 +120,11 @@ import { isSpeakableFile } from "./file-viewers/file-speak";
 import { MarkdownPlainOnlyContext, MarkdownSwitchHostContext } from "./markdown-mode-switch";
 import { useMarkdownReview } from "./file-viewers/review/use-markdown-review";
 import { saveFile } from "@/lib/save-file";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { systemLogger } from "@/lib/frontend-logger";
+import { stepModalAside } from "@/components/modal-step-aside";
+import { FILE_CHIP_MIME, requestFilePane, type FileChipDragPayload } from "./file-url";
+import { workspaceFileAddress } from "./workspace-file";
 
 // ---------------------------------------------------------------------------
 // Shortcuts (symlinks)
@@ -714,6 +719,7 @@ interface WorkspaceListViewProps {
   /** Body for the empty top-level folder ("No files yet"). Absent = the generic empty-folder state. */
   emptyCopy?: string;
   readOnly?: boolean;
+  splitView?: WorkspaceSplitView;
 }
 
 function WorkspaceListView({
@@ -729,7 +735,16 @@ function WorkspaceListView({
   introCopy,
   emptyCopy,
   readOnly = false,
+  splitView,
 }: WorkspaceListViewProps): JSX.Element {
+  const isMobile = useIsMobile();
+  // Desktop only (a phone has no split view); never the admin whole-machine tab.
+  const paneTarget = splitView && !isMobile && target.kind !== "host" ? target : null;
+  const restoreAside = useRef<(() => void) | null>(null);
+  // Set once a row drag has ended — a drag cancelled at once can end before
+  // the window has stepped aside, and then it mustn't.
+  const dragEnded = useRef(true);
+  useEffect(() => () => restoreAside.current?.(), []);
   const [listState, setListState] = useState<ListState>({
     status: "loading",
   });
@@ -875,6 +890,74 @@ function WorkspaceListView({
     setFlashPath(entry.path);
   }
 
+  /** A file row as a file-pane file, or null when it can't open in a pane. */
+  function paneFile(entry: WorkspaceEntry): FileChipDragPayload | null {
+    if (paneTarget === null) return null;
+    const isFile =
+      entry.type === "file" ||
+      (entry.type === "symlink" && entry.link?.points === "file" && shortcutReach(entry, hiddenNames) === "open");
+    if (!isFile) return null;
+    const { host, path } = workspaceFileAddress(paneTarget, hostId, pathOf(entry));
+    return { host, path, filename: entry.name, origin: null };
+  }
+
+  // Dragging a file row out: the window steps aside so the drop can land in
+  // the split view. Dropped there → the window closes; let go anywhere else
+  // (or Escape) → it comes back as it was.
+  function onRowDragStart(e: React.DragEvent<HTMLDivElement>, entry: WorkspaceEntry) {
+    // Only the row itself — not text dragged out of the rename box.
+    if (e.target !== e.currentTarget) return;
+    const file = paneFile(entry);
+    if (file === null) {
+      e.preventDefault();
+      return;
+    }
+    e.dataTransfer.clearData();
+    e.dataTransfer.setData(FILE_CHIP_MIME, JSON.stringify(file));
+    e.dataTransfer.effectAllowed = "copy";
+    const row = e.currentTarget;
+    dragEnded.current = false;
+    systemLogger.info("[workspace] file drag start", {
+      operation: "workspace_file_drag_start",
+      kind: target.kind,
+      hostId,
+      filename: entry.name,
+    });
+    window.setTimeout(() => {
+      if (dragEnded.current) return;
+      restoreAside.current?.();
+      restoreAside.current = stepModalAside(row);
+    }, 0);
+  }
+
+  function onRowDragEnd(e: React.DragEvent<HTMLDivElement>, entry: WorkspaceEntry) {
+    if (e.target !== e.currentTarget || dragEnded.current) return;
+    dragEnded.current = true;
+    const dropped = e.dataTransfer.dropEffect !== "none";
+    systemLogger.info("[workspace] file drag end", {
+      operation: "workspace_file_drag_end",
+      kind: target.kind,
+      hostId,
+      filename: entry.name,
+      dropped,
+    });
+    const restore = restoreAside.current;
+    restoreAside.current = null;
+    if (!dropped) {
+      restore?.();
+      return;
+    }
+    // The file is already open in its pane. Should the window stay open (it
+    // may ask about unsaved changes first), bring it back.
+    if (!splitView) {
+      restore?.();
+      return;
+    }
+    void splitView.close().then((closed) => {
+      if (!closed) restore?.();
+    });
+  }
+
   /** The row menu — shared by the ⋮ button and right-click. */
   function rowMenuItems(entry: WorkspaceEntry): RowKebabMenuItem[] {
     const entryPath = pathOf(entry);
@@ -911,6 +994,28 @@ function WorkspaceListView({
     const downloadable =
       entry.type === "file" ||
       (entry.type === "symlink" && entry.link?.points === "file" && shortcutReach(entry, hiddenNames) === "open");
+    if (downloadable && paneTarget !== null) {
+      items.push({
+        label: "Open in split view",
+        onClick: () => {
+          const file = paneFile(entry);
+          if (file === null || !splitView) return;
+          // The window closes first: when it stays (unsaved changes kept),
+          // nothing opens behind it.
+          void splitView.close().then((closed) => {
+            systemLogger.info("[workspace] open in split view", {
+              operation: "workspace_open_split_view",
+              kind: paneTarget.kind,
+              hostId,
+              filename: entry.name,
+              windowClosed: closed,
+            });
+            if (closed) requestFilePane({ file, beside: splitView.beside ?? null });
+          });
+        },
+        testId: "workspace-row-open-split",
+      });
+    }
     if (downloadable) {
       items.push({
         label: "Download",
@@ -1546,6 +1651,9 @@ function WorkspaceListView({
                   if (isRenaming) return;
                   handleRowClick(entry);
                 }}
+                draggable={!isRenaming && paneFile(entry) !== null ? true : undefined}
+                onDragStart={(e) => onRowDragStart(e, entry)}
+                onDragEnd={(e) => onRowDragEnd(e, entry)}
               >
                 {/* Icon — a shortcut has the curved-arrow mark, folder- or file-flavoured by its target */}
                 <span className="flex items-center justify-center">
@@ -1697,6 +1805,21 @@ export interface WorkspaceTabProps {
   emptyCopy?: string;
   /** View-only: no upload, new, rename, delete or save (e.g. a shared role for a non-admin). */
   readOnly?: boolean;
+  /**
+   * Files open in their own pane (drag a row out, or "Open in split view").
+   * Absent = they can't (the admin whole-machine Files pane).
+   */
+  splitView?: WorkspaceSplitView;
+}
+
+export interface WorkspaceSplitView {
+  /** The agent whose conversation the pane opens beside (the agent window). */
+  beside?: { hostId: number; identityKey: string } | null;
+  /**
+   * A file is going to split view: close the window holding this tab (it may
+   * ask about unsaved changes first). Resolves whether it closed.
+   */
+  close: () => Promise<boolean>;
 }
 
 // ---------------------------------------------------------------------------
@@ -1712,6 +1835,7 @@ export default function WorkspaceTab({
   introCopy,
   emptyCopy,
   readOnly = false,
+  splitView,
 }: WorkspaceTabProps): JSX.Element {
   const [currentPath, setCurrentPath] = useState<string[]>([]);
   const [openFile, setOpenFile] = useState<OpenFileState | null>(null);
@@ -1734,6 +1858,7 @@ export default function WorkspaceTab({
         introCopy={introCopy}
         emptyCopy={emptyCopy}
         readOnly={readOnly}
+        splitView={splitView}
       />
       {openFile && (
         <WorkspaceFileViewer

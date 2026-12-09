@@ -438,6 +438,13 @@ export function ProjectModal({
             hostId={hostId}
             hue={CANONICAL_HUE}
             hiddenNames={FILES_TAB_HIDDEN_NAMES}
+            splitView={{
+              close: async () => {
+                if (saving || !(await leaveEditing())) return false;
+                onOpenChange(false);
+                return true;
+              },
+            }}
             introCopy="Reference material and anything else shared with the conversations in this project."
             emptyCopy="Upload or create a file here and every agent in the project can read it."
           />
