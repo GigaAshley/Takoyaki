@@ -168,6 +168,35 @@ describe("bridgeSocketToChannel", () => {
     expect(c.destroySpy).not.toHaveBeenCalled();
   });
 
+  it("a socket that ends cleanly passes EOF through and the server's hang-up finishes it", async () => {
+    const s = fakeSock();
+    const c = fakeChannel();
+    bridgeSocketToChannel(s.sock, c.ch, "t", limits);
+    s.sock.push(null); // browser side ends cleanly
+    await tick();
+    expect(c.isEnded()).toBe(true);
+    c.serverSends("done");
+    c.serverCloses();
+    await tick();
+    s.sock.destroy();
+    await tick();
+    vi.advanceTimersByTime(5000);
+    expect(c.destroySpy).not.toHaveBeenCalled();
+    expect(Buffer.concat(s.received).toString()).toBe("done");
+  });
+
+  it("does not drain a channel that failed", async () => {
+    const { sock } = fakeSock();
+    const c = fakeChannel();
+    bridgeSocketToChannel(sock, c.ch, "t", limits);
+    c.ch.emit("error", new Error("No response from server"));
+    await tick();
+    vi.advanceTimersByTime(5000);
+    expect(c.destroySpy).not.toHaveBeenCalled();
+    expect(sshLogger.info).not.toHaveBeenCalled();
+    expect(sshLogger.warn).not.toHaveBeenCalled();
+  });
+
   it("tears down the socket when the channel errors", async () => {
     const { sock } = fakeSock();
     const c = fakeChannel();

@@ -244,7 +244,7 @@ export function getOrCreateAppPaneProxyForTarget(
     pathRewrite: buildPaneMountPathRewrite(hostId, slug),
     on: {
       // Outbound HTTP request — strip first, then audit. Same shape as
-      // serve-url/proxy-factory.ts:204-207.
+      // serve-url/proxy-factory.ts (getOrCreateProxyForTarget).
       proxyReq: (proxyReq, req) => {
         stripToAllowlist(proxyReq);
         capMediaRange(proxyReq, req);

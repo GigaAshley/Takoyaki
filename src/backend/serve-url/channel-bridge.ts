@@ -36,17 +36,21 @@ export function bridgeSocketToChannel(
   target: string,
   limits: BridgeLimits = DRAIN_LIMITS,
 ): void {
-  let channelClosed = false;
+  // Closed by the server, or failed: either way there is nothing to drain.
+  let channelDone = false;
   channel.once("close", () => {
-    channelClosed = true;
+    channelDone = true;
   });
 
   sock.pipe(channel).pipe(sock);
-  channel.on("error", () => sock.destroy());
+  channel.on("error", () => {
+    channelDone = true;
+    sock.destroy();
+  });
   sock.on("error", () => {});
 
   sock.once("close", () => {
-    if (channelClosed) return;
+    if (channelDone) return;
     channel.unpipe(sock);
     sock.unpipe(channel);
 
@@ -55,7 +59,7 @@ export function bridgeSocketToChannel(
     const startedAt = Date.now();
 
     const finish = (reason: "idle" | "max_time" | "max_bytes") => {
-      if (channelClosed) return;
+      if (channelDone) return;
       if (idleTimer !== null) clearTimeout(idleTimer);
       clearTimeout(maxTimer);
       const log = reason === "idle" ? sshLogger.info : sshLogger.warn;
