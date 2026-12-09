@@ -43,8 +43,13 @@ beforeAll(() => {
 
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
+function runScan(query: string, paths: string[], maxCount?: number): string {
+  const { command, stdin } = composeGrepCommand(query, paths, maxCount);
+  return execFileSync("sh", ["-c", command], { encoding: "utf8", input: stdin });
+}
+
 function scan(query: string, maxCount: number): number[] {
-  const out = execFileSync("sh", ["-c", composeGrepCommand(query, [file], maxCount)], { encoding: "utf8" });
+  const out = runScan(query, [file], maxCount);
   return out
     .split("\n")
     .filter((l) => l.length > 0)
@@ -67,5 +72,21 @@ describe("conversation-search scan", () => {
   it("treats the query as a fixed string, case-insensitively", () => {
     expect(scan("CHEESE IT", 10)).toEqual([8]);
     expect(scan("che.se", 10)).toEqual([]);
+  });
+
+  it("scans a path list far past the 128 KB single-argument cap", () => {
+    // ~1500 long paths ≈ 190 KB — more than one shell argument can hold. The
+    // missing ones are skipped; the real file still answers.
+    const missing = Array.from(
+      { length: 1500 },
+      (_, i) => join(dir, `${"x".repeat(100)}-${i}.jsonl`),
+    );
+    const paths = [...missing, file];
+    expect(paths.join("\n").length).toBeGreaterThan(131072);
+    const linenos = runScan("cheese", paths, 10)
+      .split("\n")
+      .filter((l) => l.length > 0)
+      .map((l) => Number(l.split("\t")[2]));
+    expect(linenos).toEqual([7, 8, 9, 10, 11]);
   });
 });

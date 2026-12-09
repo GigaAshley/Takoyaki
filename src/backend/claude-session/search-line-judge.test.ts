@@ -201,7 +201,8 @@ describe("search line judge — parity with the conversation", () => {
       const file = join(dir, "t.jsonl");
       writeFileSync(file, lines.join("\n") + "\n");
       // "type" is in every line, so the scan's filter alone decides what's kept.
-      const out = execFileSync("sh", ["-c", composeGrepCommand("type", [file], 1000)], { encoding: "utf8" });
+      const { command, stdin } = composeGrepCommand("type", [file], 1000);
+      const out = execFileSync("sh", ["-c", command], { encoding: "utf8", input: stdin });
       const kept = new Set(out.split("\n").filter(Boolean).map((l) => Number(l.split("\t")[2])));
       const judge = createSearchLineJudge();
       CASES.forEach(([label], i) => {

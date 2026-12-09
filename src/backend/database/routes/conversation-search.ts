@@ -90,7 +90,7 @@ import { sshLogger, systemLogger } from "../../utils/logger.js";
 import { resolveHostById } from "../../ssh/host-resolver.js";
 import { connectOneShot } from "../../ssh/ssh-one-shot.js";
 import { getHostSemaphore } from "../../ssh/host-semaphore-registry.js";
-import { execCommand } from "../../ssh/tmux-helper.js";
+import { execCommand, execCommandWithStdin } from "../../ssh/tmux-helper.js";
 import {
   cancelledFromPassOutput,
   composeCancelPassCommand,
@@ -344,10 +344,12 @@ export const SCAN_FILTER_AWK =
 /**
  * Build the per-host grep shell script.
  *
- * The script reads QUERY from $1, then reads each transcript path as a
- * positional argument ($2..$N). Both the query and the paths never enter
- * the shell parser as syntax — they're consumed as $-referenced argument
- * values, so shell metacharacters in either are inert.
+ * The script reads QUERY from $1 and the transcript paths from stdin, one
+ * per line. Paths go on stdin, not argv: a single remote command is one
+ * argument to the login shell, capped at 128 KB (MAX_ARG_STRLEN), and a host
+ * with ~900 agents already passes that — the shell then refuses the whole
+ * scan. Neither the query nor the paths enter the shell parser as syntax, so
+ * shell metacharacters in either are inert.
  *
  * Emits: `<mtime>\t<path>\t<lineno>\t<raw-line>\n` per kept line.
  *
@@ -360,8 +362,9 @@ export const SCAN_FILTER_AWK =
  */
 function buildGrepScript(maxCount: number = MAX_HITS_PER_FILE): string {
   return (
-    'QUERY="$1"; shift; ' +
-    'for path in "$@"; do ' +
+    'QUERY="$1"; ' +
+    'while IFS= read -r path; do ' +
+    '  [ -n "$path" ] || continue; ' +
     '  mtime=$(stat -c "%Y" "$path" 2>/dev/null || echo 0); ' +
     '  [ "$mtime" = "0" ] && continue; ' +
     '  grep -F -i -n -- "$QUERY" "$path" 2>/dev/null | ' +
@@ -384,35 +387,45 @@ export function queryAsStoredInTranscript(query: string): string {
 }
 
 /**
- * Compose the full remote command string.
+ * Compose the remote scan: the command, and the path list for its stdin.
  *
- * The shape is:
- *   sh -c '<script>' -- '<query>' '<path1>' '<path2>' ...
+ * The command is:
+ *   sh -c '<script>' -- '<query>'
  *
  * Everything past `sh -c '<script>' --` is a positional argument (the
- * shell parser inside `sh -c` sees only the script; the arguments after
- * `--` are $0..$N inside that script). Every user-controlled value is
- * ALSO single-quote-wrapped as defense-in-depth against a hypothetical
- * `execCommand` implementation change.
+ * shell parser inside `sh -c` sees only the script). The query is ALSO
+ * single-quote-wrapped as defense-in-depth against a hypothetical
+ * `execCommand` implementation change. Paths travel on stdin, one per line
+ * (see buildGrepScript for why).
  */
 function composeGrepCommand(
   query: string,
   paths: string[],
   maxCount: number = MAX_HITS_PER_FILE,
-): string {
+): { command: string; stdin: string } {
   const script = buildGrepScript(maxCount);
-  const parts = [
+  const command = [
     "sh",
     "-c",
     shellSingleQuote(script),
     "--",
     shellSingleQuote(queryAsStoredInTranscript(query)),
-    ...paths.map(shellSingleQuote),
-  ];
-  return parts.join(" ");
+  ].join(" ");
+  return { command, stdin: paths.map((p) => `${p}\n`).join("") };
 }
 
-/** Test seam: the exact remote command, so a test can run it in a real shell. */
+/** Run a composed scan on the host, the path list on stdin. */
+function runGrep(
+  conn: Parameters<typeof discoverIdentitySessionFile>[0],
+  scan: { command: string; stdin: string },
+): Promise<string> {
+  return execCommandWithStdin(
+    conn as Parameters<typeof execCommandWithStdin>[0],
+    scan.command,
+    Buffer.from(scan.stdin, "utf-8"),
+  );
+}
+
 export const __composeGrepCommandForTests = composeGrepCommand;
 
 // ---------------------------------------------------------------------------
@@ -737,8 +750,8 @@ async function attachPassages(
   if (top.length === 0) return rows;
   let hits: RawHit[];
   try {
-    const stdout = await execCommand(
-      conn as Parameters<typeof execCommand>[0],
+    const stdout = await runGrep(
+      conn,
       composeGrepCommand(
         query,
         top.map((r) => r.transcriptPath),
@@ -819,12 +832,7 @@ async function runOneHost(
     }
   }
 
-  const cmd = composeGrepCommand(query, Array.from(pathIndex.keys()));
-  // conn may be null (LOCAL branch) — execCommand's signature requires a
-  // Client. When conn is null in this route we're never called (route only
-  // wires REMOTE per candidate host), but the type system doesn't know that
-  // here. Cast conservatively.
-  const stdout = await execCommand(conn as Parameters<typeof execCommand>[0], cmd);
+  const stdout = await runGrep(conn, composeGrepCommand(query, Array.from(pathIndex.keys())));
   const hits = parseGrepOutput(stdout);
 
   // The scan is a coarse pre-filter; the line judge decides. A hit counts
@@ -1068,7 +1076,9 @@ router.post(
             }
           }, { acquireTimeoutMs: perHostTimeoutMs });
         } catch (e) {
-          sshLogger.debug("conversation-search: host skipped", {
+          // warn, not debug: a skipped host looks exactly like "no matches"
+          // to the user, so the reason has to be findable in the logs.
+          sshLogger.warn("conversation-search: host skipped — its results are missing", {
             operation: "conversation_search_host_skip",
             hostId,
             hostName,

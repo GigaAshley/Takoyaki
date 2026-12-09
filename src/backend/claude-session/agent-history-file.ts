@@ -154,9 +154,39 @@ export function pickNewestOwned(
 export type HistoryExec = (script: string) => Promise<string | null>;
 
 /**
+ * Most name bytes one lookup script carries. A remote command is a single
+ * argument to the login shell, capped at 128 KB (MAX_ARG_STRLEN); the script
+ * body is ~1 KB, so 64 KB of names leaves wide headroom.
+ */
+const MAX_NAME_BYTES_PER_SCRIPT = 64 * 1024;
+
+/** Split names into runs whose quoted form fits one script. */
+export function chunkNamesForScript(
+  names: readonly string[],
+  maxBytes: number = MAX_NAME_BYTES_PER_SCRIPT,
+): string[][] {
+  const chunks: string[][] = [];
+  let cur: string[] = [];
+  let bytes = 0;
+  for (const n of names) {
+    const cost = shellSingleQuote(n).length + 1;
+    if (cur.length > 0 && bytes + cost > maxBytes) {
+      chunks.push(cur);
+      cur = [];
+      bytes = 0;
+    }
+    cur.push(n);
+    bytes += cost;
+  }
+  if (cur.length > 0) chunks.push(cur);
+  return chunks;
+}
+
+/**
  * Batched lookup over any exec channel (ssh2 client, fleet-status SshChannel).
  * Throws on transport failure / timeout so callers can tell "not found"
- * (null entry) from "couldn't look".
+ * (null entry) from "couldn't look". A long name list runs as several
+ * scripts, one after another, under the one timeout.
  */
 export async function findAgentHistoryFilesVia(
   exec: HistoryExec,
@@ -165,9 +195,18 @@ export async function findAgentHistoryFilesVia(
   const names = identityNames.filter((n) => SAFE_NAME_RE.test(n));
   if (names.length === 0) return pickNewestOwned(identityNames, []);
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const runAll = async (): Promise<AgentHistoryRecord[]> => {
+    const records: AgentHistoryRecord[] = [];
+    for (const chunk of chunkNamesForScript(names)) {
+      const stdout = await exec(buildAgentHistoryScript(chunk));
+      if (stdout === null) throw new Error("agent-history lookup: exec returned null");
+      records.push(...parseAgentHistoryStdout(stdout));
+    }
+    return records;
+  };
   try {
-    const stdout = await Promise.race([
-      exec(buildAgentHistoryScript(names)),
+    const records = await Promise.race([
+      runAll(),
       new Promise<never>((_, reject) => {
         timer = setTimeout(
           () => reject(new Error(`agent-history lookup timeout after ${DISCOVERY_EXEC_TIMEOUT_MS}ms`)),
@@ -175,14 +214,12 @@ export async function findAgentHistoryFilesVia(
         );
       }),
     ]);
-    if (stdout === null) throw new Error("agent-history lookup: exec returned null");
-    return pickNewestOwned(identityNames, parseAgentHistoryStdout(stdout));
+    return pickNewestOwned(identityNames, records);
   } finally {
     if (timer) clearTimeout(timer);
   }
 }
 
-/** Batched lookup over an ssh2 client. Throws on transport failure. */
 export function findAgentHistoryFiles(
   conn: Client,
   identityNames: readonly string[],

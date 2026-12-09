@@ -144,6 +144,10 @@ vi.mock("../../ssh/ssh-one-shot.js", () => ({
 
 vi.mock("../../ssh/tmux-helper.js", () => ({
   execCommand: (conn: unknown, cmd: string) => execCommandMock(conn, cmd),
+  // The scan sends its path list on stdin; tests see the command plus the
+  // list appended, so a call still names the files it scans.
+  execCommandWithStdin: (conn: unknown, cmd: string, stdin: Buffer) =>
+    execCommandMock(conn, `${cmd}\n${stdin.toString("utf-8")}`),
 }));
 
 // ---------------------------------------------------------------------------
