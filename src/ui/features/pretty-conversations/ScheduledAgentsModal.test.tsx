@@ -1357,6 +1357,13 @@ describe("ScheduledAgentsModal: schedule round-trips", () => {
     });
   });
 
+  it("\"Only on\" isn't offered on Weekly, which already runs on one day", async () => {
+    await openEdit({ type: "daily", at: "09:00", timezone: "Europe/Paris" });
+    expect(screen.getByText("Only on")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("scheduled-task-type-weekly"));
+    expect(screen.queryByText("Only on")).not.toBeInTheDocument();
+  });
+
   it("switching the kind and back is no change", async () => {
     await openEdit({ type: "daily", at: "09:00", timezone: "Europe/Paris" });
     fireEvent.click(screen.getByTestId("scheduled-task-type-weekly"));

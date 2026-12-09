@@ -305,7 +305,7 @@ describe("format v2 — switchScheduleKind", () => {
   it("carries the days gate only into kinds that show it", () => {
     const from: FormSchedule = { type: "daily", at: ["09:00", "10:00"], days: ["mon"], count: 3 };
     expect(switchScheduleKind(from, "interval")).toEqual({ type: "interval", n: 30, u: "m", days: ["mon"] });
-    expect(switchScheduleKind(from, "weekly")).toHaveProperty("days", ["mon"]);
+    expect(switchScheduleKind(from, "weekly")).not.toHaveProperty("days");
     expect(switchScheduleKind(from, "monthly")).not.toHaveProperty("days");
     expect(switchScheduleKind(from, "yearly")).not.toHaveProperty("days");
     expect(switchScheduleKind(from, "one_shot")).not.toHaveProperty("days");

@@ -376,7 +376,7 @@ export function hydrateFormSchedule(sched: unknown, zone: string = myTimeZone())
 }
 
 /** Fresh form state for a kind picked in a type switcher. The day-of-week
- *  gate carries across the kinds that offer it (interval, daily, weekly);
+ *  gate carries across the kinds that offer it (interval, daily);
  *  everything else resets. */
 export function switchScheduleKind(prev: FormSchedule, next: FormSchedule["type"]): FormSchedule {
   if (next === prev.type) return prev;
@@ -387,7 +387,7 @@ export function switchScheduleKind(prev: FormSchedule, next: FormSchedule["type"
   else if (next === "monthly") fresh = { type: "monthly", day: 1, at: "09:00" };
   else if (next === "yearly") fresh = { type: "yearly", date: defaultYearlyDate(), at: "09:00" };
   else fresh = { type: "daily", at: "09:00" };
-  const offersDays = next === "interval" || next === "daily" || next === "weekly";
+  const offersDays = next === "interval" || next === "daily";
   if (offersDays && prev.type !== "one_shot" && prev.days !== undefined) fresh.days = prev.days;
   return fresh;
 }
@@ -1319,9 +1319,10 @@ export function ScheduleWhenFields({
         </>
       )}
 
-      {/* Offered on interval / daily / weekly; shown on another kind only
+      {/* Offered on interval / daily — weekly already runs on one day, so a
+          gate there is a no-op or never fires. Shown on another kind only
           when its stored schedule already carries a days gate. */}
-      {(fs.type === "interval" || fs.type === "daily" || fs.type === "weekly" || gateDays !== undefined) && (
+      {(fs.type === "interval" || fs.type === "daily" || gateDays !== undefined) && (
         <RestrictToDaysChips
           days={gateDays}
           onChange={(next) => onChange({ ...fs, days: next } as FormSchedule)}
