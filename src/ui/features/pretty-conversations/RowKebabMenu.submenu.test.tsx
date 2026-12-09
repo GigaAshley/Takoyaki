@@ -129,3 +129,35 @@ describe("RowKebabMenu submenus", () => {
     });
   });
 });
+
+describe("RowKebabMenu submenu focus on a phone", () => {
+  beforeEach(() => {
+    mobileState.isMobile = true;
+  });
+
+  it("drilling in focuses Back; Back focuses the parent again", async () => {
+    const user = userEvent.setup();
+    render(<RowKebabMenu items={menuItems(() => {})} />);
+    await user.click(screen.getByTestId("row-kebab-trigger"));
+    await user.click(await screen.findByTestId("move-to"));
+
+    const back = await screen.findByTestId("row-kebab-submenu-back");
+    expect(document.activeElement).toBe(back);
+
+    await user.click(back);
+    const parent = await screen.findByTestId("move-to");
+    expect(document.activeElement).toBe(parent);
+  });
+
+  it("keyboard: Enter drills in, arrows move within the submenu", async () => {
+    const user = userEvent.setup();
+    render(<RowKebabMenu items={menuItems(() => {})} />);
+    await user.click(screen.getByTestId("row-kebab-trigger"));
+    const parent = await screen.findByTestId("move-to");
+    parent.focus();
+    await user.keyboard("{Enter}");
+    expect(document.activeElement).toBe(await screen.findByTestId("row-kebab-submenu-back"));
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(screen.getByTestId("move-pinned"));
+  });
+});

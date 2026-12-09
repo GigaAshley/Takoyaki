@@ -252,22 +252,45 @@ function KebabMenuItems({
   contentClass: string;
   kitStyle: React.CSSProperties | undefined;
 }): React.JSX.Element {
-  // Phone only: the submenu parent drilled into (by label), or null for the
-  // top level.
-  const [drilled, setDrilled] = React.useState<string | null>(null);
-  const drilledItem = isPhone && drilled !== null
-    ? items.find((i) => i.label === drilled && i.submenu && i.submenu.length > 0)
+  // Phone only: the index of the submenu parent drilled into, or null for
+  // the top level.
+  const [drilled, setDrilled] = React.useState<number | null>(null);
+  const candidate = drilled !== null ? items[drilled] : undefined;
+  const drilledItem = isPhone && candidate?.submenu && candidate.submenu.length > 0
+    ? candidate
     : undefined;
+  // Leaving phone width while drilled in drops back to the top level, so
+  // narrowing again later doesn't reopen a stale submenu.
+  React.useEffect(() => {
+    if (!isPhone) setDrilled(null);
+  }, [isPhone]);
+  // The row that was selected is the one that disappears on a swap, so
+  // focus moves on to keep keyboard and screen-reader navigation in the
+  // menu: onto Back after drilling in, back onto the parent after Back.
+  const backRef = React.useRef<HTMLDivElement>(null);
+  const parentRefs = React.useRef(new Map<number, HTMLDivElement>());
+  const returnTo = React.useRef<number | null>(null);
+  const isDrilled = drilledItem !== undefined;
+  React.useEffect(() => {
+    if (isDrilled) {
+      backRef.current?.focus();
+    } else if (returnTo.current !== null) {
+      parentRefs.current.get(returnTo.current)?.focus();
+      returnTo.current = null;
+    }
+  }, [isDrilled]);
   return (
     <>
       {drilledItem ? (
         <>
           <DropdownMenuItem
+            ref={backRef}
             data-testid="row-kebab-submenu-back"
             onSelect={(e) => {
               // Stay open — Back returns to the top level, it doesn't close.
               e.preventDefault();
               systemLogger.info("row menu: submenu back", { operation: "row_menu_submenu_back", submenu: drilledItem.label });
+              returnTo.current = drilled;
               setDrilled(null);
             }}
             onClick={(e) => {
@@ -283,7 +306,7 @@ function KebabMenuItems({
             <SubmenuItem key={sub.testId ?? `${subIdx}:${sub.label}`} sub={sub} />
           ))}
         </>
-      ) : items.map((item) => {
+      ) : items.map((item, index) => {
         if (item.submenu && item.submenu.length > 0 && isPhone) {
           // Phone: no room for a flyout beside the menu — the parent drills
           // in, swapping this menu's content for the submenu's items.
@@ -293,11 +316,15 @@ function KebabMenuItems({
               disabled={item.disabled}
               data-testid={item.testId}
               data-danger={item.danger ? "true" : undefined}
+              ref={(el) => {
+                if (el) parentRefs.current.set(index, el);
+                else parentRefs.current.delete(index);
+              }}
               data-submenu-parent=""
               onSelect={(e) => {
                 e.preventDefault();
                 systemLogger.info("row menu: submenu drill-in", { operation: "row_menu_submenu_drill", submenu: item.label, count: item.submenu?.length ?? 0 });
-                setDrilled(item.label);
+                setDrilled(index);
               }}
               onClick={(e) => {
                 e.stopPropagation();
