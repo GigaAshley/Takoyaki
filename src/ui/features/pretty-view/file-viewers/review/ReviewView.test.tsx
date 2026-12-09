@@ -119,4 +119,24 @@ describe("ReviewView", () => {
     fireEvent.keyDown(screen.getByTestId("review-edit-text"), { key: "Enter", shiftKey: true });
     expect(onText).toHaveBeenLastCalledWith("{~~one~>two~~}\n");
   });
+
+  it("tapping a note opens its row with the cursor in the note; its ✕ only clears it", () => {
+    render(<Harness initial={"one {>>too soon<<}\n"} onText={onText} />);
+    fireEvent.click(screen.getByTestId("review-note-text"));
+    const note = screen.getByTestId("review-edit-note");
+    expect(document.activeElement).toBe(note);
+    fireEvent.change(note, { target: { value: "much too soon" } });
+    fireEvent.click(screen.getByTestId("review-edit-done"));
+    expect(onText).toHaveBeenLastCalledWith("one {>>much too soon<<}\n");
+
+    fireEvent.click(screen.getByLabelText("Clear the note"));
+    expect(onText).toHaveBeenLastCalledWith("one\n");
+    expect(screen.queryByTestId("review-edit-note")).toBeNull();
+  });
+
+  it("a note in a read-only review can't be opened", () => {
+    render(<ReviewView filename="d.md" content={"one {>>n<<}\n"} onChange={onText} readOnly />);
+    fireEvent.click(screen.getByTestId("review-note-text"));
+    expect(screen.queryByTestId("review-edit-note")).toBeNull();
+  });
 });

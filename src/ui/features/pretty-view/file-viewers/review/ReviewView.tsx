@@ -137,6 +137,8 @@ interface RowProps {
   disabled: boolean;
   /** This row is open for rewording. */
   editing: boolean;
+  /** The open box starts with the cursor in the note (it was opened from the note). */
+  focusNote: boolean;
   /** The open row's wording and note ("" on every other row). */
   editText: string;
   editNote: string;
@@ -149,7 +151,7 @@ interface RowProps {
 
 interface RowActions {
   strike: (index: number) => void;
-  startEdit: (index: number) => void;
+  startEdit: (index: number, focusNote?: boolean) => void;
   setEditText: (text: string) => void;
   setEditNote: (text: string) => void;
   done: () => void;
@@ -166,6 +168,7 @@ const ReviewRow = memo(function ReviewRow({
   locked,
   disabled,
   editing,
+  focusNote,
   editText,
   editNote,
   mic,
@@ -259,7 +262,7 @@ const ReviewRow = memo(function ReviewRow({
         {editing ? (
           <div className="flex flex-col gap-1.5">
             <KitTextarea
-              autoFocus
+              autoFocus={applies || !focusNote}
               value={editText}
               onChange={(e) => actions.setEditText(e.target.value)}
               onKeyDown={(e) => keys(e, !isLine)}
@@ -270,6 +273,7 @@ const ReviewRow = memo(function ReviewRow({
             />
             {applies ? null : (
               <KitTextarea
+                autoFocus={focusNote}
                 value={editNote}
                 onChange={(e) => actions.setEditNote(e.target.value)}
                 onKeyDown={(e) => keys(e, false)}
@@ -334,7 +338,22 @@ const ReviewRow = memo(function ReviewRow({
                 )}
                 data-testid="review-note"
               >
-                <span className="flex-1">{it.note}</span>
+                {/* A tap on the note opens the row with the cursor in its note. */}
+                <span
+                  role={locked ? undefined : "button"}
+                  tabIndex={locked ? undefined : 0}
+                  onClick={() => actions.startEdit(i, true)}
+                  onKeyDown={(e) => {
+                    if (!locked && (e.key === "Enter" || e.key === " ")) {
+                      e.preventDefault();
+                      actions.startEdit(i, true);
+                    }
+                  }}
+                  data-testid="review-note-text"
+                  className={cn("flex-1", !locked && "cursor-text")}
+                >
+                  {it.note}
+                </span>
                 {locked ? null : (
                   <button
                     type="button"
@@ -408,6 +427,7 @@ export function ReviewView({ filename, content, onChange, disabled = false, read
 
   // One row open for rewording at a time; its wording and note live here.
   const [editing, setEditing] = useState<number | null>(null);
+  const [focusNote, setFocusNote] = useState(false);
   const [editText, setEditText] = useState("");
   const [editNote, setEditNote] = useState("");
   const editRef = useRef({ editing, editText, editNote });
@@ -560,7 +580,7 @@ export function ReviewView({ filename, content, onChange, disabled = false, read
         const it = itemsOf(docRef.current)[index];
         if (it) change(index, { removed: !it.removed });
       },
-      startEdit: (index) => {
+      startEdit: (index, toNote = false) => {
         if (lockedRef.current) return;
         if (editRef.current.editing !== null) {
           closeRowMic(true);
@@ -568,6 +588,7 @@ export function ReviewView({ filename, content, onChange, disabled = false, read
         }
         const it = itemsOf(docRef.current)[index];
         openedWith.current = it.text;
+        setFocusNote(toNote && !applies);
         setEditing(index);
         setEditText(it.text);
         setEditNote(it.note ?? "");
@@ -660,6 +681,7 @@ export function ReviewView({ filename, content, onChange, disabled = false, read
             locked={locked}
             disabled={disabled}
             editing={editing === i}
+            focusNote={editing === i && focusNote}
             editText={editing === i ? editText : ""}
             editNote={editing === i ? editNote : ""}
             mic={locked ? "idle" : micFor(i)}
