@@ -308,11 +308,35 @@ class Lock:
 def agent_label(name):
     """An agent as a person reads it in a reason: its quoted task line, else its display name,
     else "a conversation" — never its identity name (the app names agents the same way)."""
-    fm = frontmatter(os.path.join(IDENTITIES, name, name + ".md")) or {}
-    if fm.get("task"):
-        return '"%s"' % fm["task"]
+    path = os.path.join(IDENTITIES, name, name + ".md")
+    fm = frontmatter(path) or {}
+    task = raw_task(path)
+    if task:
+        return '"%s"' % task
     shown = fm.get("displayName")
     return shown if shown and shown != name else "a conversation"
+
+
+def raw_task(path):
+    """The `task:` line as written: free prose, so a `#` in it is kept (frontmatter() would
+    cut it as a comment)."""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            lines = f.read(65536).splitlines()
+    except OSError:
+        return None
+    if not lines or lines[0].rstrip() != "---":
+        return None
+    for ln in lines[1:]:
+        if ln.rstrip() == "---":
+            break
+        m = re.match(r"^task:\s*(.*?)\s*$", ln)
+        if m:
+            v = m.group(1)
+            if len(v) >= 2 and v[0] in "\"'" and v[-1] == v[0]:
+                v = v[1:-1]
+            return v or None
+    return None
 
 
 def frontmatter(path, cap=65536):

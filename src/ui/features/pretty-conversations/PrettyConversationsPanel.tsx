@@ -1996,11 +1996,11 @@ export function PrettyConversationsPanel({
   // The archive call itself. The row stays, greyed with "Archiving…", until the machine
   // has taken it (then it goes) or refused it (then it stays, and the user is told —
   // straight away while this still asks, or by the mark on the row after).
-  const commitArchive = async (hostIdNum: number, identityKey: string, label?: string) => {
+  const commitArchive = async (hostIdNum: number, identityKey: string, label: string) => {
     const clearMark = markArchivingHere(hostIdNum, "agent", identityKey);
     try {
       const answer = await archiveIdentity(hostIdNum, identityKey, () => {
-        toast(`Still archiving ${label ?? "a conversation"}`, { description: "The host is still working on it." });
+        toast(`Still archiving ${label}`, { description: "The host is still working on it." });
       });
       const ended = await whenMachineDone(hostIdNum, answer);
       clearMark();

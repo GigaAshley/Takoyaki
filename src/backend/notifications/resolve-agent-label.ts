@@ -37,7 +37,8 @@ export interface AgentLabel {
 const NAME_MAX_LEN = 80;
 const FALLBACK = "A conversation";
 
-export const LABEL_TTL_MS = 10 * 60_000;
+// Short: task lines change often (a new agent's "Untitled conversation" is replaced within minutes).
+export const LABEL_TTL_MS = 60_000;
 const REMOTE_READ_TIMEOUT_MS = 5000;
 
 const MXID_PATTERN = /^@([^:]+):(.+)$/;

@@ -797,7 +797,7 @@ export function IdentityModal({
   // The task line is the title; the name is a quiet reference line under the roles and
   // project — it's only for pointing another agent at this one, never the headline.
   // With no task line, the display name stands in as the title.
-  const titleText = identity.task || identity.displayName;
+  const titleText = agentTitle(identity);
   const titleClass = "text-[24px] max-sm:text-[21px] font-bold tracking-[-0.025em] leading-[1.2]";
   const hero = (
     <div className="px-6 max-sm:px-5 pb-4 flex gap-[18px] max-sm:gap-3.5 items-center max-sm:items-start flex-shrink-0" data-testid="identity-modal-hero">

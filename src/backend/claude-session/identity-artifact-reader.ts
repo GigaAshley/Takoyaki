@@ -3266,7 +3266,7 @@ export async function readAppIconFile(
   // round-trips (rare, but possible during a sweep tick or app removal
   // in-flight). When that happens, `sftpReadFile` throws with an
   // ENOENT-shaped error. Route-level `catch` maps THAT throw to 502
-  // ("app home box unreachable") — but the file is genuinely absent,
+  // ("app home host unreachable") — but the file is genuinely absent,
   // so the accurate code is 404. Catch ENOENT-shaped errors here and
   // return null (route maps null → 404); rethrow other errors (route
   // maps thrown → 502). Detection is duck-typed on the string / code:

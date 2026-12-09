@@ -16,7 +16,14 @@ const FALLBACK = "A conversation";
 function shownDisplayName(a: AgentLabelSource): string | null {
   const name = a.displayName?.trim();
   if (!name) return null;
-  if (a.identityKey && name === a.identityKey) return null;
+  const key = a.identityKey;
+  if (key) {
+    if (name === key) return null;
+    // The server fills a missing displayName with the identity name, capitalised. A
+    // one-word name ("Duet") reads as a name either way; a made-up compound one
+    // ("Nickel-box-maintainer-6") is the internal name and never shown.
+    if (key.includes("-") && name === key.charAt(0).toUpperCase() + key.slice(1)) return null;
+  }
   return name;
 }
 
@@ -44,6 +51,7 @@ export function agentInSentence(
 
 /** A task line cut to fit a one-line card, with an ellipsis when it was cut. */
 export function shortAgentTitle(a: AgentLabelSource | null | undefined, max = 30): string {
-  const full = agentTitle(a);
-  return full.length <= max ? full : `${full.slice(0, max - 1).trimEnd()}…`;
+  // Count characters, not UTF-16 units, so a cut never splits an emoji.
+  const chars = Array.from(agentTitle(a));
+  return chars.length <= max ? chars.join("") : `${chars.slice(0, max - 1).join("").trimEnd()}…`;
 }

@@ -13,6 +13,14 @@ describe("agent labels", () => {
     expect(agentTitle({ task: null, displayName: "aster-engineer-1", identityKey: "aster-engineer-1" })).toBe(
       "A conversation",
     );
+    // As the server sends it with no displayName: the identity name, capitalised.
+    expect(agentInSentence({ displayName: "Aster-engineer-1", identityKey: "aster-engineer-1" }, "start")).toBe(
+      "A conversation",
+    );
+  });
+
+  it("keeps a one-word display name that matches the identity name", () => {
+    expect(agentTitle({ displayName: "Duet", identityKey: "duet" })).toBe("Duet");
   });
 
   it("keeps the new-agent placeholder as a task line", () => {
@@ -31,5 +39,7 @@ describe("agent labels", () => {
     const cut = shortAgentTitle({ task: "Pantheon: setup plan and the billing migration" });
     expect(cut.length).toBeLessThanOrEqual(30);
     expect(cut.endsWith("…")).toBe(true);
+    const emoji = shortAgentTitle({ task: `${"a".repeat(28)}🚀🚀 and more` });
+    expect(emoji).toBe(`${"a".repeat(28)}🚀…`);
   });
 });
