@@ -1023,7 +1023,7 @@ def do_agent_unarchive(args, entry, save_plan):
         raise Refused("archive_not_found", "that agent isn't in the archive")
     md = os.path.join(live if still_archiving else arch, name + ".md")
     if not os.path.isfile(md):
-        raise Refused("identity_unreadable", "the archived agent file %s.md is missing" % name)
+        raise Refused("identity_unreadable", "that agent's file is missing from the archive")
     missing = [ro for ro in fm_roles(md) if not os.path.isdir(os.path.join(ROLES, ro)) or claim_of(os.path.join(ROLES, ro)) is not None]
     if missing:
         raise Refused("missing_roles", "un-archive role(s) %s first; this agent depends on them" % ", ".join(missing),
