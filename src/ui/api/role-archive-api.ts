@@ -20,7 +20,7 @@ export async function getRoleArchivePreflight(hostId: number, roleName: string):
       { followUp: "none" },
     ),
   );
-  if (!answer.done) throw new Error("the machine didn't answer in time; try again");
+  if (!answer.done) throw new Error("the host didn't answer in time; try again");
   return answer.result.result;
 }
 

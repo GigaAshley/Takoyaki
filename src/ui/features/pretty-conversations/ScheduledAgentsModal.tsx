@@ -244,6 +244,8 @@ export function ScheduledAgentsModal({
   );
   // A new task can only go to a machine that can run agents.
   const agentHosts = useMemo(() => flatHosts.filter((h) => h.canHostAgents === true), [flatHosts]);
+  // A host's name only shows to someone with more than one host.
+  const severalHosts = agentHosts.length > 1;
 
   // The open task, read live from the list so a background refresh updates
   // its status. If a refresh leaves it out because its machine didn't
@@ -494,7 +496,7 @@ export function ScheduledAgentsModal({
   const filterRoleLabel = roleFilter
     ? (roleNames.get(roleFilter.hostId)?.get(roleFilter.role) ?? roleDisplayName(roleFilter.role))
     : "";
-  const filterHostLabel = roleFilter
+  const filterHostLabel = roleFilter && severalHosts
     ? (flatHosts.find((h) => parseInt(String(h.id), 10) === roleFilter.hostId)?.name ?? "")
     : "";
   const multiMachine = groups.length > 1;
@@ -579,7 +581,7 @@ export function ScheduledAgentsModal({
             className="flex-1"
             data-testid="scheduled-agents-modal-role-filter-empty"
             title={`No scheduled conversations with ${filterRoleLabel}`}
-            body="None of your scheduled conversations take this role on this machine yet."
+            body="None of your scheduled conversations take this role on this host yet."
             action={newButton}
           />
         ) : visibleGroups.length === 0 ? (
@@ -625,7 +627,7 @@ export function ScheduledAgentsModal({
   );
 
   // ── One level deeper ───────────────────────────────────────────────────
-  const deepHead = (title: string, subtitle: string) => (
+  const deepHead = (title: string, subtitle?: string) => (
     <ModalHead
       title={title}
       subtitle={subtitle}
@@ -671,7 +673,7 @@ export function ScheduledAgentsModal({
       </>
     ) : (
       <>
-        {deepHead(prettifyScheduledAgentName(deepRow.name), `On ${deepRow.host}`)}
+        {deepHead(prettifyScheduledAgentName(deepRow.name), severalHosts ? `On ${deepRow.host}` : undefined)}
         <ScheduledTaskView
           key={keyOf(deepRow)}
           task={deepRow}

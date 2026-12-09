@@ -1019,21 +1019,21 @@ export class InstanceWideEngine {
     let targets: ItemTargets = "all";
     if (lists.targets !== "all") {
       const bad = Array.isArray(lists.targets) ? unknown(lists.targets) : [];
-      if (bad.length > 0) throw new PromoteError("bad_machines", `unknown machine: ${bad.join(", ")}`);
+      if (bad.length > 0) throw new PromoteError("bad_machines", `unknown host: ${bad.join(", ")}`);
       const picked = Array.isArray(lists.targets) ? [...new Set(lists.targets)] : [];
       // Instance-wide means kept in step on more than one machine. To keep
       // it on one, stop sharing it instead (removeItem with keepOn).
       if (picked.length < 2) {
-        throw new PromoteError("bad_machines", "pick at least two machines, or every machine");
+        throw new PromoteError("bad_machines", "pick at least two hosts, or every host");
       }
       targets = picked.sort((a, b) => Number(a) - Number(b));
     }
     const writeBack = [...new Set(lists.writeBack)].sort((a, b) => Number(a) - Number(b));
     const badWb = unknown(writeBack);
-    if (badWb.length > 0) throw new PromoteError("bad_machines", `unknown machine: ${badWb.join(", ")}`);
+    if (badWb.length > 0) throw new PromoteError("bad_machines", `unknown host: ${badWb.join(", ")}`);
     const outside = writeBack.filter((id) => !targetsInclude(targets, id));
     if (outside.length > 0) {
-      throw new PromoteError("bad_machines", "a machine can only write back an item it gets");
+      throw new PromoteError("bad_machines", "a host can only write back an item it gets");
     }
     return { targets, writeBack };
   }
@@ -1088,9 +1088,9 @@ export class InstanceWideEngine {
       const state = await this.store.loadState();
       const current = new Set((await this.deps.listMachines()).map((m) => m.machineId));
       if (opts.keepOn !== undefined) {
-        if (!current.has(opts.keepOn)) throw new PromoteError("bad_machines", `unknown machine: ${opts.keepOn}`);
+        if (!current.has(opts.keepOn)) throw new PromoteError("bad_machines", `unknown host: ${opts.keepOn}`);
         if (!targetsInclude(machinesOf(state.items[key]).targets, opts.keepOn)) {
-          throw new PromoteError("bad_machines", "it can only stay on a machine it goes to");
+          throw new PromoteError("bad_machines", "it can only stay on a host it goes to");
         }
       }
       const pending = Object.entries(state.machines)

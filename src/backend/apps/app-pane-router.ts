@@ -163,7 +163,7 @@ router.all(
       });
       return res
         .status(403)
-        .json({ error: "app home box unreachable" });
+        .json({ error: "app home host unreachable" });
     }
     // The URL id may be another user's row for the same box; from here on
     // everything is keyed by the caller's own row.
@@ -180,7 +180,7 @@ router.all(
     if (!allowed) {
       return res
         .status(403)
-        .json({ error: "app home box unreachable" });
+        .json({ error: "app home host unreachable" });
     }
 
     // (vi) CSRF gate (D-13). Distinct 403 body from (iv)/(v) — the CSRF

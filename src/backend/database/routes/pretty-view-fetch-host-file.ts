@@ -787,7 +787,7 @@ function errorTextBody(errorClass: string): string {
       return "host_busy: every connection to this host is in use — try again in a moment";
     case "host_unreachable":
     default:
-      return "host_unreachable: the box may be offline or the SSH channel is down";
+      return "host_unreachable: the host may be offline or the SSH channel is down";
   }
 }
 

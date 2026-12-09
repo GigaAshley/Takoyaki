@@ -98,6 +98,7 @@
 import {
   memo,
   useCallback,
+  useContext,
   type ComponentProps,
   type CSSProperties,
   type DragEvent,
@@ -131,6 +132,7 @@ import {
 } from "@/lib/identity-roles";
 import { AvatarImage } from "@/components/avatar-image";
 import { agentInSentence } from "@/lib/agent-label";
+import { SeveralAgentHostsContext } from "@/lib/agent-hosts";
 
 // The row's actions live in a RowKebabMenu inside the row body: ⋮ on hover
 // and right-click on desktop; press-and-hold on touch screens, where the ⋮ is
@@ -185,11 +187,10 @@ function setTitleIfOverflowing(e: React.MouseEvent<HTMLElement>): void {
 function setRowTooltip(
   displayName: string | null | undefined,
   task: string | null | undefined,
-  unreachableMachine?: string | null,
+  down?: string | null,
 ): (e: React.MouseEvent<HTMLElement>) => void {
   return (e) => {
     const rowEl = e.currentTarget;
-    const down = unreachableMachine ? `${unreachableMachine} isn't reachable right now` : null;
     if (!displayName) {
       if (down) rowEl.title = down;
       else rowEl.removeAttribute("title");
@@ -200,6 +201,12 @@ function setRowTooltip(
     const base = task && overflowing ? `${displayName}\n${task}` : displayName;
     rowEl.title = down ? `${base}\n${down}` : base;
   };
+}
+
+/** What a row says when its host can't be reached: the host by name only
+ *  when the person has more than one. */
+export function unreachableLine(hostName: string | null | undefined, severalHosts: boolean): string {
+  return severalHosts && hostName ? `${hostName} isn't reachable right now` : "This conversation failed to load";
 }
 
 function PrettyConversationRowImpl({
@@ -358,6 +365,9 @@ function PrettyConversationRowImpl({
   // `identity` arrives resolved (resolveRowIdentity below: hostId-scoped
   // byHostKey first, bare-name byKey fallback).
   const isRdp = row.rdpHostRow === true;
+  // The host's name only shows to someone with more than one host.
+  const severalHosts = useContext(SeveralAgentHostsContext);
+  const shownHostName = severalHosts ? row.host?.name : undefined;
 
   // Host.id is a string in the fork's ui-types; we convert with parseInt
   // (same shape AppShell uses at openTab hostId derivation). Consumed by
@@ -756,7 +766,7 @@ function PrettyConversationRowImpl({
         onMouseEnter={setRowTooltip(
           identity?.displayName,
           identity?.task,
-          row.hostUnreachable === true ? (row.host?.name ?? "This machine") : null,
+          row.hostUnreachable === true ? unreachableLine(row.host?.name, severalHosts) : null,
         )}
         onDragStart={onRowDragStart}
         style={{ ...bodyStyle, ...touch.style }}
@@ -861,15 +871,16 @@ function PrettyConversationRowImpl({
           {identity?.task ? (
             <>
               <span className="pv-label">{identity.task}</span>
-              <span className="pv-ai-title">
-                {/* No roles: the machine name instead, as the no-task
-                    branch's parenthetical does. */}
-                {identityRolesLabel(identity) ? (
+              {/* No roles: the host's name instead (only with more than one
+                  host), as the no-task branch's suffix does; with neither,
+                  no second line. */}
+              {identityRolesLabel(identity) ? (
+                <span className="pv-ai-title">
                   <strong>{identityRolesLabel(identity)}</strong>
-                ) : (
-                  row.host?.name
-                )}
-              </span>
+                </span>
+              ) : shownHostName ? (
+                <span className="pv-ai-title">{shownHostName}</span>
+              ) : null}
             </>
           ) : (
             <>
@@ -883,15 +894,18 @@ function PrettyConversationRowImpl({
                   // RDP rows get no suffix (their title IS the host), and a
                   // suffix identical to the title is dropped rather than
                   // shown twice.
+                  // The host's name only shows with more than one host, and
+                  // after a dot rather than in brackets.
                   if (isRdp) return null;
                   const rolesLabel = identity ? identityRolesLabel(identity) : "";
-                  const suffix = rolesLabel || row.host?.name;
+                  const suffix = rolesLabel || shownHostName;
                   const title = identity ? identity.displayName : row.label;
                   const duplicatesTitle =
                     suffix?.trim().toLowerCase() === title?.trim().toLowerCase();
-                  return suffix && !duplicatesTitle ? (
-                    <span className="pv-hostname-suffix"> ({suffix})</span>
-                  ) : null;
+                  if (!suffix || duplicatesTitle) return null;
+                  return (
+                    <span className="pv-hostname-suffix">{rolesLabel ? ` (${suffix})` : ` · ${suffix}`}</span>
+                  );
                 })()}
               </span>
               {aiTitle !== null ? (

@@ -229,7 +229,7 @@ export function NewRoleView({
       });
       setSubmitError(
         err instanceof RoleAlreadyExistsError
-          ? `A role named "${title}" could not be created on ${selectedHost.name}.`
+          ? `Couldn't create the role "${title}".`
           : err instanceof Error
             ? err.message
             : "Couldn't create the role.",

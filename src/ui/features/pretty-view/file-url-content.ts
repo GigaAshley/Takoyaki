@@ -18,13 +18,13 @@ import { isSkynetFileUrl } from "./file-url";
  */
 export const FILE_URL_DISPATCH_RE = /^https:\/\/[^/]+\/file\//;
 
+/** Host segment of a Skynet file URL: ".workspace" marks a Files-tab file. */
+const FILE_URL_HOSTNAME_RE = /^https?:\/\/[^/]+\/file\/([a-zA-Z0-9._-]+)\//;
+
 /** True for a Skynet file URL (any https Skynet, or this origin's). */
 function isHostFileUrl(url: string): boolean {
   return FILE_URL_DISPATCH_RE.test(url) || isSkynetFileUrl(url);
 }
-
-/** Host segment of a Skynet file URL, for the permission-denied copy. */
-const FILE_URL_HOSTNAME_RE = /^https?:\/\/[^/]+\/file\/([a-zA-Z0-9._-]+)\//;
 
 /**
  * Monotonic mtime sentinel. Two sub-millisecond reads would collide on
@@ -45,7 +45,7 @@ export type FileErrorCopy = { heading: string; body: string };
 export const FILE_URL_ERROR_COPY: Record<string, FileErrorCopy> = {
   host_unreachable: {
     heading: "Host unreachable",
-    body: "The box may be offline or the SSH channel is down. Try again in a moment.",
+    body: "It may be offline or the SSH channel is down. Try again in a moment.",
   },
   not_found: {
     heading: "File not found",
@@ -73,7 +73,7 @@ export const FILE_URL_ERROR_COPY: Record<string, FileErrorCopy> = {
   },
   unknown_host: {
     heading: "Unknown host",
-    body: "That host is not registered on this server, or you don't have access to it.",
+    body: "It isn't set up in the app.",
   },
   ssh_timeout: {
     heading: "SSH timeout",
@@ -81,7 +81,7 @@ export const FILE_URL_ERROR_COPY: Record<string, FileErrorCopy> = {
   },
   host_busy: {
     heading: "Host busy",
-    body: "Every connection to that machine is in use right now. Try again in a moment.",
+    body: "Every connection to it is in use right now. Try again in a moment.",
   },
   invalid_hostname: {
     heading: "Invalid hostname",
@@ -106,18 +106,16 @@ export function describeFileUrlError(errorClass: string, url: string): FileError
     };
   }
   if (errorClass === "permission_denied") {
-    const hostMatch = url.match(FILE_URL_HOSTNAME_RE);
-    // A Files-tab file: refused because the person can't reach its machine.
-    if (hostMatch?.[1] === ".workspace") {
+    // A Files-tab file: refused because the person can't reach its host.
+    if (url.match(FILE_URL_HOSTNAME_RE)?.[1] === ".workspace") {
       return {
         heading: "Permission denied",
-        body: "You don't have access to the machine this file is on.",
+        body: "You don't have access to the host this file is on.",
       };
     }
-    const host = hostMatch ? hostMatch[1] : "the host";
     return {
       heading: "Permission denied",
-      body: `The server's SSH user can't read this file on ${host}. Ask the box owner to widen access.`,
+      body: "This file can't be read. Permissions may be needed.",
     };
   }
   return FILE_URL_ERROR_COPY[errorClass] ?? FILE_URL_ERROR_COPY.generic;

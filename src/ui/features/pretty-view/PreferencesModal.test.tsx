@@ -230,16 +230,16 @@ describe("PreferencesModal", () => {
     expect(screen.queryByTestId("preferences-nav-notifications")).toBeNull();
   });
 
-  it("(c) clicking About you shows its header and, with no agent-capable machine, says so", async () => {
+  it("(c) clicking About you shows its header and, with no agent-capable host, says so", async () => {
     const user = userEvent.setup();
     render(<PreferencesModal {...defaultProps} hostTree={{ name: "root", children: [] } as unknown as HostFolder} open={true} />);
     await user.click(screen.getByTestId("preferences-nav-about-you"));
     expect(screen.getByTestId("preferences-modal-pane")).toBeTruthy();
     expect(screen.getByTestId("preferences-section-hero").textContent).toContain("About you");
-    expect(screen.getByText("No machines can run agents yet")).toBeTruthy();
+    expect(screen.getByText("No hosts can run agents yet")).toBeTruthy();
   });
 
-  it("(c) About you lands straight on the machine's file", async () => {
+  it("(c) About you lands straight on the host's file", async () => {
     const user = userEvent.setup();
     render(<PreferencesModal {...defaultProps} hostTree={AGENT_HOST_TREE} open={true} />);
     await user.click(screen.getByTestId("preferences-nav-about-you"));

@@ -197,7 +197,7 @@ describe("FilePane — can't show the file", () => {
     renderPane({ path: "/root/secret.png" });
     const notice = await screen.findByTestId("file-pane-unavailable");
     expect(notice.textContent).toContain("Permission denied");
-    expect(notice.textContent).toContain("Skynet");
+    expect(notice.textContent).toContain("This file can't be read. Permissions may be needed.");
     expect(mockedFetch).not.toHaveBeenCalled();
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(`${origin}/file/Skynet/root/secret.png`);

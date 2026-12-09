@@ -85,7 +85,7 @@ function interpretError(err: unknown, rawName: string, isNew: boolean): string {
   if (status === 409 && !isNew) {
     return err instanceof Error && err.message ? err.message : "This scheduled conversation was changed elsewhere — open it again.";
   }
-  if (status === 409) return `A scheduled conversation named "${rawName}" already exists on this machine — pick a different name.`;
+  if (status === 409) return `A scheduled conversation named "${rawName}" already exists on this host — pick a different name.`;
   if (status === 400) {
     const msg = err instanceof Error ? err.message : "";
     return msg || "The schedule is malformed — check the fields.";
@@ -330,7 +330,7 @@ export function ScheduledTaskView({
       return;
     }
     if (hostId === null) {
-      setError("Pick a machine.");
+      setError("Pick a host.");
       return;
     }
     setSaving(true);
@@ -537,8 +537,8 @@ export function ScheduledTaskView({
 
           {showMachines && (
             <KitSettingsGroup
-              title="Machine"
-              footer="Where its conversations start. Each run is a new agent on this machine."
+              title="Host"
+              footer="Where its conversations start. Each run is a new agent on this host."
               data-testid="scheduled-task-machines"
             >
               {hosts.map((h) => {
@@ -561,7 +561,7 @@ export function ScheduledTaskView({
 
           {isNew && hostsLoaded && hosts.length === 0 && (
             <KitBanner tone="warn" data-testid="scheduled-task-no-machines">
-              None of your machines can run agents, so there's nowhere for this task to start its conversations.
+              None of your hosts can run agents, so there's nowhere for this task to start its conversations.
             </KitBanner>
           )}
 

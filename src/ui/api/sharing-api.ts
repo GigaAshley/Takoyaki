@@ -73,7 +73,7 @@ export async function getMachinePeople(hostId: number): Promise<MachinePeople> {
     const response = await authApi.get("/sharing/people", { params: { hostId } });
     return response.data as MachinePeople;
   } catch (error) {
-    handleApiError(error, "load the people on this machine");
+    handleApiError(error, "load the people on this host");
   }
 }
 

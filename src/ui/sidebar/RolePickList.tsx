@@ -219,7 +219,7 @@ export function RolePickList({
         ? t("nav.newSessionMachinePicked", { defaultValue: "Picked: {{names}}", names: picked.join(", ") })
         : null;
     if (g.status === "unreachable") {
-      const unreachable = t("nav.newSessionMachineUnreachable", { defaultValue: "Couldn't reach this machine" });
+      const unreachable = t("nav.newSessionMachineUnreachable", { defaultValue: "Couldn't reach this host" });
       // A pick made there before it went quiet still stands — say so.
       return pickedLine ? `${pickedLine} · ${unreachable}` : unreachable;
     }
@@ -268,11 +268,11 @@ export function RolePickList({
           className="flex items-center gap-1 mb-2 text-[14px] text-[var(--k-acc-text)] disabled:opacity-50"
           onClick={() => openMachine(null)}
           disabled={disabled}
-          aria-label={t("nav.newSessionBackToMachinesLabel", { defaultValue: "Back to machines" })}
+          aria-label={t("nav.newSessionBackToMachinesLabel", { defaultValue: "Back to hosts" })}
           data-testid="role-pick-back"
         >
           <ChevronLeft className="size-4" aria-hidden="true" />
-          {t("nav.newSessionBackToMachines", { defaultValue: "Machines" })}
+          {t("nav.newSessionBackToMachines", { defaultValue: "Hosts" })}
         </button>
         {renderGroup(openGroup, true)}
         {openGroup.status === "loading" && loadingLine}

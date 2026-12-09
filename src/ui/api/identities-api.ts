@@ -228,7 +228,7 @@ export async function updateIdentity(
         }
       }
       if (!done) {
-        throw new MachineChangeError("the machine is still working on it; it'll show once it's done", 202, "pending", null);
+        throw new MachineChangeError("the host is still working on it; it'll show once it's done", 202, "pending", null);
       }
       const fresh = (await listIdentities({ [identityKey]: hostId }, { onlyNamed: true })).find(
         (i) => i.identityKey === identityKey,

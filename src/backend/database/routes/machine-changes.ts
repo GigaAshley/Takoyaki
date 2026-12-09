@@ -50,7 +50,7 @@ router.get("/:hostId/:requestId", authenticateJWT, async (req: Request, res: Res
     const outcome = await withHost(hostId, userId, (conn) =>
       quiet ? frontDoorStatus(conn, requestId, 0) : frontDoorStatus(conn, requestId, undefined, { hostId, by: userId }),
     );
-    if (outcome === null) return res.status(404).json({ error: "no such request on this machine" });
+    if (outcome === null) return res.status(404).json({ error: "no such request on this host" });
     if (!quiet && outcome.state !== "not_installed") untellIfUndelivered(res, userId, hostId, outcome);
     const { status, body } = frontDoorHttp(outcome);
     return res.status(status).json(body);
@@ -64,7 +64,7 @@ router.get("/:hostId/:requestId", authenticateJWT, async (req: Request, res: Res
       requestId,
       error: err instanceof Error ? err.message : String(err),
     });
-    return res.status(500).json({ error: "couldn't ask the machine" });
+    return res.status(500).json({ error: "couldn't ask the host" });
   }
 });
 

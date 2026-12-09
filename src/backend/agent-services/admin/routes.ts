@@ -257,14 +257,14 @@ export function registerServicesAdminRoutes(
       const enabled = (req.body as { enabled?: unknown } | undefined)?.enabled;
       if (typeof enabled !== "boolean") return res.status(400).json({ error: "enabled must be true or false" });
       if (!(await deps.listAgentMachines()).some((m) => m.machineId === machineId)) {
-        return res.status(404).json({ error: "No such machine" });
+        return res.status(404).json({ error: "No such host" });
       }
       const changed = await deps.setEnabled(def.name, machineId, enabled, actor(req));
       if (changed) deps.resweep(`agent service ${def.name} switched ${enabled ? "on" : "off"}`);
       log("admin_service_machine_switched", { service: def.name, machineId, enabled, changed, actorId: actor(req) });
       res.json({ ok: true, changed });
     } catch (err) {
-      failed(res, err, "switch the machine");
+      failed(res, err, "switch the host");
     }
   });
 
@@ -318,13 +318,13 @@ export function registerServicesAdminRoutes(
   router.post("/admin/service-machines/:machineId/revoke", requireAdmin, async (req, res) => {
     try {
       const machineId = param(req, "machineId");
-      if (!(await machineExists(machineId))) return res.status(404).json({ error: "No such machine" });
+      if (!(await machineExists(machineId))) return res.status(404).json({ error: "No such host" });
       await deps.revokeMachine(machineId, actor(req));
       log("admin_service_machine_revoked", { machineId, actorId: actor(req) });
       await deliverSoon();
       res.json({ ok: true });
     } catch (err) {
-      failed(res, err, "revoke the machine's credential");
+      failed(res, err, "revoke the host's credential");
     }
   });
 
@@ -332,13 +332,13 @@ export function registerServicesAdminRoutes(
   router.post("/admin/service-machines/:machineId/issue", requireAdmin, requireRecentAuth, async (req, res) => {
     try {
       const machineId = param(req, "machineId");
-      if (!(await machineExists(machineId))) return res.status(404).json({ error: "No such machine" });
+      if (!(await machineExists(machineId))) return res.status(404).json({ error: "No such host" });
       await deps.issueMachine(machineId);
       log("admin_service_machine_issued", { machineId, actorId: actor(req) });
       await deliverSoon();
       res.json({ ok: true });
     } catch (err) {
-      failed(res, err, "issue the machine a new credential");
+      failed(res, err, "issue the host a new credential");
     }
   });
 }

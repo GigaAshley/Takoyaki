@@ -429,14 +429,15 @@ export function PreferencesAboutYouPane({
 
   // ── Render ────────────────────────────────────────────────────────────────
   const fileList = listed?.files ?? [];
+  // A host's name only means something to someone with more than one.
   const machineName =
-    agentHosts.find((h) => Number(h.id) === selectedHostId)?.name ?? "this machine";
+    (agentHosts.length > 1 ? agentHosts.find((h) => Number(h.id) === selectedHostId)?.name : undefined) ?? "this host";
 
   const hero = (
     <KitSectionHero
       icon={<Sparkles />}
       title="About you"
-      description="Every agent you start on this machine reads this first — how you work, what you like, anything."
+      description="Every agent you start on this host reads this first — how you work, what you like, anything."
       className="mb-5"
       data-testid="preferences-section-hero"
     />
@@ -446,11 +447,11 @@ export function PreferencesAboutYouPane({
     agentHosts.length > 1 ? (
       <KitSettingsGroup className="mb-5" data-testid="preferences-about-you-host-picker">
         <KitSettingsRow
-          label="Machine"
-          description="Each machine keeps its own copy."
+          label="Host"
+          description="Each host keeps its own copy."
           control={
             <KitSelect
-              aria-label="Machine"
+              aria-label="Host"
               value={selectedHostId ?? ""}
               disabled={saving}
               onChange={(e) => void switchHost(Number(e.target.value))}
@@ -494,12 +495,12 @@ export function PreferencesAboutYouPane({
   let main: React.ReactNode;
   if (hostTree === null && !machinesSlow) {
     // The machine list hasn't arrived yet (first load, nothing cached).
-    main = <KitLoading label="Loading machines…" className="py-10" />;
+    main = <KitLoading label="Loading hosts…" className="py-10" />;
   } else if (hostTree === null) {
     main = (
       <KitEmpty
         className="py-10"
-        title="Couldn't load your machines"
+        title="Couldn't load your hosts"
         body="Reload the page to try again."
       />
     );
@@ -507,7 +508,7 @@ export function PreferencesAboutYouPane({
     main = (
       <KitEmpty
         className="py-10"
-        title="No machines can run agents yet"
+        title="No hosts can run agents yet"
         body="Once one can, what you write here is what its agents read first."
       />
     );
@@ -517,15 +518,7 @@ export function PreferencesAboutYouPane({
     main = <KitBanner tone="danger">{listing.error}</KitBanner>;
   } else if (fileList.length === 0 && !showPerson) {
     main = (
-      <KitEmpty
-        className="py-10"
-        title="No global files configured for this host."
-        body={
-          <>
-            Edit <code>/app/data/global-files.json</code> on the server to add entries.
-          </>
-        }
-      />
+      <KitEmpty className="py-10" title="No host-wide files yet." />
     );
   } else if (!showPerson) {
     main = (
@@ -546,7 +539,7 @@ export function PreferencesAboutYouPane({
         <section className="flex flex-col flex-1 mb-6" data-testid="preferences-about-you-person">
           {areaHeading(
             "Yours",
-            "Read by the agents shared with you on this machine.",
+            "Read by the agents shared with you on this host.",
             "preferences-about-you-person-heading",
           )}
           <AreaEditor
@@ -563,12 +556,12 @@ export function PreferencesAboutYouPane({
         <section className="flex flex-col flex-1" data-testid="preferences-about-you-machine">
           {areaHeading(
             `Everyone on ${machineName}`,
-            "Read by every agent on this machine, whoever they work for.",
+            "Read by every agent on this host, whoever they work for.",
             "preferences-about-you-machine-heading",
           )}
           {fileSwitcher}
           {fileList.length === 0 ? (
-            <KitEmpty className="py-6" title="No global files configured for this host." />
+            <KitEmpty className="py-6" title="No host-wide files yet." />
           ) : (
             <>
               <AreaEditor

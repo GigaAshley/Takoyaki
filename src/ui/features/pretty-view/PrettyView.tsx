@@ -4846,7 +4846,6 @@ export function PrettyView({
           identityKey={pvIdentityKey}
           hostId={hostId}
           tmuxSession={tmuxSession || null}
-          hostName={hostName}
           tabId={tabId}
           identity={archived ? archived.identity : undefined}
           dragDescriptor={{

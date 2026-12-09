@@ -28,7 +28,6 @@ export function useAgentCondense(
   hostId: number,
   identityKey: string,
   tmuxSession: string | null,
-  hostName?: string,
 ): AgentCondense {
   const pct = useSessionContextPct(hostId, tmuxSession ?? "");
   const sessionKey = `${hostId}:${tmuxSession ?? ""}`;
@@ -49,7 +48,7 @@ export function useAgentCondense(
         markCompactRequested(sessionKey);
       } else {
         console.warn("[task-pill-condense] answered without ok", { hostId, identityKey, status: response?.status ?? null });
-        toast.error(condenseFailureMessage({ response: { status: response?.status ?? 500 } }, hostName));
+        toast.error(condenseFailureMessage({ response: { status: response?.status ?? 500 } }));
       }
     } catch (err: unknown) {
       // Structured warn — never the raw error object.
@@ -59,11 +58,11 @@ export function useAgentCondense(
         status: (err as { response?: { status?: unknown } } | null)?.response?.status ?? null,
         message: err instanceof Error ? err.message : String(err),
       });
-      toast.error(condenseFailureMessage(err, hostName));
+      toast.error(condenseFailureMessage(err));
     } finally {
       setInFlight(false);
     }
-  }, [inFlight, hostId, identityKey, hostName, sessionKey]);
+  }, [inFlight, hostId, identityKey, sessionKey]);
 
   return { pct, condensing: compacting, inFlight, condense };
 }

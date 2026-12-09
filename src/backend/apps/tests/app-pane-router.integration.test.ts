@@ -808,7 +808,7 @@ describe("app-pane-router", () => {
         const res = await sendHttp(port, "GET", "/apps/5/todo/pane/");
         expect(res.status).toBe(403);
         expect(JSON.parse(res.body)).toEqual({
-          error: "app home box unreachable",
+          error: "app home host unreachable",
         });
         expect(mocks.getOrCreateAppPaneProxyForTarget).not.toHaveBeenCalled();
       } finally {
@@ -891,10 +891,10 @@ describe("app-pane-router", () => {
         await server2.close();
       }
 
-      // Byte-for-byte equality — the "app home box unreachable" invariant.
+      // Byte-for-byte equality — the "app home host unreachable" invariant.
       expect(bodyA).toBe(bodyB);
       expect(JSON.parse(bodyA)).toEqual({
-        error: "app home box unreachable",
+        error: "app home host unreachable",
       });
     });
   });

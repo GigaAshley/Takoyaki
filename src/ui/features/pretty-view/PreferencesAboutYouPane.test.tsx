@@ -12,7 +12,7 @@
  *   (7) empty file → an empty editor, ready to type
  *   (8) Cancel with unsaved writing asks "Discard your changes?"
  *   (9) the registered leave guard asks only while there's unsaved writing
- *   (10) shared machine / own file with text → "Yours" above "Everyone on <machine>",
+ *   (10) shared machine / own file with text → "Yours" above "Everyone on <host>",
  *        each saving only its own file; a one-person machine shows neither
  */
 
@@ -112,7 +112,7 @@ function listing(files: { path: string; label?: string }[], extra: { personFile?
   return { files, personFile: extra.personFile === undefined ? PERSON_PATH : extra.personFile, multiUser: extra.multiUser ?? false };
 }
 
-/** Reads: the person's own file has `person` in it, everything else `machine`. */
+/** Reads: the person's own file has `person` in it, everything else `host`. */
 function files(machine: string, person = ""): void {
   vi.mocked(readGlobalFile).mockImplementation(async (_hostId, path) => ({
     content: path === PERSON_PATH ? person : machine,
@@ -196,7 +196,7 @@ describe("PreferencesAboutYouPane", () => {
 
   // ── Case 2: multi-machine ──────────────────────────────────────────────────
 
-  it("(2) Machine row: preselects defaultHostId; changing it refetches files", async () => {
+  it("(2) Host row: preselects defaultHostId; changing it refetches files", async () => {
     vi.mocked(listAboutYouFiles).mockImplementation(async (hostId: number) =>
       listing(hostId === 1 ? [{ path: "~/.claude/CLAUDE.md" }] : [{ path: "~/.config/notes.md" }]),
     );
@@ -212,7 +212,7 @@ describe("PreferencesAboutYouPane", () => {
     await waitFor(() => expect(vi.mocked(listAboutYouFiles)).toHaveBeenCalledWith(1));
   });
 
-  it("(2b) without defaultHostId the first machine is chosen — never an empty picker", async () => {
+  it("(2b) without defaultHostId the first host is chosen — never an empty picker", async () => {
     render(<PreferencesAboutYouPane hostTree={MULTI_HOST_TREE} defaultHostId={null} />);
     const picker = await screen.findByTestId("preferences-about-you-host-picker");
     expect((picker.querySelector("select") as HTMLSelectElement).value).toBe("1");
@@ -220,7 +220,7 @@ describe("PreferencesAboutYouPane", () => {
     await machineEditor();
   });
 
-  it("(2c) lists only machines that can run agents; a defaultHostId that can't is ignored", async () => {
+  it("(2c) lists only hosts that can run agents; a defaultHostId that can't is ignored", async () => {
     const tree: HostFolder = {
       name: "root",
       children: [
@@ -238,7 +238,7 @@ describe("PreferencesAboutYouPane", () => {
     expect(vi.mocked(listAboutYouFiles)).not.toHaveBeenCalledWith(1);
   });
 
-  it("(2d) switching machine with unsaved writing asks first; Keep editing stays", async () => {
+  it("(2d) switching host with unsaved writing asks first; Keep editing stays", async () => {
     const dialogs = autoAnswerKitDialogs({ confirm: false });
     render(<PreferencesAboutYouPane hostTree={MULTI_HOST_TREE} defaultHostId={1} />);
     const editor = await machineEditor();
@@ -329,7 +329,7 @@ describe("PreferencesAboutYouPane", () => {
     await waitFor(() => expect(screen.queryByTestId("preferences-about-you-save-error")).toBeNull());
   });
 
-  it("(4d) the machine changes under a draft (list refreshed): the draft goes, nothing is saved", async () => {
+  it("(4d) the host changes under a draft (list refreshed): the draft goes, nothing is saved", async () => {
     vi.mocked(readGlobalFile).mockImplementation(async (hostId) => ({
       content: hostId === 2 ? "beta file" : "alpha file",
       mtime: 1_700_000_000,
@@ -355,16 +355,16 @@ describe("PreferencesAboutYouPane", () => {
 
   // ── Case 5: machine row visibility ─────────────────────────────────────────
 
-  it("(5) one machine: no Machine row", async () => {
+  it("(5) one host: no Host row", async () => {
     render(<PreferencesAboutYouPane hostTree={SINGLE_HOST_TREE} defaultHostId={1} />);
     await machineEditor();
     expect(screen.queryByTestId("preferences-about-you-host-picker")).toBeNull();
   });
 
-  it("(5b) no machine can run agents: says so instead of a picker", async () => {
+  it("(5b) no host can run agents: says so instead of a picker", async () => {
     const tree: HostFolder = { name: "root", children: [host("1", "nas", false)] };
     render(<PreferencesAboutYouPane hostTree={tree} defaultHostId={null} />);
-    expect(screen.getByText("No machines can run agents yet")).toBeTruthy();
+    expect(screen.getByText("No hosts can run agents yet")).toBeTruthy();
     expect(screen.queryByTestId("preferences-about-you-host-picker")).toBeNull();
     expect(vi.mocked(listAboutYouFiles)).not.toHaveBeenCalled();
   });
@@ -446,7 +446,7 @@ describe("PreferencesAboutYouPane", () => {
 
   // ── Case 10: the person's own area ─────────────────────────────────────────
 
-  it("(10) a one-person machine with no file of your own: one area, nothing about other people", async () => {
+  it("(10) a one-person host with no file of your own: one area, nothing about other people", async () => {
     render(<PreferencesAboutYouPane hostTree={SINGLE_HOST_TREE} defaultHostId={1} />);
     await machineEditor();
     await waitFor(() => expect(vi.mocked(readGlobalFile)).toHaveBeenCalledWith(1, PERSON_PATH));
@@ -456,7 +456,7 @@ describe("PreferencesAboutYouPane", () => {
     expect(screen.getByTestId("preferences-about-you-save")).toBeTruthy();
   });
 
-  it("(10b) a shared machine: Yours above Everyone on <machine>, each saving only its own file", async () => {
+  it("(10b) a shared host: Yours above Everyone on <host>, each saving only its own file", async () => {
     vi.mocked(listAboutYouFiles).mockResolvedValue(listing(SINGLE_FILE_ENTRY, { multiUser: true }));
     files("Machine-wide notes", "Amy likes tea");
     render(<PreferencesAboutYouPane hostTree={SINGLE_HOST_TREE} defaultHostId={1} />);
@@ -467,10 +467,10 @@ describe("PreferencesAboutYouPane", () => {
     const everyone = screen.getByTestId("preferences-about-you-machine");
     expect(person.compareDocumentPosition(everyone) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByTestId("preferences-about-you-person-heading").textContent).toBe(
-      "YoursRead by the agents shared with you on this machine.",
+      "YoursRead by the agents shared with you on this host.",
     );
     expect(screen.getByTestId("preferences-about-you-machine-heading").textContent).toBe(
-      "Everyone on borealRead by every agent on this machine, whoever they work for.",
+      "Everyone on this hostRead by every agent on this host, whoever they work for.",
     );
 
     typeInto(mine, "Amy likes coffee now");
@@ -498,12 +498,22 @@ describe("PreferencesAboutYouPane", () => {
     );
   });
 
-  it("(10c) a one-person machine where your own file says something: both areas", async () => {
+  it("(10c) a one-person host where your own file says something: both areas", async () => {
     files("Machine-wide notes", "Left over from when this was shared");
     render(<PreferencesAboutYouPane hostTree={SINGLE_HOST_TREE} defaultHostId={1} />);
     await personEditor("Left over from when this was shared");
+    // One host: the heading doesn't name it.
     expect(screen.getByTestId("preferences-about-you-machine-heading").textContent).toContain(
-      "Everyone on boreal",
+      "Everyone on this host",
+    );
+  });
+
+  it("(10c2) with several hosts the heading names the one picked", async () => {
+    files("Machine-wide notes", "Left over from when this was shared");
+    render(<PreferencesAboutYouPane hostTree={MULTI_HOST_TREE} defaultHostId={2} />);
+    await personEditor("Left over from when this was shared");
+    expect(screen.getByTestId("preferences-about-you-machine-heading").textContent).toContain(
+      "Everyone on host-beta",
     );
   });
 
@@ -535,7 +545,7 @@ describe("PreferencesAboutYouPane", () => {
     expect(dialogs.calls[0].opts.title).toBe("Discard your changes?");
   });
 
-  it("(10f) no person file known (username unreadable): the machine's file alone", async () => {
+  it("(10f) no person file known (username unreadable): the host's file alone", async () => {
     vi.mocked(listAboutYouFiles).mockResolvedValue(
       listing(SINGLE_FILE_ENTRY, { personFile: null, multiUser: true }),
     );
@@ -586,6 +596,6 @@ describe("PreferencesAboutYouPane", () => {
     render(<PreferencesAboutYouPane hostTree={SINGLE_HOST_TREE} defaultHostId={1} />);
     const hero = screen.getByTestId("preferences-section-hero");
     expect(hero.textContent).toContain("About you");
-    expect(hero.textContent).toContain("Every agent you start on this machine reads this first");
+    expect(hero.textContent).toContain("Every agent you start on this host reads this first");
   });
 });

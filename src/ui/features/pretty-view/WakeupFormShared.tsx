@@ -1354,7 +1354,7 @@ export function ScheduleWhenFields({
           help={
             // Start / end dates are entered and saved in the browser's zone.
             blankIsMachine
-              ? `Fire times above are in this zone; start and end dates in yours (${detectedTz}). Blank means the machine's own time zone.`
+              ? `Fire times above are in this zone; start and end dates in yours (${detectedTz}). Blank means the host's own time zone.`
               : `Fire times above are in this zone; start and end dates in yours. Leave it blank for yours (${detectedTz}).`
           }
         >
@@ -1362,7 +1362,7 @@ export function ScheduleWhenFields({
             type="text"
             value={tz}
             onChange={(e) => onTzChange(e.target.value)}
-            placeholder={blankIsMachine ? "The machine's time zone" : detectedTz}
+            placeholder={blankIsMachine ? "The host's time zone" : detectedTz}
             data-testid={testIds.tz}
           />
         </KitField>

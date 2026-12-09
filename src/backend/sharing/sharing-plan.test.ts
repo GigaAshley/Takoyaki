@@ -61,7 +61,7 @@ describe("planShareChange — agents", () => {
     expect(plan.writes).toContainEqual({ kind: "role", slug: "painter", users: ["ana", "bo"] });
   });
 
-  it("never offers a role kept on every machine", () => {
+  it("never offers a role kept on every host", () => {
     const state = machine({
       agents: [agent("scout", { roles: ["shared"], users: ["ana"] })],
       roles: [role("shared", ["ana"], true)],
@@ -78,7 +78,7 @@ describe("planShareChange — agents", () => {
     expect(plan.writes).toEqual([{ kind: "agent", slug: "eve", users: ["ana", "bo"] }]);
   });
 
-  it("refuses an empty list and someone not on the machine", () => {
+  it("refuses an empty list and someone not on the host", () => {
     const state = machine({ agents: [agent("eve", { users: ["ana"] })] });
     expect(() => planShareChange(state, "agent", "eve", { remove: ["ana"] })).toThrow(ShareError);
     expect(() => planShareChange(state, "agent", "eve", { add: ["zed"] })).toThrow(/not someone/);
@@ -106,9 +106,9 @@ describe("planShareChange — roles", () => {
     expect(plan.writes).toEqual([{ kind: "role", slug: "painter", users: ["ana"] }]);
   });
 
-  it("refuses a role kept on every machine", () => {
+  it("refuses a role kept on every host", () => {
     const state = machine({ roles: [role("shared", null, true)] });
-    expect(() => planShareChange(state, "role", "shared", { remove: ["bo"] })).toThrow(/every machine/);
+    expect(() => planShareChange(state, "role", "shared", { remove: ["bo"] })).toThrow(/every host/);
   });
 });
 

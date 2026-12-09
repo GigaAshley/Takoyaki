@@ -127,7 +127,7 @@ describe("POST /apps/:hostId/:slug/move", () => {
     expect(opts.id).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  it("maps the machine's outcomes: refused, failed, still working, still updating", async () => {
+  it("maps the host's outcomes: refused, failed, still working, still updating", async () => {
     (submitFrontDoor as Mock).mockResolvedValueOnce({ state: "refused", id: "x", seq: 2, code: "project_archived", reason: '"Shed" is archived' });
     let r = await post(server, "/apps/5/beds/move", { to: "project", project: "shed" });
     expect(r).toEqual({ status: 409, body: { error: '"Shed" is archived', code: "project_archived", requestId: "x" } });
@@ -141,10 +141,10 @@ describe("POST /apps/:hostId/:slug/move", () => {
     expect(r.body).toMatchObject({ pending: true, requestId: "x" });
     (submitFrontDoor as Mock).mockResolvedValueOnce({ state: "not_installed", id: "x" });
     r = await post(server, "/apps/5/beds/move", { to: "project", project: "shed" });
-    expect(r).toEqual({ status: 503, body: { error: "this machine is still updating, try again in a moment", code: "updating" } });
+    expect(r).toEqual({ status: 503, body: { error: "this host is still updating, try again in a moment", code: "updating" } });
   });
 
-  it("on a single-person machine reads only the projects", async () => {
+  it("on a single-person host reads only the projects", async () => {
     (listMachinePeople as Mock).mockResolvedValue([{ username: "ann" }]);
     (listProjects as Mock).mockResolvedValue([{ slug: "shed", displayName: "Shed", parent: null }]);
     const r = await post(server, "/apps/5/side/move", { to: "project", project: "shed" });
@@ -166,7 +166,7 @@ describe("POST /apps/:hostId/:slug/move", () => {
     expect((await post(server, "/apps/5/side/move", { to: "sidebar" })).status).toBe(503);
   });
 
-  it("passes refusals through (already there, hidden project) without asking the machine", async () => {
+  it("passes refusals through (already there, hidden project) without asking the host", async () => {
     expect((await post(server, "/apps/5/side/move", { to: "sidebar" })).status).toBe(409);
     (getUsernameForUserId as Mock).mockResolvedValue("bob");
     expect((await post(server, "/apps/5/side/move", { to: "project", project: "garden" })).status).toBe(404);

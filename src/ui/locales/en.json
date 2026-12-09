@@ -125,7 +125,7 @@
     "newSessionNameError": "Use letters, numbers, underscores, or dashes (max 64 characters).",
     "newSessionNoHosts": "No hosts available",
     "newSessionHostList": "Hosts",
-    "newSessionShellDescription": "A terminal on one of your machines, with no agent in it.",
+    "newSessionShellDescription": "A terminal on one of your hosts, with no agent in it.",
     "newSessionNameSuggested": "Suggested — change it if you like.",
     "newSessionNamePickRoleFirst": "Pick a role first",
     "newSessionNoRoles": "No roles",
@@ -137,12 +137,12 @@
     "newSessionNoRolesToPick": "No roles to pick from right now",
     "newSessionRolePicked": "Picked",
     "newSessionNewRole": "New role…",
-    "newSessionBackToMachines": "Machines",
-    "newSessionBackToMachinesLabel": "Back to machines",
+    "newSessionBackToMachines": "Hosts",
+    "newSessionBackToMachinesLabel": "Back to hosts",
     "newSessionMachineRoleCount_one": "{{count}} role",
     "newSessionMachineRoleCount_other": "{{count}} roles",
     "newSessionMachinePicked": "Picked: {{names}}",
-    "newSessionMachineUnreachable": "Couldn't reach this machine"
+    "newSessionMachineUnreachable": "Couldn't reach this host"
   },
   "hosts": {
     "hosts": "Hosts",

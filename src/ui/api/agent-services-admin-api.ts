@@ -157,7 +157,7 @@ export async function setServiceMachine(service: string, machineId: string, enab
   try {
     await authApi.put(`${BASE}/${enc(service)}/machines/${enc(machineId)}`, { enabled });
   } catch (error) {
-    handleApiError(error, "switch machine");
+    handleApiError(error, "switch host");
   }
 }
 
@@ -182,7 +182,7 @@ export async function revokeMachineCredential(machineId: string): Promise<void> 
   try {
     await authApi.post(`/users/admin/service-machines/${enc(machineId)}/revoke`);
   } catch (error) {
-    handleApiError(error, "revoke machine");
+    handleApiError(error, "revoke host");
   }
 }
 
@@ -191,6 +191,6 @@ export async function issueMachineCredential(machineId: string): Promise<void> {
   try {
     await authApi.post(`/users/admin/service-machines/${enc(machineId)}/issue`);
   } catch (error) {
-    handleApiError(error, "issue machine credential");
+    handleApiError(error, "issue host credential");
   }
 }

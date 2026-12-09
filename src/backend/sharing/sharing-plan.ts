@@ -271,14 +271,14 @@ export function planShareChange(
 
   if (!thingExists(state, kind, slug)) throw new ShareError("not_found", `${kind} not found`);
   if (kind === "role" && rolesByName.get(slug)!.instanceWide) {
-    throw new ShareError("instance_wide", "a role kept on every machine can't be changed here");
+    throw new ShareError("instance_wide", "a role kept on every host can't be changed here");
   }
 
   const clean = (l: readonly string[] | undefined) => dedupe((l ?? []).filter((u) => typeof u === "string" && u.length > 0));
   const add = clean(change.add);
   const remove = clean(change.remove);
   if (add.some((u) => !state.people.includes(u))) {
-    throw new ShareError("unknown_person", "not someone on this machine");
+    throw new ShareError("unknown_person", "not someone on this host");
   }
 
   const before = shownAudience(state, kind, slug);

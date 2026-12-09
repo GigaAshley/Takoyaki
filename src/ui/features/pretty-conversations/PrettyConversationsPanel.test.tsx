@@ -1302,7 +1302,7 @@ describe("PrettyConversationsPanel: deactivate action (quick-260727-gm3)", () =>
       expect(container.querySelector('[data-conversation-id="agent-1"]')).toBeNull();
     });
 
-    it("a non-admin keeps a down machine's agents, greyed, but never sees its bare shells", () => {
+    it("a non-admin keeps a down host's agents, greyed, but never sees its bare shells", () => {
       const hostA = makeHost("h1", "hostA");
       setSnapshot({
         activeSet: [],
@@ -1932,7 +1932,7 @@ describe("PrettyConversationsPanel: row-click routing (RDP)", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("PrettyConversationsPanel: row-click routing (fleet-only)", () => {
-  it("clicking a row whose machine is down says so, and still tries to open it", () => {
+  it("clicking a row whose host is down says so, and still tries to open it", () => {
     const hostA = makeHost("h1", "workstation");
     const downRow = makeConversationRow({
       id: "fleet::1::sonar",
@@ -1945,8 +1945,19 @@ describe("PrettyConversationsPanel: row-click routing (fleet-only)", () => {
     setSnapshot({ pinned: [], grouped: [{ hostId: "h1", hostName: "workstation", rows: [downRow] }] });
     const onDetachedRowClick = vi.fn();
     (toastSpy as unknown as ReturnType<typeof vi.fn>).mockClear();
+    // Several hosts that run agents: the toast names the one that's down.
+    const severalHosts = {
+      name: "root",
+      children: [{ ...hostA, canHostAgents: true }, makeHost("h2", "laptop", { canHostAgents: true })],
+    };
     const { container } = render(
-      <PrettyConversationsPanel isAdmin variant="desktop" onDetachedRowClick={onDetachedRowClick} onDeactivateRow={() => {}} />,
+      <PrettyConversationsPanel
+        isAdmin
+        variant="desktop"
+        hostTree={severalHosts}
+        onDetachedRowClick={onDetachedRowClick}
+        onDeactivateRow={() => {}}
+      />,
     );
     const body = container
       .querySelector('[data-conversation-id="fleet::1::sonar"]')!
@@ -1956,7 +1967,7 @@ describe("PrettyConversationsPanel: row-click routing (fleet-only)", () => {
     expect(onDetachedRowClick).toHaveBeenCalledTimes(1);
   });
 
-  it("tapping an already-open conversation whose machine is down says so and still brings it forward", () => {
+  it("tapping an already-open conversation whose host is down says so and still brings it forward", () => {
     const hostA = makeHost("h1", "workstation");
     const openRow = makeConversationRow({
       id: "tab-sonar",
@@ -1973,7 +1984,8 @@ describe("PrettyConversationsPanel: row-click routing (fleet-only)", () => {
     fireEvent.click(
       container.querySelector('[data-conversation-id="tab-sonar"]')!.querySelector('[role="button"]') as HTMLElement,
     );
-    expect(toastSpy).toHaveBeenCalledWith("workstation isn't reachable right now", expect.anything());
+    // One host (none known as several): the toast doesn't name it.
+    expect(toastSpy).toHaveBeenCalledWith("This conversation failed to load", expect.anything());
     expect(selectConversationSpy).toHaveBeenCalledWith("tab-sonar");
   });
 
@@ -3003,7 +3015,7 @@ describe("PrettyConversationsPanel: Phase 115 Plan 115-06 handleArchive", () => 
   // A11: while the machine has the archive, the row stays greyed with
   // "Archiving…"; once it's taken, markPendingArchive + removeFleetSession take
   // the row off the sidebar.
-  it("A11: confirm=true → the row greys with Archiving… until the machine answers, then leaves", async () => {
+  it("A11: confirm=true → the row greys with Archiving… until the host answers, then leaves", async () => {
     const hostA = makeHost("42", "hostA");
     mockFleetSessionsSnapshot = [{ hostId: 42, hostName: "hostA", sessionName: "wren", created: 1, role: null }];
     mockIdentitiesByKey = new Map([

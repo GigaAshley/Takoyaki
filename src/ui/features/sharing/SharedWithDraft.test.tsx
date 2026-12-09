@@ -15,7 +15,7 @@ describe("SharedWithDraft", () => {
     api.getMachinePeople.mockResolvedValue({ multiUser: true, you: "ana", people: ["ana", "bo", "cy"] });
     const onChange = vi.fn();
     render(<SharedWithDraft field hostId={3} value={null} onChange={onChange} />);
-    expect(await screen.findByText("Everyone on this machine")).toBeTruthy();
+    expect(await screen.findByText("Everyone on this host")).toBeTruthy();
     expect(screen.getByText("Shared with")).toBeTruthy();
     fireEvent.click(screen.getByTestId("shared-with-button"));
     fireEvent.click(screen.getByLabelText("cy"));
@@ -29,7 +29,7 @@ describe("SharedWithDraft", () => {
     expect(screen.getByLabelText("ana (you)").hasAttribute("disabled")).toBe(true);
   });
 
-  it("shows nothing on a machine with one person", async () => {
+  it("shows nothing on a host with one person", async () => {
     api.getMachinePeople.mockResolvedValue({ multiUser: false });
     const { container } = render(<SharedWithDraft field hostId={3} value={null} onChange={vi.fn()} />);
     await waitFor(() => expect(api.getMachinePeople).toHaveBeenCalled());

@@ -20,7 +20,7 @@
  *   - `resolveHostByUniversalId(hostId, userId)` maps the URL id to the
  *     caller's own row for the same machine; it returns null when the user has no
  *     access OR the host is unknown; both branches produce a canned 502 with
- *     the SAME body ("app home box unreachable") — RESEARCH.md §Security V4
+ *     the SAME body ("app home host unreachable") — RESEARCH.md §Security V4
  *     "does NOT distinguish not-found from not-authorized" invariant matches
  *     the identity-avatar discipline.
  *   - `connectOneShot(host, 5_000)` — 5s hard timeout, one-shot semantics.
@@ -160,7 +160,7 @@ router.get(
         });
         return res
           .status(502)
-          .json({ error: "app home box unreachable" });
+          .json({ error: "app home host unreachable" });
       }
     }
 
@@ -219,7 +219,7 @@ router.get(
       });
       return res
         .status(502)
-        .json({ error: "app home box unreachable" });
+        .json({ error: "app home host unreachable" });
     }
 
     if (icon === null) {
@@ -320,7 +320,7 @@ router.get(
         });
         return res
           .status(502)
-          .json({ error: "app home box unreachable" });
+          .json({ error: "app home host unreachable" });
       }
       resolvedHostId = host.id;
       serveId = host.machineId ?? host.id;
@@ -333,7 +333,7 @@ router.get(
       });
       return res
         .status(502)
-        .json({ error: "app home box unreachable" });
+        .json({ error: "app home host unreachable" });
     }
 
     // App-port lookup — read from the fleet-status registry's in-memory

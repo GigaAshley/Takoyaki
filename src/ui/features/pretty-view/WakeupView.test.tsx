@@ -172,10 +172,10 @@ describe("WakeupView — editing an existing wake-up", () => {
     expect(screen.getByText(/Leave it blank for yours \(Europe\/London\)/)).toBeTruthy();
   });
 
-  it("5a: a wake-up saved without a zone runs in its machine's zone, and saving keeps it that way", async () => {
+  it("5a: a wake-up saved without a zone runs in its host's zone, and saving keeps it that way", async () => {
     const s = renderExisting({ schedule: { type: "daily", at: "09:00" } });
     expect(tzInput().value).toBe("");
-    expect(tzInput().placeholder).toBe("The machine's time zone");
+    expect(tzInput().placeholder).toBe("The host's time zone");
     rename();
     fireEvent.click(saveButton());
     expect((await savedUpdates(s.onSave)).schedule).toEqual({ type: "daily", at: "09:00" });
@@ -306,7 +306,7 @@ describe("WakeupView — editing an existing wake-up", () => {
   it("8: a daily+weekdays spec saves days:[mon..fri] back unchanged", async () => {
     const { onSave } = renderExisting({
       schedule: { type: "daily", at: "23:00", timezone: "America/New_York", days: ["mon", "tue", "wed", "thu", "fri"] },
-      scheduleHuman: "Weekdays at 23:00 (box-local)",
+      scheduleHuman: "Weekdays at 23:00",
     });
     rename();
     fireEvent.click(saveButton());

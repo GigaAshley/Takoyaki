@@ -503,15 +503,13 @@ describe("EditableFileModal — Phase 40 Plan 40-03 Task 2", () => {
     expect(screen.queryByText(/404/)).toBeNull();
   });
 
-  it("test 21 (Phase 75): permission_denied error class renders \"Permission denied\" human copy referencing the hostname", async () => {
+  it("test 21 (Phase 75): permission_denied error class renders \"Permission denied\" human copy", async () => {
     failFileFetch("permission_denied");
     render(<EditableFileModal {...FILE_URL_PROPS} />);
     await waitFor(() => {
       expect(screen.getByText(/Permission denied/i)).toBeTruthy();
     });
-    // The hostname is safe to include (user typed/saw it in the URL, no
-    // info leak — see plan action block for the copy design).
-    expect(screen.getByText(/boreal/i)).toBeTruthy();
+    expect(screen.getByText("This file can't be read. Permissions may be needed.")).toBeTruthy();
     expect(screen.queryByText(/403/)).toBeNull();
   });
 

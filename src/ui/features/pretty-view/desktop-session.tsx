@@ -84,7 +84,7 @@ export const HANDOVER_MS = 10_000;
 
 const DESKTOP_ERROR_COPY: Record<string, WorkspaceErrorCopy> = {
   not_installed: {
-    heading: "Desktops aren't set up on this computer yet",
+    heading: "Desktops aren't set up yet",
     body: "The desktop tools haven't been installed here. They arrive with the next fleet update.",
   },
   guacd_unreachable: {
@@ -563,7 +563,7 @@ export function DesktopStage({
       {view.status === "starting" && (
         <Notice
           heading="Starting the desktop…"
-          body="The first start on a computer can take a minute."
+          body="The first start can take a minute."
         />
       )}
       {view.status === "stopped" && (

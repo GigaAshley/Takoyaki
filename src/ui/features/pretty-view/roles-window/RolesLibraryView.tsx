@@ -64,7 +64,8 @@ export function RolesLibraryView({
   onOpenArchived: () => void;
 }): JSX.Element {
   const [query, setQuery] = useState("");
-  const hostName = flatHosts.find((h) => Number(h.id) === hostId)?.name ?? "this host";
+  // Only someone with more than one host needs to be told which one.
+  const hostName = flatHosts.length > 1 ? (flatHosts.find((h) => Number(h.id) === hostId)?.name ?? "this host") : null;
 
   const newRoleButton = (
     <KitButton
@@ -196,7 +197,7 @@ export function RolesLibraryView({
       {roles.data.length === 0 ? (
         <ModalBody className="flex items-center justify-center">
           <KitEmpty
-            title={`No roles on ${hostName} yet.`}
+            title={hostName ? `No roles on ${hostName} yet.` : "No roles yet."}
             body="A role is the expertise an agent adopts — what it knows and how it works. Make one with New role."
             action={
               <>
@@ -225,14 +226,14 @@ export function RolesLibraryView({
             {shared.length > 0 && (
               <KitSettingsGroup
                 title="Shared"
-                note="One copy, kept in step on every machine it goes to."
+                note="One copy, kept in step on every host it goes to."
                 data-testid="roles-window-section-shared"
               >
                 {shared.map(row)}
               </KitSettingsGroup>
             )}
             {own.length > 0 && (
-              <KitSettingsGroup title={`On ${hostName}`} data-testid="roles-window-section-host">
+              <KitSettingsGroup title={hostName ? `On ${hostName}` : "Your roles"} data-testid="roles-window-section-host">
                 {own.map(row)}
               </KitSettingsGroup>
             )}

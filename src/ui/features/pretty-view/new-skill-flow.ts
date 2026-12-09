@@ -64,7 +64,7 @@ export async function promptNewSkill(
     console.warn(`[new-skill] create-failed source=${opts.source} hostId=${hostId} skill=${slug}`, err instanceof Error ? err.message : err);
     const msg =
       err instanceof SkillAlreadyExistsError
-        ? `A skill named "${displayName}" already exists on this host.`
+        ? `There's already a skill named "${displayName}".`
         : err instanceof Error
         ? `Couldn't create "${displayName}": ${err.message}`
         : `Couldn't create "${displayName}".`;

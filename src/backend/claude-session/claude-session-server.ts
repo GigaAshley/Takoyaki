@@ -2259,10 +2259,10 @@ export async function handleRoleEdit(ws: WebSocket, msg: unknown, userId: string
         reply({ markdown: "", error: outcome.reason, code: outcome.code });
         return;
       case "pending":
-        reply({ markdown: "", error: "the machine is still working on it; it'll show once it's done", code: "pending" });
+        reply({ markdown: "", error: "the host is still working on it; it'll show once it's done", code: "pending" });
         return;
       case "not_installed":
-        reply({ markdown: "", error: "this machine is still updating, try again in a moment", code: "updating" });
+        reply({ markdown: "", error: "this host is still updating, try again in a moment", code: "updating" });
         return;
     }
   } catch (err) {

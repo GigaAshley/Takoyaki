@@ -64,8 +64,6 @@ export interface TaskPillProps {
   hostId: number;
   /** The pane's tmux session — keys the live desktop-running signal. */
   tmuxSession: string | null;
-  /** The machine's name — a failed Compact names it. */
-  hostName?: string;
   /** Pane tab id; absent → not a drag source. */
   tabId?: string;
   dragDescriptor?: BadgeDragSource["descriptor"];
@@ -81,7 +79,6 @@ export function TaskPill({
   identityKey,
   hostId,
   tmuxSession,
-  hostName,
   tabId,
   dragDescriptor,
   menuItems,
@@ -100,7 +97,7 @@ export function TaskPill({
   const isDragSource = !!tabId && !isMobile && !isCoarsePointer();
   const trappedWork = useTrappedWork(identityKey, hostId);
   const desktopRunning = useSessionDesktopRunning(hostId, tmuxSession);
-  const memory = useAgentCondense(hostId, identityKey, tmuxSession, hostName);
+  const memory = useAgentCondense(hostId, identityKey, tmuxSession);
   const allApps = useAppTiles();
   const projects = useProjects();
   const promptCache = useSessionPromptCache(hostId, tmuxSession);

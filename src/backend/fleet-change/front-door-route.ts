@@ -116,7 +116,7 @@ export async function answerFromFrontDoor(
       requestId,
       error: err instanceof Error ? err.message : String(err),
     });
-    return res.status(500).json({ error: "couldn't ask the machine" });
+    return res.status(500).json({ error: "couldn't ask the host" });
   }
 }
 

@@ -12,7 +12,7 @@ import { syncSummary, type InstanceWideItem } from "@/api/instance-wide-api";
 export function InstanceWideChip({ className }: { className?: string }): JSX.Element {
   return (
     <span
-      title="Managed instance-wide: one master copy, kept in step on every machine it goes to"
+      title="Managed instance-wide: one master copy, kept in step on every host it goes to"
       data-testid="instance-wide-chip"
       className={cn(
         "shrink-0 inline-flex items-center gap-1 whitespace-nowrap text-[11px] px-2 py-0.5 rounded-full",

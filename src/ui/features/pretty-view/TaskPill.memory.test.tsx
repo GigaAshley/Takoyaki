@@ -233,16 +233,16 @@ describe("TaskPill — agent memory pie", () => {
     renderPill();
     await pressCondense();
     await waitFor(() =>
-      expect(toastError).toHaveBeenCalledWith("Couldn't compact — something went wrong on the server"),
+      expect(toastError).toHaveBeenCalledWith("Couldn't compact — something went wrong. Try again in a moment."),
     );
   });
 
-  it("an unreachable machine is named", async () => {
+  it("an unreachable host is called this agent's host, never by name", async () => {
     autoAnswerKitDialogs({ confirm: true });
     postMock.mockRejectedValue(Object.assign(new Error("504"), { response: { status: 504 } }));
-    renderPill({ hostName: "workstation" });
+    renderPill();
     await pressCondense();
-    await waitFor(() => expect(toastError).toHaveBeenCalledWith("Couldn't reach workstation — try again in a moment"));
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith("Couldn't reach this agent's host — try again in a moment"));
   });
 
   it("an answer without ok is a failure too", async () => {

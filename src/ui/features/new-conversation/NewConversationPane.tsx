@@ -863,7 +863,9 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
       : skynetCollision
         ? `Already exists in ${brandingConfig.appName}`
         : hostCollision && selectedHost
-          ? `Already exists on ${selectedHost.name}`
+          ? multiHost
+            ? `That name is already taken on ${selectedHost.name}`
+            : "That name is already taken"
           : null;
 
   // ── The compose box ─────────────────────────────────────────────────
@@ -875,7 +877,7 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
       : "Pick a role above first…";
 
   const hello = shellOnly
-    ? t("nav.newSessionShellDescription", { defaultValue: "A terminal on one of your machines, with no agent in it." })
+    ? t("nav.newSessionShellDescription", { defaultValue: "A terminal on one of your hosts, with no agent in it." })
     : t("nav.newConversationHello", {
         defaultValue: "Pick who you'd like to talk to, then say what you'd like done.",
       });

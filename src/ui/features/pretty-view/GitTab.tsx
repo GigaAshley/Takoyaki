@@ -73,7 +73,7 @@ import { resolveWorkspaceErrorCopy, type WorkspaceErrorCopy } from "./workspace-
 const GIT_ERROR_COPY: Record<string, WorkspaceErrorCopy> = {
   git_missing: {
     heading: "Git isn't installed",
-    body: "This box doesn't have git, so there's no history to show.",
+    body: "This host doesn't have git, so there's no history to show.",
   },
   not_found: {
     heading: "Not found",
@@ -93,7 +93,7 @@ const GIT_ERROR_COPY: Record<string, WorkspaceErrorCopy> = {
   },
   fetch_failed: {
     heading: "Couldn't reach the remote",
-    body: "The remote didn't answer or needs credentials this box doesn't have.",
+    body: "The remote didn't answer or needs credentials this host doesn't have.",
   },
 };
 
@@ -326,7 +326,7 @@ export function CheckRemoteButton({
 /** Branch rows shown before "Show all N". */
 export const BRANCHES_SHOWN = 10;
 
-export const BRANCHES_NOTE = "Commits on these branches exist only on this machine.";
+export const BRANCHES_NOTE = "Commits on these branches exist only on this host.";
 
 /** Per-branch counting stops just past this. */
 const BRANCH_COUNT_CAP = 1000;
@@ -377,7 +377,7 @@ export function branchesCutNote(detail: GitRepoDetail): string | null {
 export function OtherBranchesChip({ count, onClick }: { count: number; onClick?: () => void }) {
   if (count <= 0) return null;
   const chip = (
-    <Pill tone="warn" title="Other branches here hold commits that exist only on this machine" data-testid="git-other-branches">
+    <Pill tone="warn" title="Other branches here hold commits that exist only on this host" data-testid="git-other-branches">
       <GitBranch size={11} aria-hidden="true" />
       {count} other {count === 1 ? "branch" : "branches"} not pushed
     </Pill>

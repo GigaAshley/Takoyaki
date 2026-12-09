@@ -213,7 +213,7 @@ describe("new role view", () => {
     fill("Meal Planner", "Plans meals");
     await generateAndPick();
     fireEvent.click(createBtn());
-    expect(await screen.findByText('A role named "Meal Planner" could not be created on boreal.')).toBeTruthy();
+    expect(await screen.findByText('Couldn\'t create the role "Meal Planner".')).toBeTruthy();
     expect(screen.getByTestId("new-role-name")).toBeTruthy();
     expect(createBtn().disabled).toBe(false);
   });

@@ -103,7 +103,7 @@ export function ArchivedAppsModal({
     try {
       // STEP 1: endpoint first — row MUST NOT be removed before this resolves.
       await unarchiveApp(entry.hostId, entry.slug, () => {
-        toast(`Still un-archiving ${label}`, { description: "The machine is still working on it." });
+        toast(`Still un-archiving ${label}`, { description: "The host is still working on it." });
       });
       // Release any optimistic-archive mark this tab still holds for the
       // app, so the reconciler's restore re-surfaces the tile here too.

@@ -26,14 +26,12 @@ import { ROLE_FALLBACK_HUE, roleAvatarColor } from "./RolesWindow";
 
 export function ArchivedRolesView({
   hostId,
-  hostName,
   archived,
   onBack,
   onRestored,
   restored,
 }: {
   hostId: number;
-  hostName: string;
   archived: TabState<ArchivedRoleListEntry[]>;
   onBack: () => void;
   onRestored: (name: string) => void;
@@ -47,7 +45,7 @@ export function ArchivedRolesView({
   const restore = (entry: ArchivedRoleListEntry): void => {
     setState((s) => ({ ...s, [entry.name]: "restoring" }));
     unarchiveRole(hostId, entry.name, () => {
-      toast(`Still un-archiving ${roleDisplayName(entry.name)}`, { description: "The machine is still working on it." });
+      toast(`Still un-archiving ${roleDisplayName(entry.name)}`, { description: "The host is still working on it." });
     })
       .then(() => {
         console.info({ operation: "role_unarchive_requested", hostId, roleName: entry.name });
@@ -89,7 +87,7 @@ export function ArchivedRolesView({
     <>
       <ModalHead
         title="Archived roles"
-        subtitle={<span className="max-sm:hidden">Retired roles. Un-archive one to bring it back to {hostName}.</span>}
+        subtitle={<span className="max-sm:hidden">Retired roles. Un-archive one to bring it back.</span>}
         closeTestId="roles-window-close"
         leading={
           <KitButton variant="plain" size="sm" onClick={onBack} data-testid="roles-window-back" data-modal-back="">

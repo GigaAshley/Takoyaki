@@ -566,7 +566,7 @@ export default function SkillsEditorModal({
           title: renamed ? `Renamed to "${newName}"` : "Couldn't rename the skill",
           body:
             err instanceof SkillAlreadyExistsError
-              ? `A skill named "${newName}" already exists on this host.`
+              ? `There's already a skill named "${newName}".`
               : err instanceof SkillFileMtimeConflictError
                 ? "SKILL.md changed on disk since you opened it, so nothing was renamed. Copy your edits somewhere, reload the skill, and try again."
                 : renamed
@@ -1111,8 +1111,8 @@ export default function SkillsEditorModal({
     const count = selectedIwItem?.hostCount ?? 0;
     if (
       !(await kitConfirm({
-        title: `Delete "${name}" from every machine?`,
-        body: `It will be deleted from ${count === 0 ? "every machine it's on" : count === 1 ? "the 1 machine it's on" : `all ${count} machines it's on`}, along with any changes agents made there. Nobody will have it afterwards. This can't be undone.`,
+        title: `Delete "${name}" from every host?`,
+        body: `It will be deleted from ${count === 0 ? "every host it's on" : count === 1 ? "the 1 host it's on" : `all ${count} hosts it's on`}, along with any changes agents made there. Nobody will have it afterwards. This can't be undone.`,
         confirmLabel: "Delete everywhere",
         destructive: true,
       }))
@@ -1273,7 +1273,7 @@ export default function SkillsEditorModal({
           onCheckedChange={(next) => void handlePersonalSwitch(row, next)}
           disabled={libraryBusy.has(row.name)}
           aria-label={`${what} — ${row.name}`}
-          title={`In your Skills button on every machine. Off only takes it out of your menu — /${row.name} still runs.`}
+          title={`In your Skills button on every host. Off only takes it out of your menu — /${row.name} still runs.`}
           data-testid={`skills-editor-modal-switch-${which}-${row.name}`}
         />
       );
@@ -1469,7 +1469,7 @@ export default function SkillsEditorModal({
               "shared",
               "Shared",
               isAdmin
-                ? "One copy, kept in step on every machine it goes to. Changes here reach all of them."
+                ? "One copy, kept in step on every host it goes to. Changes here reach all of them."
                 : "One copy, kept in step by an admin. Use them like your own; only an admin can change them.",
             )}
             {section("own", "Your skills")}
@@ -1477,8 +1477,8 @@ export default function SkillsEditorModal({
               "distributed",
               isAdmin ? "Fleet-distributed — read-only" : `From ${appName}`,
               isAdmin
-                ? `Installed on every machine with ${appName}. Ones with a You switch are in people's Skills buttons — each person can switch them out of their own; the rest run with /name only.`
-                : "Built in. Switch one off to take it out of your Skills button on every machine.",
+                ? `Installed on every host with ${appName}. Ones with a You switch are in people's Skills buttons — each person can switch them out of their own; the rest run with /name only.`
+                : "Built in. Switch one off to take it out of your Skills button on every host.",
             )}
             {visibleRows.length === 0 ? <KitEmpty title="No skills match." /> : null}
           </ModalBody>
@@ -1640,7 +1640,7 @@ export default function SkillsEditorModal({
         {selectedRow.section === "distributed"
           ? selectedRow.personal
             ? `Built into ${appName} — view-only here. Its switch in the list takes it in or out of your Skills button.`
-            : "Fleet-distributed — installed on every machine by your administrator. It's view-only here."
+            : "Fleet-distributed — installed on every host by your administrator. It's view-only here."
           : "Shared and kept in step by an admin — use it like your own; only an admin can change it."}
       </KitBanner>
     ) : (
@@ -1690,7 +1690,7 @@ export default function SkillsEditorModal({
           ? [
               {
                 label: "Make instance-wide…",
-                hint: instanceWide == null ? "Loading…" : "Keep one copy of this skill in step on the machines you pick",
+                hint: instanceWide == null ? "Loading…" : "Keep one copy of this skill in step on the hosts you pick",
                 disabled: instanceWide == null,
                 testId: "skills-editor-modal-promote-skill",
                 onClick: () => {
@@ -1703,8 +1703,8 @@ export default function SkillsEditorModal({
           ? isAdmin && selectedIsInstance
             ? [
                 {
-                  label: "Machines…",
-                  hint: "Where it goes, and which machines write it back",
+                  label: "Hosts…",
+                  hint: "Where it goes, and which hosts write it back",
                   disabled: !selectedIwItem?.targets,
                   testId: "skills-editor-modal-machines",
                   onClick: () => {
@@ -1713,7 +1713,7 @@ export default function SkillsEditorModal({
                 },
                 {
                   label: "Delete skill…",
-                  hint: "Deletes it from every machine it's on",
+                  hint: "Deletes it from every host it's on",
                   danger: true,
                   testId: "skills-editor-modal-remove-instance-skill",
                   onClick: () => {

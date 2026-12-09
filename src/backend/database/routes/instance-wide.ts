@@ -63,7 +63,7 @@ function parseTarget(body: Record<string, unknown>):
 }
 
 /**
- * `targets` ("all" or a list of machine ids) and `writeBack` (machine ids) from
+ * `targets` ("all" or a list of host ids) and `writeBack` (machine ids) from
  * a request body. Absent = every machine, no write-back. Returns a string on a
  * malformed body; the engine checks the ids themselves.
  */
@@ -73,13 +73,13 @@ function parseLists(body: Record<string, unknown>): ItemMachines | string {
   let targets: ItemTargets = "all";
   if (body.targets !== undefined && body.targets !== "all") {
     const list = ids(body.targets);
-    if (!list) return "targets must be \"all\" or a list of machine ids";
+    if (!list) return "targets must be \"all\" or a list of host ids";
     targets = list;
   }
   let writeBack: string[] = [];
   if (body.writeBack !== undefined) {
     const list = ids(body.writeBack);
-    if (!list) return "writeBack must be a list of machine ids";
+    if (!list) return "writeBack must be a list of host ids";
     writeBack = list;
   }
   return { targets, writeBack };
@@ -288,7 +288,7 @@ router.delete("/items", authenticateJWT, async (req: Request, res: Response) => 
   // keepOn: stop sharing it, leaving that machine's copy as its own.
   const keepOn = (req.body ?? {}).keepOn;
   if (keepOn !== undefined && (typeof keepOn !== "string" || !/^[0-9]{1,12}$/.test(keepOn))) {
-    res.status(400).json({ error: "keepOn must be a machine id" });
+    res.status(400).json({ error: "keepOn must be a host id" });
     return;
   }
   try {

@@ -415,7 +415,7 @@ describe("GET /apps/:hostId/:slug/icon — 502 on unreachable / cross-tenant", (
     resolveHostByUniversalIdMock.mockResolvedValueOnce(null);
     const res = await httpGet(server, "/apps/999/scratch-test/icon");
     expect(res.status).toBe(502);
-    expect(res.body).toMatchObject({ error: "app home box unreachable" });
+    expect(res.body).toMatchObject({ error: "app home host unreachable" });
     // Must not attempt connect after resolve fails.
     expect(connectOneShotMock).not.toHaveBeenCalled();
   });
@@ -427,7 +427,7 @@ describe("GET /apps/:hostId/:slug/icon — 502 on unreachable / cross-tenant", (
     connectOneShotMock.mockRejectedValueOnce(new Error("SSH refused"));
     const res = await httpGet(server, "/apps/999/scratch-test/icon");
     expect(res.status).toBe(502);
-    expect(res.body).toMatchObject({ error: "app home box unreachable" });
+    expect(res.body).toMatchObject({ error: "app home host unreachable" });
   });
 });
 
@@ -501,7 +501,7 @@ describe("GET /apps/:hostId/:slug/icon — code-review MEDIUM-4 coverage gaps", 
     );
     const res = await httpGet(server, "/apps/1/scratch-test/icon");
     expect(res.status).toBe(502);
-    expect(res.body).toMatchObject({ error: "app home box unreachable" });
+    expect(res.body).toMatchObject({ error: "app home host unreachable" });
     // Sanity: LOCAL branch skipped connect entirely; reader was called.
     expect(connectOneShotMock).not.toHaveBeenCalled();
     expect(readAppIconFileMock).toHaveBeenCalledTimes(1);
@@ -651,7 +651,7 @@ describe("GET /apps/:hostId/:slug — HIGH-1 redirect route", () => {
     resolveHostByUniversalIdMock.mockResolvedValueOnce(null);
     const res = await httpGet(server, "/apps/999/scratch-test");
     expect(res.status).toBe(502);
-    expect(res.body).toMatchObject({ error: "app home box unreachable" });
+    expect(res.body).toMatchObject({ error: "app home host unreachable" });
     // Registry NOT consulted after host-resolve fails.
     expect(getAppSnapshotMock).not.toHaveBeenCalled();
   });
@@ -660,7 +660,7 @@ describe("GET /apps/:hostId/:slug — HIGH-1 redirect route", () => {
     resolveHostByUniversalIdMock.mockRejectedValueOnce(new Error("DB error"));
     const res = await httpGet(server, "/apps/1/scratch-test");
     expect(res.status).toBe(502);
-    expect(res.body).toMatchObject({ error: "app home box unreachable" });
+    expect(res.body).toMatchObject({ error: "app home host unreachable" });
   });
 
   it("HIGH-1-T8: 503 when registry-holder returns null (boot-order regression)", async () => {
@@ -746,7 +746,7 @@ describe("GET /apps/:hostId/:slug — HIGH-1 redirect route", () => {
     );
   });
 
-  it("HIGH-1-T12: another user's row id → caller's own row for registry, shared machine id in Location", async () => {
+  it("HIGH-1-T12: another user's row id → caller's own row for registry, shared host id in Location", async () => {
     // /apps/42/... was minted from someone else's row for the same box.
     // The resolver hands back the caller's row (9) on machine 5.
     resolveHostByUniversalIdMock.mockResolvedValueOnce({

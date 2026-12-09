@@ -53,10 +53,10 @@ export function joinAnd(items: readonly string[]): string {
 /** The button's words for who can see it. */
 export function sharedWithLabel(s: Loaded): string {
   const onMachine = s.ticked.filter((u) => s.people.includes(u));
-  if (s.users === null && onMachine.length === s.people.length) return "Everyone on this machine";
+  if (s.users === null && onMachine.length === s.people.length) return "Everyone on this host";
   const others = onMachine.filter((u) => u !== s.you);
   const names = onMachine.includes(s.you) ? ["You", ...others] : others;
-  if (names.length === 0) return "Nobody on this machine";
+  if (names.length === 0) return "Nobody on this host";
   if (names.length === 1) return names[0] === "You" ? "Only you" : names[0];
   if (names.length <= 3) return joinAnd(names);
   return `${names.slice(0, 2).join(", ")} and ${names.length - 2} others`;
@@ -369,7 +369,7 @@ export function SharedWithButton({
             {person === state.you && <span className="text-[var(--k-t3)]"> · you</span>}
           </span>
         </label>
-        {former && <div className="pl-7 text-[12px] text-[var(--k-t3)]">No longer on this machine</div>}
+        {former && <div className="pl-7 text-[12px] text-[var(--k-t3)]">No longer on this host</div>}
         {hidden.length > 0 && (
           <div className="pl-7 flex flex-wrap items-center gap-2 text-[12px] text-[var(--k-warn)]">
             <span>

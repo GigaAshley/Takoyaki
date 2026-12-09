@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Modal, escBelongsElsewhere } from "@/components/modal";
 import type { Host, HostFolder } from "@/types/ui-types";
+import { collectAgentHosts } from "@/lib/agent-hosts";
 import { listRolesForHost, type RoleSummary } from "@/api/identities-api";
 import { listInstanceWide, type InstanceWideList } from "@/api/instance-wide-api";
 import { listArchivedRoles, type ArchivedRoleListEntry } from "@/api/roles-archive-list-api";
@@ -47,20 +48,9 @@ export function roleAvatarColor(hue: number): string {
 export const BORROWABLE_HINT =
   "Any agent on this host can borrow this role for a task on its own, without taking it on.";
 
-function isFolder(item: Host | HostFolder): item is HostFolder {
-  return "children" in item;
-}
+// Roles live where agents run: only hosts that can run agents.
 export function collectRoleHosts(tree: HostFolder | null): Host[] {
-  const out: Host[] = [];
-  const walk = (children: (Host | HostFolder)[]) => {
-    for (const c of children) {
-      if (isFolder(c)) walk(c.children);
-      else out.push(c);
-    }
-  };
-  walk(tree?.children ?? []);
-  // Roles live where agents run: only machines that can host agents.
-  return out.filter((h) => h.canHostAgents === true);
+  return collectAgentHosts(tree);
 }
 
 export type RolesWindowStart =
@@ -353,6 +343,7 @@ export function RolesWindow({
 
   const hostName = (id: number | null): string =>
     flatHosts.find((h) => Number(h.id) === id)?.name ?? "this host";
+  // Archived roles name their host only when there's more than one.
 
   // ── Render ───────────────────────────────────────────────────────────────
   const hue =
@@ -504,7 +495,6 @@ export function RolesWindow({
       <ArchivedRolesView
         key={session}
         hostId={hostId}
-        hostName={hostName(hostId)}
         archived={archived}
         onBack={() => void goBack()}
         restored={restoredNames}

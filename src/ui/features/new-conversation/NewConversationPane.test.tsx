@@ -343,7 +343,7 @@ describe("NewConversationPane: Test D — Agent / Shell switch defaults to Agent
     expect(shellChosen()).toBe(true);
     expect(pillLabel()).toBe("New shell");
     expect(screen.getByTestId("new-conversation-hello").textContent).toBe(
-      "A terminal on one of your machines, with no agent in it.",
+      "A terminal on one of your hosts, with no agent in it.",
     );
     // No agent name in Shell: the pill doesn't rename.
     fireEvent.click(screen.getByTestId("pv-task-pill-open"));
@@ -432,13 +432,25 @@ describe("NewConversationPane: Test I — collision in the app blocks Start", ()
 });
 
 describe("NewConversationPane: Test J — host collision blocks Start", () => {
-  it("Test J: getIdentityExistsOnHost returns true → 'Already exists on <hostname>' + Start disabled", async () => {
+  it("Test J: getIdentityExistsOnHost returns true → 'That name is already taken on <hostname>' + Start disabled", async () => {
     mockListIdentities.mockResolvedValue([]);
     mockGetIdentityExistsOnHost.mockResolvedValue(true);
     renderDefault();
     await pickRoleFromAlpha();
     typeName("new-agent");
-    await waitFor(() => expect(nameErrorText()).toBe("Already exists on alpha"), { timeout: 2000 });
+    await waitFor(() => expect(nameErrorText()).toBe("That name is already taken on alpha"), { timeout: 2000 });
+    expect(startButton().disabled).toBe(true);
+    mockGetIdentityExistsOnHost.mockResolvedValue(false);
+  });
+
+  it("Test J1: with only one host the error doesn't name it", async () => {
+    mockListIdentities.mockResolvedValue([]);
+    mockGetIdentityExistsOnHost.mockResolvedValue(true);
+    renderDefault({ hostTree: oneHostTree });
+    await waitFor(() => expect(queryRolesGroup()).toBeTruthy());
+    toggleRole("box-maintainer");
+    typeName("new-agent");
+    await waitFor(() => expect(nameErrorText()).toBe("That name is already taken"), { timeout: 2000 });
     expect(startButton().disabled).toBe(true);
     mockGetIdentityExistsOnHost.mockResolvedValue(false);
   });
@@ -490,7 +502,7 @@ describe("NewConversationPane: Test K2 — collision precheck follows the role's
       () => expect(mockGetIdentityExistsOnHost).toHaveBeenCalledWith("h2", "new-agent"),
       { timeout: 2000 },
     );
-    await waitFor(() => expect(nameErrorText()).toMatch(/already exists on/i));
+    await waitFor(() => expect(nameErrorText()).toMatch(/already taken on/i));
     mockGetIdentityExistsOnHost.mockResolvedValue(false);
   });
 });
@@ -758,7 +770,7 @@ describe("NewConversationPane: admin gate + backend path substitution", () => {
     expect(pane.started.mock.calls.every((c) => c[1].kind !== "shell")).toBe(true);
   });
 
-  it("T1b: non-admin with one machine never sees the switch, and Start births an agent", async () => {
+  it("T1b: non-admin with one host never sees the switch, and Start births an agent", async () => {
     mockOpenBirthStream.mockReturnValueOnce(createMockStream([]));
     const pane = renderPane({ hostTree: oneHostTree, isAdmin: false });
     await waitFor(() => expect(queryRolesGroup()).toBeTruthy());

@@ -76,7 +76,7 @@ describe("MachineListsEditor", () => {
     return onChange;
   }
 
-  it("every machine: every Gets it is ticked and fixed; Writes back is free; offline machines say so", () => {
+  it("every host: every Gets it is ticked and fixed; Writes back is free; offline hosts say so", () => {
     const onChange = renderEditor({ targets: "all", writeBack: [] });
     expect(every().checked).toBe(true);
     for (const id of ["1", "2", "3"]) {
@@ -88,7 +88,7 @@ describe("MachineListsEditor", () => {
     expect(onChange).toHaveBeenLastCalledWith({ targets: "all", writeBack: ["3"] });
   });
 
-  it("turning every machine off starts from every machine ticked; unticking one drops its write-back", () => {
+  it("turning every host off starts from every host ticked; unticking one drops its write-back", () => {
     const onChange = renderEditor({ targets: "all", writeBack: ["2"] });
     fireEvent.click(every());
     expect(onChange).toHaveBeenLastCalledWith({ targets: ["1", "2", "3"], writeBack: ["2"] });
@@ -97,13 +97,13 @@ describe("MachineListsEditor", () => {
     expect(writes("2").disabled).toBe(true);
   });
 
-  it("a fixed list keeps at least one machine", () => {
+  it("a fixed list keeps at least one host", () => {
     renderEditor({ targets: ["2"], writeBack: [] });
     expect(gets("2").disabled).toBe(true);
     expect(gets("1").disabled).toBe(false);
   });
 
-  it("the machine it's shared from can't be unticked", () => {
+  it("the host it's shared from can't be unticked", () => {
     renderEditor({ targets: ["1", "2"], writeBack: [] }, "1");
     expect(gets("1").disabled).toBe(true);
     expect(screen.getByTestId("shared-machines-row-1").textContent).toContain("Shared from here");
@@ -111,7 +111,7 @@ describe("MachineListsEditor", () => {
 });
 
 describe("editSharedMachines", () => {
-  it("taking machines off names the agents holding the role there, then saves", async () => {
+  it("taking hosts off names the agents holding the role there, then saves", async () => {
     answerPicker(() => {
       fireEvent.click(every());
       fireEvent.click(gets("2"));
@@ -151,7 +151,7 @@ describe("editSharedMachines", () => {
     expect(api.saveMachines).not.toHaveBeenCalled();
   });
 
-  it("every machine ticked one by one asks about machines added later", async () => {
+  it("every host ticked one by one asks about hosts added later", async () => {
     answerPicker(() => {
       fireEvent.click(gets("1"));
       fireEvent.click(gets("3"));
@@ -165,13 +165,13 @@ describe("editSharedMachines", () => {
       current: { targets: ["2"], writeBack: [] },
     });
     const ask = kit.confirm.mock.calls[1][0];
-    expect(ask.body).toBe("You've picked every machine, but machines added later won't get this.");
-    expect(ask.confirmLabel).toBe("Include new machines too");
-    expect(ask.cancelLabel).toBe("Just these machines");
+    expect(ask.body).toBe("You've picked every host, but hosts added later won't get this.");
+    expect(ask.confirmLabel).toBe("Include new hosts too");
+    expect(ask.cancelLabel).toBe("Just these hosts");
     expect(api.saveMachines).toHaveBeenCalledWith("skill", "demo", { targets: "all", writeBack: [] });
   });
 
-  it("'Just these machines' keeps the fixed list", async () => {
+  it("'Just these hosts' keeps the fixed list", async () => {
     answerPicker(() => {
       fireEvent.click(gets("1"));
       fireEvent.click(gets("3"));
@@ -200,7 +200,7 @@ describe("editSharedMachines", () => {
     expect(api.saveMachines).toHaveBeenCalledWith("skill", "demo", { targets: ["1", "2", "3"], writeBack: ["1"] });
   });
 
-  it("names machines being added that already have their own, before replacing them", async () => {
+  it("names hosts being added that already have their own, before replacing them", async () => {
     api.previewMachines.mockResolvedValue({ clashes: ["alpha"], unreachable: [] });
     answerPicker(() => fireEvent.click(gets("1")));
     kit.confirm.mockResolvedValueOnce(false);
@@ -212,12 +212,12 @@ describe("editSharedMachines", () => {
       current: { targets: ["2"], writeBack: [] },
     });
     expect(api.previewMachines).toHaveBeenCalledWith("skill", "demo", ["2", "1"]);
-    expect(String(kit.confirm.mock.calls[1][0].body)).toContain('These machines already have a skill named "demo", which will be replaced: alpha');
+    expect(String(kit.confirm.mock.calls[1][0].body)).toContain('These hosts already have a skill named "demo", which will be replaced: alpha');
     expect(res).toBeNull();
     expect(api.saveMachines).not.toHaveBeenCalled();
   });
 
-  it("down to one machine: asks to stop sharing; that machine keeps its copy", async () => {
+  it("down to one host: asks to stop sharing; that host keeps its copy", async () => {
     answerPicker(() => {
       fireEvent.click(every());
       fireEvent.click(gets("1"));
@@ -234,7 +234,7 @@ describe("editSharedMachines", () => {
     });
     const ask = kit.confirm.mock.calls[1][0];
     expect(ask.title).toBe("Stop sharing Helper?");
-    expect(String(ask.body)).toContain("It stays on beta as that machine's own role");
+    expect(String(ask.body)).toContain("It stays on beta as that host's own role");
     expect(String(ask.body)).toContain("gamma: 1 conversation involves this role there (Willa)");
     expect(ask.confirmLabel).toBe("Stop sharing");
     expect(api.removeInstanceWide).toHaveBeenCalledWith("role", "helper", "2");
@@ -268,7 +268,7 @@ describe("editSharedMachines", () => {
 });
 
 describe("shareWithMachines", () => {
-  it("shares to the machines picked, the source machine always among them, nothing writing back by default", async () => {
+  it("shares to the hosts picked, the source host always among them, nothing writing back by default", async () => {
     answerPicker(() => {
       fireEvent.click(every());
       fireEvent.click(gets("3"));
@@ -278,11 +278,11 @@ describe("shareWithMachines", () => {
     // The source (alpha, host row 1) was pinned in the picker.
     expect(kit.confirm.mock.calls[0][0].confirmLabel).toBe("Continue");
     expect(api.previewPromote).toHaveBeenCalledWith("role", "helper", 1, ["1", "2"]);
-    expect(String(kit.confirm.mock.calls[1][0].body)).toContain("copied to the 2 machines you picked");
+    expect(String(kit.confirm.mock.calls[1][0].body)).toContain("copied to the 2 hosts you picked");
     expect(api.promote).toHaveBeenCalledWith("role", "helper", 1, { targets: ["1", "2"], writeBack: [] });
   });
 
-  it("sharing to only the machine it's shared from is refused: it needs one more", async () => {
+  it("sharing to only the host it's shared from is refused: it needs one more", async () => {
     answerPicker(() => {
       fireEvent.click(every());
       fireEvent.click(gets("2"));

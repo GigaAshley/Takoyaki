@@ -89,7 +89,7 @@ export async function moveApp(app: AppScopeTarget, dest: AppMoveDestination): Pr
   try {
     const answer = await requestAppMove(Number(app.hostId), app.slug, dest, () => {
       console.info({ operation: "app_move_still_working", hostId: Number(app.hostId), slug: app.slug, to });
-      toast(`Still moving "${app.title}"`, { description: "The machine is still working on it." });
+      toast(`Still moving "${app.title}"`, { description: "The host is still working on it." });
     });
     console.info({
       operation: "app_move_answered",
@@ -267,7 +267,7 @@ export function buildAppMenuItems(
         // A refusal or failure carries the machine's reason (MachineChangeError).
         try {
           const answer = await archiveApp(Number(app.hostId), app.slug, () => {
-            toast(`Still archiving "${app.title}"`, { description: "The machine is still working on it." });
+            toast(`Still archiving "${app.title}"`, { description: "The host is still working on it." });
           });
           const ended = await whenMachineDone(app.hostId, answer);
           clearMark();

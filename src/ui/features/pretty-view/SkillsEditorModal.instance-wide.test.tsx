@@ -277,7 +277,7 @@ describe("SkillsEditorModal — shared skills", () => {
     );
     // Quiet status: one host behind → warning chip with detail on click.
     const warn = await screen.findByTestId("instance-wide-sync-warning");
-    expect(warn).toHaveTextContent("1 machine behind");
+    expect(warn).toHaveTextContent("1 host behind");
     fireEvent.click(warn);
     expect(screen.getByTestId("instance-wide-sync-detail")).toHaveTextContent("laptop");
   });
@@ -324,7 +324,7 @@ describe("SkillsEditorModal — shared skills", () => {
     expect(screen.queryByTestId("instance-wide-sync-warning")).toBeNull();
   });
 
-  it("admin: Make instance-wide… picks machines, previews, warns, and promotes", async () => {
+  it("admin: Make instance-wide… picks hosts, previews, warns, and promotes", async () => {
     vi.mocked(iwApi.listInstanceWide).mockResolvedValue({ isAdmin: true, items: [] });
     const dialogs = autoAnswerKitDialogs({ confirm: true });
     renderModal();
@@ -338,11 +338,11 @@ describe("SkillsEditorModal — shared skills", () => {
     expect(dialogs.calls[0].opts.title).toBe('Make "build" instance-wide?');
     const opts = dialogs.calls[1].opts;
     const text = `${String(opts.title)}\n${String(opts.body)}`;
-    expect(text).toMatch(/every machine/);
+    expect(text).toMatch(/every host/);
     expect(text).toMatch(/beta/);
   });
 
-  it("admin: a shared skill's Delete skill… says it deletes it from every machine, with the count", async () => {
+  it("admin: a shared skill's Delete skill… says it deletes it from every host, with the count", async () => {
     vi.mocked(iwApi.listInstanceWide).mockResolvedValue({ isAdmin: true, items: [IW_ITEM] });
     const dialogs = autoAnswerKitDialogs({ confirm: true });
     renderModal();
@@ -352,8 +352,8 @@ describe("SkillsEditorModal — shared skills", () => {
     expect(screen.getByTestId("skills-editor-modal-remove-instance-skill").textContent).toContain("Delete skill…");
     await userEvent.setup().click(screen.getByTestId("skills-editor-modal-remove-instance-skill"));
     await waitFor(() => expect(iwApi.removeInstanceWide).toHaveBeenCalledWith("skill", "shared-skill"));
-    expect(dialogs.calls[0].opts.title).toBe('Delete "shared-skill" from every machine?');
-    expect(String(dialogs.calls[0].opts.body)).toMatch(/all 3 machines/);
+    expect(dialogs.calls[0].opts.title).toBe('Delete "shared-skill" from every host?');
+    expect(String(dialogs.calls[0].opts.body)).toMatch(/all 3 hosts/);
     expect((dialogs.calls[0].opts as { confirmLabel?: string }).confirmLabel).toBe("Delete everywhere");
   });
 
@@ -374,7 +374,7 @@ describe("SkillsEditorModal — shared skills", () => {
     expect(within(own).getByRole("button", { name: "Open shared-skill" })).toBeTruthy();
   });
 
-  it("admin: a shared skill's menu has Machines…", async () => {
+  it("admin: a shared skill's menu has Hosts…", async () => {
     vi.mocked(iwApi.listInstanceWide).mockResolvedValue({
       isAdmin: true,
       items: [{ ...IW_ITEM, targets: "all", writeBack: [] }],
@@ -383,22 +383,22 @@ describe("SkillsEditorModal — shared skills", () => {
     renderModal();
     await selectSkill("shared-skill");
     await openSkillMenu();
-    expect(screen.getByTestId("skills-editor-modal-reach").textContent).toBe("on every machine");
+    expect(screen.getByTestId("skills-editor-modal-reach").textContent).toBe("on every host");
     await userEvent.setup().click(screen.getByTestId("skills-editor-modal-machines"));
     await waitFor(() => expect(dialogs.calls).toHaveLength(1));
-    expect(dialogs.calls[0].opts.title).toBe('Machines for "shared-skill"');
+    expect(dialogs.calls[0].opts.title).toBe('Hosts for "shared-skill"');
     // Nothing changed — nothing saved.
     expect(iwApi.saveMachines).not.toHaveBeenCalled();
   });
 
-  it("admin: a shared skill on a fixed list says how many machines it's on", async () => {
+  it("admin: a shared skill on a fixed list says how many hosts it's on", async () => {
     vi.mocked(iwApi.listInstanceWide).mockResolvedValue({
       isAdmin: true,
       items: [{ ...IW_ITEM, targets: ["1", "2", "3"], writeBack: [] }],
     });
     renderModal();
     await selectSkill("shared-skill");
-    expect((await screen.findByTestId("skills-editor-modal-reach")).textContent).toBe("on 3 machines");
+    expect((await screen.findByTestId("skills-editor-modal-reach")).textContent).toBe("on 3 hosts");
   });
 
   it("non-admin: no reach line on a shared skill", async () => {
@@ -409,7 +409,7 @@ describe("SkillsEditorModal — shared skills", () => {
     expect(screen.queryByTestId("skills-editor-modal-reach")).toBeNull();
   });
 
-  it("non-admin on a machine that writes it back: edits the host's copy, no sharing actions", async () => {
+  it("non-admin on a host that writes it back: edits the host's copy, no sharing actions", async () => {
     vi.mocked(iwApi.listInstanceWide).mockResolvedValue({ isAdmin: false, items: [{ ...IW_ITEM, writeBackHere: true }] });
     vi.mocked(skillsApi.listSkills).mockResolvedValueOnce([{ name: "build" }, { name: "shared-skill", shared: true }]);
     renderModal();
@@ -462,7 +462,7 @@ describe("SkillsEditorModal — fleet-distributed section", () => {
     renderModal();
     await selectSkill("stt");
     await waitFor(() => expect(skillsApi.enumerateSkillFiles).toHaveBeenCalledWith(1, "stt"));
-    expect(screen.getByTestId("skills-editor-modal-readonly-banner")).toHaveTextContent(/installed on every machine by your administrator/);
+    expect(screen.getByTestId("skills-editor-modal-readonly-banner")).toHaveTextContent(/installed on every host by your administrator/);
     expect(screen.queryByTestId("skills-editor-modal-switch-you-stt")).toBeNull();
     await waitFor(() => expect(screen.queryByText("Loading files…")).toBeNull());
     expect(screen.queryByTestId("skills-editor-modal-add-file")).toBeNull();

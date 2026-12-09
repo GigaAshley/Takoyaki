@@ -463,7 +463,7 @@ afterEach(() => {
 // Tests
 // ===========================================================================
 
-describe("PUT /identities/:identityKey — the change goes through the machine's front door", () => {
+describe("PUT /identities/:identityKey — the change goes through the host's front door", () => {
   function put(data: unknown, file?: { filename: string; contentType: string; bytes: Buffer }) {
     return httpPut(server, "/identities/testkey", buildMultipartBody({ data, ...(file ? { file } : {}) }));
   }
@@ -471,7 +471,7 @@ describe("PUT /identities/:identityKey — the change goes through the machine's
     return (submitFrontDoorMock.mock.calls[0]?.[2] ?? {}) as Record<string, unknown>;
   }
 
-  it("a fractional colour is refused before the machine is asked", async () => {
+  it("a fractional colour is refused before the host is asked", async () => {
     expect((await put({ hostId: 7, colorHue: 120.5 })).status).toBe(400);
     expect(submitFrontDoorMock).not.toHaveBeenCalled();
   });
@@ -513,17 +513,17 @@ describe("PUT /identities/:identityKey — the change goes through the machine's
     expect(writeBinaryFileAtomicMock.mock.invocationCallOrder[0]).toBeLessThan(submitFrontDoorMock.mock.invocationCallOrder[0]);
   });
 
-  it("avatar:null removes the picture (the machine drops the line and the file)", async () => {
+  it("avatar:null removes the picture (the host drops the line and the file)", async () => {
     await put({ hostId: 7, avatar: null });
     expect(sentArgs()).toMatchObject({ unset: ["avatar"] });
   });
 
-  it("a refusal (being archived, gone) is the machine's 409 with its reason", async () => {
+  it("a refusal (being archived, gone) is the host's 409 with its reason", async () => {
     submitFrontDoorMock.mockResolvedValue({ state: "refused", id: "x", seq: 1, code: "being_archived", reason: "it's being archived" });
     const res = await put({ hostId: 7, title: "T" });
     expect(res.status).toBe(409);
     expect(res.body).toMatchObject({ code: "being_archived", error: "it's being archived" });
-    submitFrontDoorMock.mockResolvedValue({ state: "refused", id: "x", seq: 1, code: "not_found", reason: "there's no agent 'testkey' on this machine" });
+    submitFrontDoorMock.mockResolvedValue({ state: "refused", id: "x", seq: 1, code: "not_found", reason: "there's no agent 'testkey' on this host" });
     expect((await put({ hostId: 7, title: "T" })).status).toBe(409);
   });
 
@@ -532,7 +532,7 @@ describe("PUT /identities/:identityKey — the change goes through the machine's
     expect((await put({ hostId: 7, title: "T" })).status).toBe(202);
   });
 
-  it("a machine still updating never took the picture: it's removed (REMOTE and LOCAL)", async () => {
+  it("a host still updating never took the picture: it's removed (REMOTE and LOCAL)", async () => {
     submitFrontDoorMock.mockResolvedValue({ state: "not_installed", id: "x" });
     const file = { filename: "a.png", contentType: "image/png", bytes: Buffer.from("png") };
     const r = await put({ hostId: 7, requestId: "u1" }, file);
@@ -543,12 +543,12 @@ describe("PUT /identities/:identityKey — the change goes through the machine's
     expect(fsUnlinkSpy).toHaveBeenCalledWith("/tmp/.changes/uploads/u2.png");
   });
 
-  it("missing hostId → 400; an unreachable machine → 502", async () => {
+  it("missing hostId → 400; an unreachable host → 502", async () => {
     expect((await put({ title: "T" })).status).toBe(400);
     connectOneShotMock.mockRejectedValueOnce(new Error("refused"));
     const r = await put({ hostId: 7, title: "T" });
     expect(r.status).toBe(502);
-    expect(r.body).toMatchObject({ error: "identity home box unreachable" });
+    expect(r.body).toMatchObject({ error: "identity home host unreachable" });
     expect(submitFrontDoorMock).not.toHaveBeenCalled();
   });
 

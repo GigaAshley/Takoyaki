@@ -197,7 +197,8 @@ vi.mock("@/shell/rename-identity", () => ({
 // dependency graph via renderTabContent, but for tabIcon-only usage the graph
 // is tree-shaken irrelevant during test runs.
 
-import { PrettyConversationRow, rdpDisplayName } from "./PrettyConversationRow";
+import { PrettyConversationRow, rdpDisplayName, unreachableLine } from "./PrettyConversationRow";
+import { SeveralAgentHostsContext } from "@/lib/agent-hosts";
 
 // ─── Fixture helpers ────────────────────────────────────────────────────────
 
@@ -381,6 +382,26 @@ describe("PrettyConversationRow: title-duplicate suffix suppression", () => {
 
   it("row whose label differs from host.name keeps the host suffix", () => {
     const { container } = render(
+      <SeveralAgentHostsContext.Provider value={true}>
+      <PrettyConversationRow
+        row={makeRow({ label: "nelly", host: makeHost({ name: "boreal" }) })}
+        selected={false}
+        pinned={false}
+        variant="desktop"
+        onSelect={vi.fn()}
+        onTogglePin={vi.fn()}
+      />
+      </SeveralAgentHostsContext.Provider>,
+    );
+    expect(
+      container.querySelector(".pv-hostname-suffix")?.textContent,
+    ).toBe(" · boreal");
+  });
+});
+
+describe("PrettyConversationRow: host names only with more than one host", () => {
+  it("one host: a row with no role shows no host suffix", () => {
+    const { container } = render(
       <PrettyConversationRow
         row={makeRow({ label: "nelly", host: makeHost({ name: "boreal" }) })}
         selected={false}
@@ -390,9 +411,14 @@ describe("PrettyConversationRow: title-duplicate suffix suppression", () => {
         onTogglePin={vi.fn()}
       />,
     );
-    expect(
-      container.querySelector(".pv-hostname-suffix")?.textContent,
-    ).toBe(" (boreal)");
+    expect(container.querySelector(".pv-hostname-suffix")).toBeNull();
+    expect(container.textContent).not.toContain("boreal");
+  });
+
+  it("unreachable wording: named with several hosts, a plain sentence with one", () => {
+    expect(unreachableLine("boreal", true)).toBe("boreal isn't reachable right now");
+    expect(unreachableLine("boreal", false)).toBe("This conversation failed to load");
+    expect(unreachableLine(undefined, true)).toBe("This conversation failed to load");
   });
 });
 
@@ -1297,6 +1323,7 @@ describe("PrettyConversationRow: Phase 48 Plan 05 main label source + parentheti
     // suffix still appears from row.host — the no-identity branch of the
     // inline-261001 role→host ladder (no identity → no role → hostname).
     const { container } = render(
+      <SeveralAgentHostsContext.Provider value={true}>
       <PrettyConversationRow
         row={makeRow({ label: "unresolved-session", targetTmuxSession: "nobody" })}
         selected={false}
@@ -1305,16 +1332,17 @@ describe("PrettyConversationRow: Phase 48 Plan 05 main label source + parentheti
         onSelect={vi.fn()}
         onTogglePin={vi.fn()}
         subtitleMode="identityTitle"
-      />,
+      />
+      </SeveralAgentHostsContext.Provider>,
     );
     const pvLabel = container.querySelector(".pv-label") as HTMLElement | null;
     expect(pvLabel).toBeTruthy();
-    expect(pvLabel!.textContent?.trim()).toBe("unresolved-session (boreal)");
+    expect(pvLabel!.textContent?.trim()).toBe("unresolved-session · boreal");
     const suffix = pvLabel!.querySelector(
       ".pv-hostname-suffix",
     ) as HTMLElement | null;
     expect(suffix).toBeTruthy();
-    expect(suffix!.textContent).toBe(" (boreal)");
+    expect(suffix!.textContent).toBe(" · boreal");
   });
 
   it("Test 20C (inline-261001-conv-title-role-suffix): identity resolved but role=null → parens fall back to hostname", async () => {
@@ -1325,6 +1353,7 @@ describe("PrettyConversationRow: Phase 48 Plan 05 main label source + parentheti
     // intent from inline-260823, preserved under the new role-first ladder.
     currentIdentity = { ...makeIdentity(200, "Nelly"), role: null };
     const { container } = render(
+      <SeveralAgentHostsContext.Provider value={true}>
       <PrettyConversationRow
         row={makeRow({ label: "nelly-session", targetTmuxSession: "nelly" })}
         selected={false}
@@ -1333,17 +1362,18 @@ describe("PrettyConversationRow: Phase 48 Plan 05 main label source + parentheti
         onSelect={vi.fn()}
         onTogglePin={vi.fn()}
         subtitleMode="identityTitle"
-      />,
+      />
+      </SeveralAgentHostsContext.Provider>,
     );
     const pvLabel = container.querySelector(".pv-label") as HTMLElement | null;
     expect(pvLabel).toBeTruthy();
     // displayName + hostname fallback (no role present)
-    expect(pvLabel!.textContent?.trim()).toBe("Nelly (boreal)");
+    expect(pvLabel!.textContent?.trim()).toBe("Nelly · boreal");
     const suffix = pvLabel!.querySelector(
       ".pv-hostname-suffix",
     ) as HTMLElement | null;
     expect(suffix).toBeTruthy();
-    expect(suffix!.textContent).toBe(" (boreal)");
+    expect(suffix!.textContent).toBe(" · boreal");
   });
 });
 
@@ -1961,6 +1991,7 @@ describe("PrettyConversationRow: Phase 48 Plan 05 v14 shape", () => {
   it("Test P48-01: title line renders identityName + ' (hostname)' suffix (parens contain hostname, single space between name and parens)", () => {
     currentIdentity = { ...makeIdentity(210, "Tanya") };
     const { container } = render(
+      <SeveralAgentHostsContext.Provider value={true}>
       <PrettyConversationRow
         row={makeRow({
           host: makeHost({ name: "prod-ec2" }),
@@ -1971,16 +2002,17 @@ describe("PrettyConversationRow: Phase 48 Plan 05 v14 shape", () => {
         variant="desktop"
         onSelect={vi.fn()}
         onTogglePin={vi.fn()}
-      />,
+      />
+      </SeveralAgentHostsContext.Provider>,
     );
     const pvLabel = container.querySelector(".pv-label") as HTMLElement | null;
     expect(pvLabel).toBeTruthy();
-    expect(pvLabel!.textContent?.trim()).toBe("Tanya (prod-ec2)");
+    expect(pvLabel!.textContent?.trim()).toBe("Tanya · prod-ec2");
     const suffix = pvLabel!.querySelector(
       ".pv-hostname-suffix",
     ) as HTMLElement | null;
     expect(suffix).toBeTruthy();
-    expect(suffix!.textContent).toBe(" (prod-ec2)");
+    expect(suffix!.textContent).toBe(" · prod-ec2");
   });
 
   it("Test P48-02: title line renders JUST identityName when row.host is null (no trailing parens, no space)", () => {

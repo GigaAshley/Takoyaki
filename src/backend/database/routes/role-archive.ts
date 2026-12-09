@@ -90,7 +90,7 @@ router.post("/:name/archive", authenticateJWT, async (req: Request, res: Respons
     const machine = await syncedMachineForHostRow(hostId, async () => (host as { username?: unknown }).username);
     if (machine && (await engine.isSharedOn("role", name, machine.machineId))) {
       return res.status(409).json({
-        error: "this role is shared — take this machine off its list instead",
+        error: "this role is shared — take this host off its list instead",
         code: "instance_wide",
       });
     }

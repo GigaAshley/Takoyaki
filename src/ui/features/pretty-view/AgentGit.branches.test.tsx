@@ -131,7 +131,7 @@ describe("repo page — branches not pushed", () => {
 
     const section = within(repo).getByTestId("git-unpushed-branches");
     expect(section.textContent).toContain("Branches not pushed (1)");
-    expect(section.textContent).toContain("Commits on these branches exist only on this machine.");
+    expect(section.textContent).toContain("Commits on these branches exist only on this host.");
     const row = within(section).getByTestId("git-branch-row");
     expect(row.textContent).toContain("hotfix/remove-phi-sample-data");
     expect(row.textContent).toContain("Its remote branch was deleted · 1 commit only here · 1d ago");

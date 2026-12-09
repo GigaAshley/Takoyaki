@@ -85,7 +85,7 @@ export function planAppMove(
   // Nobody on the machine can see it (a list naming only former people):
   // there is no list that keeps it as narrow, so don't widen it to everyone.
   if (audience.length === 0) {
-    return { ok: false, status: 409, error: "nobody on this machine can see it now" };
+    return { ok: false, status: 409, error: "nobody on this host can see it now" };
   }
   const everyone = state.people.every((p) => audience.includes(p));
   return { ok: true, request: { to: "sidebar", users: everyone ? null : audience } };

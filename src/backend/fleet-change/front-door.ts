@@ -79,7 +79,7 @@ export function parseFrontDoorLine(id: string, line: string): FrontDoorOutcome {
   try {
     raw = JSON.parse(line) as Record<string, unknown>;
   } catch {
-    throw new Error(`unreadable answer from the machine's front door: ${line.slice(0, 200)}`);
+    throw new Error(`unreadable answer from the host's front door: ${line.slice(0, 200)}`);
   }
   const seq = typeof raw.seq === "number" ? raw.seq : null;
   switch (raw.state) {
@@ -96,7 +96,7 @@ export function parseFrontDoorLine(id: string, line: string): FrontDoorOutcome {
         id,
         seq,
         code: typeof raw.code === "string" ? raw.code : "unknown",
-        reason: typeof raw.reason === "string" ? raw.reason : "the machine didn't say why",
+        reason: typeof raw.reason === "string" ? raw.reason : "the host didn't say why",
         ...(raw.result !== undefined ? { result: raw.result } : {}),
       };
     case "received":
@@ -107,7 +107,7 @@ export function parseFrontDoorLine(id: string, line: string): FrontDoorOutcome {
       return { state: "not_installed", id };
     default:
       // "unknown" right after a submit means the request was never written down.
-      throw new Error(`the machine's front door lost the request (${String(raw.state)})`);
+      throw new Error(`the host's front door lost the request (${String(raw.state)})`);
   }
 }
 
@@ -434,6 +434,6 @@ export function frontDoorHttp(outcome: FrontDoorOutcome): { status: number; body
         body: { ok: false, pending: true, requestId: outcome.id, stage: outcome.stage, error: "still working on it" },
       };
     case "not_installed":
-      return { status: 503, body: { error: "this machine is still updating, try again in a moment", code: "updating" } };
+      return { status: 503, body: { error: "this host is still updating, try again in a moment", code: "updating" } };
   }
 }

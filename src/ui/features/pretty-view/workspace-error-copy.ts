@@ -51,22 +51,22 @@ export const WORKSPACE_ERROR_COPY: Record<string, WorkspaceErrorCopy> = {
 
   "host_unreachable": {
     heading: "Host unreachable",
-    body: "The box may be offline or the connection is down. Try again in a moment.",
+    body: "It may be offline or the connection is down. Try again in a moment.",
   },
 
   "ssh_timeout": {
     heading: "Connection timed out",
-    body: "The box is slow or unreachable. Try again in a moment.",
+    body: "The host is slow or unreachable. Try again in a moment.",
   },
 
   "host_busy": {
     heading: "Host busy",
-    body: "Every connection to that machine is in use right now. Try again in a moment.",
+    body: "Every connection to it is in use right now. Try again in a moment.",
   },
 
   "unknown_host": {
     heading: "Unknown host",
-    body: "That box isn't registered, or you don't have access to it.",
+    body: "It isn't set up in the app.",
   },
 
   "invalid_hostname": {
@@ -118,13 +118,13 @@ export const WORKSPACE_ERROR_COPY: Record<string, WorkspaceErrorCopy> = {
   },
 
   "machine_file": {
-    heading: "Kept by the machine",
-    body: "An app's folder and the machine's own marker files can't be renamed, moved or deleted from Files. Use Archive or Move to on the app instead.",
+    heading: "Kept by the host",
+    body: "An app's folder and the host's own marker files can't be renamed, moved or deleted from Files. Use Archive or Move to on the app instead.",
   },
 
   "still_saving": {
     heading: "Still saving",
-    body: "The machine is still working on it. Open the file again before saving again.",
+    body: "The host is still working on it. Open the file again before saving again.",
   },
 
   "being_archived": {
@@ -134,17 +134,17 @@ export const WORKSPACE_ERROR_COPY: Record<string, WorkspaceErrorCopy> = {
 
   "save_refused": {
     heading: "Not saved",
-    body: "The machine didn't save it. Your edits are still here — try saving again.",
+    body: "The host didn't save it. Your edits are still here — try saving again.",
   },
 
   "machine_updating": {
-    heading: "Machine updating",
-    body: "This machine is still updating. Try again in a moment.",
+    heading: "Host updating",
+    body: "This host is still updating. Try again in a moment.",
   },
 
   "version_unknown": {
     heading: "Not saved",
-    body: "The machine didn't say which version of the file this is, so saving could overwrite changes you haven't seen. Close the file and open it again.",
+    body: "The host didn't say which version of the file this is, so saving could overwrite changes you haven't seen. Close the file and open it again.",
   },
 
   "file_exists": {
@@ -200,7 +200,7 @@ export const WORKSPACE_ERROR_COPY: Record<string, WorkspaceErrorCopy> = {
 
   "search_unsupported": {
     heading: "Search isn't available here",
-    body: "This box can't run a folder search. You can still browse folders by hand.",
+    body: "This host can't run a folder search. You can still browse folders by hand.",
   },
 
   "search_failed": {

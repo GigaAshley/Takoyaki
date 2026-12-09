@@ -1135,7 +1135,7 @@ describe("SkillsEditorModal — Phase 44 SKILLED-05", () => {
     renderLibrary();
     const sectionEl = await screen.findByTestId("skills-editor-modal-section-distributed");
     expect(within(sectionEl).getByText(/^From /)).toBeInTheDocument();
-    expect(within(sectionEl).getByText(/Switch one off to take it out of your Skills button on every machine/)).toBeInTheDocument();
+    expect(within(sectionEl).getByText(/Switch one off to take it out of your Skills button on every host/)).toBeInTheDocument();
     expect(screen.queryByTestId("skills-editor-modal-switch-you-stt")).toBeNull();
     expect(screen.getByTestId("skills-editor-modal-mark-you-stt")).toBeInTheDocument();
     expect(screen.getByTestId("skills-editor-modal-mark-agents-stt")).toBeInTheDocument();

@@ -61,7 +61,7 @@ function StateChip({ state, testId }: { state: ServiceState; testId?: string }) 
 
 /** Error codes an admin reads, in words; anything else shows as the code. */
 const CODE_WORDS: Record<string, string> = {
-  not_enabled: "not switched on for that machine",
+  not_enabled: "not switched on for that host",
   not_configured: "not set up",
   malformed: "a bad request",
   expired: "waited too long in the queue",
@@ -144,7 +144,7 @@ function AdminServicesList({ onOpen }: { onOpen: (name: string) => void }) {
     <div className="flex flex-col gap-5" data-testid="admin-services-list">
       <KeyStoreLine store={data.keyStore} />
       <KitSettingsGroup
-        footer="A service is off on every machine until you switch it on. Keys are kept encrypted and can never be read back."
+        footer="A service is off on every host until you switch it on. Keys are kept encrypted and can never be read back."
       >
         {data.services.map((s) => (
           <KitSettingsRow
@@ -155,7 +155,7 @@ function AdminServicesList({ onOpen }: { onOpen: (name: string) => void }) {
                 ? `Needs ${s.missing.join(", ")}`
                 : s.keyProblem
                 ? s.keyProblem
-                : `On for ${s.machinesOn} of ${s.machinesTotal} machine${s.machinesTotal === 1 ? "" : "s"}${
+                : `On for ${s.machinesOn} of ${s.machinesTotal} host${s.machinesTotal === 1 ? "" : "s"}${
                     s.lastUsedAt ? ` · last used ${relativeAdminTime(s.lastUsedAt, now)}` : ""
                   }`
             }
@@ -191,7 +191,7 @@ function MachineCredentials({ machines, onChanged }: { machines: MachineCredenti
     try {
       await (what === "revoke" ? revokeMachineCredential(m.machineId) : issueMachineCredential(m.machineId));
     } catch (err) {
-      setError(adminErrorMessage(err, what === "revoke" ? "Failed to revoke the machine." : "Failed to issue a new credential."));
+      setError(adminErrorMessage(err, what === "revoke" ? "Failed to revoke the host." : "Failed to issue a new credential."));
     }
     setBusy(null);
     await onChanged();
@@ -208,13 +208,13 @@ function MachineCredentials({ machines, onChanged }: { machines: MachineCredenti
 
   return (
     <KitSettingsGroup
-      title="Machines"
-      footer="Each machine holds its own credential for calling services, replaced every day. Revoking one cuts its agents off from every service until you issue it a new one."
+      title="Hosts"
+      footer="Each host holds its own credential for calling services, replaced every day. Revoking one cuts its agents off from every service until you issue it a new one."
       data-testid="admin-service-credentials"
     >
       {error && <KitBanner tone="danger">{error}</KitBanner>}
       {machines.length === 0 ? (
-        <KitSettingsRow label="No machines run agents yet" />
+        <KitSettingsRow label="No hosts run agents yet" />
       ) : (
         machines.map((m) => (
           <KitSettingsRow
@@ -390,12 +390,12 @@ function AdminServiceView({ name, onBack }: { name: string; onBack: () => void }
       )}
 
       <KitSettingsGroup
-        title="Machines"
-        footer="Switched on: the machine's agents get the service's skill within a minute. Switched off: the skill is removed and requests are refused."
+        title="Hosts"
+        footer="Switched on: the host's agents get the service's skill within a minute. Switched off: the skill is removed and requests are refused."
         data-testid="admin-service-machines"
       >
         {s.machines.length === 0 ? (
-          <KitSettingsRow label="No machines run agents yet" />
+          <KitSettingsRow label="No hosts run agents yet" />
         ) : (
           s.machines.map((m) => (
             <KitSettingsRow
@@ -407,7 +407,7 @@ function AdminServiceView({ name, onBack }: { name: string; onBack: () => void }
                   aria-label={`${s.title} on ${m.name}`}
                   data-testid={`admin-service-machine-${m.machineId}`}
                   onCheckedChange={(on) =>
-                    void act(() => setServiceMachine(s.name, m.machineId, on), "switch the machine")
+                    void act(() => setServiceMachine(s.name, m.machineId, on), "switch the host")
                   }
                 />
               }

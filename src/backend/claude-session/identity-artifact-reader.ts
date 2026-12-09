@@ -155,7 +155,7 @@ export function humanizeWakeupSchedule(schedule: unknown): string {
   };
   const atSuffix = (at: unknown): string => {
     const t = timesText(at);
-    return t ? ` at ${t} (box-local)` : " (box-local)";
+    return t ? ` at ${t}` : "";
   };
   // Wall-clock as written: "2030-01-01T00:00:00" → "2030-01-01", else with HH:MM.
   const dateText = (iso: string): string => {
@@ -216,9 +216,9 @@ export function humanizeWakeupSchedule(schedule: unknown): string {
     const gate = normalizeDaysGate(s.days);
     if (gate !== null) {
       // Replace the "Daily" verb with the gate label (D-05)
-      return (at ? `${daysGateLabel(gate)} at ${at} (box-local)` : `${daysGateLabel(gate)} (box-local)`) + suffixes();
+      return (at ? `${daysGateLabel(gate)} at ${at}` : `${daysGateLabel(gate)}`) + suffixes();
     }
-    return (at ? `Daily at ${at} (box-local)` : "Daily (box-local)") + suffixes();
+    return (at ? `Daily at ${at}` : "Daily") + suffixes();
   }
   if (type === "weekly") {
     const at = timesText(s.at);
@@ -228,7 +228,7 @@ export function humanizeWakeupSchedule(schedule: unknown): string {
       : "?";
     const n = everyN(s.every);
     const lead = n > 1 ? `${cadence(n, "week")} on` : "Weekly on";
-    const baseWeekly = at ? `${lead} ${day} at ${at} (box-local)` : `${lead} ${day} (box-local)`;
+    const baseWeekly = at ? `${lead} ${day} at ${at}` : `${lead} ${day}`;
     const gate = normalizeDaysGate(s.days);
     if (gate !== null) {
       // Determine if the weekly slot day is inside the gate (D-01)
@@ -238,7 +238,7 @@ export function humanizeWakeupSchedule(schedule: unknown): string {
         // Every-N weeks keeps its cadence phrasing; the gate adds nothing to it.
         if (n > 1) return baseWeekly + suffixes();
         // Render as days-gate-substituted daily-style form; drop redundant "on <Day>" (D-01)
-        return (at ? `${daysGateLabel(gate)} at ${at} (box-local)` : `${daysGateLabel(gate)} (box-local)`) + suffixes();
+        return (at ? `${daysGateLabel(gate)} at ${at}` : `${daysGateLabel(gate)}`) + suffixes();
       }
       // Malformed NEVER-FIRES case: surface visibly (D-01 defensive branch)
       return `${baseWeekly} — NEVER FIRES (weekly day excluded from days gate)`;
@@ -262,7 +262,7 @@ export function humanizeWakeupSchedule(schedule: unknown): string {
     return `${lead} on ${when}${atSuffix(s.at)}${gateSuffix()}${suffixes()}`;
   }
   if (type === "yearly") {
-    // `date` is MM-DD; render as "Yearly on Aug 3 at 09:00 (box-local)".
+    // `date` is MM-DD; render as "Yearly on Aug 3 at 09:00".
     const m = typeof s.date === "string" ? /^(\d{2})-(\d{2})$/.exec(s.date.trim()) : null;
     const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     const month = m ? MONTHS[Number(m[1]) - 1] : undefined;

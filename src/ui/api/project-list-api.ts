@@ -66,7 +66,7 @@ export async function listProjects(
  */
 async function projectChange<T>(hostId: number, url: string, body: Record<string, unknown>, operation: string): Promise<T> {
   const answer = await sendProjectChange<T>(hostId, url, body, operation);
-  if (!answer.done) throw new Error("the machine is still working on it; it'll show once it's done");
+  if (!answer.done) throw new Error("the host is still working on it; it'll show once it's done");
   return answer.result.result;
 }
 

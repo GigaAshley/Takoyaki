@@ -84,7 +84,7 @@ export async function listSharedMachines(): Promise<SharedMachine[]> {
     const res = await authApi.get("/instance-wide/machines");
     return (res.data as { machines: SharedMachine[] }).machines;
   } catch (error) {
-    throw new InstanceWideError(errorMessage(error, "Couldn't list the machines"));
+    throw new InstanceWideError(errorMessage(error, "Couldn't list the hosts"));
   }
 }
 
@@ -98,7 +98,7 @@ export async function previewMachines(
     const res = await authApi.post("/instance-wide/machines/preview", { kind, name, targets });
     return res.data as { clashes: string[]; unreachable: string[] };
   } catch (error) {
-    throw new InstanceWideError(errorMessage(error, "Couldn't check the machines"));
+    throw new InstanceWideError(errorMessage(error, "Couldn't check the hosts"));
   }
 }
 
@@ -107,7 +107,7 @@ export async function saveMachines(kind: InstanceWideKind, name: string, lists: 
     const res = await authApi.put("/instance-wide/machines", { kind, name, ...lists });
     return res.data as SharedLists;
   } catch (error) {
-    throw new InstanceWideError(errorMessage(error, "Couldn't save the machines"));
+    throw new InstanceWideError(errorMessage(error, "Couldn't save the hosts"));
   }
 }
 
@@ -173,14 +173,14 @@ export async function removeInstanceWide(
 export function syncSummary(item: Pick<InstanceWideItem, "behind" | "conflicts">): string {
   const parts: string[] = [];
   if (item.conflicts > 0) parts.push(`${item.conflicts} conflict${item.conflicts === 1 ? "" : "s"}`);
-  if (item.behind > 0) parts.push(`${item.behind} machine${item.behind === 1 ? "" : "s"} behind`);
+  if (item.behind > 0) parts.push(`${item.behind} host${item.behind === 1 ? "" : "s"} behind`);
   return parts.join(" · ");
 }
 
 /** "every machine" / "1 machine" / "3 machines" — where an item goes. */
 export function reachText(targets: SharedTargets): string {
-  if (targets === "all") return "every machine";
-  return `${targets.length} machine${targets.length === 1 ? "" : "s"}`;
+  if (targets === "all") return "every host";
+  return `${targets.length} host${targets.length === 1 ? "" : "s"}`;
 }
 
 /** The facts-line reach of a shared item: admins see how far, everyone else "shared". */
@@ -193,7 +193,7 @@ export function reachLabel(item: Pick<InstanceWideItem, "targets"> | null | unde
 export function clashLines(kindLabel: string, name: string, c: { clashes: string[]; unreachable: string[] }): string[] {
   const lines: string[] = [];
   if (c.clashes.length > 0) {
-    lines.push("", `These machines already have a ${kindLabel} named "${name}", which will be replaced: ${c.clashes.join(", ")}`);
+    lines.push("", `These hosts already have a ${kindLabel} named "${name}", which will be replaced: ${c.clashes.join(", ")}`);
   }
   if (c.unreachable.length > 0) {
     lines.push("", `Couldn't check (offline): ${c.unreachable.join(", ")} — any same-name ${kindLabel} there will be replaced when they come back.`);
@@ -209,7 +209,7 @@ export function promoteConfirmText(
   targets: SharedTargets = "all",
 ): string {
   const size = p.bytes < 1024 * 1024 ? `${Math.max(1, Math.round(p.bytes / 1024))} KB` : `${(p.bytes / 1024 / 1024).toFixed(1)} MB`;
-  const where = targets === "all" ? "every machine" : `the ${reachText(targets)} you picked`;
+  const where = targets === "all" ? "every host" : `the ${reachText(targets)} you picked`;
   const lines = [
     `Make the ${kindLabel} "${name}" instance-wide?`,
     "",

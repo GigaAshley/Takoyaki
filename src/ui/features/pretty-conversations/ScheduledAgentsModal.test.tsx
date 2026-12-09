@@ -261,7 +261,7 @@ describe("ScheduledAgentsModal: opening and reading", () => {
     }
   });
 
-  it("an open task deleted elsewhere says it's gone once its machine answers without it", async () => {
+  it("an open task deleted elsewhere says it's gone once its host answers without it", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       listScheduledAgentsMock.mockResolvedValueOnce([makeRow(), makeRow({ slug: "other", name: "Other" })]);
@@ -324,7 +324,7 @@ describe("ScheduledAgentsModal: opening and reading", () => {
 // ─── List: groups, order, rows ───────────────────────────────────────────────
 
 describe("ScheduledAgentsModal: the list", () => {
-  it("groups tasks by machine, titled with the machine and its count, only when there's more than one", async () => {
+  it("groups tasks by host, titled with the host and its count, only when there's more than one", async () => {
     listScheduledAgentsMock.mockResolvedValueOnce([
       makeRow({ slug: "alpha", name: "Alpha" }),
       makeRow({ slug: "beta", name: "Beta" }),
@@ -421,7 +421,7 @@ describe("ScheduledAgentsModal: search", () => {
     makeRow({ slug: "digest", name: "Weekly digest", prompt: "write a summary", roles: [], host: "host-b", hostId: 2 }),
   ];
 
-  it("finds a role by the display name its machine gives it, not just its slug", async () => {
+  it("finds a role by the display name its host gives it, not just its slug", async () => {
     listRolesForHostMock.mockImplementation((id: number) =>
       Promise.resolve(id === 1 ? [{ name: "box-maintainer", displayName: "boreal", description: "" }] : []),
     );
@@ -574,8 +574,8 @@ describe("ScheduledAgentsModal: the on/off switch is pessimistic", () => {
 
 // ─── Same slug on two machines ───────────────────────────────────────────────
 
-describe("ScheduledAgentsModal: same slug on two machines", () => {
-  it("opening the second machine's row opens THAT task, and its switch writes to that machine", async () => {
+describe("ScheduledAgentsModal: same slug on two hosts", () => {
+  it("opening the second host's row opens THAT task, and its switch writes to that host", async () => {
     listScheduledAgentsMock.mockResolvedValue([
       makeRow({ host: "host-a", hostId: 1, prompt: "host A prompt" }),
       makeRow({ host: "host-b", hostId: 2, prompt: "host B prompt" }),
@@ -606,7 +606,8 @@ describe("ScheduledAgentsModal: right-click menu", () => {
     await user.click(await screen.findByTestId(`${ROW("morning-triage")}-open`));
     await screen.findByTestId("scheduled-task-view");
     expect(title()).toBe("Morning triage");
-    expect(screen.getByText("On host-a")).toBeInTheDocument();
+    // One host: the subtitle doesn't name it.
+    expect(screen.queryByText("On host-a")).toBeNull();
     expect(nameField().value).toBe("Morning triage");
     expect(nameField()).toBeDisabled();
     expect(screen.getByText("To rename it, delete it and create a new one.")).toBeInTheDocument();
@@ -614,7 +615,7 @@ describe("ScheduledAgentsModal: right-click menu", () => {
     expect(saveButton()).toBeDisabled();
   });
 
-  it("Delete… asks, deletes on that machine and the row goes", async () => {
+  it("Delete… asks, deletes on that host and the row goes", async () => {
     const user = userEvent.setup();
     const dialogs = autoAnswerKitDialogs({ confirm: true });
     listScheduledAgentsMock.mockResolvedValueOnce([makeRow()]);
@@ -899,7 +900,7 @@ describe("ScheduledAgentsModal: creating", () => {
     await act(async () => release([makeRow({ slug: "fresh-agent", name: "fresh-agent" })]));
   });
 
-  it("on a machine several people use, a new task is created shared with who was picked, and a hiding role is offered", async () => {
+  it("on a host several people use, a new task is created shared with who was picked, and a hiding role is offered", async () => {
     sharing.getMachinePeople.mockResolvedValue({ multiUser: true, you: "ana", people: ["ana", "bo", "cy"] });
     sharing.getSharing.mockResolvedValue({
       multiUser: true,
@@ -919,7 +920,7 @@ describe("ScheduledAgentsModal: creating", () => {
     fireEvent.change(nameField(), { target: { value: "shared" } });
     fireEvent.change(promptField(), { target: { value: "x" } });
     fireEvent.click(await screen.findByTestId("scheduled-task-role-addable-assistant"));
-    expect(await screen.findByText("Everyone on this machine")).toBeInTheDocument();
+    expect(await screen.findByText("Everyone on this host")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("shared-with-button"));
     fireEvent.click(screen.getByLabelText("cy"));
     expect(screen.getByTestId("shared-with-button")).toHaveTextContent("You and bo");
@@ -959,7 +960,7 @@ describe("ScheduledAgentsModal: creating", () => {
     fireEvent.change(nameField(), { target: { value: "open" } });
     fireEvent.change(promptField(), { target: { value: "x" } });
     fireEvent.click(await screen.findByTestId("scheduled-task-no-roles"));
-    expect(await screen.findByText("Everyone on this machine")).toBeInTheDocument();
+    expect(await screen.findByText("Everyone on this host")).toBeInTheDocument();
     fireEvent.click(saveButton());
     await waitFor(() => expect(createScheduledAgentMock).toHaveBeenCalledTimes(1));
     expect(createScheduledAgentMock.mock.calls[0][2]).toBeNull();
@@ -989,14 +990,14 @@ describe("ScheduledAgentsModal: creating", () => {
     fireEvent.click(await screen.findByTestId("scheduled-task-role-addable-assistant"));
     fireEvent.click(saveButton());
     const banner = await screen.findByTestId("scheduled-task-error");
-    expect(banner).toHaveTextContent('A scheduled conversation named "dup-agent" already exists on this machine');
+    expect(banner).toHaveTextContent('A scheduled conversation named "dup-agent" already exists on this host');
     expect(inTaskView()).toBe(true);
     expect(nameField().value).toBe("dup-agent");
     expect(saveButton()).toHaveTextContent("Create");
     expect(saveButton()).not.toBeDisabled();
   });
 
-  it("offers only machines that can run agents, needs one picked, then loads its roles and writes to it", async () => {
+  it("offers only hosts that can run agents, needs one picked, then loads its roles and writes to it", async () => {
     createScheduledAgentMock.mockResolvedValueOnce({ slug: "on-b", host: 3, spec: {} });
     listRolesForHostMock.mockImplementation((id: number) =>
       Promise.resolve(id === 3 ? [{ name: "ops", description: "" }] : [{ name: "assistant", description: "" }]),
@@ -1042,18 +1043,18 @@ describe("ScheduledAgentsModal: creating", () => {
     expect(createScheduledAgentMock.mock.calls[0][1].roles).toEqual(["ops"]);
   });
 
-  it("no machine can run agents → the new task says so and can't be created", async () => {
+  it("no host can run agents → the new task says so and can't be created", async () => {
     const tree: HostFolder = { name: "root", children: [host({ id: "2", name: "winbox", canHostAgents: false })] };
     renderModal(tree);
     await openNew();
-    expect(screen.getByTestId("scheduled-task-no-machines")).toHaveTextContent("None of your machines can run agents");
+    expect(screen.getByTestId("scheduled-task-no-machines")).toHaveTextContent("None of your hosts can run agents");
     expect(screen.queryByTestId("scheduled-task-machines")).toBeNull();
     fireEvent.change(nameField(), { target: { value: "x" } });
     fireEvent.change(promptField(), { target: { value: "x" } });
     expect(saveButton()).toBeDisabled();
   });
 
-  it("one machine that can run agents (plus one that can't) → it's picked, no machine list", async () => {
+  it("one host that can run agents (plus one that can't) → it's picked, no host list", async () => {
     const tree: HostFolder = {
       name: "root",
       children: [host({}), host({ id: "2", name: "winbox", canHostAgents: false })],
@@ -1214,7 +1215,7 @@ describe("ScheduledAgentsModal: roles", () => {
     expect(updateScheduledAgentMock.mock.calls[0][2].roles).toEqual([]);
   });
 
-  it("a task with roles opens with them picked, not \"No roles\" — even one the machine no longer lists", async () => {
+  it("a task with roles opens with them picked, not \"No roles\" — even one the host no longer lists", async () => {
     listScheduledAgentsMock.mockResolvedValueOnce([makeRow({ roles: ["assistant", "retired-role"] })]);
     renderModal();
     await openTask("morning-triage");
@@ -1299,12 +1300,12 @@ describe("ScheduledAgentsModal: schedule round-trips", () => {
     expect(Number.isNaN(new Date(saved.start as string).getTime())).toBe(false);
   });
 
-  it("a task saved without a zone runs in its machine's zone, and saving keeps it that way", async () => {
+  it("a task saved without a zone runs in its host's zone, and saving keeps it that way", async () => {
     await openEdit({ type: "daily", at: "09:00" });
     const tz = screen.getByTestId("scheduled-task-tz") as HTMLInputElement;
     expect(tz.value).toBe("");
-    expect(tz.placeholder).toBe("The machine's time zone");
-    expect(screen.getByText(/Fire times above are in this zone; start and end dates in yours \(.+\)\. Blank means the machine's own time zone\./)).toBeInTheDocument();
+    expect(tz.placeholder).toBe("The host's time zone");
+    expect(screen.getByText(/Fire times above are in this zone; start and end dates in yours \(.+\)\. Blank means the host's own time zone\./)).toBeInTheDocument();
     // An unrelated edit doesn't write this browser's zone in.
     fireEvent.change(promptField(), { target: { value: "check inbox twice" } });
     expect(await savedSchedule()).toEqual({ type: "daily", at: "09:00" });
@@ -1621,7 +1622,7 @@ describe("ScheduledAgentsModal: project", () => {
     { slug: "acme", displayName: "Acme", parent: null },
   ];
 
-  it("new task: No project by default; the machine's projects in sidebar order; Create writes the pick and the row shows its path", async () => {
+  it("new task: No project by default; the host's projects in sidebar order; Create writes the pick and the row shows its path", async () => {
     listScheduledAgentProjectsMock.mockResolvedValue(PROJECTS);
     createScheduledAgentMock.mockResolvedValueOnce({ slug: "filed", host: 1, spec: {} });
     renderModal();
@@ -1657,7 +1658,7 @@ describe("ScheduledAgentsModal: project", () => {
     expect("project" in createScheduledAgentMock.mock.calls[0][1]).toBe(false);
   });
 
-  it("picking another machine clears the project and reads that machine's projects", async () => {
+  it("picking another host clears the project and reads that host's projects", async () => {
     listScheduledAgentProjectsMock.mockResolvedValue(PROJECTS);
     renderModal(TWO_HOST_TREE);
     await openNew();
@@ -1709,7 +1710,7 @@ describe("ScheduledAgentsModal: project", () => {
     expect("project" in updateScheduledAgentMock.mock.calls[0][2]).toBe(false);
   });
 
-  it("a project whose machine couldn't be read shows its slug; rows without one show nothing", async () => {
+  it("a project whose host couldn't be read shows its slug; rows without one show nothing", async () => {
     listScheduledAgentsMock.mockResolvedValue([
       makeRow({ project: "later", projectPath: null, projectMissing: false }),
       makeRow({ slug: "plain", name: "plain" }),
@@ -1741,7 +1742,7 @@ describe("ScheduledAgentsModal: opened on one role (the role's shortcut)", () =>
     makeRow({ slug: "c", name: "c", roles: ["box-maintainer"], hostId: 2, host: "host-b" }),
   ];
 
-  it("shows only that role's tasks on its machine, says so, and Show all brings back the rest", async () => {
+  it("shows only that role's tasks on its host, says so, and Show all brings back the rest", async () => {
     listScheduledAgentsMock.mockResolvedValue(rows());
     render(
       <ScheduledAgentsModal
@@ -1759,6 +1760,22 @@ describe("ScheduledAgentsModal: opened on one role (the role's shortcut)", () =>
     expect(screen.queryByTestId("scheduled-agents-modal-role-filter")).toBeNull();
     expect(screen.getByTestId(ROW("a"))).toBeInTheDocument();
     expect(screen.getByTestId(ROW("c"))).toBeInTheDocument();
+  });
+
+  it("with one host the filter doesn't name it", async () => {
+    listScheduledAgentsMock.mockResolvedValue(rows().slice(0, 2));
+    render(
+      <ScheduledAgentsModal
+        open={true}
+        onOpenChange={vi.fn()}
+        hostTree={ONE_HOST_TREE}
+        initialFilter={{ role: "box-maintainer", hostId: 1 }}
+      />,
+    );
+    expect(await screen.findByTestId(ROW("b"))).toBeInTheDocument();
+    const chip = screen.getByTestId("scheduled-agents-modal-role-filter");
+    expect(chip).toHaveTextContent("With Box Maintainer");
+    expect(chip).not.toHaveTextContent("host-a");
   });
 
   it("a role with no tasks says so (with New), instead of showing everything", async () => {

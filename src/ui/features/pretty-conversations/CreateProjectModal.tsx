@@ -181,7 +181,7 @@ export function CreateProjectModal({
     const hostIdNum =
       lockedHostId ?? parseInt(String(selectedHost?.id), 10);
     if (!Number.isFinite(hostIdNum) || hostIdNum <= 0) {
-      setError("Selected host has an invalid id — pick a different host.");
+      setError("That host can't be used — pick another one.");
       return;
     }
     setError(null);
@@ -274,7 +274,7 @@ export function CreateProjectModal({
           <KitField
             label="Host"
             htmlFor="create-project-host-search"
-            help="The machine the project's folder lives on. Only agents on that machine can join it."
+            help="The host the project's folder lives on. Only agents on that host can join it."
           >
             <KitHostPicker
               hosts={hostOptions}

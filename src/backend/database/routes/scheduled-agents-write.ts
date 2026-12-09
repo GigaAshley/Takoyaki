@@ -595,9 +595,9 @@ export async function parseCreateUsers(raw: unknown, hostId: number): Promise<st
     return "users must be a non-empty list of usernames";
   }
   const people = ((await listMachinePeople(hostId)) ?? []).map((p) => p.username);
-  if (people.length < 2) return "only one person uses this machine";
+  if (people.length < 2) return "only one person uses this host";
   const users = [...new Set(raw as string[])];
-  if (users.some((u) => !people.includes(u))) return "users: not someone on this machine";
+  if (users.some((u) => !people.includes(u))) return "users: not someone on this host";
   return users;
 }
 
@@ -1454,7 +1454,7 @@ router.post(
               err instanceof Error ? err : new Error(String(err)),
               { operation: "scheduled_agents_run_now_local_write", hostId, slug },
             );
-            res.status(502).json({ error: "couldn't hand the run to the machine" });
+            res.status(502).json({ error: "couldn't hand the run to the host" });
             responded = true;
             return;
           }
@@ -1550,7 +1550,7 @@ router.post(
             err instanceof Error ? err : new Error(String(err)),
             { operation: "scheduled_agents_run_now_sftp_write", hostId, slug },
           );
-          res.status(502).json({ error: "couldn't hand the run to the machine" });
+          res.status(502).json({ error: "couldn't hand the run to the host" });
           responded = true;
           return;
         }

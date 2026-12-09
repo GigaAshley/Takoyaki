@@ -51,7 +51,7 @@ afterEach(() => {
 
 describe("sharedWithLabel", () => {
   it("names who can see it", () => {
-    expect(sharedWithLabel(state({ users: null }))).toBe("Everyone on this machine");
+    expect(sharedWithLabel(state({ users: null }))).toBe("Everyone on this host");
     // A sub-project with no list of its own, under a limited project.
     expect(sharedWithLabel(state({ users: null, ticked: ["ana", "bo"] }))).toBe("You and bo");
     expect(sharedWithLabel(state({ users: ["ana"] }))).toBe("Only you");
@@ -62,7 +62,7 @@ describe("sharedWithLabel", () => {
     ).toBe("You, bo and 3 others");
   });
 
-  it("leaves out people no longer on the machine", () => {
+  it("leaves out people no longer on the host", () => {
     expect(sharedWithLabel(state({ users: ["ana", "gone"] }))).toBe("Only you");
   });
 });
@@ -105,7 +105,7 @@ describe("SharedWithButton", () => {
     await waitFor(() => expect(api.getSharing.mock.calls.length).toBeGreaterThan(loadsBefore));
   });
 
-  it("shows nothing on a machine with one person", async () => {
+  it("shows nothing on a host with one person", async () => {
     api.getSharing.mockResolvedValue({ multiUser: false });
     const { container } = render(<SharedWithButton {...props} />);
     await waitFor(() => expect(api.getSharing).toHaveBeenCalled());
@@ -188,7 +188,7 @@ describe("SharedWithButton", () => {
     api.applySharing.mockResolvedValue(state({ users: ["ana"] }));
     render(<SharedWithButton {...props} />);
     fireEvent.click(await screen.findByTestId("shared-with-button"));
-    expect(await screen.findByText("No longer on this machine")).toBeTruthy();
+    expect(await screen.findByText("No longer on this host")).toBeTruthy();
     fireEvent.click(screen.getByLabelText("gone"));
     await waitFor(() =>
       expect(api.applySharing).toHaveBeenCalledWith(expect.anything(), { remove: ["gone"], shareRoles: false }),
@@ -243,7 +243,7 @@ describe("SharedWithButton on a task and inline", () => {
     expect(screen.queryByTestId("shared-with-button")).toBeNull();
   });
 
-  it("as a field, shows its label only on a machine with several people", async () => {
+  it("as a field, shows its label only on a host with several people", async () => {
     api.getSharing.mockResolvedValue({ multiUser: false });
     const { container } = render(<SharedWithButton field hostId={3} kind="task" slug="morning" itemLabel="Morning" />);
     await waitFor(() => expect(api.getSharing).toHaveBeenCalled());

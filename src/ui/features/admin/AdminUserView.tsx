@@ -556,7 +556,7 @@ function HostsGroup({ user }: { user: AdminUser }) {
     const hostName = h.name || h.ip;
     const ok = await kitConfirm({
       title: `Remove ${hostName} from ${user.username}?`,
-      body: `${user.username} loses this host and what they kept with it — recent files, pins, shortcuts, command history and access they gave others. The machine itself isn't touched. This can't be undone.`,
+      body: `${user.username} loses this host and what they kept with it — recent files, pins, shortcuts, command history and access they gave others. The host itself isn't touched. This can't be undone.`,
       confirmLabel: "Remove",
       destructive: true,
     });

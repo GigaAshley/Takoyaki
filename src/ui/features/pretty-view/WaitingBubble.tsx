@@ -60,7 +60,7 @@ export function describeReason(reason: string | null): string {
     return "Claude Code flagged it as a possibly risky delete and wants your OK.";
   }
   if (/^hook pretooluse/i.test(reason)) {
-    return "A safety check on this machine asked for your OK.";
+    return "A safety check on this host asked for your OK.";
   }
   return "Claude Code flagged it as possibly risky and wants your OK.";
 }

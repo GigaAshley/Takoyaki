@@ -248,7 +248,7 @@ describe("role view — description", () => {
 // ─── Facts, tabs ────────────────────────────────────────────────────────────
 
 describe("role view — facts line and tabs", () => {
-  it("one agent: '1 agent holds this role' — no machine named", async () => {
+  it("one agent: '1 agent holds this role' — no host named", async () => {
     store.identities = [agent("tabitha", ["box-maintainer"])];
     await openRole();
     expect(screen.getByTestId("role-view-facts").textContent).not.toContain("boreal");
@@ -270,7 +270,7 @@ describe("role view — facts line and tabs", () => {
     expect(screen.getByTestId("role-view-facts").textContent).toMatch(new RegExp("^" + "1 agent holds this role · shared"));
   });
 
-  it("an admin sees how far a shared role reaches, and its agents only on those machines", async () => {
+  it("an admin sees how far a shared role reaches, and its agents only on those hosts", async () => {
     m.listInstanceWide.mockResolvedValue({
       isAdmin: true,
       items: [
@@ -288,7 +288,7 @@ describe("role view — facts line and tabs", () => {
     store.identities = [agent("sam", ["support-bot"], 9), agent("ola", ["support-bot"], 7)];
     await openRole("support-bot");
     await waitFor(() =>
-      expect(screen.getByTestId("role-view-facts").textContent).toMatch(new RegExp("^" + "1 agent holds this role · on 2 machines")),
+      expect(screen.getByTestId("role-view-facts").textContent).toMatch(new RegExp("^" + "1 agent holds this role · on 2 hosts")),
     );
   });
 
@@ -510,7 +510,7 @@ describe("role view — ⋯ menu", () => {
     expect(dialogs.calls[0].opts.title).toBe("Make Box Maintainer instance-wide?");
     expect((dialogs.calls[0].opts as { confirmLabel?: string }).confirmLabel).toBe("Continue");
     expect((dialogs.calls[1].opts as { confirmLabel?: string }).confirmLabel).toBe("Make instance-wide");
-    expect(String(dialogs.calls[1].opts.body)).toContain("copied to every machine");
+    expect(String(dialogs.calls[1].opts.body)).toContain("copied to every host");
     await waitFor(() => expect(m.listInstanceWide.mock.calls.length).toBeGreaterThan(1));
     expect(m.listInstanceWide).toHaveBeenCalledWith("role", HOST_ID);
     await waitFor(() => expect(screen.getByTestId("role-view-facts").textContent).toContain("shared"));
@@ -540,29 +540,29 @@ describe("role view — ⋯ menu", () => {
     expect(m.promote).not.toHaveBeenCalled();
   });
 
-  it("admin: Delete from every machine… names how many machines, removes it everywhere and goes back to the library", async () => {
+  it("admin: Delete from every host… names how many hosts, removes it everywhere and goes back to the library", async () => {
     m.listInstanceWide.mockResolvedValue({ isAdmin: true, items: [SUPPORT_ITEM] });
     const dialogs = autoAnswerKitDialogs({ confirm: true });
     await openRole("support-bot");
     const menu = await openMenu("role-view-menu");
     expect(within(menu).queryByTestId("role-view-promote")).toBeNull();
-    expect(within(menu).getByTestId("role-view-delete-everywhere").textContent).toContain("Delete from every machine…");
+    expect(within(menu).getByTestId("role-view-delete-everywhere").textContent).toContain("Delete from every host…");
     fireEvent.click(within(menu).getByTestId("role-view-delete-everywhere"));
     await waitFor(() => expect(m.removeInstanceWide).toHaveBeenCalledWith("role", "support-bot"));
-    expect(dialogs.calls[0].opts.title).toBe("Delete Support Bot from every machine?");
-    expect(String(dialogs.calls[0].opts.body)).toMatch(/all 4 machines/);
+    expect(dialogs.calls[0].opts.title).toBe("Delete Support Bot from every host?");
+    expect(String(dialogs.calls[0].opts.body)).toMatch(/all 4 hosts/);
     expect((dialogs.calls[0].opts as { confirmLabel?: string }).confirmLabel).toBe("Delete everywhere");
     await expectLibrary();
   });
 
-  it("admin: Machines… opens the machine picker on the role's lists; nothing changed saves nothing", async () => {
+  it("admin: Hosts… opens the host picker on the role's lists; nothing changed saves nothing", async () => {
     m.listInstanceWide.mockResolvedValue({ isAdmin: true, items: [{ ...SUPPORT_ITEM, targets: "all", writeBack: ["1"] }] });
     const dialogs = autoAnswerKitDialogs({ confirm: true });
     await openRole("support-bot");
     const menu = await openMenu("role-view-menu");
     fireEvent.click(within(menu).getByTestId("role-view-machines"));
     await waitFor(() => expect(dialogs.calls).toHaveLength(1));
-    expect(dialogs.calls[0].opts.title).toBe("Machines for Support Bot");
+    expect(dialogs.calls[0].opts.title).toBe("Hosts for Support Bot");
     expect(m.saveMachines).not.toHaveBeenCalled();
   });
 
@@ -656,14 +656,14 @@ describe("role view — ⋯ menu", () => {
     expect(screen.getByTestId("role-view-facts")).toBeTruthy();
   });
 
-  it("a shared role's Archive is greyed out, pointing at its machine list (admin)", async () => {
+  it("a shared role's Archive is greyed out, pointing at its host list (admin)", async () => {
     m.listInstanceWide.mockResolvedValue({ isAdmin: true, items: [SUPPORT_ITEM] });
     const dialogs = autoAnswerKitDialogs({ confirm: true });
     await openRole("support-bot");
     const menu = await openMenu("role-view-menu");
     const archive = within(menu).getByTestId("role-view-archive");
     expect(archive.getAttribute("aria-disabled")).toBe("true");
-    expect(archive.textContent).toContain("A shared role is taken off machines under Machines… instead");
+    expect(archive.textContent).toContain("A shared role is taken off hosts under Hosts… instead");
     fireEvent.click(archive);
     expect(dialogs.calls).toHaveLength(0);
     expect(m.archiveRole).not.toHaveBeenCalled();
@@ -736,12 +736,12 @@ describe("role view — a shared role for a non-admin is view-only", () => {
     expect(within(menu).getByTestId("role-view-archive").textContent).toContain("Only an admin can change a shared role");
   });
 
-  it("on a machine that writes the role back, a non-admin can edit it", async () => {
+  it("on a host that writes the role back, a non-admin can edit it", async () => {
     m.listInstanceWide.mockResolvedValue({ isAdmin: false, items: [{ ...SUPPORT_ITEM, writeBackHere: true }] });
     await openRole("support-bot");
     expect(await screen.findByTestId("role-view-edit")).toBeTruthy();
     expect(screen.queryByTestId("role-view-readonly-note")).toBeNull();
-    expect(screen.getByText("Changes reach the role's other machines.")).toBeTruthy();
+    expect(screen.getByText("Changes reach the role's other hosts.")).toBeTruthy();
     const menu = await openMenu("role-view-menu");
     // Still no sharing actions — those stay with admins.
     expect(within(menu).queryByTestId("role-view-machines")).toBeNull();
@@ -792,7 +792,7 @@ describe("role view — a shared role for a non-admin is view-only", () => {
 describe("role view — scheduled tasks shortcut", () => {
   const task = (role: string, hostId: number) => ({ hostId, roles: [role] });
 
-  it("counts the role's tasks on its machine; clicking closes the window and asks for the filtered list", async () => {
+  it("counts the role's tasks on its host; clicking closes the window and asks for the filtered list", async () => {
     m.listScheduledAgents.mockResolvedValue([
       task("box-maintainer", HOST_ID),
       task("box-maintainer", HOST_ID),

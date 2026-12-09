@@ -181,7 +181,7 @@ export function ArchivedConversationPane({
   const statusLine =
     unarchive.phase === "working"
       ? unarchive.slow
-        ? "Still un-archiving — the machine is still working on it."
+        ? "Still un-archiving — the host is still working on it."
         : "Un-archiving…"
       : unarchive.phase === "returning"
         ? unarchive.slow

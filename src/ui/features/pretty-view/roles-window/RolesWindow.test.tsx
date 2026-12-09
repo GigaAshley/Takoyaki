@@ -5,7 +5,7 @@
 // closes; leaving unsaved edits asks first.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 // Archive confirms look up the agent's wake-ups first (default: none).
 vi.mock("@/shell/archive-wakeup-check", async (o) =>
@@ -66,12 +66,12 @@ afterEach(() => {
 // ─── Library ────────────────────────────────────────────────────────────────
 
 describe("roles window — library", () => {
-  it("lists shared roles first under 'Shared', then the host's own under 'On <host>'", async () => {
+  it("lists shared roles first under 'Shared', then the host's own under 'Your roles' (one host)", async () => {
     renderWindow();
     const shared = await screen.findByTestId("roles-window-section-shared");
     const own = screen.getByTestId("roles-window-section-host");
     expect(within(shared).getByRole("heading").textContent).toBe("Shared");
-    expect(within(own).getByRole("heading").textContent).toBe("On boreal");
+    expect(within(own).getByRole("heading").textContent).toBe("Your roles");
     // Shared section comes first in the document.
     expect(shared.compareDocumentPosition(own) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(shared).getByTestId("roles-window-row-support-bot")).toBeTruthy();
@@ -176,12 +176,37 @@ describe("roles window — library", () => {
     expect((screen.getByTestId("roles-window-host-select") as HTMLSelectElement).value).toBe("2");
   });
 
-  it("an empty host offers New role", async () => {
+  it("an empty host offers New role (one host: not named)", async () => {
     m.listRolesForHost.mockResolvedValue([]);
     m.listInstanceWide.mockResolvedValue({ isAdmin: false, items: [] });
     renderWindow();
-    expect(await screen.findByText("No roles on boreal yet.")).toBeTruthy();
+    expect(await screen.findByText("No roles yet.")).toBeTruthy();
+    expect(screen.queryByText(/boreal/)).toBeNull();
     expect(screen.getAllByTestId("roles-window-new-role").length).toBeGreaterThan(0);
+  });
+
+  it("several hosts: an empty host is named", async () => {
+    m.listRolesForHost.mockResolvedValue([]);
+    m.listInstanceWide.mockResolvedValue({ isAdmin: false, items: [] });
+    renderWindow({ tree: MULTI_HOST_TREE, start: { view: "library", hostId: 2 } });
+    expect(await screen.findByText("No roles on boreal yet.")).toBeTruthy();
+  });
+
+  it("one host: its roles are \"Your roles\", not \"On <host>\"", async () => {
+    renderWindow();
+    expect(await screen.findByText("Your roles")).toBeTruthy();
+    expect(screen.queryByText("On boreal")).toBeNull();
+  });
+
+  it("archived roles never name the host", async () => {
+    m.listArchivedRoles.mockResolvedValue([{ name: "old-maintainer", description: "Retired" }]);
+    renderWindow();
+    fireEvent.click(await screen.findByTestId("roles-window-archived-row"));
+    expect(await screen.findByText("Retired roles. Un-archive one to bring it back.")).toBeTruthy();
+    cleanup();
+    renderWindow({ tree: MULTI_HOST_TREE, start: { view: "library", hostId: 2 } });
+    fireEvent.click(await screen.findByTestId("roles-window-archived-row"));
+    expect(await screen.findByText("Retired roles. Un-archive one to bring it back.")).toBeTruthy();
   });
 
   it("a failed load says so", async () => {

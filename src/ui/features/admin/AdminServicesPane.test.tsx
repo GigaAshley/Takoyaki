@@ -198,7 +198,7 @@ describe("Admin → Services", () => {
     expect(screen.getByTestId("admin-service-state-agent-phone").textContent).toBe("Failing");
     expect(screen.getByTestId("admin-service-state-stt").textContent).toBe("Not set up");
     expect(screen.getByTestId("admin-service-row-stt").textContent).toContain("Needs Provider");
-    expect(screen.getByTestId("admin-service-row-agent-phone").textContent).toContain("On for 0 of 2 machines");
+    expect(screen.getByTestId("admin-service-row-agent-phone").textContent).toContain("On for 0 of 2 hosts");
   });
 
   it("sets speech to text up: pick a provider, its key is asked for, save it, and it's ready", async () => {
@@ -226,7 +226,7 @@ describe("Admin → Services", () => {
     expect(document.body.textContent).not.toContain("gq-secret");
   });
 
-  it("lists each machine's credential; Revoke asks first, and Issue new brings it back", async () => {
+  it("lists each host's credential; Revoke asks first, and Issue new brings it back", async () => {
     const dialogs = autoAnswerKitDialogs({ confirm: true });
     try {
       const user = userEvent.setup();
@@ -263,7 +263,7 @@ describe("Admin → Services", () => {
     }
   });
 
-  it("switches a machine on", async () => {
+  it("switches a host on", async () => {
     const user = userEvent.setup();
     render(<Harness />);
     await user.click(await screen.findByTestId("admin-service-row-agent-phone"));
@@ -275,7 +275,7 @@ describe("Admin → Services", () => {
     await waitFor(() => expect((screen.getByTestId("admin-service-machine-1") as HTMLInputElement).checked).toBe(true));
   });
 
-  it("shows why a service is failing, and its recent use by machine", async () => {
+  it("shows why a service is failing, and its recent use by host", async () => {
     const user = userEvent.setup();
     render(<Harness />);
     await user.click(await screen.findByTestId("admin-service-row-agent-phone"));

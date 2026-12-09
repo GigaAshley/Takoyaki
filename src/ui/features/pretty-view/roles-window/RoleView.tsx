@@ -606,8 +606,8 @@ export function RoleView({
     const count = instanceWideItem?.hostCount ?? 0;
     if (
       !(await kitConfirm({
-        title: `Delete ${label} from every machine?`,
-        body: `It will be deleted from ${count === 0 ? "every machine it's on" : count === 1 ? "the 1 machine it's on" : `all ${count} machines it's on`}, along with anything agents saved in it there. Nobody will have it afterwards. This can't be undone.`,
+        title: `Delete ${label} from every host?`,
+        body: `It will be deleted from ${count === 0 ? "every host it's on" : count === 1 ? "the 1 host it's on" : `all ${count} hosts it's on`}, along with anything agents saved in it there. Nobody will have it afterwards. This can't be undone.`,
         confirmLabel: "Delete everywhere",
         destructive: true,
       }))
@@ -639,15 +639,15 @@ export function RoleView({
           ...(shared
             ? [
                 {
-                  label: "Machines…",
-                  hint: "Where it goes, and which machines write it back",
+                  label: "Hosts…",
+                  hint: "Where it goes, and which hosts write it back",
                   separatorBefore: true,
                   disabled: !instanceWideItem?.targets,
                   onClick: () => void handleMachines(),
                   testId: "role-view-machines",
                 },
                 {
-                  label: "Delete from every machine…",
+                  label: "Delete from every host…",
                   hint: "Nobody will have it afterwards",
                   danger: true,
                   onClick: () => void handleDeleteEverywhere(),
@@ -657,7 +657,7 @@ export function RoleView({
             : [
                 {
                   label: "Make instance-wide…",
-                  hint: "Keep one copy in step on the machines you pick",
+                  hint: "Keep one copy in step on the hosts you pick",
                   separatorBefore: true,
                   onClick: () => void handlePromote(),
                   testId: "role-view-promote",
@@ -668,7 +668,7 @@ export function RoleView({
     shared
       ? {
           label: "Archive role…",
-          hint: isAdmin ? "A shared role is taken off machines under Machines… instead" : "Only an admin can change a shared role",
+          hint: isAdmin ? "A shared role is taken off hosts under Hosts… instead" : "Only an admin can change a shared role",
           disabled: true,
           separatorBefore: true,
           testId: "role-view-archive",
@@ -1015,7 +1015,7 @@ export function RoleView({
     ? null
     : isAdmin && instanceWideItem?.targets
       ? `Changes go to ${reachText(instanceWideItem.targets)}${instanceWideItem.targets === "all" ? "" : " it's on"}.`
-      : "Changes reach the role's other machines.";
+      : "Changes reach the role's other hosts.";
 
   return (
     <>

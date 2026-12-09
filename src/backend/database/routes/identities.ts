@@ -708,7 +708,7 @@ router.put(
           if (!host) {
             return res
               .status(502)
-              .json({ error: "identity home box unreachable" });
+              .json({ error: "identity home host unreachable" });
           }
           conn = await connectOneShot(host, 30_000);
         } catch (connErr) {
@@ -722,7 +722,7 @@ router.put(
           });
           return res
             .status(502)
-            .json({ error: "identity home box unreachable" });
+            .json({ error: "identity home host unreachable" });
         }
       }
 
@@ -937,7 +937,7 @@ router.get(
       if (!host) {
         return res
           .status(502)
-          .json({ error: "identity home box unreachable" });
+          .json({ error: "identity home host unreachable" });
       }
     }
 
@@ -952,7 +952,7 @@ router.get(
       // never leak raw SSH exceptions into the response body.
       return res
         .status(502)
-        .json({ error: "identity home box unreachable" });
+        .json({ error: "identity home host unreachable" });
     }
     if (!result.hit) {
       systemLogger.info("Identity avatar cache fill", {

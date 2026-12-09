@@ -67,7 +67,7 @@ const SECTIONS: ReadonlyArray<ModalSidebarTabDef<AdminTab>> = [
 const HERO_COPY: Record<AdminTab, string> = {
   users: "Everyone with an account on this instance. Open someone to change their access or sign them out.",
   hosts: "Every host this app connects to, how it's doing, and whether its agents are running.",
-  services: "What agents can ask the server to do for them, with keys only the server holds. Set each one up and choose which machines may use it.",
+  services: "What agents can ask the server to do for them, with keys only the server holds. Set each one up and choose which hosts may use it.",
   signin: "Who can make an account, and how long a sign-in lasts.",
   "instance-file": "Instructions every agent on every host starts with.",
   system: "The version this instance runs, its database, logging and voice services.",

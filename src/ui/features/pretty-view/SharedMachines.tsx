@@ -41,8 +41,8 @@ function gets(lists: SharedLists, id: string): boolean {
 }
 
 const COLUMNS = [
-  { label: "Gets it", icon: <Download />, hint: "The machine has a copy, kept in step" },
-  { label: "Writes back", icon: <Upload />, hint: "Edits made on the machine reach the item's other machines" },
+  { label: "Gets it", icon: <Download />, hint: "The host has a copy, kept in step" },
+  { label: "Writes back", icon: <Upload />, hint: "Edits made on the host reach the item's other hosts" },
 ];
 
 export function MachineListsEditor({
@@ -82,13 +82,13 @@ export function MachineListsEditor({
     <div className="flex flex-col gap-3 text-left" data-testid="shared-machines-editor">
       <KitSettingsGroup>
         <KitSettingsRow
-          label="Every machine"
-          description="Includes machines added later"
+          label="Every host"
+          description="Includes hosts added later"
           control={
             <KitSwitch
               checked={everyMachine}
               onCheckedChange={setEvery}
-              aria-label="Every machine"
+              aria-label="Every host"
               data-testid="shared-machines-every"
             />
           }
@@ -148,10 +148,10 @@ export async function settleEveryMachineTicked(lists: SharedLists, machines: Sha
   const picked = new Set(lists.targets);
   if (!machines.every((m) => picked.has(m.machineId))) return lists;
   const include = await kitConfirm({
-    title: "Include machines added later?",
-    body: "You've picked every machine, but machines added later won't get this.",
-    confirmLabel: "Include new machines too",
-    cancelLabel: "Just these machines",
+    title: "Include hosts added later?",
+    body: "You've picked every host, but hosts added later won't get this.",
+    confirmLabel: "Include new hosts too",
+    cancelLabel: "Just these hosts",
   });
   console.info({ operation: "shared_machines_every_ticked", include });
   return include ? { ...lists, targets: "all" } : lists;
@@ -196,7 +196,7 @@ async function loadMachines(): Promise<SharedMachine[] | null> {
   try {
     return await listSharedMachines();
   } catch (err) {
-    void kitAlert({ title: "Couldn't list the machines", body: err instanceof Error ? err.message : undefined });
+    void kitAlert({ title: "Couldn't list the hosts", body: err instanceof Error ? err.message : undefined });
     return null;
   }
 }
@@ -219,7 +219,7 @@ export async function shareWithMachines(opts: {
   const source = machines.find((m) => m.hostRowIds.includes(String(opts.hostId)));
   let lists = await askForLists({
     title: `Make ${opts.label} instance-wide?`,
-    intro: `Pick the machines that get this ${kindLabel}, and which of them write back — edits made there reach the others. You can change both later.`,
+    intro: `Pick the hosts that get this ${kindLabel}, and which of them write back — edits made there reach the others. You can change both later.`,
     machines,
     initial: { targets: "all", writeBack: [] },
     pinnedMachineId: source?.machineId,
@@ -230,8 +230,8 @@ export async function shareWithMachines(opts: {
   // Instance-wide means kept in step on more than one machine.
   if (lists.targets !== "all" && lists.targets.length < 2) {
     void kitAlert({
-      title: "Pick at least one more machine",
-      body: `Instance-wide means kept in step on more than one machine. Pick another machine for this ${kindLabel}, or Every machine.`,
+      title: "Pick at least one more host",
+      body: `Instance-wide means kept in step on more than one host. Pick another host for this ${kindLabel}, or Every host.`,
     });
     return false;
   }
@@ -290,8 +290,8 @@ export async function editSharedMachines(opts: {
   const machines = await loadMachines();
   if (!machines) return null;
   let lists = await askForLists({
-    title: `Machines for ${opts.label}`,
-    intro: `Which machines get this ${opts.kind}, and which of them write back — edits made there reach the others.`,
+    title: `Hosts for ${opts.label}`,
+    intro: `Which hosts get this ${opts.kind}, and which of them write back — edits made there reach the others.`,
     machines,
     initial: opts.current,
     confirmLabel: "Save",
@@ -317,7 +317,7 @@ export async function editSharedMachines(opts: {
     const keep = machines.find((m) => m.machineId === (lists!.targets as string[])[0]);
     if (!keep) return null;
     const body = [
-      `Instance-wide means kept in step on more than one machine. It stays on ${keep.hostName} as that machine's own ${opts.kind}, no longer kept in step, and is deleted from the others along with anything agents saved in it there:`,
+      `Instance-wide means kept in step on more than one host. It stays on ${keep.hostName} as that host's own ${opts.kind}, no longer kept in step, and is deleted from the others along with anything agents saved in it there:`,
       "",
       ...losingLines.map((l) => `• ${l}`),
     ].join("\n");
@@ -343,13 +343,13 @@ export async function editSharedMachines(opts: {
   if (losing.length > 0) {
     const lines = losingLines;
     const body = [
-      `It will be deleted from ${losing.length === 1 ? "this machine" : "these machines"}, along with anything agents saved in it there:`,
+      `It will be deleted from ${losing.length === 1 ? "this host" : "these hosts"}, along with anything agents saved in it there:`,
       "",
       ...lines.map((l) => `• ${l}`),
     ].join("\n");
     if (
       !(await kitConfirm({
-        title: `Take ${opts.label} off ${losing.length === 1 ? losing[0].hostName : `${losing.length} machines`}?`,
+        title: `Take ${opts.label} off ${losing.length === 1 ? losing[0].hostName : `${losing.length} hosts`}?`,
         body,
         confirmLabel: "Take it off",
         destructive: true,
@@ -382,7 +382,7 @@ export async function editSharedMachines(opts: {
     });
     return { saved, leftHere: here !== undefined && losing.includes(here) };
   } catch (err) {
-    void kitAlert({ title: "Couldn't save the machines", body: err instanceof Error ? err.message : undefined });
+    void kitAlert({ title: "Couldn't save the hosts", body: err instanceof Error ? err.message : undefined });
     return null;
   }
 }

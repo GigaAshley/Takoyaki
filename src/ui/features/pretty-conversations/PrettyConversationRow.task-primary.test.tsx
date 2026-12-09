@@ -75,6 +75,7 @@ vi.mock("@/state/trapped-work-store", () => ({
 }));
 
 import { PrettyConversationRow } from "./PrettyConversationRow";
+import { SeveralAgentHostsContext } from "@/lib/agent-hosts";
 
 // ─── Fixture helpers (mirror PrettyConversationRow.test.tsx) ─────────────────
 
@@ -396,25 +397,33 @@ describe("PrettyConversationRow: long task string reuses .pv-label fade-truncati
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("PrettyConversationRow: identity with no roles", () => {
-  const renderRow = () =>
+  const renderRow = (severalHosts = false) =>
     render(
-      <PrettyConversationRow
-        row={makeRow()}
-        selected={false}
-        pinned={false}
-        variant="desktop"
-        onSelect={vi.fn()}
-        onTogglePin={vi.fn()}
-        aiTitle={null}
-      />,
+      <SeveralAgentHostsContext.Provider value={severalHosts}>
+        <PrettyConversationRow
+          row={makeRow()}
+          selected={false}
+          pinned={false}
+          variant="desktop"
+          onSelect={vi.fn()}
+          onTogglePin={vi.fn()}
+          aiTitle={null}
+        />
+      </SeveralAgentHostsContext.Provider>,
     );
 
-  it("task-primary subtitle shows the machine name, with no empty bold span", () => {
+  it("task-primary subtitle shows the host name (several hosts), with no empty bold span", () => {
     currentIdentity = makeIdentityWithTask({ role: null, roles: [], colorHue: null });
-    const { container } = renderRow();
+    const { container } = renderRow(true);
     const subtitle = container.querySelector(".pv-ai-title") as HTMLElement;
     expect(subtitle.textContent).toBe("boreal");
     expect(subtitle.querySelector("strong")).toBeNull();
+  });
+
+  it("task-primary row has no second line with no roles and only one host", () => {
+    currentIdentity = makeIdentityWithTask({ role: null, roles: [], colorHue: null });
+    const { container } = renderRow();
+    expect(container.querySelector(".pv-ai-title")).toBeNull();
   });
 
   it("paints neutral (pv-neutral) when it has no colorHue; a roled identity does not", () => {

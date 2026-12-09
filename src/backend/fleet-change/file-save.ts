@@ -209,13 +209,13 @@ export async function saveFileAtTurn(
         ok: false,
         status: 202,
         code: "pending",
-        error: "the machine is still saving it — reopen the file before saving again",
+        error: "the host is still saving it — reopen the file before saving again",
       };
     case "not_installed":
       // The machine never took it: the staged copy isn't wanted.
       if (local) await fs.unlink(path.join(uploadsDir, upload)).catch(() => undefined);
       else await execCommand(conn, `rm -f "$HOME/fleet/.changes/uploads/${upload}"`).catch(() => undefined);
-      return { ok: false, status: 503, code: "updating", error: "this machine is still updating, try again in a moment" };
+      return { ok: false, status: 503, code: "updating", error: "this host is still updating, try again in a moment" };
   }
 }
 

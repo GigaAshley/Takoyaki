@@ -835,7 +835,7 @@ def archive_by_plan(plan, save_plan, rid, slug, asker=None, by=None):
 
 def find_app(slug):
     if not os.path.isfile(APP_UNITS):
-        raise Failed("app_units_missing", "app-units.sh is missing on this machine")
+        raise Failed("app_units_missing", "this host needs an update first")
     rc, out = run(["bash", APP_UNITS, "find", slug])
     path = out.strip().splitlines()[-1] if rc == 0 and out.strip() else ""
     return path or None
@@ -890,7 +890,7 @@ def do_app_move(args, entry, save_plan):
     if to == "project" and not os.path.isfile(os.path.join(PROJECTS, args["project"], "project.md")):
         if archived_project_dir(args["project"]) is not None:
             raise Refused("project_archived", "\"%s\" is archived" % project_label(args["project"]))
-        raise Refused("project_not_found", "there's no project '%s' on this machine" % args["project"])
+        raise Refused("project_not_found", "there's no project '%s' on this host" % args["project"])
     src = find_app(slug)
     if src is None:
         gone_with = archived_app_project(slug)
@@ -898,7 +898,7 @@ def do_app_move(args, entry, save_plan):
             raise Refused("archived", "it was archived with the project \"%s\"" % project_label(gone_with))
         if os.path.isdir(os.path.join(APPS_ARCHIVE, slug)):
             raise Refused("archived", "it's archived")
-        raise Refused("not_found", "there's no app '%s' on this machine" % slug)
+        raise Refused("not_found", "there's no app '%s' on this host" % slug)
     plan = entry.get("plan") or {}
     if os.path.realpath(src) == os.path.realpath(dest):
         # Already there — nothing to do, or an earlier run of this request got the folder
@@ -1018,7 +1018,7 @@ def do_agent_unarchive(args, entry, save_plan):
     if os.path.isdir(live) and not still_archiving:
         if not os.path.isdir(arch):
             return {"name": name, "already": True}
-        raise Refused("name_collision", "a live agent named '%s' already exists on this machine" % name)
+        raise Refused("name_collision", "a live agent named '%s' already exists on this host" % name)
     if not still_archiving and not os.path.isdir(arch):
         raise Refused("archive_not_found", "that agent isn't in the archive")
     md = os.path.join(live if still_archiving else arch, name + ".md")
@@ -1064,10 +1064,10 @@ def do_role_archive(args, entry, save_plan):
     if not os.path.isdir(d):
         if os.path.isdir(os.path.join(ROLES_ARCHIVE, name)):
             return {"role": name, "claimed": [], "alreadyArchived": True}
-        raise Refused("not_found", "there's no role '%s' on this machine" % name)
+        raise Refused("not_found", "that role couldn't be found")
     if name in shared_roles():
-        raise Refused("instance_wide", "'%s' is shared instance-wide to this machine; the next sync would put it "
-                      "back. An admin takes this machine off its list in the app instead (just taken off? try again "
+        raise Refused("instance_wide", "'%s' is shared instance-wide to this host; the next sync would put it "
+                      "back. An admin takes this host off its list in the app instead (just taken off? try again "
                       "after the next sync, within a few minutes; the list is %s)" % (name, SHARED_ROLES))
     if os.path.exists(os.path.join(ROLES_ARCHIVE, name)):
         raise Refused("archive_slot_taken", "an archived role named '%s' is already in the archive" % name)
@@ -1109,7 +1109,7 @@ def do_role_unarchive(args, entry, save_plan):
             raise Refused("still_archiving", "it's still being archived; try again in a minute")
         raise Refused("archive_not_found", "'%s' isn't in the archive" % name)
     if os.path.exists(live):
-        raise Refused("name_collision", "a live role named '%s' already exists on this machine" % name)
+        raise Refused("name_collision", "there's already a role named \"%s\"" % name)
     for n in (CLAIM, ".unarchive-requested", ".unarchive-refused", ".archive-requested", ".not-carried-out"):
         try:
             os.unlink(os.path.join(arch, n))
@@ -1132,11 +1132,11 @@ def do_app_archive(args, entry, save_plan):
             raise Refused("project_app", "a project's apps are archived with the project")
         if where:
             raise Refused("conversation_app", "a conversation's apps are archived with the conversation")
-        raise Refused("not_found", "there's no app '%s' on this machine" % slug)
+        raise Refused("not_found", "there's no app '%s' on this host" % slug)
     if os.path.exists(os.path.join(APPS_ARCHIVE, slug)):
         raise Refused("archive_slot_taken", "an archived app named '%s' is already in the archive" % slug)
     if not os.path.isfile(ARCHIVE_APP):
-        raise Failed("archive_app_missing", "archive-app.sh is missing on this machine")
+        raise Failed("archive_app_missing", "this host needs an update first")
     with Lock(CREATE_LOCK, "the app create lock"):
         rc, out = run(["bash", ARCHIVE_APP, slug], timeout=90)
     for line in out.splitlines():
@@ -1203,7 +1203,7 @@ def do_app_unarchive(args, entry, save_plan):
             return {"slug": slug, "already": True}
         raise Refused("archive_not_found", "'%s' isn't in the archive" % slug)
     if os.path.exists(live):
-        raise Refused("name_collision", "a live app named '%s' already exists on this machine" % slug)
+        raise Refused("name_collision", "a live app named '%s' already exists on this host" % slug)
     sock = os.path.join(arch, "app-%s.socket.archived" % slug)
     svc = os.path.join(arch, "app-%s.service.archived" % slug)
     if os.path.isfile(sock):
@@ -1227,7 +1227,7 @@ def do_app_unarchive(args, entry, save_plan):
     with Lock(CREATE_LOCK, "the app create lock"):
         if ("ListenStream=127.0.0.1:%s" % port) in unit_lines("app-*.socket") or \
                 ("Environment=PORT=%s" % port) in unit_lines("app-*.service"):
-            raise Refused("port_in_use", "its port %s is now used by another app on this machine" % port)
+            raise Refused("port_in_use", "another app is now using its address")
         for n in (".unarchive-requested", ".unarchive-refused", ".archive-requested", ".not-carried-out"):
             try:
                 os.unlink(os.path.join(arch, n))
@@ -1757,7 +1757,7 @@ def do_role_edit(args, entry, save_plan):
     if not os.path.isfile(path):
         if os.path.isdir(os.path.join(ROLES_ARCHIVE, name)):
             raise Refused("archived", "it's archived")
-        raise Refused("not_found", "there's no role '%s' on this machine" % name)
+        raise Refused("not_found", "that role couldn't be found")
     text = read_text(path)
     if text is None:
         raise Failed("unreadable", "the role file couldn't be read")
@@ -1822,7 +1822,7 @@ def home_path(rel):
     changes = os.path.realpath(ROOT)
     if name in MACHINE_MARKERS or re.match(r"^app-.+\.archived$", name) \
             or parent == changes or parent.startswith(changes + os.sep):
-        raise Refused("machine_file", "that's one of the machine's own files")
+        raise Refused("machine_file", "that's one of the host's own files")
     return os.path.join(parent, name)
 
 
@@ -2034,7 +2034,7 @@ def take_in():
             write_json_atomic(os.path.join(OUTCOMES, rid + ".json"), {
                 "id": rid, "seq": None, "kind": kind if isinstance(kind, str) else None, "state": "refused",
                 "code": "unknown_kind" if kind not in HANDLERS else "bad_request",
-                "reason": "this machine doesn't know the request '%s'" % kind if kind not in HANDLERS
+                "reason": "this host needs an update first" if kind not in HANDLERS
                 else "args must be an object",
                 "finished_at": time.time(),
             })

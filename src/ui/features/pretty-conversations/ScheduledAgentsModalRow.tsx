@@ -204,7 +204,7 @@ export function ScheduledAgentsModalRow({
                   ? "This project no longer exists — its conversations go to Conversations"
                   : row.projectPath
                     ? "Its conversations are filed in this project"
-                    : "Couldn't read this machine's projects right now"
+                    : "Couldn't read this host's projects right now"
               }
               data-testid={`${testId}-project`}
             >

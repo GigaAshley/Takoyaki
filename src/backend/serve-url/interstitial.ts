@@ -286,7 +286,7 @@ export function renderInterstitial(
         status: 502,
         body: renderHtmlPage({
           title: "ssh tunnel failure",
-          message: `SSH tunnel to ${safeHost} failed to establish. The box may be up but its sshd could not authenticate the backend.`,
+          message: `SSH tunnel to ${safeHost} failed to establish. The host may be up but its sshd could not authenticate the backend.`,
           originalUrl,
           retry: RETRYABLE_CLASSES.has(errorClass),
         }),

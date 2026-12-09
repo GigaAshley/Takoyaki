@@ -121,16 +121,15 @@ describe("condenseFailureMessage", () => {
   it("no answer at all → Not connected", () => {
     expect(condenseFailureMessage(new Error("Network Error"))).toBe("Not connected — try again in a moment");
   });
-  it("504 names the machine when known", () => {
-    expect(condenseFailureMessage({ response: { status: 504 } }, "boreal")).toBe("Couldn't reach boreal — try again in a moment");
-    expect(condenseFailureMessage({ response: { status: 504 } })).toBe("Couldn't reach this agent's machine — try again in a moment");
+  it("504 → this agent's host, never by name", () => {
+    expect(condenseFailureMessage({ response: { status: 504 } })).toBe("Couldn't reach this agent's host — try again in a moment");
   });
-  it("404 → the machine may have been removed", () => {
-    expect(condenseFailureMessage({ response: { status: 404 } })).toBe("Couldn't find this agent's machine — it may have been removed");
+  it("404 → the host may have been removed", () => {
+    expect(condenseFailureMessage({ response: { status: 404 } })).toBe("Couldn't find this agent's host — it may have been removed");
   });
-  it("any other answered error → something went wrong on the server", () => {
+  it("any other answered error → something went wrong", () => {
     for (const status of [400, 500, 502]) {
-      expect(condenseFailureMessage({ response: { status } })).toBe("Couldn't compact — something went wrong on the server");
+      expect(condenseFailureMessage({ response: { status } })).toBe("Couldn't compact — something went wrong. Try again in a moment.");
     }
   });
 });

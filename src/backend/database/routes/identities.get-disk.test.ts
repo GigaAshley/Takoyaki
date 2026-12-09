@@ -923,7 +923,7 @@ describe("GET /identities/:identityKey/avatar — Phase 68 rekeyed", () => {
     expect(body.error?.toLowerCase()).toContain("no avatar");
   });
 
-  it("Avatar-3: readAvatarSiblingFile throws → 502 'identity home box unreachable'", async () => {
+  it("Avatar-3: readAvatarSiblingFile throws → 502 'identity home host unreachable'", async () => {
     isLocalHostIdMock.mockReturnValue(false);
     readAvatarSiblingFileMock.mockRejectedValue(new Error("remote exec timeout"));
 
@@ -931,7 +931,7 @@ describe("GET /identities/:identityKey/avatar — Phase 68 rekeyed", () => {
 
     expect(res.status).toBe(502);
     const body = res.body as { error?: string };
-    expect(body.error).toBe("identity home box unreachable");
+    expect(body.error).toBe("identity home host unreachable");
   });
 
   it("Avatar-4: missing ?hostId query → 400 with 'hostId' error message", async () => {

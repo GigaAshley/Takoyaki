@@ -215,7 +215,7 @@ export async function serviceDetail(def: ServiceDefinition, deps: OverviewDeps):
   const on = await deps.enabledMachines(def.name);
   const nameOf = new Map(machines.map((m) => [m.machineId, m.name]));
   // A machine removed since its requests were recorded.
-  const machineName = (id: string) => nameOf.get(id) ?? "a removed machine";
+  const machineName = (id: string) => nameOf.get(id) ?? "a removed host";
 
   const machineViews: MachineView[] = machines.map((m) => ({
     machineId: m.machineId,

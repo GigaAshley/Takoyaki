@@ -355,7 +355,7 @@ router.post("/plan", authenticateJWT, async (req: Request, res: Response) => {
   }
   try {
     const people = await peopleOn(t.hostId);
-    if (people.length < 2) throw new HttpError(409, "Only one person uses this machine");
+    if (people.length < 2) throw new HttpError(409, "Only one person uses this host");
     const out = await withHost(t.hostId, userId, async (conn) => {
       const loaded = await load(conn, t, userId, people);
       return planSummary(planShareChange(loaded.state, t.kind, t.slug, change, change), loaded.state, loaded.you);
@@ -377,7 +377,7 @@ router.put("/", authenticateJWT, async (req: Request, res: Response) => {
   }
   try {
     const people = await peopleOn(t.hostId);
-    if (people.length < 2) throw new HttpError(409, "Only one person uses this machine");
+    if (people.length < 2) throw new HttpError(409, "Only one person uses this host");
     const key = await machineKey(t.hostId, userId);
     // A task's own edits serialize on it too, so a Save never lands between
     // this re-read and this write.

@@ -156,7 +156,7 @@ function shortcutReach(entry: WorkspaceEntry, hiddenNames: readonly string[] | u
 function areaPhrase(target: WorkspaceTarget): string {
   if (target.kind === "role") return "this role's folder";
   if (target.kind === "project") return "this project's folder";
-  if (target.kind === "host") return "this machine's home folder";
+  if (target.kind === "host") return "this host's home folder";
   return "this agent's workspace";
 }
 
@@ -178,7 +178,7 @@ function shortcutNote(
     case "loop":
       return { title, body: "This shortcut goes round in a circle." };
     case "unreadable":
-      return { title, body: `It points to ${to}, which this machine won't let the tab look at.` };
+      return { title, body: `It points to ${to}, which this host won't let the tab look at.` };
     case "other":
       return { title, body: `It points to ${to}, which isn't a file or folder, so it can't be opened here.` };
     case "unknown":

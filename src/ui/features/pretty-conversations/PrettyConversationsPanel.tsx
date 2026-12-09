@@ -265,7 +265,8 @@ import { writeNewConversationDragData } from "@/shell/new-conversation-drag";
 //  path was retired per D-21 alongside the backend .hidden fanout removal.)
 import type { Host, HostFolder, NewConversationPicks } from "@/types/ui-types";
 
-import { PrettyConversationRowView, resolveRowIdentity } from "./PrettyConversationRow";
+import { PrettyConversationRowView, resolveRowIdentity, unreachableLine } from "./PrettyConversationRow";
+import { hasSeveralAgentHosts, SeveralAgentHostsContext } from "@/lib/agent-hosts";
 import type { Identity } from "@/api/identities-api";
 // shape-sidebar-search-inline: pure filter helpers for the sidebar-search
 // input row. Extracts the union of every candidate string that could render
@@ -1553,6 +1554,8 @@ export function PrettyConversationsPanel({
   // quick-260802-pq2: prior implementation reset currentlySwipedId here as
   // belt-and-suspenders for the swipe-open race; both the state and the
   // race are gone with the swipe machinery.
+  // A host's name only shows in rows and toasts with more than one agent host.
+  const severalAgentHosts = useMemo(() => hasSeveralAgentHosts(hostTree ?? null), [hostTree]);
   const handleRowSelect = (row: ConversationRowShape) => {
     // (Phase 115 Plan 115-02: prior "hidden means hidden" click note retired
     //  per D-21 alongside the Hide affordance. Once 115-06 lands the Archive
@@ -1562,18 +1565,19 @@ export function PrettyConversationsPanel({
     // `rdp-host::` id: the row takes the new tab's id (enrolled when it's
     // selected), and a stale host id would light the row up — with a no-op
     // Close — every time it reverts after the tab closes.
-    // A conversation on a machine that's down: say so, and open it anyway —
-    // "down" is the last list's view, and the machine may well be back.
+    // A conversation on a host that's down: say so, and open it anyway —
+    // "down" is the last list's view, and the host may well be back.
     if (row.hostUnreachable === true) {
-      const machine = row.host?.name ?? "This machine";
       console.info({
         operation: "sidebar_row_tap_unreachable",
         rowId: row.id,
         hostId: row.host?.id,
         alreadyOpen: !row.fleetOnly,
       });
-      toast(`${machine} isn't reachable right now`, {
-        description: "This conversation will pick up again once it's back.",
+      toast(unreachableLine(row.host?.name, severalAgentHosts), {
+        description: severalAgentHosts
+          ? "This conversation will pick up again once it's back."
+          : "It will pick up again once its host is reachable.",
       });
     }
     if (!(row.rdpHostRow && !row.rdpTabOpen)) addToActiveSet(row.id);
@@ -3106,7 +3110,7 @@ export function PrettyConversationsPanel({
         });
         void kitAlert({
           title: "Couldn't archive this project",
-          body: "Its host couldn't be determined. Nothing was archived.",
+          body: "Couldn't tell which host it's on. Nothing was archived.",
         });
         return;
       }
@@ -3124,7 +3128,7 @@ export function PrettyConversationsPanel({
           console.info({ operation: "archive_project_preflight_still_working", slug, hostId: projHostIdNum });
           void kitAlert({
             title: `Couldn't check "${name}" yet`,
-            body: "Its machine is still busy with earlier changes. Try again in a moment. Nothing was archived.",
+            body: "Its host is still busy with earlier changes. Try again in a moment. Nothing was archived.",
           });
           return;
         }
@@ -3264,7 +3268,7 @@ export function PrettyConversationsPanel({
         try {
           const answer = await archiveProject(projHostIdNum, slug, expectedFromContents(contents), () => {
             console.info({ operation: "archive_project_still_working", slug, hostId: projHostIdNum });
-            toast(`Still archiving "${name}"`, { description: "The machine is still working on it." });
+            toast(`Still archiving "${name}"`, { description: "The host is still working on it." });
           });
           console.info({
             operation: answer.done ? "archive_project_done" : "archive_project_still_working_gave_up",
@@ -3434,6 +3438,7 @@ export function PrettyConversationsPanel({
     // The sidebar's menus (rows, headings, app icons) take the windows' menu
     // look — same as inside a window.
     <KitScopeContext.Provider value={SIDEBAR_KIT_SCOPE}>
+    <SeveralAgentHostsContext.Provider value={severalAgentHosts}>
     <div
       className="relative flex flex-col flex-1 min-h-0 overflow-hidden pb-[env(safe-area-inset-bottom)]"
       data-testid="pretty-conversations-panel"
@@ -4576,6 +4581,7 @@ export function PrettyConversationsPanel({
           handleArchiveProject) directly without a portal-mounted context menu
           middleman. */}
     </div>
+    </SeveralAgentHostsContext.Provider>
     </KitScopeContext.Provider>
   );
 }
