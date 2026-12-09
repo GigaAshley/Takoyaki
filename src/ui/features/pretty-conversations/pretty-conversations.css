@@ -904,9 +904,9 @@
   .pv-project-head:hover {
     background: transparent;
   }
+  /* Same padding as any other header, so a notified one never looks
+     indented under the header above it. */
   :is(.pv-section-head, .pv-project-head):has(.pv-section-dm-mark) {
-    padding-left: 10px;
-    padding-right: 10px;
     border-radius: 12px;
   }
   .pv-section-dm-mark {
