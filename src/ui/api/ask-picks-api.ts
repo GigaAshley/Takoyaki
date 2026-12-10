@@ -1,4 +1,5 @@
 import { authApi, handleApiError } from "@/main-axios";
+import { stampedFetch } from "@/lib/stamped-fetch";
 
 // shape-ask-tray-refinements: the open question's tray picks, saved on the
 // server with the conversation's draft (routes/compose-drafts.ts, /ask-picks).
@@ -30,5 +31,22 @@ export async function putAskPicks(
     await authApi.put("/compose-drafts/ask-picks", { hostId, tmuxSession, picks });
   } catch (error) {
     handleApiError(error, "save tray picks");
+  }
+}
+
+// A save that survives the page going away (reload, tab closed): fetch with
+// keepalive, like the draft's own unload flush. Best-effort, never throws.
+export function flushAskPicksKeepalive(hostId: number, tmuxSession: string | null, picks: SavedAskPicks | null): void {
+  try {
+    const base = authApi.defaults.baseURL ?? "";
+    stampedFetch(`${base}/compose-drafts/ask-picks`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ hostId, tmuxSession, picks }),
+      credentials: "include",
+      keepalive: true,
+    }).catch(() => {});
+  } catch {
+    // never throw during unload
   }
 }

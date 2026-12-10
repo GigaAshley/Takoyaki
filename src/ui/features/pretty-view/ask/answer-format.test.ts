@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { parseAskBlock, type Ask } from "./ask-format";
+import { formatInjectedUserTurn } from "../../../api/pretty-view-upload-protocol";
 import {
   buildAnswerMessage,
   outcomeOfReply,
@@ -198,6 +199,12 @@ describe("every send carries the picks (shape-ask-tray-refinements)", () => {
 
   it("a skill command goes alone, whatever is picked", () => {
     expect(trayWrapReply("/explain the tray", two, [], [keep, null])).toBe("/explain the tray");
+    expect(trayWrapReply("/explain", two, [], [keep, null])).toBe("/explain");
+  });
+
+  it("words that merely start with a slash are a reply, not a skill", () => {
+    const sent = trayWrapReply("/etc/hosts is wrong, go with that", two, [], [keep, null]);
+    expect(parseAnswerMessage(sent)?.note).toBe("/etc/hosts is wrong, go with that");
   });
 
   it("replaced notices still ride on top of an answer", () => {
@@ -209,6 +216,15 @@ describe("every send carries the picks (shape-ask-tray-refinements)", () => {
 });
 
 describe("outcomeOfReply", () => {
+  it("reads an answer sent with files from its caption", () => {
+    const answer = buildAnswerMessage(ship, [{ kind: "options", picked: [ship.questions[0].options[0]] }], "");
+    const withFiles = formatInjectedUserTurn({
+      caption: answer,
+      files: [{ filename: "shot.png", size: 10, mimetype: "image/png", landingPath: "/tmp/shot.png", uploadTimestamp: "2026-12-10T14:00:00Z" }],
+    });
+    expect(outcomeOfReply(withFiles)).toEqual({ kind: "picked", answers: ["Ship now"], withNote: false });
+  });
+
   it("reads a reply in words", () => {
     expect(outcomeOfReply(withWordsNotice("no thanks", ship, []))).toEqual({ kind: "words" });
   });

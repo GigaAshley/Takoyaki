@@ -96,6 +96,7 @@ import { DropOverlay } from "./DropOverlay";
 import { isOsFileDrag } from "./os-file-drag";
 import { HarnessTasksPanel } from "./HarnessTasksPanel";
 import { deriveAskOutcomes, deriveOpenAsk, isSkillCommandContent } from "./ask/open-ask";
+import type { AskOutcome } from "./ask/answer-format";
 import { usePrettyViewUploads } from "./use-pretty-view-uploads";
 import { buildCancelledSendRestore, fetchRestoreFiles } from "./cancelled-send-restore";
 import {
@@ -1015,10 +1016,18 @@ export function PrettyView({
     [source.kind, harnessVisibleMessages],
   );
   // What became of each question, for the line under it in the agent's bubble.
-  const askOutcomes = useMemo(
-    () => deriveAskOutcomes(source.kind === "relay" ? [] : harnessVisibleMessages),
-    [source.kind, harnessVisibleMessages],
-  );
+  // Outcomes that haven't changed keep their identity, so bubbles don't re-render.
+  const askOutcomesRef = useRef<Map<string, AskOutcome>>(new Map());
+  const askOutcomes = useMemo(() => {
+    const next = deriveAskOutcomes(source.kind === "relay" ? [] : harnessVisibleMessages);
+    const prev = askOutcomesRef.current;
+    for (const [id, o] of next) {
+      const old = prev.get(id);
+      if (old && JSON.stringify(old) === JSON.stringify(o)) next.set(id, old);
+    }
+    askOutcomesRef.current = next;
+    return next;
+  }, [source.kind, harnessVisibleMessages]);
   // A condense's guidance arrives as its own frame two lines after the summary
   // (nothing renderable sits between them); fold it into that divider and
   // drop the frame from the rendered list. Guidance with no divider just

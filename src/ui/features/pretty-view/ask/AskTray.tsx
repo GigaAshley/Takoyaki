@@ -22,6 +22,8 @@ export interface AskTrayProps {
   drafts: readonly Draft[];
   /** A pick changed. */
   onDrafts: (drafts: Draft[]) => void;
+  /** Changes when saved picks arrive, so fields re-read them. */
+  restoredGen?: number;
   /** Enter in one of the tray's own fields: send, as the compose box's Send would. */
   onSubmit: () => void;
   /** Target host, for picture and file option faces given as paths. */
@@ -39,12 +41,17 @@ const HINT_NOTHING = "Pick here, then Send below — anything you type goes alon
 export function trayHint(questions: readonly AskQuestion[], drafts: readonly Draft[]): string {
   const done = questions.filter((q, i) => isAnswered(q, drafts[i] ?? null)).length;
   if (done === 0) return HINT_NOTHING;
-  if (questions.length === 1) return "Picked · tap another to change, then Send below — anything you type goes along";
+  if (questions.length === 1) {
+    const k = questions[0].kind;
+    return k === "pick-one" || k === "pick-several" || k === "dropdown"
+      ? "Picked · tap another to change, then Send below — anything you type goes along"
+      : "Answered · Send below — anything you type goes along";
+  }
   if (done < questions.length) return `${done} of ${questions.length} answered · Send now and the rest go as unanswered`;
   return "All answered · they go with your next Send, plus anything you type";
 }
 
-export function AskTray({ open, drafts, onDrafts, onSubmit, hostName, onOpenFile, voiceLogContext, disabled }: AskTrayProps) {
+export function AskTray({ open, drafts, onDrafts, restoredGen = 0, onSubmit, hostName, onOpenFile, voiceLogContext, disabled }: AskTrayProps) {
   const { ask } = open;
   const multi = ask.questions.length > 1;
   const askKey = `${open.eventId}:${ask.id}`;
@@ -124,7 +131,7 @@ export function AskTray({ open, drafts, onDrafts, onSubmit, hostName, onOpenFile
       <div className="pv-ask-q">{q.question}</div>
       <div className="pv-ask-body">
         <QuestionBody
-          key={`${askKey}:${q.index}`}
+          key={`${askKey}:${q.index}:${restoredGen}`}
           q={q}
           draft={draft}
           multi={multi}
@@ -386,6 +393,10 @@ function KindBody({ q, draft, hostName, onOpenFile, onPickOne, onDraft, onEnter,
             value={value}
             aria-label={q.question}
             onChange={(e) => onDraft({ kind: "number", value: Number(e.target.value) })}
+            // At its lowest point an untouched slider fires no change: a
+            // click or key there still answers with that value.
+            onPointerUp={(e) => { if (unset) onDraft({ kind: "number", value: Number(e.currentTarget.value) }); }}
+            onKeyUp={(e) => { if (unset && e.key !== "Tab") onDraft({ kind: "number", value: Number(e.currentTarget.value) }); }}
           />
           <span className="pv-ask-slider-v">{unset ? "Not set — drag to answer" : q.unit ? `${value} ${q.unit}` : value}</span>
         </div>

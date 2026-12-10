@@ -52,6 +52,7 @@ vi.mock("@/api/claude-session-api", () => ({
 const askPicksApi = vi.hoisted(() => ({
   getAskPicks: vi.fn(),
   putAskPicks: vi.fn(),
+  flushAskPicksKeepalive: vi.fn(),
 }));
 vi.mock("@/api/ask-picks-api", () => askPicksApi);
 
@@ -379,7 +380,7 @@ describe("Interactive responses — picks are saved with the draft", () => {
     return { ...r, ws };
   }
 
-  it("a pick is saved, keyed to the exact question; sending clears it", async () => {
+  it("a pick is saved, keyed to the exact question; once sent the question closes and they never apply again", async () => {
     const { ws } = await mount();
     frame(ws, "assistant", SHIP, "ev-ship");
     await waitFor(() => expect(tray()).not.toBeNull());
@@ -391,7 +392,29 @@ describe("Interactive responses — picks are saved with the draft", () => {
       }),
     );
     act(() => { fireEvent.click(screen.getByRole("button", { name: "Send" })); });
-    expect(askPicksApi.putAskPicks).toHaveBeenLastCalledWith(1, "s1", null);
+    expect(tray()).toBeNull();
+    frame(ws, "user", onSendMock.mock.calls[0]![0] as string);
+    frame(ws, "assistant", "```ask\nid: next\nquestion: Next?\noptions: [Hold it, Go]\n```", "ev-next");
+    await waitFor(() => expect(tray()?.textContent).toContain("Next?"));
+    expect(within(tray()!).getByRole("radio", { name: /Hold it/ }).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("a send that fails keeps the picks: the question comes back with them", async () => {
+    onSendMock.mockReturnValue(false);
+    const { ws } = await mount();
+    frame(ws, "assistant", SHIP, "ev-ship");
+    await waitFor(() => expect(tray()).not.toBeNull());
+    act(() => { fireEvent.click(within(tray()!).getByRole("radio", { name: /Hold it/ })); });
+    act(() => { fireEvent.click(screen.getByRole("button", { name: "Send" })); });
+    await waitFor(() => expect(tray()).not.toBeNull());
+    expect(within(tray()!).getByRole("radio", { name: /Hold it/ }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("a restored typed answer shows in its field", async () => {
+    askPicksApi.getAskPicks.mockResolvedValue({ key: "ev-count:count", drafts: [{ kind: "number", value: 7 }] });
+    const { ws } = await mount();
+    frame(ws, "assistant", "```ask\nid: count\nquestion: How many?\nkind: number\n```", "ev-count");
+    await waitFor(() => expect((within(tray()!).getByLabelText("How many?") as HTMLInputElement).value).toBe("7"));
   });
 
   it("saved picks come back when the conversation opens", async () => {
@@ -405,14 +428,15 @@ describe("Interactive responses — picks are saved with the draft", () => {
     expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
   });
 
-  it("saved picks for a different question are dropped, never applied", async () => {
+  it("saved picks for a different question are never applied", async () => {
     askPicksApi.getAskPicks.mockResolvedValue({
       key: "ev-older:other",
       drafts: [{ kind: "options", picked: [{ label: "Hold it", value: "Hold it" }] }],
     });
     const { ws } = await mount();
     frame(ws, "assistant", SHIP, "ev-ship");
-    await waitFor(() => expect(askPicksApi.putAskPicks).toHaveBeenCalledWith(1, "s1", null));
+    await waitFor(() => expect(askPicksApi.getAskPicks).toHaveBeenCalled());
+    await waitFor(() => expect(tray()).not.toBeNull());
     expect(within(tray()!).getByRole("radio", { name: /Hold it/ }).getAttribute("aria-checked")).toBe("false");
     expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
   });

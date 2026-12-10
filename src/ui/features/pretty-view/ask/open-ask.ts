@@ -22,7 +22,15 @@ interface MessageLike {
   type: string;
   role?: string;
   content?: unknown;
+  /** The caption of a reply that arrived as pictures. */
+  text?: unknown;
   eventId: string;
+}
+
+/** What a reply said: a message's words, or the caption of one that arrived as pictures. */
+function replyText(e: MessageLike): string {
+  if (typeof e.content === "string") return e.content;
+  return typeof e.text === "string" ? e.text : "";
 }
 
 /** A skill command as the transcript records it, or as typed. */
@@ -82,7 +90,7 @@ export function deriveAskOutcomes(events: readonly MessageLike[]): Map<string, A
   };
   for (const e of events) {
     if (isUserReply(e)) {
-      if (pending.length > 0) settle(e.type === "message" && typeof e.content === "string" ? outcomeOfReply(e.content) : { kind: "words" });
+      if (pending.length > 0) settle(outcomeOfReply(replyText(e)));
       continue;
     }
     if (e.type !== "message" || e.role !== "assistant" || typeof e.content !== "string") continue;

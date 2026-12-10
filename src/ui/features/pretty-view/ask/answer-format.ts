@@ -7,6 +7,7 @@
 // answer message as an answer bubble and hides the notices.
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import type { Ask, AskOption, AskQuestion } from "./ask-format.js";
+import { parseInjectedUserTurn } from "../../../api/pretty-view-upload-protocol.js";
 
 export type QuestionAnswer =
   | { kind: "other"; text: string }
@@ -44,9 +45,12 @@ export function stripTrayNotices(content: string): string {
   return lines.slice(i).join("\n");
 }
 
+// "/name" then a space or the end — not a path like "/etc/hosts".
+const SKILL_COMMAND_RE = /^\/[A-Za-z0-9][\w.:-]*(?:\s|$)/;
+
 /** A skill command: a command to the agent, not a reply — it goes alone. */
 export function isSkillCommand(text: string): boolean {
-  return text.trimStart().startsWith("/");
+  return SKILL_COMMAND_RE.test(text.trimStart());
 }
 
 /** A typed message sent while a question was open: the notices go on top. */
@@ -257,7 +261,9 @@ export type AskOutcome =
 
 /** The outcome told by the user message that answered the open question. */
 export function outcomeOfReply(content: string): AskOutcome {
-  const parsed = parseAnswerMessage(content);
+  // A send with files carries the answer as the caption above the file list.
+  const injected = parseInjectedUserTurn(content);
+  const parsed = parseAnswerMessage(injected ? injected.caption : content);
   if (!parsed) return { kind: "words" };
   return {
     kind: "picked",

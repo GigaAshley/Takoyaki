@@ -251,7 +251,7 @@ export function validateAskPicksFromRequest(raw: unknown): { ok: true; value: As
     return { ok: false, error: "invalid picks drafts" };
   }
   const value = { key: r.key, drafts: r.drafts };
-  if (JSON.stringify(value).length > MAX_ASK_PICKS_BYTES) return { ok: false, error: "picks too large" };
+  if (Buffer.byteLength(JSON.stringify(value), "utf8") > MAX_ASK_PICKS_BYTES) return { ok: false, error: "picks too large" };
   return { ok: true, value };
 }
 
