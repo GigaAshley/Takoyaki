@@ -1094,13 +1094,13 @@ not something agents drive.
   pane its **desktop bar** (all below); dragging it to a different spot in
   the split tree rearranges panes. Moving an app pane keeps the app on the
   page it was on; moving a remote-desktop pane keeps it connected.
-  While a task pill, badge or pane bar is being dragged, a **drop lane** appears along
-  the left edge of the content area (beside the sidebar, or at the window
-  edge when the sidebar is collapsed): its top two-thirds is **Close**
-  (✕ — closes that pane), its bottom third **Archive** (archives the agent
-  after the usual "can't be undone" confirm; shown only for an agent's own
-  conversation, not relay rooms, apps, remote desktops, files or agent
-  desktops). Dropping a conversation's task pill
+  While a task pill, badge, pane bar or anything in the sidebar is being
+  dragged, a **drop lane** appears along the left edge of the content area
+  (beside the sidebar, or at the window edge when the sidebar is collapsed):
+  its top two-thirds is **Close** (✕ — closes it in this window; dimmed "Not
+  open" when it isn't open), its bottom third **Archive** (the same archive
+  and confirm as that thing's own menu; shown only when its menu has
+  Archive). Dropping a conversation's task pill
   on a project, Pinned, or Conversations files it there, exactly like
   dragging its sidebar row, and the pane stays open. Dropping anywhere
   else in the sidebar does nothing.
