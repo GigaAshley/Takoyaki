@@ -17,7 +17,7 @@
 import type { ServiceAnswer } from "./engine.js";
 
 export const RETAIN_MS = 60 * 60 * 1000;
-export const MAX_RETAINED_BYTES = 128 * 1024 * 1024;
+export const MAX_RETAINED_BYTES = 512 * 1024 * 1024;
 /** A just-finished answer is never evicted for size before its caller can fetch it. */
 const FRESH_MS = 60_000;
 export const MAX_RETAINED_JOBS = 10_000;

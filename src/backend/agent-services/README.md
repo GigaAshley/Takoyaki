@@ -21,7 +21,8 @@ costs one round trip, tens of milliseconds.
 Services today: `agent-phone` (Twilio calls), `image-gen` (OpenAI; the model
 is chosen under Admin → Models), `stt` (speech to text, with its own provider),
 `postgres-query` (read-only SQL against one Postgres database), `zoho-mail`
-(the person's own Zoho mailbox, by level). Admins run
+(the person's own Zoho mailbox, by level), `zoho-workdrive` (the person's own
+Zoho WorkDrive, by level). Admins run
 them from **Admin → Services**: keys, settings, which machines may use each
 one, usage and errors (`admin/`).
 
@@ -48,6 +49,7 @@ still have their own scanner.
 | `registry.ts`                 | Finds the services by reading `services/`                                    |
 | `distribution.ts`             | Turns each service's `skill/` and `bin/` into distributor rows               |
 | `services/<name>/`            | One service each: everything about it lives in its folder                    |
+| `zoho/`                       | Shared by the Zoho services: times, the inside-the-organisation domains      |
 | `user-secrets/`               | Per-person keys: encrypted store, acting-user resolution                     |
 | `accounts/`                   | Connected accounts: providers, people's levels, connect/return, tokens       |
 | `admin/key-store.ts`          | The key store contract, and the encrypted database store                     |
@@ -390,7 +392,7 @@ twice. A wait holds up to 50 seconds (less with `?wait=<seconds>`): `200` with
 the answer, or `202 {state:"running"}`, after which the client asks again.
 The answer is `{ok:true, service, result, files:[{ext, size}]}` or
 `{ok:false, service, error:{code, message?, ...}}`. Finished answers are kept
-until collected, or an hour (the oldest go early past 128 MB or 10,000 of
+until collected, or an hour (the oldest go early past 512 MB or 10,000 of
 them); jobs live in memory only, so after a restart an
 ID is `lost` (404), and is never run again on the caller's behalf.
 `fleet-service collect <id>` waits for an answer without ever sending the
@@ -401,7 +403,7 @@ it (no connection, or `503 starting`); once it may have it, it only asks by
 ID.
 
 Attachments are refused while they upload unless the service has their
-slot, and queued requests hold at most 256 MB of attachments between them
+slot, and queued requests hold at most 640 MB of attachments between them
 (past that, `queue_full`), so a burst can't exhaust a small host's memory.
 
 Error codes any service can return, from the engine: `malformed`,

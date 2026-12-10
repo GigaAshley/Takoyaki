@@ -24,6 +24,7 @@
 
 import { defineService, fail, ok, type ConnectedAccount, type ServiceContext, type ServiceOutputFile } from "../../engine/types.js";
 import { getPersonTimeZone } from "../../../utils/person-time-zone.js";
+import { checkInsideDomains, parseDomains } from "../../zoho/domains.js";
 import { compose, SendLog } from "./compose.js";
 import { ACTION_LEVEL, LEVELS, zohoMailInput, type ZohoMailInput } from "./input.js";
 import {
@@ -58,21 +59,6 @@ const ORGANIZE_SCOPES = [
   "ZohoMail.accounts.UPDATE",
   "ZohoMail.accounts.DELETE",
 ];
-
-const DOMAIN_RE = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
-
-/** The admin's extra inside domains: tidied to "a.org, b.com". */
-export function checkInsideDomains(value: string): { ok: true; value: string } | { ok: false; error: string } {
-  const parts = value
-    .split(/[\s,;]+/)
-    .map((p) => p.trim().toLowerCase().replace(/^@/, ""))
-    .filter(Boolean);
-  const bad = parts.filter((p) => !DOMAIN_RE.test(p));
-  if (bad.length > 0) return { ok: false, error: `not a mail domain: ${bad.join(", ")} (give domains like example.org)` };
-  return { ok: true, value: [...new Set(parts)].join(", ") };
-}
-
-const parseDomains = (v: string) => (v ? v.split(/,\s*/).filter(Boolean) : []);
 
 export interface ZohoMailDeps {
   fetch: MailFetch;
@@ -295,4 +281,4 @@ function zohoFailure(err: unknown, action: string, ctx: ServiceContext, account:
 
 export default createZohoMailService();
 
-export { LEVELS };
+export { LEVELS, checkInsideDomains };

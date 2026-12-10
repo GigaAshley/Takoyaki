@@ -1,5 +1,5 @@
 /**
- * zoho-mail/times.ts — times in and out.
+ * zoho/times.ts — times in and out, for the Zoho services.
  *
  * Out: in the person's own time zone (as set in Takoyaki) with the offset
  * written in, e.g. 2026-11-27T09:30:00-05:00; UTC when they have none.

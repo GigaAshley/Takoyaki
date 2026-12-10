@@ -132,7 +132,8 @@ export interface AgentServiceEngine {
 
 const DEFAULT_MAX_QUEUE_DEPTH = 1000;
 /** Attachments wait in memory; this bounds them on a small host. */
-export const MAX_HELD_ATTACHMENT_BYTES = 256 * 1024 * 1024;
+/** Room for two of the largest files a service takes (250 MB) plus smaller ones. */
+export const MAX_HELD_ATTACHMENT_BYTES = 640 * 1024 * 1024;
 const USER_SECRET_NAME_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
 
 interface ServiceRuntime {

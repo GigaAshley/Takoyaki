@@ -6,7 +6,7 @@
 import { fail, type ServiceResult } from "../../engine/types.js";
 import type { ZohoMailInput } from "./input.js";
 import { decodeEntities, htmlToText, looksLikeHtml, lower, parseAddressList, textToHtml, type Mailbox } from "./mail-text.js";
-import { formatTime, fromZohoClock, parseTimeIn, zohoClock, zohoTime, zoneOk } from "./times.js";
+import { formatTime, fromZohoClock, parseTimeIn, zohoClock, zohoTime, zoneOk } from "../../zoho/times.js";
 import { zid, type ZohoMailApi } from "./zoho-api.js";
 
 /** The person's Zoho Mail account, as Zoho describes it. */

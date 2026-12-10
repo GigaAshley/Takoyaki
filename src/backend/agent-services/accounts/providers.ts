@@ -89,6 +89,7 @@ const ZOHO_REGIONS: ProviderRegion[] = [
   { code: "ca", label: "Canada", accountsServer: "https://accounts.zohocloud.ca" },
   { code: "sa", label: "Saudi Arabia", accountsServer: "https://accounts.zoho.sa" },
   { code: "uk", label: "United Kingdom", accountsServer: "https://accounts.zoho.uk" },
+  { code: "ae", label: "United Arab Emirates", accountsServer: "https://accounts.zoho.ae" },
 ];
 
 /**
@@ -130,7 +131,7 @@ export const zoho: ProviderDefinition = {
   apiDomainAllowed(url) {
     try {
       const u = new URL(url);
-      return u.protocol === "https:" && /^www\.zohoapis\.(com|eu|in|com\.au|jp|ca|sa|uk)$/.test(u.hostname) && !u.port;
+      return u.protocol === "https:" && /^www\.zohoapis\.(com|eu|in|com\.au|jp|ca|sa|uk|ae)$/.test(u.hostname) && !u.port;
     } catch {
       return false;
     }

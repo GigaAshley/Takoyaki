@@ -14,7 +14,7 @@ vi.mock("../../../utils/person-time-zone.js", () => ({ getPersonTimeZone: vi.fn(
 
 import { createZohoMailService, checkInsideDomains } from "./service.js";
 import { zohoMailInput } from "./input.js";
-import { parseTimeIn, formatTime } from "./times.js";
+import { parseTimeIn, formatTime } from "../../zoho/times.js";
 import { parseZohoJson, zohoJson, zid } from "./zoho-api.js";
 import { htmlToText, parseAddressList } from "./mail-text.js";
 import { fail, type ServiceContext, type ServiceResult } from "../../engine/types.js";

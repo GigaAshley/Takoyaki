@@ -29,7 +29,7 @@ import {
   type Mailbox,
 } from "./mail-text.js";
 import { addressesOf, done, extOf, fetchMessage, rawAddresses, type MailCtx, type MessageFacts, type Outcome } from "./mailbox.js";
-import { formatTime, parseTimeIn, zohoClock, zohoTime, zohoZoneLabel } from "./times.js";
+import { formatTime, parseTimeIn, zohoClock, zohoTime, zohoZoneLabel } from "../../zoho/times.js";
 import { zid, ZohoError } from "./zoho-api.js";
 
 /** Zoho's answers that mean the message surely wasn't sent. */
