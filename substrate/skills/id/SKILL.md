@@ -963,7 +963,8 @@ not something agents drive.
     (a separate client instance; desktop only).
     *Agent-side: none.*
   - **Rename…** — asks for a new title and sets it as the conversation's
-    row title and task line. Shown for agent conversations only.
+    row title and task line. On a relay room it renames the room itself,
+    for everyone in it.
     *Agent-side:* it writes the identity's `task:` frontmatter — the same
     field you keep current yourself, but a user-set title stands
     (§ Loading an existing identity).
