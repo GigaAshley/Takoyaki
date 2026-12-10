@@ -931,7 +931,8 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
             const fromServer = body !== null && typeof body === "object" && typeof body.error === "string";
             // The model is gone: retrying can't help; admins are offered the fix once.
             const gone = modelGoneFrom(body);
-            if (gone) goneMessageRef.current = gone.message;
+            // Only this failure's reason: a later, unrelated one gets none.
+            goneMessageRef.current = gone ? gone.message : null;
             if (gone && !goneNotifiedRef.current) {
               goneNotifiedRef.current = true;
               offerAdminModelFix("Couldn't turn your speech into text", gone);

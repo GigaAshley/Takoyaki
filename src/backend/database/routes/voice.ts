@@ -676,11 +676,16 @@ export async function handleSpeakStream(req: Request, res: Response): Promise<vo
       bench,
     });
     const reasonOf = (err: unknown) =>
-      err instanceof TtsStallError ? "stall" : `error:${err instanceof Error ? err.name : "unknown"}`;
+      err instanceof TtsStallError
+        ? "stall"
+        : err instanceof ModelGoneError
+          ? `model_gone slot=${err.slotId} model="${err.model}" reply="${providerReply(err)}"`
+          : `error:${err instanceof Error ? err.name : "unknown"}`;
     // Provider trouble (outage, throttling, network, key / credit) benches it;
     // anything else is treated as this message's own problem. A stall doesn't
     // bench: stalls are per-request and a fresh request usually works.
-    const benchFor = (err: unknown) => p.isRetriable(err) || p.isUnavailable(err);
+    // A gone model fails every message until an admin changes it: bench too.
+    const benchFor = (err: unknown) => p.isRetriable(err) || p.isUnavailable(err) || err instanceof ModelGoneError;
 
     try {
       choice = await chooseVoice(p, parsed.candidates);

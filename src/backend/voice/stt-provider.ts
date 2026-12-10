@@ -31,6 +31,7 @@
  */
 
 import { databaseLogger } from "../utils/logger.js";
+import { ModelGoneError, providerReply } from "../models/gone.js";
 import { SttDeadlineError, SttHttpError, SttNotConfiguredError } from "./stt-errors.js";
 import { bedrockSttProvider } from "./stt-bedrock.js";
 import {
@@ -240,7 +241,14 @@ function failureReason(provider: SttProvider, err: unknown): string {
 function errFields(err: unknown): { errName: string; errMessage: string } {
   return {
     errName: (err as { name?: string })?.name ?? "unknown",
-    errMessage: err instanceof Error ? err.message : String(err),
+    // A gone model's message is the plain sentence people see; the log
+    // also needs the slot, the model and what the provider actually said.
+    errMessage:
+      err instanceof ModelGoneError
+        ? `${err.message} slot=${err.slotId} model=${err.model} reply=${providerReply(err)}`
+        : err instanceof Error
+          ? err.message
+          : String(err),
   };
 }
 

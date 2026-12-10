@@ -56,6 +56,7 @@ describe("image-gen service", () => {
     const call = vi.fn(async () => ({
       ok: true as const,
       images: [Buffer.from("a"), Buffer.from("b")],
+      model: "gpt-image-2.6-flare",
       generation_time_ms: 900,
     }));
     const result = await createImageGenService(call).handle(
@@ -83,6 +84,7 @@ describe("image-gen service", () => {
     const call = vi.fn(async () => ({
       ok: true as const,
       images: [Buffer.from("x")],
+      model: "gpt-image-2.6-flare",
       generation_time_ms: 1,
     }));
     const ref = {

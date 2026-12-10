@@ -95,7 +95,8 @@ export const MODEL_SLOTS: readonly ModelSlot[] = [
     label: "Reading aloud with Amazon Polly (voice engine)",
     provider: "polly",
     default: "generative",
-    fixedOptions: ["generative", "long-form", "neural", "standard"],
+    // Engines every voice offered here supports (long-form covers only a few voices).
+    fixedOptions: ["generative", "neural", "standard"],
     goneWhat: "Replies can't be read aloud with Amazon Polly",
   },
   {

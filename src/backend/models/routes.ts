@@ -30,6 +30,9 @@ import { canTry, listSlotModels, slotInUse, trySlotModel } from "./provider-call
  * STT_MODEL, which belong to the selected voice provider only.
  */
 export function serverSettingFor(slot: ModelSlot): string | undefined {
+  // Only the hosted HTTP voice providers read TTS_MODEL / STT_MODEL; Amazon
+  // Polly and Nova Sonic never do.
+  if (slot.provider === "polly" || slot.provider === "bedrock") return undefined;
   const selected = (name: string, fallback: string) => (process.env[name]?.trim().toLowerCase() || fallback);
   if (slot.group === "read-aloud" && selected("TTS_PROVIDER", "polly") === slot.id.replace(/^tts-/, "")) {
     return process.env.TTS_MODEL?.trim() || undefined;

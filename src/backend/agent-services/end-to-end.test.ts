@@ -109,6 +109,7 @@ function makeEngine(switchedOn: (service: string) => boolean = () => true) {
   const openAi = vi.fn(async () => ({
     ok: true as const,
     images: [Buffer.from("PNG-0"), Buffer.from("PNG-1")],
+    model: "gpt-image-2.6-flare",
     generation_time_ms: 5,
   }));
   const transcribe = vi.fn(async () => ({

@@ -89,9 +89,17 @@ export interface AdminModalProps {
   currentUserId: string;
   /** Open on Admin → Models with this model's page showing. */
   initialModel?: string | null;
+  /** Bumped per request, so asking for the same model again re-opens it. */
+  initialModelRequest?: number;
 }
 
-export default function AdminModal({ open, onOpenChange, currentUserId, initialModel = null }: AdminModalProps) {
+export default function AdminModal({
+  open,
+  onOpenChange,
+  currentUserId,
+  initialModel = null,
+  initialModelRequest = 0,
+}: AdminModalProps) {
   const [tab, setTab] = useState<AdminTab>("users");
   const [users, setUsers] = useState<AdminUser[] | null>(null);
   const [usersError, setUsersError] = useState<string | null>(null);
@@ -154,7 +162,7 @@ export default function AdminModal({ open, onOpenChange, currentUserId, initialM
     getOIDCConfig()
       .then((cfg) => setOidcConfigured(!!cfg && !!cfg.client_id))
       .catch(() => setOidcConfigured(false));
-  }, [open, loadUsers, initialModel]);
+  }, [open, loadUsers, initialModel, initialModelRequest]);
 
   const pickTab = useCallback(
     async (next: AdminTab) => {

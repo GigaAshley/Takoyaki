@@ -102,7 +102,7 @@ export function parseRetryAfterSeconds(raw: string | null): number | null {
  * the OpenAI response `data[]` order.
  */
 export type AdapterResult =
-  | { ok: true; images: Buffer[]; generation_time_ms: number }
+  | { ok: true; images: Buffer[]; generation_time_ms: number; model: string }
   | { ok: false; reason: FailureReason; message?: string };
 
 /**
@@ -359,7 +359,7 @@ export async function callOpenAiImageGen(
       imageCount: images.length,
     });
 
-    return { ok: true, images, generation_time_ms };
+    return { ok: true, images, generation_time_ms, model };
   } catch (err) {
     // AbortError from the AbortController firing → provider_unavailable
     // with a stable "openai timeout" tag (Pitfall 6). Anything else is an

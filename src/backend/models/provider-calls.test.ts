@@ -40,7 +40,7 @@ describe("model lists", () => {
   it("fixed sets come from the catalog, no provider asked", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
-    expect(await listSlotModels("tts-polly")).toEqual({ ok: true, models: ["generative", "long-form", "neural", "standard"], live: false });
+    expect(await listSlotModels("tts-polly")).toEqual({ ok: true, models: ["generative", "neural", "standard"], live: false });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

@@ -18,8 +18,12 @@ const GONE_WORDS =
 /** A provider's HTTP answer meaning the model itself is unknown or retired. */
 export function isModelGoneResponse(model: string, status: number, body: string): boolean {
   if (status !== 400 && status !== 404 && status !== 410) return false;
-  if (!model || !body.includes(model)) return false;
-  return GONE_WORDS.test(body);
+  if (!model) return false;
+  // The model named as such — quoted, or after "model:" — so a short name
+  // like "v2" can't match some other part of the answer.
+  const m = model.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const named = new RegExp(`[\`'"]${m}\\\\?[\`'"]|model:?\\s+${m}(?![\\w.:/-])`, "i");
+  return named.test(body) && GONE_WORDS.test(body);
 }
 
 /**

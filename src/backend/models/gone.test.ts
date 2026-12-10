@@ -33,6 +33,13 @@ describe("isModelGoneResponse", () => {
     expect(isModelGoneResponse("eleven_multilingual_v2", 400, badVoice)).toBe(false);
   });
 
+  it("needs the model named as such, so a short name can't match by accident", () => {
+    expect(isModelGoneResponse("v2", 404, '{"error":{"message":"Endpoint /v2/models not found"}}')).toBe(false);
+    expect(isModelGoneResponse("x", 400, MISTRAL_400.replace("zz-retired", "x"))).toBe(true);
+    expect(isModelGoneResponse("zz", 400, MISTRAL_400)).toBe(false);
+    expect(isModelGoneResponse("m1", 404, '{"error":"model \\"m1\\" not found"}')).toBe(true);
+  });
+
   it("ignores other statuses and other complaints", () => {
     expect(isModelGoneResponse("zz-retired", 401, OPENAI_CHAT_404)).toBe(false);
     expect(isModelGoneResponse("zz-retired", 500, OPENAI_CHAT_404)).toBe(false);

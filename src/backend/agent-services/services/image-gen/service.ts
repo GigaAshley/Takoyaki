@@ -13,7 +13,7 @@
 
 import { z } from "zod";
 import { defineService, fail, ok } from "../../engine/types.js";
-import { callOpenAiImageGen, imageGenModel } from "./adapter.js";
+import { callOpenAiImageGen } from "./adapter.js";
 
 /** OpenAI's own prompt cap for the gpt-image models. */
 export const PROMPT_MAX_LENGTH = 4000;
@@ -80,7 +80,7 @@ export function createImageGenService(
       return ok(
         {
           size: input.size ?? DEFAULT_SIZE,
-          model: imageGenModel(),
+          model: result.model,
           n: result.images.length,
           generation_time_ms: result.generation_time_ms,
         },

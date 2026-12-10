@@ -1145,12 +1145,13 @@ export function PrettyConversationsPanel({
   // AdminModal open/closed toggle (sidebar footer shield button, admins only).
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   // Opened from a "model no longer offered" notice: Admin → Models on that model.
-  const [adminModelSlot, setAdminModelSlot] = useState<string | null>(null);
+  const [adminModelSlot, setAdminModelSlot] = useState<{ slot: string | null; n: number } | null>(null);
   useEffect(() => {
     if (!isAdmin) return;
     const onOpenModels = (e: Event) => {
       const slot = (e as CustomEvent<{ slot?: unknown }>).detail?.slot;
-      setAdminModelSlot(typeof slot === "string" ? slot : null);
+      // A fresh request each time, so the same model opens again even if Admin is already open.
+      setAdminModelSlot((prev) => ({ slot: typeof slot === "string" ? slot : null, n: (prev?.n ?? 0) + 1 }));
       setAdminModalOpen(true);
     };
     window.addEventListener(OPEN_ADMIN_MODELS_EVENT, onOpenModels);
@@ -4449,7 +4450,8 @@ export function PrettyConversationsPanel({
             if (!next) setAdminModelSlot(null);
           }}
           currentUserId={userId}
-          initialModel={adminModelSlot}
+          initialModel={adminModelSlot?.slot ?? null}
+          initialModelRequest={adminModelSlot?.n ?? 0}
         />
       )}
       {/* Phase 122 Plan 03 Task 3 — ConversationSearchModal: portal-mounted
