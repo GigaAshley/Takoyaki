@@ -40,6 +40,16 @@ export interface AppMenuTarget {
   project?: string | null;
 }
 
+/**
+ * Whether an app's menus offer Archive — and so whether the drop lane does.
+ * Every app except a conversation app, which lives and dies with its
+ * conversation. An app whose tile isn't known yet counts as archivable, as
+ * the bar menu always has.
+ */
+export function canArchiveApp(app: { owner?: string | null } | null | undefined): boolean {
+  return !app?.owner;
+}
+
 /** Opens the app as the only pane of a new Skynet window. null = popup
  *  blocked (or no spec), so callers never tear down a pane on failure. */
 export function openAppInNewWindow(hostId: number, slug: string): Window | null {

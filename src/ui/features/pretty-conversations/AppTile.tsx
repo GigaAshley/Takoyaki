@@ -8,9 +8,10 @@ import {
 
 import type { AppState } from "../../api/fleet-status-types";
 import { appIconUrl } from "./app-icon-url";
-import { buildAppMenuItems, buildAppMoveToItem } from "./app-menu-items";
+import { buildAppMenuItems, buildAppMoveToItem, canArchiveApp } from "./app-menu-items";
 import { useAppMoveProjects } from "../apps/use-app-move-projects";
 import { endAppDrag, startAppDrag } from "./app-drag";
+import { startLaneDrag } from "@/shell/lane-drag";
 import { useMultiUserMachine } from "../sharing/AppShareWindow";
 // The actions (Open in new tab, Open standalone, Rename, Archive) live in a
 // RowKebabMenu inside the tile: right-click with a mouse, press-and-hold on a
@@ -148,6 +149,10 @@ export function AppTile({ app, onOpenApp, onArchive, variant = "desktop" }: AppT
     [app.hostId, app.slug, app.title, onOpenApp],
   );
 
+  // Actions shared with the open app pane's bar kebab (app-menu-items.ts);
+  // the tile keeps its own test ids.
+  const menu = buildAppMenuItems(app, onArchive);
+
   // Phase 120 D-07 — drag source. Emits application/x-skynet-app-tile with
   // a JSON payload {hostId, slug, title}; SplitView's hasSkynetDragPayload
   // gate (SplitView.tsx:187-192) is extended to accept this third MIME and
@@ -172,8 +177,16 @@ export function AppTile({ app, onOpenApp, onArchive, variant = "desktop" }: AppT
         owner: app.owner ?? null,
         project: app.project ?? null,
       });
+      // The drop lane: Close shuts its panes in this window, Archive is the
+      // menu's own (shape-sidebar-drop-lane).
+      startLaneDrag({
+        source: "sidebar",
+        close: null,
+        app: { hostId: Number(app.hostId), slug: app.slug },
+        archive: canArchiveApp(app) ? menu.archive.onClick : null,
+      });
     },
-    [app.hostId, app.slug, app.title, app.owner, app.project],
+    [app.hostId, app.slug, app.title, app.owner, app.project, menu],
   );
 
 
@@ -193,9 +206,6 @@ export function AppTile({ app, onOpenApp, onArchive, variant = "desktop" }: AppT
   const initialLetter =
     app.title.trim().charAt(0).toUpperCase() || "?";
 
-  // Actions shared with the open app pane's bar kebab (app-menu-items.ts);
-  // the tile keeps its own test ids.
-  const menu = buildAppMenuItems(app, onArchive);
   const shareable = useMultiUserMachine(Number(app.hostId));
   const moveProjects = useAppMoveProjects(app.hostId);
   // A move or archive of this app its machine hasn't finished (machine-changes-store).
@@ -209,7 +219,7 @@ export function AppTile({ app, onOpenApp, onArchive, variant = "desktop" }: AppT
     ...(shareable ? [{ ...menu.share, testId: "pv-app-tile-kebab-item-share" }] : []),
     { ...menu.rename, testId: "pv-app-tile-kebab-item-rename" },
     { ...buildAppMoveToItem(app, moveProjects), testId: "pv-app-tile-kebab-item-move-to" },
-    { ...menu.archive, testId: "pv-app-tile-kebab-item-archive" },
+    ...(canArchiveApp(app) ? [{ ...menu.archive, testId: "pv-app-tile-kebab-item-archive" }] : []),
   ];
   // Right-click on the tile opens the same kebab menu at the cursor;
   // press-and-hold opens it on a touch screen, like a home screen.

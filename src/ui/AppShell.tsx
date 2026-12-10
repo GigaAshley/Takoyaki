@@ -40,9 +40,11 @@ import { fetchFeedbackConfig } from "@/feedback/feedback-fetch";
 // disk (Phase 12+ scope-fence).
 import { SplitView } from "@/shell/SplitView";
 // BadgeDropLane — the close / archive lane that appears beside the sidebar
-// during an identity-badge drag.
+// during a pane-handle or sidebar drag.
 import BadgeDropLane, { shouldMountBadgeDropLane } from "@/shell/BadgeDropLane";
 import { useDraggedBadge, archivableIdentity, type DraggedBadge } from "@/shell/badge-drag";
+import { useLaneDrag } from "@/shell/lane-drag";
+import { dropLaneActions } from "@/shell/drop-lane-actions";
 import { confirmAndArchiveIdentityPane } from "@/shell/archive-identity-pane";
 import { useDragPreviewClaim } from "@/shell/drag-preview-session";
 import { renderTabContent } from "@/shell/tabUtils";
@@ -584,6 +586,9 @@ export function AppShell({
   // The identity badge being dragged in this window (null if none) — feeds
   // the BadgeDropLane below.
   const draggedBadge = useDraggedBadge();
+  // A sidebar item (or an app pane's bar) being dragged in this window: what
+  // the lane's Close and Archive do with it (shape-sidebar-drop-lane).
+  const laneDrag = useLaneDrag();
 
   // Phase 41 Plan 02: document.title retarget — read the active tab's tmux
   // session name from the fleet-status broadcast store (session-tmux-store)
@@ -2773,7 +2778,9 @@ export function AppShell({
 
   const SESSION_TAB_TYPES: TabType[] = ["terminal", "rdp", "vnc", "telnet"];
 
-  function doCloseTab(id: string) {
+  // `alsoClosing`: other tabs closed in the same breath (closeTabs) — never
+  // picked as the next active tab, since this render's `tabs` still has them.
+  function doCloseTab(id: string, alsoClosing?: ReadonlySet<string>) {
     const tabToClose = tabs.find((t) => t.id === id);
     // A new conversation still being made only steps out of sight: it
     // finishes there and goes once it's made (or fails).
@@ -2806,7 +2813,7 @@ export function AppShell({
     // DO NOT revert to a synchronous batch — this split is the whole point of the block.
     startTransition(() => {
       if (id === activeTabId) {
-        const remaining = tabs.filter((t) => t.id !== id);
+        const remaining = tabs.filter((t) => t.id !== id && !alsoClosing?.has(t.id));
         const nextId = lastShowableTab(
           remaining.map((t) => t.id),
           hidden,
@@ -2857,7 +2864,7 @@ export function AppShell({
     });
   }
 
-  function closeTab(id: string) {
+  function closeTab(id: string, alsoClosing?: ReadonlySet<string>) {
     const tab = tabs.find((t) => t.id === id);
     const confirmEnabled = localStorage.getItem("confirmTabClose") === "true";
     if (tab && SESSION_TAB_TYPES.includes(tab.type) && confirmEnabled) {
@@ -2874,7 +2881,14 @@ export function AppShell({
       });
       return;
     }
-    doCloseTab(id);
+    doCloseTab(id, alsoClosing);
+  }
+
+  // Several tabs at once (every pane of an app): each close knows about the
+  // others, so the next active tab is never one that's about to go too.
+  function closeTabs(ids: readonly string[]) {
+    const all = new Set(ids);
+    for (const id of ids) closeTab(id, all);
   }
 
   // Badge dropped on the lane's archive zone. Confirm copy uses the sidebar
@@ -3682,15 +3696,12 @@ export function AppShell({
   // of them close on archive — a lingering iframe pointing at a moved-away
   // folder would 502 anyway.
   //
-  // Snapshot the matching set first — closeTab mutates `tabs` via setTabs,
-  // and iterating the live array while mutating produces a slice race.
+  // closeTabs: each close knows the others are going, so focus never lands
+  // on a pane that is closing too.
   const onArchiveApp = (hostId: number, slug: string, _title: string) => {
-    const matching = tabs.filter(
-      (t) => isAppTab(t) && t.app.hostId === hostId && t.app.slug === slug,
+    closeTabs(
+      tabs.filter((t) => isAppTab(t) && t.app.hostId === hostId && t.app.slug === slug).map((t) => t.id),
     );
-    for (const t of matching) {
-      closeTab(t.id);
-    }
   };
 
   // Phase 120 D-07 — edge-drop on the split view carrying an AppTile
@@ -5094,7 +5105,8 @@ export function AppShell({
               become dead weight. user's UAT (2026-07-24) confirmed two
               chevrons were rendering simultaneously on mobile-in-conv;
               deleting this block resolves the duplicate. */}
-          {/* BadgeDropLane — close / archive target during a badge drag.
+          {/* BadgeDropLane — close / archive target during a pane-handle or
+              sidebar drag.
               Mounted INSIDE the main-content column (already `relative`), so
               left:0 is the content area's left edge: beside the sidebar when
               it's open, the window edge when it's collapsed. OUTSIDE the
@@ -5102,18 +5114,14 @@ export function AppShell({
               lane's hover state doesn't compete with PrettyView targets. */}
           {shouldMountBadgeDropLane({ isMobile, isMobileListScreen }) && (
             <BadgeDropLane
-              // A badge whose tab is already gone (a cross-window move closed
-              // it before its dragend could reach this window) hides the lane
-              // rather than leaving it stuck over the content.
-              draggedBadge={
-                draggedBadge !== null && tabs.some((t) => t.id === draggedBadge.tabId)
-                  ? draggedBadge
-                  : null
-              }
-              openTabIds={tabs.map((t) => t.id)}
-              onCloseTab={closeTab}
-              onArchiveTab={archiveBadgePane}
-              canArchive={draggedBadge !== null && archivableIdentity(draggedBadge) !== null}
+              {...dropLaneActions({
+                draggedBadge,
+                laneDrag,
+                tabs,
+                closeTabs,
+                agentArchive: (badge) =>
+                  archivableIdentity(badge) !== null ? () => archiveBadgePane(badge) : null,
+              })}
             />
           )}
           <div className="flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden">

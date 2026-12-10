@@ -1,19 +1,21 @@
 // ─── BadgeDropLane.tsx ─────────────────────────────────────────────────────
-// The one place a dragged identity badge is put away. While a badge drag is
-// in flight, a ~115px lane appears along the left edge of the content area
-// (beside the sidebar when it's open, at the window edge when it's
-// collapsed):
-//   - top two-thirds  → Close: drop to close that pane.
-//   - bottom third    → Archive: drop to archive the identity, after the same
-//                       confirm the menu's Archive item shows. Only present
-//                       when the badge stands for one identity's own
-//                       conversation (not relay rooms).
-// The sidebar itself no longer closes badges — its sections file them
-// (PrettyConversationsPanel), so closing needed a home of its own.
+// The one place a dragged thing is put away. While a pane handle (identity
+// badge, task pill, pane bar) or a sidebar item (conversation row, app tile,
+// project app row, project header) is dragged in this window, a ~115px lane
+// appears along the left edge of the content area (beside the sidebar when
+// it's open, at the window edge when it's collapsed):
+//   - top two-thirds  → Close: closes it in this window. Always present; when
+//                       the thing isn't open here it shows disabled ("Not
+//                       open") and a drop there does nothing.
+//   - bottom third    → Archive: the thing's own menu Archive, confirm
+//                       included. Present only when that menu has Archive.
+// Rule (shape-sidebar-drop-lane): the lane offers what the dragged thing's
+// menu offers. AppShell works out both actions (badge-drag, lane-drag) and
+// hands them in; the lane only places them.
 //
 // Grammar (user, 2026-08-29): the lane is NEUTRAL at rest and lights only
 // under the cursor — coral for close, red for archive. A lit-at-rest lane
-// would read as "already at the destination".
+// would read as "already at the destination". A disabled Close never lights.
 //
 // Native DOM drag listeners — NOT React synthetic (patch #514 lesson): React
 // portal boundaries + synthetic drag events don't co-bubble reliably;
@@ -29,28 +31,18 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Archive, X } from "lucide-react";
 import { useDragPreviewClaim } from "./drag-preview-session";
-import { BADGE_MIME, hasBadgeMime, parseBadgePayload, type DraggedBadge } from "./badge-drag";
 
 export const BADGE_DROP_LANE_WIDTH = 115;
 
 type Zone = "close" | "archive";
 
 interface BadgeDropLaneProps {
-  /** The badge being dragged in this window; null renders nothing. */
-  draggedBadge: DraggedBadge | null;
-  /**
-   * Currently-open tabIds — the drop ladder's security guard: a payload
-   * whose tabId isn't open is silently dropped.
-   */
-  openTabIds: string[];
-  onCloseTab: (tabId: string) => void;
-  /**
-   * Archive the identity behind the dropped badge (confirm included).
-   * Absent → no archive zone; the whole lane closes.
-   */
-  onArchiveTab?: (badge: DraggedBadge) => void;
-  /** Whether the dragged badge can be archived — gates the archive zone. */
-  canArchive: boolean;
+  /** Something is being dragged in this window that the lane can take. */
+  active: boolean;
+  /** Closes it in this window; null = not open here, Close shows disabled. */
+  onClose: (() => void) | null;
+  /** Its menu's Archive, confirm included; null = no Archive zone. */
+  onArchive: (() => void) | null;
 }
 
 /**
@@ -76,13 +68,7 @@ const CORAL_BORDER = "rgba(255, 184, 150, 0.60)";
 const RED_BG = "rgba(239, 68, 68, 0.25)";
 const RED_BORDER = "rgba(239, 68, 68, 0.75)";
 
-export default function BadgeDropLane({
-  draggedBadge,
-  openTabIds,
-  onCloseTab,
-  onArchiveTab,
-  canArchive,
-}: BadgeDropLaneProps) {
+export default function BadgeDropLane({ active, onClose, onArchive }: BadgeDropLaneProps) {
   const [outerEl, setOuterEl] = useState<HTMLDivElement | null>(null);
   const outerRef = useCallback((el: HTMLDivElement | null) => {
     setOuterEl(el);
@@ -93,34 +79,42 @@ export default function BadgeDropLane({
     () => setHover(null),
   );
 
-  const archiveZone = canArchive && onArchiveTab !== undefined;
-  const openTabIdsRef = useRef(openTabIds);
-  const onCloseTabRef = useRef(onCloseTab);
-  const onArchiveTabRef = useRef(onArchiveTab);
-  const archiveZoneRef = useRef(archiveZone);
-  openTabIdsRef.current = openTabIds;
-  onCloseTabRef.current = onCloseTab;
-  onArchiveTabRef.current = onArchiveTab;
-  archiveZoneRef.current = archiveZone;
+  const onCloseRef = useRef(onClose);
+  const onArchiveRef = useRef(onArchive);
+  onCloseRef.current = onClose;
+  onArchiveRef.current = onArchive;
 
   useEffect(() => {
     const el = outerEl;
     if (el === null) return;
 
+    const zoneOf = (e: DragEvent) => zoneAt(el.getBoundingClientRect(), e.clientY, onArchiveRef.current !== null);
+    // A zone that can act: Archive is only laid out when it can; Close can't
+    // when the thing isn't open here.
+    const live = (zone: Zone) => (zone === "archive" ? onArchiveRef.current !== null : onCloseRef.current !== null);
+
+    // No check on what kind of drag this is: `active` is only ever true for
+    // a drag that started in this window (badge-drag / lane-drag), and only
+    // one drag can be in flight. Keep it that way — a drag from another
+    // window must never make the lane act.
     const onDragOver = (e: DragEvent) => {
-      // Only badge drags; row and file drags keep the browser's
-      // not-a-drop-target default.
-      if (!hasBadgeMime(e.dataTransfer)) return;
-      e.preventDefault();
       // The lane owns this cursor position — keep the pane drop targets
       // underneath from reacting too.
       e.stopPropagation();
-      setHover(zoneAt(el.getBoundingClientRect(), e.clientY, archiveZoneRef.current));
+      const zone = zoneOf(e);
+      if (!live(zone)) {
+        // Disabled Close: not a drop target, never lit.
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+        setHover(null);
+        releasePreview();
+        return;
+      }
+      e.preventDefault();
+      setHover(zone);
       claimPreview();
     };
 
     const onDragLeave = (e: DragEvent) => {
-      if (!hasBadgeMime(e.dataTransfer)) return;
       // Bounding-rect guard: crossing onto a child fires dragleave too.
       const rect = el.getBoundingClientRect();
       const stillInside =
@@ -136,18 +130,20 @@ export default function BadgeDropLane({
     const onDrop = (e: DragEvent) => {
       setHover(null);
       releasePreview();
-      const badge = parseBadgePayload(e.dataTransfer?.getData(BADGE_MIME) ?? "");
-      if (badge === null) return;
-      if (!openTabIdsRef.current.includes(badge.tabId)) return;
       e.preventDefault();
       e.stopPropagation();
-      const zone = zoneAt(el.getBoundingClientRect(), e.clientY, archiveZoneRef.current);
+      const zone = zoneOf(e);
+      const close = onCloseRef.current;
+      const archive = onArchiveRef.current;
       // eslint-disable-next-line no-console
-      console.info(`[badge-lane-drop] zone=${zone} tabId=${badge.tabId}`);
+      console.info(`[badge-lane-drop] zone=${zone} closeLive=${close !== null} archive=${archive !== null}`);
       // The archive confirm is a modal — open it after the drop has
       // finished, not while the browser is still inside the drag.
-      if (zone === "archive") setTimeout(() => onArchiveTabRef.current?.(badge), 0);
-      else onCloseTabRef.current(badge.tabId);
+      if (zone === "archive") {
+        if (archive !== null) setTimeout(archive, 0);
+      } else if (close !== null) {
+        close();
+      }
     };
 
     el.addEventListener("dragover", onDragOver);
@@ -160,11 +156,15 @@ export default function BadgeDropLane({
     };
   }, [outerEl, claimPreview, releasePreview]);
 
-  if (draggedBadge === null) return null;
+  if (!active) return null;
+
+  const closeLive = onClose !== null;
+  const archiveZone = onArchive !== null;
 
   const zoneStyle = (zone: Zone, flex: number): CSSProperties => {
     const lit = hover === zone;
     const red = zone === "archive";
+    const disabled = zone === "close" && !closeLive;
     return {
       flex,
       display: "flex",
@@ -178,7 +178,7 @@ export default function BadgeDropLane({
       background: lit ? (red ? RED_BG : CORAL_BG) : "transparent",
       outline: lit ? `2px solid ${red ? RED_BORDER : CORAL_BORDER}` : "none",
       outlineOffset: -2,
-      opacity: lit ? 1 : 0.6,
+      opacity: lit ? 1 : disabled ? 0.3 : 0.6,
       ...(red ? { borderTop: "1px dashed rgba(239, 68, 68, 0.45)" } : {}),
     };
   };
@@ -203,12 +203,19 @@ export default function BadgeDropLane({
         color: "var(--color-pv-fg)",
       }}
     >
-      <div data-testid="badge-drop-lane-close" style={zoneStyle("close", 2)} aria-label="Drop badge here to close the conversation">
+      <div
+        data-testid="badge-drop-lane-close"
+        data-disabled={closeLive ? undefined : "true"}
+        style={zoneStyle("close", 2)}
+        aria-label={closeLive ? "Drop here to close it" : "Not open, nothing to close"}
+        aria-disabled={closeLive ? undefined : true}
+      >
         <X size={26} aria-hidden="true" />
         <span>Close</span>
+        {!closeLive && <span style={{ fontSize: 11, fontWeight: 400 }}>Not open</span>}
       </div>
       {archiveZone && (
-        <div data-testid="badge-drop-lane-archive" style={zoneStyle("archive", 1)} aria-label="Drop badge here to archive the agent">
+        <div data-testid="badge-drop-lane-archive" style={zoneStyle("archive", 1)} aria-label="Drop here to archive it">
           <Archive size={22} aria-hidden="true" />
           <span>Archive</span>
         </div>

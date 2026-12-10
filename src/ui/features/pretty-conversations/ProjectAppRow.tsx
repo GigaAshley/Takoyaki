@@ -19,9 +19,10 @@ import { AppWindow } from "lucide-react";
 import type { AppState } from "../../api/fleet-status-types";
 import { cn } from "@/lib/utils";
 import { appIconUrl } from "./app-icon-url";
-import { buildAppMenuItems, buildAppMoveToItem } from "./app-menu-items";
+import { buildAppMenuItems, buildAppMoveToItem, canArchiveApp } from "./app-menu-items";
 import { useAppMoveProjects } from "../apps/use-app-move-projects";
 import { endAppDrag, startAppDrag } from "./app-drag";
+import { startLaneDrag } from "@/shell/lane-drag";
 import { RowKebabMenu, useRowKebabContextMenu, type RowKebabMenuItem } from "./RowKebabMenu";
 import { isCoarsePointer, useRowTouchGestures } from "./row-touch-gestures";
 import { useMachineMark } from "@/state/machine-changes-store";
@@ -48,6 +49,9 @@ export function ProjectAppRow({ app, onOpenApp, onArchiveApp, variant }: Project
     onOpenApp?.(Number(app.hostId), app.slug, app.title);
   }, [app.hostId, app.slug, app.title, onOpenApp]);
 
+  // Actions shared with the open app pane's bar kebab (app-menu-items.ts).
+  const menu = buildAppMenuItems(app, onArchiveApp);
+
   const onDragStart = useCallback(
     (e: ReactDragEvent<HTMLDivElement>) => {
       startAppDrag(e.dataTransfer, {
@@ -57,17 +61,24 @@ export function ProjectAppRow({ app, onOpenApp, onArchiveApp, variant }: Project
         owner: app.owner ?? null,
         project: app.project ?? null,
       });
+      // The drop lane: Close shuts its panes in this window, Archive is the
+      // menu's own (shape-sidebar-drop-lane).
+      startLaneDrag({
+        source: "sidebar",
+        close: null,
+        app: { hostId: Number(app.hostId), slug: app.slug },
+        archive: canArchiveApp(app) ? menu.archive.onClick : null,
+      });
     },
-    [app.hostId, app.slug, app.title, app.owner, app.project],
+    [app.hostId, app.slug, app.title, app.owner, app.project, menu],
   );
 
-  const menu = buildAppMenuItems(app, onArchiveApp);
   const items: RowKebabMenuItem[] = [
     ...(isMobile ? [] : [{ ...menu.openInNewWindow, testId: "pv-project-app-kebab-item-open-new-window" }]),
     { ...menu.openStandalone, testId: "pv-project-app-kebab-item-open-standalone" },
     { ...menu.rename, testId: "pv-project-app-kebab-item-rename" },
     { ...buildAppMoveToItem(app, moveProjects), testId: "pv-project-app-kebab-item-move-to" },
-    { ...menu.archive, testId: "pv-project-app-kebab-item-archive" },
+    ...(canArchiveApp(app) ? [{ ...menu.archive, testId: "pv-project-app-kebab-item-archive" }] : []),
   ];
   const kebabContextMenu = useRowKebabContextMenu(items);
   const touch = useRowTouchGestures({ onHold: kebabContextMenu.openAt });

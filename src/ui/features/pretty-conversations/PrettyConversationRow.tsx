@@ -117,6 +117,7 @@ import type { Identity } from "@/api/identities-api";
 import { useTrappedWork } from "@/state/trapped-work-store";
 import { cn } from "@/lib/utils";
 import { armOutboundDrag, mintDragId } from "@/shell/cross-window-drag";
+import { startLaneDrag } from "@/shell/lane-drag";
 import { promptAndRenameIdentity } from "@/shell/rename-identity";
 import { confirmAndLeaveRelayRoom, promptAndRenameRelayRoom } from "./relay-room-row-actions";
 import { RelayRoomFaces } from "./RelayRoomFaces";
@@ -478,6 +479,22 @@ function PrettyConversationRowImpl({
         }),
       );
       e.dataTransfer.effectAllowed = "move";
+      // The drop lane offers what this row's menu offers
+      // (shape-sidebar-drop-lane): Close when one of this window's panes
+      // shows it (AppShell matches them), and the menu's Archive when it
+      // has one.
+      startLaneDrag({
+        source: "sidebar",
+        close: null,
+        conversation: {
+          rowId: row.id,
+          hostId: row.host?.id ?? null,
+          session: row.targetTmuxSession ?? null,
+          roomId: row.roomId ?? null,
+          rdpHost: row.rdpHostRow === true,
+        },
+        archive: onArchive ?? null,
+      });
     },
     [
       row.id,
@@ -488,6 +505,7 @@ function PrettyConversationRowImpl({
       row.roomId,
       row.roomTitle,
       identity?.identityKey,
+      onArchive,
     ],
   );
 

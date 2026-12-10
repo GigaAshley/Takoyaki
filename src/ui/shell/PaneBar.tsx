@@ -15,6 +15,7 @@ import { useIsTouchDevice } from "@/hooks/use-is-touch-device";
 import { navigateToList } from "@/lib/mobile-flow";
 import { systemLogger } from "@/lib/frontend-logger";
 import { armOutboundDrag, mintDragId } from "./cross-window-drag";
+import { startLaneDrag } from "./lane-drag";
 import "@/components/kit/kit.css";
 import "./pane-bar.css";
 
@@ -105,6 +106,11 @@ export interface PaneBarProps {
    * the conversation list.
    */
   back?: { label: string; onBack: () => void };
+  /**
+   * The bar menu's Archive, offered in the drop lane while the bar is
+   * dragged (shape-sidebar-drop-lane). Absent → the lane has Close only.
+   */
+  laneArchive?: () => void;
 }
 
 export function PaneBar({
@@ -122,6 +128,7 @@ export function PaneBar({
   menuItems,
   onSelectPane,
   back,
+  laneArchive,
 }: PaneBarProps): ReactElement {
   const barRef = useRef<HTMLDivElement>(null);
   const isMobile = useIsMobile();
@@ -179,6 +186,7 @@ export function PaneBar({
       JSON.stringify({ tabId, dragId, ...dragPayload }),
     );
     e.dataTransfer.effectAllowed = "move";
+    if (laneArchive) startLaneDrag({ source: "pane", close: null, archive: laneArchive });
     systemLogger.info(`[${logTag}-drag] tabId=${tabId} dragId=${dragId}`, {
       operation: `${opPrefix}_drag_start`,
       tabId,

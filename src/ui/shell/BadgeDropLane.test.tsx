@@ -1,5 +1,8 @@
 // ─── BadgeDropLane.test.tsx ────────────────────────────────────────────────
-// The close / archive lane shown during an identity-badge drag.
+// The close / archive lane shown while a pane handle or a sidebar item is
+// dragged (shape-sidebar-drop-lane). AppShell works out what Close and
+// Archive do; the lane places them, disables Close when the thing isn't open,
+// and runs the right one on drop.
 //
 // The lane attaches NATIVE drag listeners (patch #514 lesson), so events are
 // dispatched as real DOM events with `dataTransfer` / `clientY` patched on
@@ -11,13 +14,11 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, act, cleanup } from "@testing-library/react";
 
 import BadgeDropLane, { shouldMountBadgeDropLane, zoneAt } from "./BadgeDropLane";
-import type { DraggedBadge } from "./badge-drag";
-
-const BADGE_MIME = "application/x-skynet-badge";
 
 function makeDataTransferStub(entries: Record<string, string> = {}) {
   const store = new Map<string, string>(Object.entries(entries));
   return {
+    dropEffect: "move" as string,
     getData: (type: string) => store.get(type) ?? "",
     get types() {
       return Array.from(store.keys());
@@ -58,17 +59,9 @@ const RECT: DOMRect = {
 const CLOSE_Y = 300;
 const ARCHIVE_Y = 750;
 
-const badge = (over: Partial<DraggedBadge> = {}): DraggedBadge => ({
-  tabId: "tab-1",
-  hostId: 6,
-  identityKey: "crane",
-  sessionKind: "harness",
-  targetTmuxSession: "crane",
-  relayRoomId: null,
-  ...over,
-});
-const badgeDt = (tabId = "tab-1") =>
-  makeDataTransferStub({ "text/plain": tabId, [BADGE_MIME]: JSON.stringify({ tabId }) });
+const badgeDt = () =>
+  makeDataTransferStub({ "text/plain": "tab-1", "application/x-skynet-badge": JSON.stringify({ tabId: "tab-1" }) });
+const rowDt = () => makeDataTransferStub({ "text/plain": "row-1", "application/x-skynet-row": "{}" });
 
 let originalRect: () => DOMRect;
 beforeEach(() => {
@@ -78,30 +71,26 @@ beforeEach(() => {
 });
 afterEach(() => {
   HTMLElement.prototype.getBoundingClientRect = originalRect;
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
-function renderLane(props: Partial<Parameters<typeof BadgeDropLane>[0]> = {}) {
-  const onCloseTab = vi.fn();
-  const onArchiveTab = vi.fn();
+function renderLane(opts: { closeLive?: boolean; archive?: boolean } = {}) {
+  const onClose = vi.fn();
+  const onArchive = vi.fn();
   const utils = render(
     <BadgeDropLane
-      draggedBadge={badge()}
-      openTabIds={["tab-1"]}
-      onCloseTab={onCloseTab}
-      onArchiveTab={onArchiveTab}
-      canArchive={true}
-      {...props}
+      active={true}
+      onClose={opts.closeLive === false ? null : onClose}
+      onArchive={opts.archive === false ? null : onArchive}
     />,
   );
-  return { ...utils, onCloseTab, onArchiveTab, lane: () => utils.getByTestId("badge-drop-lane") };
+  return { ...utils, onClose, onArchive, lane: () => utils.getByTestId("badge-drop-lane") };
 }
 
 describe("BadgeDropLane", () => {
-  it("renders nothing when no badge is being dragged", () => {
-    const { queryByTestId } = render(
-      <BadgeDropLane draggedBadge={null} openTabIds={[]} onCloseTab={vi.fn()} canArchive={false} />,
-    );
+  it("renders nothing when nothing is being dragged", () => {
+    const { queryByTestId } = render(<BadgeDropLane active={false} onClose={vi.fn()} onArchive={null} />);
     expect(queryByTestId("badge-drop-lane")).toBeNull();
   });
 
@@ -109,7 +98,8 @@ describe("BadgeDropLane", () => {
     const { lane, getByTestId } = renderLane();
     expect(lane().getAttribute("data-hover")).toBe("none");
     expect(lane().getAttribute("style")).toContain("var(--color-pv-base)");
-    expect(getByTestId("badge-drop-lane-close").textContent).toContain("Close");
+    expect(getByTestId("badge-drop-lane-close").textContent).toBe("Close");
+    expect(getByTestId("badge-drop-lane-close").getAttribute("data-disabled")).toBeNull();
     expect(getByTestId("badge-drop-lane-archive").textContent).toContain("Archive");
   });
 
@@ -126,55 +116,106 @@ describe("BadgeDropLane", () => {
     expect(getByTestId("badge-drop-lane-archive").getAttribute("style")).toContain("rgba(239, 68, 68, 0.25)");
   });
 
-  it("ignores row drags — no hover, no preventDefault", () => {
-    const { lane } = renderLane();
-    const rowDt = makeDataTransferStub({ "text/plain": "row", "application/x-skynet-row": "{}" });
-    const over = dispatchNative(lane(), "dragover", rowDt, { y: CLOSE_Y });
-    expect(over.defaultPrevented).toBe(false);
-    expect(lane().getAttribute("data-hover")).toBe("none");
+  it("takes sidebar drags the same as pane-handle drags", () => {
+    const { lane, onClose } = renderLane();
+    const over = dispatchNative(lane(), "dragover", rowDt(), { y: CLOSE_Y });
+    expect(over.defaultPrevented).toBe(true);
+    expect(lane().getAttribute("data-hover")).toBe("close");
+    dispatchNative(lane(), "drop", rowDt(), { y: CLOSE_Y });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("drop on the close zone closes the tab", () => {
-    const { lane, onCloseTab, onArchiveTab } = renderLane();
+  it("drop on the close zone closes it", () => {
+    const { lane, onClose, onArchive } = renderLane();
     const dt = badgeDt();
     dispatchNative(lane(), "dragover", dt, { y: CLOSE_Y });
     const drop = dispatchNative(lane(), "drop", dt, { y: CLOSE_Y });
     expect(drop.defaultPrevented).toBe(true);
-    expect(onCloseTab).toHaveBeenCalledExactlyOnceWith("tab-1");
-    expect(onArchiveTab).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onArchive).not.toHaveBeenCalled();
     expect(lane().getAttribute("data-hover")).toBe("none");
   });
 
-  it("drop on the archive zone hands the badge to onArchiveTab (which owns the confirm)", () => {
+  it("drop on the archive zone runs the menu's Archive after the drop has finished", () => {
     vi.useFakeTimers();
-    const { lane, onCloseTab, onArchiveTab } = renderLane();
-    dispatchNative(lane(), "drop", badgeDt(), { y: ARCHIVE_Y });
+    const { lane, onClose, onArchive } = renderLane();
+    dispatchNative(lane(), "drop", rowDt(), { y: ARCHIVE_Y });
     // Deferred past the drop so the confirm modal doesn't open mid-drag.
-    expect(onArchiveTab).not.toHaveBeenCalled();
-    vi.runAllTimers();
-    vi.useRealTimers();
-    expect(onArchiveTab).toHaveBeenCalledTimes(1);
-    expect(onArchiveTab.mock.calls[0][0]).toMatchObject({ tabId: "tab-1" });
-    expect(onCloseTab).not.toHaveBeenCalled();
+    expect(onArchive).not.toHaveBeenCalled();
+    act(() => {
+      vi.runAllTimers();
+    });
+    expect(onArchive).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("without archive (relay room / canArchive false) there's no archive zone and the whole lane closes", () => {
-    const { lane, queryByTestId, onCloseTab, onArchiveTab } = renderLane({ canArchive: false });
+  it("without Archive (relay room, remote desktop, conversation app) Close fills the lane", () => {
+    const { lane, queryByTestId, onClose, onArchive } = renderLane({ archive: false });
     expect(queryByTestId("badge-drop-lane-archive")).toBeNull();
     dispatchNative(lane(), "dragover", badgeDt(), { y: ARCHIVE_Y });
     expect(lane().getAttribute("data-hover")).toBe("close");
     dispatchNative(lane(), "drop", badgeDt(), { y: ARCHIVE_Y });
-    expect(onCloseTab).toHaveBeenCalledExactlyOnceWith("tab-1");
-    expect(onArchiveTab).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onArchive).not.toHaveBeenCalled();
   });
 
-  it("silently drops a payload whose tabId isn't open, or that's malformed", () => {
-    const { lane, onCloseTab, onArchiveTab } = renderLane();
-    dispatchNative(lane(), "drop", badgeDt("not-open"), { y: CLOSE_Y });
-    dispatchNative(lane(), "drop", makeDataTransferStub({ [BADGE_MIME]: "{not json" }), { y: CLOSE_Y });
-    dispatchNative(lane(), "drop", makeDataTransferStub({ [BADGE_MIME]: JSON.stringify({ tabId: "" }) }), { y: ARCHIVE_Y });
-    expect(onCloseTab).not.toHaveBeenCalled();
-    expect(onArchiveTab).not.toHaveBeenCalled();
+  describe("when the thing isn't open here", () => {
+    it("shows Close disabled with Not open, in the same place", () => {
+      const { getByTestId } = renderLane({ closeLive: false });
+      const close = getByTestId("badge-drop-lane-close");
+      expect(close.getAttribute("data-disabled")).toBe("true");
+      expect(close.getAttribute("aria-disabled")).toBe("true");
+      expect(close.textContent).toContain("Not open");
+      expect(close.getAttribute("style")).toContain("opacity: 0.3");
+      expect(getByTestId("badge-drop-lane-archive")).toBeTruthy();
+    });
+
+    it("never lights Close and doesn't accept a drop there", () => {
+      const { lane, getByTestId } = renderLane({ closeLive: false });
+      const dt = rowDt();
+      const over = dispatchNative(lane(), "dragover", dt, { y: CLOSE_Y });
+      expect(over.defaultPrevented).toBe(false);
+      expect(dt.dropEffect).toBe("none");
+      expect(lane().getAttribute("data-hover")).toBe("none");
+      expect(getByTestId("badge-drop-lane-close").getAttribute("style")).not.toContain("rgba(255, 184, 150");
+    });
+
+    it("but still stops the drag reaching the panes underneath", () => {
+      const { lane } = renderLane({ closeLive: false });
+      const below = vi.fn();
+      lane().parentElement!.addEventListener("dragover", below);
+      dispatchNative(lane(), "dragover", rowDt(), { y: CLOSE_Y });
+      expect(below).not.toHaveBeenCalled();
+    });
+
+    it("a drop that lands on Close anyway does nothing", () => {
+      const { lane, onClose, onArchive } = renderLane({ closeLive: false });
+      dispatchNative(lane(), "drop", rowDt(), { y: CLOSE_Y });
+      expect(onClose).not.toHaveBeenCalled();
+      expect(onArchive).not.toHaveBeenCalled();
+    });
+
+    it("Archive still lights and archives", () => {
+      vi.useFakeTimers();
+      const { lane, onArchive } = renderLane({ closeLive: false });
+      const over = dispatchNative(lane(), "dragover", rowDt(), { y: ARCHIVE_Y });
+      expect(over.defaultPrevented).toBe(true);
+      expect(lane().getAttribute("data-hover")).toBe("archive");
+      dispatchNative(lane(), "drop", rowDt(), { y: ARCHIVE_Y });
+      act(() => {
+        vi.runAllTimers();
+      });
+      expect(onArchive).toHaveBeenCalledTimes(1);
+    });
+
+    it("with no Archive either, the whole lane is a disabled Close", () => {
+      const { lane, queryByTestId, onClose } = renderLane({ closeLive: false, archive: false });
+      expect(queryByTestId("badge-drop-lane-archive")).toBeNull();
+      const over = dispatchNative(lane(), "dragover", rowDt(), { y: ARCHIVE_Y });
+      expect(over.defaultPrevented).toBe(false);
+      dispatchNative(lane(), "drop", rowDt(), { y: ARCHIVE_Y });
+      expect(onClose).not.toHaveBeenCalled();
+    });
   });
 
   it("a dragleave still inside the rect (child crossing) keeps the hover", () => {
@@ -188,12 +229,11 @@ describe("BadgeDropLane", () => {
   });
 
   it("attaches listeners when it mounts after starting with no drag (callback-ref regression)", () => {
-    const onCloseTab = vi.fn();
-    const props = { openTabIds: ["tab-1"], onCloseTab, canArchive: true };
-    const { rerender, getByTestId } = render(<BadgeDropLane draggedBadge={null} {...props} />);
-    rerender(<BadgeDropLane draggedBadge={badge()} {...props} />);
+    const onClose = vi.fn();
+    const { rerender, getByTestId } = render(<BadgeDropLane active={false} onClose={onClose} onArchive={null} />);
+    rerender(<BadgeDropLane active={true} onClose={onClose} onArchive={null} />);
     dispatchNative(getByTestId("badge-drop-lane"), "drop", badgeDt(), { y: CLOSE_Y });
-    expect(onCloseTab).toHaveBeenCalledExactlyOnceWith("tab-1");
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
 

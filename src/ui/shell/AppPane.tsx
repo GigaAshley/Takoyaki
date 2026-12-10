@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, RotateCw } from "lucide-react";
 import {
   buildAppMenuItems,
   buildAppMoveToItem,
+  canArchiveApp,
   openAppInNewWindow,
 } from "@/features/pretty-conversations/app-menu-items";
 import type { RowKebabMenuItem } from "@/features/pretty-conversations/RowKebabMenu";
@@ -257,8 +258,13 @@ export function AppPane({
   // Share… needs to know the app is a sidebar app (its tile is known and has
   // no owning conversation or project) on a machine more than one person uses.
   const shareable = useMultiUserMachine(hostId) && !!tile && !tile.owner && !tile.project;
+  // Built once: the bar menu and the drop lane share its Archive.
+  const appMenu = useMemo(
+    () => buildAppMenuItems({ hostId: String(hostId), slug, title, project: tile?.project ?? null }, onArchiveApp),
+    [hostId, slug, title, tile, onArchiveApp],
+  );
   const menuItems = useMemo<RowKebabMenuItem[]>(() => {
-    const app = buildAppMenuItems({ hostId: String(hostId), slug, title, project: tile?.project ?? null }, onArchiveApp);
+    const app = appMenu;
     const items: RowKebabMenuItem[] = [];
     // Desktop-only — mobile has no multi-window story.
     if (!isMobile) {
@@ -279,10 +285,9 @@ export function AppPane({
         },
       });
     }
-    // A conversation app lives and dies with its conversation — no archive or
-    // rename of its own. Every app can be moved to the sidebar or a project
-    // (project-scoped apps).
-    const isConversationApp = !!tile?.owner;
+    // A conversation app lives and dies with its conversation — no archive
+    // (canArchiveApp) or rename of its own. Every app can be moved to the
+    // sidebar or a project (project-scoped apps).
     items.push(app.openStandalone);
     if (shareable) items.push(app.share);
     if (!tile?.owner) items.push(app.rename);
@@ -302,9 +307,12 @@ export function AppPane({
         onClick: () => onCloseTab(tabId),
       });
     }
-    if (!isConversationApp) items.push(app.archive);
+    if (canArchiveApp(tile)) items.push(app.archive);
     return items;
-  }, [hostId, slug, title, tabId, isMobile, onCloseTab, onArchiveApp, tile, moveProjects, shareable]);
+  }, [appMenu, hostId, slug, title, tabId, isMobile, onCloseTab, tile, moveProjects, shareable]);
+
+  // The bar menu's Archive, for the drop lane while the bar is dragged.
+  const laneArchive = canArchiveApp(tile) ? appMenu.archive.onClick : undefined;
 
   // Page list for back/forward (see § App bar above).
   const historyRef = useRef<FrameHistory>(EMPTY_FRAME_HISTORY);
@@ -543,6 +551,7 @@ export function AppPane({
           )
         }
         menuItems={menuItems}
+        laneArchive={laneArchive}
         onSelectPane={onSelectPane}
         navButtons={
           <>

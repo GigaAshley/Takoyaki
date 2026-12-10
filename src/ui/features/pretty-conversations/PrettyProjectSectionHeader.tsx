@@ -81,6 +81,7 @@ import {
   startProjectDrag,
   type DraggedProject,
 } from "./project-drag";
+import { startLaneDrag } from "@/shell/lane-drag";
 
 /**
  * Row payload extracted from the DnD dataTransfer's `application/x-skynet-row`
@@ -467,6 +468,14 @@ export function PrettyProjectSectionHeader({
           headerDraggable
             ? (e) => {
                 startProjectDrag(e.dataTransfer, { slug, hostId: hostId! });
+                // The drop lane: a project is never open as a pane, so Close
+                // shows disabled; Archive is the menu's own
+                // (shape-sidebar-drop-lane).
+                startLaneDrag({
+                  source: "sidebar",
+                  close: null,
+                  archive: onArchiveProject ? () => onArchiveProject(slug) : null,
+                });
                 console.info(`[project-drag] start slug=${slug} hostId=${hostId}`);
               }
             : undefined
