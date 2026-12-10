@@ -336,7 +336,7 @@ ROLE_NAMES, IS_COORDINATOR = _read_frontmatter(IDENTITY_FILE)
 def _relay_spec(cred_path, state_dir, label):
     return {
         "name": "relay-receiver:%s" % label,
-        "cmd": ["bash", str(HOME / ".claude/skills/agent-relay/recv.sh")],
+        "cmd": ["bash", str(HOME / "fleet/skills/agent-relay/recv.sh")],
         "env_extra": {
             "STATE_DIR": str(state_dir),
             "SINCE_FILE": str(state_dir / "since"),

@@ -100,7 +100,7 @@ describe("log-tags helpers", () => {
       fleetHostId: "host-abc",
       hostName: "exec-vm-1",
       entrySlug: "id-skill",
-      installPath: "~/.claude/skills/id/SKILL.md",
+      installPath: "~/fleet/skills/id/SKILL.md",
       stage: "write",
       errorMessage: "Permission denied",
     });
@@ -117,7 +117,7 @@ describe("log-tags helpers", () => {
         fleetHostId: "host-abc",
         hostName: "exec-vm-1",
         entrySlug: "id-skill",
-        installPath: "~/.claude/skills/id/SKILL.md",
+        installPath: "~/fleet/skills/id/SKILL.md",
         stage: "write",
         errorMessage: "Permission denied",
       }),

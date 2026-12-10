@@ -51,7 +51,7 @@ On success (outcome=completed or no_response), transcript is printed on
 stdout and full response JSON on stderr. On failure, JSON with the outcome
 is printed on stderr and exit code is non-zero.
 
-See ~/.claude/skills/agent-phone/SKILL.md for outcome enum reference.
+See ~/fleet/skills/agent-phone/SKILL.md for outcome enum reference.
 USAGE
 }
 

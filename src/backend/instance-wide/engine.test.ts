@@ -10,6 +10,7 @@ import path from "path";
 import { InstanceWideEngine, PromoteError, type SyncMachine } from "./engine.js";
 import { InstanceWideStore } from "./store.js";
 import type { SshChannel } from "../fleet-status/ssh-poll-orchestrator.js";
+import { renderStandin } from "../utils/skill-standin.js";
 
 function bashChannel(home: string): SshChannel {
   return {
@@ -37,12 +38,18 @@ let machines: SyncMachine[];
 let engine: InstanceWideEngine;
 
 function skillDir(m: string, name = "demo"): string {
-  return path.join(homes[m], ".claude/skills", name);
+  return path.join(homes[m], "fleet/skills", name);
 }
 async function put(m: string, rel: string, content: string, name = "demo"): Promise<void> {
   const p = path.join(skillDir(m, name), rel);
   await fs.mkdir(path.dirname(p), { recursive: true });
   await fs.writeFile(p, content);
+}
+function standinPath(m: string, name = "demo"): string {
+  return path.join(homes[m], ".claude/skills", name, "SKILL.md");
+}
+function readStandin(m: string, name = "demo"): string | null {
+  return existsSync(standinPath(m, name)) ? readFileSync(standinPath(m, name), "utf-8") : null;
 }
 function read(m: string, rel: string, name = "demo"): string | null {
   const p = path.join(skillDir(m, name), rel);
@@ -182,6 +189,38 @@ describe("InstanceWideEngine", () => {
     offline.delete("3");
     await engine.syncNow();
     expect(existsSync(skillDir("c"))).toBe(false);
+  });
+
+  it("a shared skill lands in the fleet folder with its stand-in beside the harness's skills", async () => {
+    await share();
+    await engine.syncNow();
+    for (const m of ["b", "c"]) {
+      expect(read(m, "SKILL.md")).toBe("---\nname: demo\n---\nv1\n");
+      expect(readStandin(m)).toBe(renderStandin("demo", "---\nname: demo\n---\nv1\n"));
+      expect(existsSync(path.join(homes[m], ".claude/skills/demo/scripts"))).toBe(false);
+    }
+    // An edit to SKILL.md brings the stand-in along.
+    await engine.editMaster("skill", "demo", (s) =>
+      s.writeFile("skill", "demo", "SKILL.md", Buffer.from("---\nname: demo\ndescription: new\n---\nv2\n")),
+    );
+    await engine.syncNow();
+    for (const m of ["b", "c"]) {
+      expect(readStandin(m)).toBe(renderStandin("demo", "---\nname: demo\ndescription: new\n---\nv2\n"));
+    }
+  });
+
+  it("removing a shared skill removes its stand-in too, never a real skill in its place", async () => {
+    await share();
+    await engine.syncNow();
+    await fs.mkdir(path.dirname(standinPath("a")), { recursive: true });
+    await fs.writeFile(standinPath("a"), "---\nname: demo\n---\nsomeone's own\n");
+    await engine.removeItem("skill", "demo");
+    await engine.syncNow();
+    for (const m of ["b", "c"]) {
+      expect(existsSync(skillDir(m))).toBe(false);
+      expect(existsSync(path.dirname(standinPath(m)))).toBe(false);
+    }
+    expect(readStandin("a")).toBe("---\nname: demo\n---\nsomeone's own\n");
   });
 
   it("an app edit to the master reaches every machine", async () => {

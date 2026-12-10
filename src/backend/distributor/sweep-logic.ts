@@ -43,7 +43,8 @@
  *   permission value to apply on the installed side. The catalog does NOT
  *   declare per-entry modes — that would create a second, drift-prone source.
  */
-import type { CatalogEntry } from "./catalog.js";
+import type { BundledCatalogEntry, CatalogEntry } from "./catalog.js";
+import { renderStandin } from "../utils/skill-standin.js";
 
 /**
  * All the inputs decideItemAction needs to produce a decision for a single
@@ -163,4 +164,23 @@ export function chooseRestartHook(
     return null;
   }
   return entry.restartHook;
+}
+
+/**
+ * The bytes + mode a bundled row installs, given its bundled file as read
+ * from disk: the file itself, or — on a stand-in row — the stand-in rendered
+ * from the skill's real SKILL.md (mode 0644). Null in, null out. Every
+ * consumer of bundled bytes (the byte-compare, the push, the withdrawn-row
+ * ownership check) goes through this, so a stand-in row is compared and
+ * skipped exactly like any other file.
+ */
+export function rowSource(
+  entry: BundledCatalogEntry,
+  bundled: { bytes: Buffer; mode: number } | null,
+): { bytes: Buffer; mode: number } | null {
+  if (bundled === null || entry.standin === undefined) return bundled;
+  return {
+    bytes: Buffer.from(renderStandin(entry.standin, bundled.bytes.toString("utf-8")), "utf-8"),
+    mode: 0o644,
+  };
 }

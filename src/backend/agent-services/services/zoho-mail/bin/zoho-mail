@@ -42,7 +42,7 @@ Actions: account folders labels list search read attachments original
          delete_label out_of_office clear_out_of_office set_signature
          delete_signature draft send
 
-See ~/.claude/skills/zoho-mail/SKILL.md.
+See ~/fleet/skills/zoho-mail/SKILL.md.
 USAGE
 }
 

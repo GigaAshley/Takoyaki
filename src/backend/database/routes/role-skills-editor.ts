@@ -137,7 +137,7 @@ const SKILL_NAME_RE = /^[a-zA-Z0-9._-]{1,128}$/;
 /**
  * Relative path root for roles on the remote host.
  * Role skill root is composed as `${remoteHome}/${ROLE_ROOT_REL}/${role}/skills/${skill}`.
- * Mirrors SKILL_ROOT_REL = ".claude/skills" in skills-editor.ts:109.
+ * Mirrors SKILL_ROOT_REL (the fleet skills folder) in skills-editor.ts.
  * Updated Phase 96 (D-01/D-02): roles now live under ~/fleet/roles/ on the managed host.
  */
 const ROLE_ROOT_REL = "fleet/roles";

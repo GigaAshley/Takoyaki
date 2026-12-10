@@ -39,7 +39,7 @@ Transcribes an audio file (flac, m4a, mp3, mp4, oga, ogg, opus, wav, webm;
 up to 25 MB) and prints the transcript on stdout. With --out, writes the
 transcript to that file instead.
 
-See ~/.claude/skills/stt/SKILL.md for the failure reasons.
+See ~/fleet/skills/stt/SKILL.md for the failure reasons.
 USAGE
 }
 

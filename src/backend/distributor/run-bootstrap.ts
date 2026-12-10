@@ -568,18 +568,24 @@ export const CONTEXT_WATCH_RETIRE_CMD =
 export const RETIRED_SUBSTRATE_DIRS = [".claude/skills/role"] as const;
 /**
  * Retired skills whose name a person may since have reused for a skill of
- * their own: the installed SKILL.md is removed only while it still carries
- * `distributed: true` (the shipped copy), then the folder only if empty.
+ * their own: the real SKILL.md in ~/fleet/skills is removed only while it
+ * still carries `distributed: true` (the shipped copy), then the folder only
+ * if empty. The copy in ~/.claude/skills (its stand-in, which mirrors that
+ * frontmatter, or an older shipped real copy) goes the same way once no real
+ * copy is left in ~/fleet/skills.
  */
 export const RETIRED_DISTRIBUTED_SKILLS = ["queue"] as const;
 export const RETIRED_DISTRIBUTED_SKILL_MARKER = "^distributed: *true[[:blank:]]*$";
 export const RETIRED_DISTRIBUTED_SKILL_MARKER_RE = /^distributed: *true[ \t]*$/m;
-/** Shell: remove a retired skill's shipped copy, never a person's own. */
+/** Shell: remove a retired skill's shipped copy and its stand-in, never a person's own. */
 export function retiredDistributedSkillCmd(name: string): string {
-  const dir = `"$HOME/.claude/skills/${name}"`;
+  const real = `"$HOME/fleet/skills/${name}"`;
+  const standin = `"$HOME/.claude/skills/${name}"`;
   return (
-    `if grep -qs '${RETIRED_DISTRIBUTED_SKILL_MARKER}' ${dir}/SKILL.md; then rm -f ${dir}/SKILL.md; fi; ` +
-    `rmdir ${dir} 2>/dev/null || true`
+    `if grep -qs '${RETIRED_DISTRIBUTED_SKILL_MARKER}' ${real}/SKILL.md; then rm -f ${real}/SKILL.md; fi; ` +
+    `rmdir ${real} 2>/dev/null || true; ` +
+    `if [ ! -e ${real}/SKILL.md ] && grep -qs '${RETIRED_DISTRIBUTED_SKILL_MARKER}' ${standin}/SKILL.md; then rm -f ${standin}/SKILL.md; fi; ` +
+    `rmdir ${standin} 2>/dev/null || true`
   );
 }
 export const RETIRED_IDENTITY_STATE_FILES = [

@@ -2,7 +2,8 @@
  * agent-services/distribution.ts — the substrate rows that push each
  * service's skill and scripts to hosts, built from the service folders.
  *
- *   services/<name>/skill/<path>  →  ~/.claude/skills/<name>/<path>
+ *   services/<name>/skill/<path>  →  ~/fleet/skills/<name>/<path>
+ *   (its stand-in)                →  ~/.claude/skills/<name>/SKILL.md
  *   services/<name>/bin/<file>    →  ~/.local/bin/<file>
  *
  * The distributor sweeps these alongside its hand-kept catalog, so a new
@@ -72,7 +73,19 @@ function rowsFor({ def, dir }: DiscoveredService): BundledCatalogEntry[] {
         sourceKind: "bundled",
         service: def.name,
         bundledPath: path.join(skillDir, rel),
-        installPath: `~/.claude/skills/${def.name}/${rel}`,
+        installPath: `~/fleet/skills/${def.name}/${rel}`,
+        restartHook: null,
+      });
+    }
+    // The stand-in goes after the real files, so they land first.
+    if (files.includes("SKILL.md")) {
+      rows.push({
+        slug: `${def.name}-skill-standin`,
+        sourceKind: "bundled",
+        service: def.name,
+        bundledPath: path.join(skillDir, "SKILL.md"),
+        installPath: `~/.claude/skills/${def.name}/SKILL.md`,
+        standin: def.name,
         restartHook: null,
       });
     }

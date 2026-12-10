@@ -39,7 +39,7 @@ usage: postgres-query <query>
 Runs one read-only SQL statement and prints the answer as JSON on stdout.
 Big answers come back as a CSV file in ~/fleet/postgres-query-outputs/.
 
-See ~/.claude/skills/postgres-query/SKILL.md.
+See ~/fleet/skills/postgres-query/SKILL.md.
 USAGE
 }
 

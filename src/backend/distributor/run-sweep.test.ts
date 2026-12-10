@@ -14,6 +14,7 @@ import type { CatalogEntry } from "./catalog.js";
 import { FLEET_SUBSTRATE_CATALOG } from "./catalog.js";
 import type { SweepDeps } from "./run-sweep.js";
 import { runSweepForHost } from "./run-sweep.js";
+import { renderStandin } from "../utils/skill-standin.js";
 
 // Spy on log-tag emissions
 vi.mock("./log-tags.js", () => ({
@@ -84,6 +85,16 @@ const HOST = { id: "h1", name: "wilma", username: "root" };
 
 function b64Ok(bytes: Buffer): string {
   return `${bytes.toString("base64")}__READ_OK__`;
+}
+
+/**
+ * What an up-to-date host holds at the path a read command names, when every
+ * bundled file is `bundled`: a stand-in row's path holds the stand-in
+ * rendered from it, every other path the bytes themselves.
+ */
+function upToDate(cmd: string, bundled: Buffer): Buffer {
+  const m = /\.claude\/skills\/([^/]+)\/SKILL\.md/.exec(cmd);
+  return m ? Buffer.from(renderStandin(m[1], bundled.toString("utf-8"))) : bundled;
 }
 
 function makeChannelSequenced(
@@ -157,7 +168,7 @@ describe("runSweepForHost", () => {
     // symbol directly so the two counts can't drift out of sync as the
     // catalog grows.
     const { channel, exec } = makeChannelSequenced((cmd) => {
-      if (cmd.includes("base64 -w0")) return b64Ok(bundledBytes);
+      if (cmd.includes("base64 -w0")) return b64Ok(upToDate(cmd, bundledBytes));
       // No writes / restarts expected; any other call is unexpected
       throw new Error(`unexpected exec: ${cmd}`);
     });
@@ -198,7 +209,7 @@ describe("runSweepForHost", () => {
     });
     const bundledBytes = Buffer.from("matching-bundle-content");
     const { channel } = makeChannelSequenced((cmd) => {
-      if (cmd.includes("base64 -w0")) return b64Ok(bundledBytes);
+      if (cmd.includes("base64 -w0")) return b64Ok(upToDate(cmd, bundledBytes));
       throw new Error(`unexpected exec: ${cmd}`);
     });
     const deps: SweepDeps = {
@@ -225,7 +236,7 @@ describe("runSweepForHost", () => {
     });
     const bundledBytes = Buffer.from("matching-bundle-content");
     const { channel } = makeChannelSequenced((cmd) => {
-      if (cmd.includes("base64 -w0")) return b64Ok(bundledBytes);
+      if (cmd.includes("base64 -w0")) return b64Ok(upToDate(cmd, bundledBytes));
       throw new Error(`unexpected exec: ${cmd}`);
     });
     const deps: SweepDeps = {
@@ -250,7 +261,7 @@ describe("runSweepForHost", () => {
       if (cmd.includes("base64 -w0")) {
         // Match only the binary install path, not the .service unit path
         if (cmd.includes("local/bin/agent-supervisor")) return b64Ok(installedStale);
-        return b64Ok(installedMatching);
+        return b64Ok(upToDate(cmd, installedMatching));
       }
       if (cmd.includes("base64 -d")) return "__WRITE_OK__";
       if (cmd.includes("systemctl --user restart")) return "__RESTART_OK__";
@@ -930,4 +941,47 @@ describe("runSweepForHost", () => {
     expect(failCall.entrySlug).toBe("instance-policy-claude-md");
   });
 
+});
+
+describe("runSweepForHost — skill stand-in rows", () => {
+  const REAL = Buffer.from("---\nname: demo\ndescription: A demo\n---\nThe real text.\n");
+  const standinRow = catalogEntry({
+    slug: "demo-skill-standin",
+    bundledPath: "/app/fleet-substrate/skills/demo/SKILL.md",
+    installPath: "~/.claude/skills/demo/SKILL.md",
+    standin: "demo",
+  });
+  const deps = (): SweepDeps => ({
+    readBundledBytes: vi.fn(async () => ({ bytes: REAL, mode: 0o755 })),
+  });
+
+  it("writes the stand-in rendered from the real SKILL.md, mode 0644", async () => {
+    const { channel, exec } = makeChannelSequenced((cmd) => {
+      if (cmd.includes("base64 -w0")) return "__READ_ENOENT__";
+      if (cmd.includes("base64 -d")) return "__WRITE_OK__";
+      throw new Error(`unexpected exec: ${cmd}`);
+    });
+    const result = await runSweepForHost(channel, HOST, [standinRow], deps());
+    expect(result).toMatchObject({ itemsChanged: 1, itemsFailed: 0 });
+    const write = exec.mock.calls.find((c) => (c[0] as string).includes("base64 -d"))!;
+    expect(write[0]).toContain("~/'.claude/skills/demo/SKILL.md'");
+    expect(write[0]).toContain("chmod 644");
+    expect(Buffer.from((write[1] as Buffer).toString("utf-8"), "base64").toString("utf-8")).toBe(renderStandin("demo", REAL.toString("utf-8")));
+  });
+
+  it("skips a stand-in already in step, and rewrites one that drifted", async () => {
+    const want = Buffer.from(renderStandin("demo", REAL.toString("utf-8")));
+    const same = makeChannelSequenced((cmd) => {
+      if (cmd.includes("base64 -w0")) return b64Ok(want);
+      throw new Error(`unexpected exec: ${cmd}`);
+    });
+    expect(await runSweepForHost(same.channel, HOST, [standinRow], deps())).toMatchObject({ itemsChanged: 0, itemsFailed: 0 });
+
+    const drifted = makeChannelSequenced((cmd) => {
+      if (cmd.includes("base64 -w0")) return b64Ok(REAL);
+      if (cmd.includes("base64 -d")) return "__WRITE_OK__";
+      throw new Error(`unexpected exec: ${cmd}`);
+    });
+    expect(await runSweepForHost(drifted.channel, HOST, [standinRow], deps())).toMatchObject({ itemsChanged: 1, itemsFailed: 0 });
+  });
 });

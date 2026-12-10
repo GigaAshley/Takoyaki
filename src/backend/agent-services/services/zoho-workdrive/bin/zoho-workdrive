@@ -44,7 +44,7 @@ Actions: me team_folders list search info versions shares comments labels
          unshare create_team_folder update_team_folder add_member
          update_member remove_member
 
-See ~/.claude/skills/zoho-workdrive/SKILL.md.
+See ~/fleet/skills/zoho-workdrive/SKILL.md.
 USAGE
 }
 

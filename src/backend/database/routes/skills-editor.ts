@@ -14,7 +14,7 @@
  * Endpoints (all gated by authenticateJWT + resolveHostById(hostId, userId)):
  *   GET  /skills-editor/skills?hostId=<n>
  *     → 200 { skills: [{name}] } sorted alphabetically; empty array when the
- *       remote `~/.claude/skills/` directory is missing (not 404 — mirrors
+ *       remote `~/fleet/skills/` directory is missing (not 404 — mirrors
  *       Phase 23 GEFM-03 "missing = empty state").
  *   GET  /skills-editor/files?hostId=<n>&skill=<s>
  *     → 200 { files: [{path}] } with paths relative to the skill root
@@ -71,6 +71,7 @@ import { AuthManager } from "../../utils/auth-manager.js";
 import { callerIsAdmin } from "../../instance-wide/admin.js";
 import { getInstanceWide, syncedMachineForHostRow } from "../../instance-wide/production.js";
 import { invocationFlagsOf, type InvocationFlags } from "../../utils/skill-invocation.js";
+import { FLEET_SKILLS_REL, HARNESS_SKILLS_REL, isStandin, renderStandin } from "../../utils/skill-standin.js";
 import {
   setSkillSwitch,
   skillsSwitchedOff,
@@ -247,10 +248,11 @@ const MAX_CONTENT_BYTES = 2_000_000;
 const SKILL_NAME_RE = /^[a-zA-Z0-9._-]{1,128}$/;
 
 /**
- * Relative path from a skill root to a file inside it.
- * Segments are joined by `/`; used to compose `~/.claude/skills/<skill>/<path>`.
+ * Where a skill's real folder lives, relative to the remote home: every route
+ * works on `~/fleet/skills/<skill>/<path>`. The harness folder only holds a
+ * stand-in, kept in step by syncStandin / removeStandin below.
  */
-const SKILL_ROOT_REL = ".claude/skills";
+const SKILL_ROOT_REL = FLEET_SKILLS_REL;
 
 /**
  * Race an exec against a timeout so a hung remote can't stall the route.
@@ -477,6 +479,76 @@ async function readRemoteText(
   ).toString("utf-8");
 }
 
+/** `~/.claude/skills/<skill>` — where the skill's stand-in lives. */
+function standinDir(remoteHome: string, skill: string): string {
+  return `${remoteHome}/${HARNESS_SKILLS_REL}/${skill}`;
+}
+
+/**
+ * Bring a skill's stand-in in step with its real SKILL.md right after a save,
+ * so the change reaches agents at once. A real (not yet moved) SKILL.md in the
+ * harness folder is left alone — the host sweep sets it aside first. Failures
+ * are logged, not raised: the real copy is already saved and the sweep
+ * corrects the stand-in on its next pass.
+ */
+async function syncStandin(
+  conn: Awaited<ReturnType<typeof connectOneShot>>,
+  remoteHome: string,
+  skill: string,
+  realText: string,
+  hostId: number,
+): Promise<void> {
+  const dir = standinDir(remoteHome, skill);
+  const target = `${dir}/SKILL.md`;
+  try {
+    const existing = await readRemoteText(conn, target);
+    if (existing !== "" && !isStandin(existing)) {
+      sshLogger.warn("skills-editor: harness folder holds a real SKILL.md — stand-in left to the sweep", {
+        operation: "skills_editor_standin_skipped",
+        hostId,
+        skill,
+      });
+      return;
+    }
+    await execWithTimeout(conn, `mkdir -p ${shellEscape(dir)}`);
+    await writeMarkdownFileAtomic(conn, target, renderStandin(skill, realText));
+  } catch (err) {
+    sshLogger.error("skills-editor: stand-in write failed", {
+      operation: "skills_editor_standin_write",
+      hostId,
+      skill,
+      error: err instanceof Error ? err.message : "Unknown",
+    });
+  }
+}
+
+/**
+ * Remove a skill's stand-in, and its folder when that leaves it empty — never
+ * other files in it, nor a real (not yet moved) SKILL.md. Best-effort like
+ * syncStandin: the sweep removes an orphan stand-in later.
+ */
+async function removeStandin(
+  conn: Awaited<ReturnType<typeof connectOneShot>>,
+  remoteHome: string,
+  skill: string,
+  hostId: number,
+): Promise<void> {
+  const dir = standinDir(remoteHome, skill);
+  const target = `${dir}/SKILL.md`;
+  try {
+    const existing = await readRemoteText(conn, target);
+    if (existing !== "" && !isStandin(existing)) return;
+    await execWithTimeout(conn, `rm -f ${shellEscape(target)}; rmdir ${shellEscape(dir)} 2>/dev/null; true`);
+  } catch (err) {
+    sshLogger.error("skills-editor: stand-in removal failed", {
+      operation: "skills_editor_standin_remove",
+      hostId,
+      skill,
+      error: err instanceof Error ? err.message : "Unknown",
+    });
+  }
+}
+
 /**
  * Parse the list command's output: records separated by \x1e, each record
  * = skill name on its first line + that skill's frontmatter after it.
@@ -556,7 +628,7 @@ export function skillsForCaller(
 }
 
 /**
- * List skills on the host — `find ~/.claude/skills -mindepth 1 -maxdepth 1
+ * List skills on the host — `find ~/fleet/skills -mindepth 1 -maxdepth 1
  * -type d -printf '%f\n' | sort`. Returns empty array when the directory
  * is missing (not 404 — mirrors Phase 23 "missing = empty state").
  *
@@ -1212,6 +1284,8 @@ router.put(
         return;
       }
 
+      if (relPath === "SKILL.md") await syncStandin(conn, remoteHome, skill, content, hostId);
+
       // 5. Re-stat for server-authoritative new mtime.
       const newMtimeStr = (
         await execWithTimeout(
@@ -1381,6 +1455,7 @@ router.post(
 
       // 6. Touch the file.
       await execWithTimeout(conn, `touch ${escapedPath}`);
+      if (relPath === "SKILL.md") await syncStandin(conn, remoteHome, skill, "", hostId);
 
       // 7. Stat for authoritative mtime.
       const mtimeStr = (
@@ -1584,6 +1659,8 @@ router.post(
         res.status(502).json({ error: "SSH exec failed" });
         return;
       }
+
+      await syncStandin(conn, remoteHome, skill, seed, hostId);
 
       // 9. Stat for authoritative mtime.
       const escapedSkillMdPath = shellEscape(skillMdPath);
@@ -1831,11 +1908,15 @@ router.post(
             error: err instanceof Error ? err.message : "Unknown",
           });
           if (draft !== undefined) {
+            await removeStandin(conn, remoteHome, skill, hostId);
+            await syncStandin(conn, remoteHome, newName, await readRemoteText(conn, skillMdPath), hostId);
             res.status(502).json({ error: "renamed, but the edits couldn't be saved", renamed: true, name: newName });
             return;
           }
         }
       }
+      await removeStandin(conn, remoteHome, skill, hostId);
+      await syncStandin(conn, remoteHome, newName, nameRewritten ? rewritten : current, hostId);
       const mtime =
         parseInt(
           (await execWithTimeout(conn, `stat -c '%Y' ${escapedSkillMd} 2>/dev/null || echo 0`)).trim(),
@@ -2012,7 +2093,7 @@ router.delete(
 // ---------------------------------------------------------------------------
 
 /**
- * Delete an entire skill (folder + all contents).
+ * Delete an entire skill (folder + all contents), then its stand-in.
  *
  * LIFE-CRITICAL: `rm -rf` on the composed skillRoot. The path-safety gate
  * MUST fire before the shell command runs. Two-layer defense:
@@ -2113,6 +2194,7 @@ router.delete(
 
       const escapedSkillRoot = shellEscape(skillRoot);
       await execWithTimeout(conn, `rm -rf ${escapedSkillRoot}`);
+      await removeStandin(conn, remoteHome, skill, hostId);
 
       res.json({ ok: true });
     } catch (err) {
@@ -2320,6 +2402,32 @@ router.put(
       });
       res.status(result.status).json({ error: result.error });
       return;
+    }
+    if (relPath === "SKILL.md") {
+      // The SFTP writer's connection is gone; the stand-in gets its own.
+      let syncConn: Awaited<ReturnType<typeof connectOneShot>> | null = null;
+      try {
+        syncConn = await connectOneShot(
+          host as unknown as Parameters<typeof connectOneShot>[0],
+          SSH_CONNECT_TIMEOUT_MS,
+        );
+        const remoteHome = (await execWithTimeout(syncConn, "echo $HOME")).trim();
+        if (remoteHome && !remoteHome.startsWith("~")) {
+          await syncStandin(syncConn, remoteHome, skill, (req.body as Buffer).toString("utf-8"), hostId);
+        }
+      } catch (err) {
+        sshLogger.error("skills-editor write-binary: stand-in sync failed", {
+          operation: "skills_editor_write_binary_standin",
+          hostId,
+          error: err instanceof Error ? err.message : "Unknown",
+        });
+      } finally {
+        try {
+          syncConn?.end();
+        } catch {
+          /* best-effort cleanup */
+        }
+      }
     }
     res.json({ ok: true });
   },

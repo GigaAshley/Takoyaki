@@ -136,10 +136,20 @@ export interface BundledCatalogEntry {
   /**
    * Target path on the managed host. For `installMode: "user-home"` (default),
    * expressed with a leading "~/" that the remote shell will expand against
-   * the ubuntu user's HOME. Skill entries land under ~/.claude/skills/<slug>/…
-   * and helper scripts under ~/.local/bin/<name>.
+   * the ubuntu user's HOME. Skill entries land under ~/fleet/skills/<name>/…
+   * (each with a stand-in row at ~/.claude/skills/<name>/SKILL.md) and helper
+   * scripts under ~/.local/bin/<name>.
    */
   installPath: string;
+
+  /**
+   * Set on a skill's stand-in row: the installed bytes are not the bundled
+   * file itself but `renderStandin(standin, <bundled SKILL.md text>)`
+   * (utils/skill-standin.ts), written mode 0644. `bundledPath` names the
+   * skill's real SKILL.md. Listed after the skill's own rows, so the real
+   * copy lands first. See sweep-logic.ts rowSource.
+   */
+  standin?: string;
 
   /**
    * Where the file is installed on the managed host. Optional; defaults to
@@ -255,7 +265,15 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     slug: "id-skill",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/id/SKILL.md",
+    installPath: "~/fleet/skills/id/SKILL.md",
+    restartHook: null,
+  },
+  {
+    slug: "id-skill-standin",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/skills/id/SKILL.md",
     installPath: "~/.claude/skills/id/SKILL.md",
+    standin: "id",
     restartHook: null,
   },
 
@@ -264,14 +282,22 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     slug: "agent-relay-skill",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/agent-relay/SKILL.md",
-    installPath: "~/.claude/skills/agent-relay/SKILL.md",
+    installPath: "~/fleet/skills/agent-relay/SKILL.md",
     restartHook: null,
   },
   {
     slug: "agent-relay-recv",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/agent-relay/recv.sh",
-    installPath: "~/.claude/skills/agent-relay/recv.sh",
+    installPath: "~/fleet/skills/agent-relay/recv.sh",
+    restartHook: null,
+  },
+  {
+    slug: "agent-relay-skill-standin",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/skills/agent-relay/SKILL.md",
+    installPath: "~/.claude/skills/agent-relay/SKILL.md",
+    standin: "agent-relay",
     restartHook: null,
   },
 
@@ -287,14 +313,30 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     slug: "notify-me-skill",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/notify-me/SKILL.md",
+    installPath: "~/fleet/skills/notify-me/SKILL.md",
+    restartHook: null,
+  },
+  {
+    slug: "notify-me-skill-standin",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/skills/notify-me/SKILL.md",
     installPath: "~/.claude/skills/notify-me/SKILL.md",
+    standin: "notify-me",
     restartHook: null,
   },
   {
     slug: "call-me-skill",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/call-me/SKILL.md",
+    installPath: "~/fleet/skills/call-me/SKILL.md",
+    restartHook: null,
+  },
+  {
+    slug: "call-me-skill-standin",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/skills/call-me/SKILL.md",
     installPath: "~/.claude/skills/call-me/SKILL.md",
+    standin: "call-me",
     restartHook: null,
   },
   // sensor-development: teaches agents to build a sensor (logic that fires a
@@ -303,7 +345,15 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     slug: "sensor-development-skill",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/sensor-development/SKILL.md",
+    installPath: "~/fleet/skills/sensor-development/SKILL.md",
+    restartHook: null,
+  },
+  {
+    slug: "sensor-development-skill-standin",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/skills/sensor-development/SKILL.md",
     installPath: "~/.claude/skills/sensor-development/SKILL.md",
+    standin: "sensor-development",
     restartHook: null,
   },
   // cleanup: reviews a role or identity file and proposes tidy-ups for the
@@ -312,7 +362,15 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     slug: "cleanup-skill",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/cleanup/SKILL.md",
+    installPath: "~/fleet/skills/cleanup/SKILL.md",
+    restartHook: null,
+  },
+  {
+    slug: "cleanup-skill-standin",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/skills/cleanup/SKILL.md",
     installPath: "~/.claude/skills/cleanup/SKILL.md",
+    standin: "cleanup",
     restartHook: null,
   },
   // desktop: tells the agent when + how to use its per-identity virtual
@@ -322,7 +380,15 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     slug: "desktop-skill",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/desktop/SKILL.md",
+    installPath: "~/fleet/skills/desktop/SKILL.md",
+    restartHook: null,
+  },
+  {
+    slug: "desktop-skill-standin",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/skills/desktop/SKILL.md",
     installPath: "~/.claude/skills/desktop/SKILL.md",
+    standin: "desktop",
     restartHook: null,
   },
 
@@ -365,6 +431,17 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/scripts/file-watch.py",
     installPath: "~/.local/bin/file-watch",
+    restartHook: null,
+  },
+  // skill-standins: keeps every skill's stand-in in ~/.claude/skills in step
+  // with its real copy in ~/fleet/skills, and moves real skills found in
+  // ~/.claude/skills into ~/fleet/skills. The agent-supervisor runs `sweep`
+  // on its regular pass. On-demand, no restart hook.
+  {
+    slug: "skill-standins",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/scripts/skill-standins.py",
+    installPath: "~/.local/bin/skill-standins",
     restartHook: null,
   },
   // inbox-watcher — fifth ambient-watcher child (shape-agent-supervisor-inbox).
@@ -740,7 +817,7 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
   // First-class-apps campaign, shape 1 (2026-09-17). Ships the canonical
   // app-development skill that teaches fleet agents to build user-facing apps
   // under ~/fleet/apps/<slug>/. The skill folder on managed boxes lands at
-  // ~/.claude/skills/app-development/. No restart hook — skills are read at
+  // ~/fleet/skills/app-development/. No restart hook — skills are read at
   // /id load time; new bytes land on the identity's next relaunch.
   // The 20 template files include a pre-generated initial Drizzle migration
   // (SQL + meta journal + meta snapshot) alongside the 17 source files.
@@ -748,28 +825,28 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     slug: "app-development-skill",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/SKILL.md",
-    installPath: "~/.claude/skills/app-development/SKILL.md",
+    installPath: "~/fleet/skills/app-development/SKILL.md",
     restartHook: null,
   },
   {
     slug: "app-development-bootstrap",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/bootstrap.sh",
-    installPath: "~/.claude/skills/app-development/bootstrap.sh",
+    installPath: "~/fleet/skills/app-development/bootstrap.sh",
     restartHook: null,
   },
   {
     slug: "app-development-create-app",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/create-app.sh",
-    installPath: "~/.claude/skills/app-development/create-app.sh",
+    installPath: "~/fleet/skills/app-development/create-app.sh",
     restartHook: null,
   },
   {
     slug: "app-development-archive-app",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/archive-app.sh",
-    installPath: "~/.claude/skills/app-development/archive-app.sh",
+    installPath: "~/fleet/skills/app-development/archive-app.sh",
     restartHook: null,
   },
   // app-development-restore-app was removed by the un-archiving campaign —
@@ -779,21 +856,21 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     slug: "app-development-backup-app",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/backup-app.sh",
-    installPath: "~/.claude/skills/app-development/backup-app.sh",
+    installPath: "~/fleet/skills/app-development/backup-app.sh",
     restartHook: null,
   },
   {
     slug: "app-development-try-app",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/try-app.sh",
-    installPath: "~/.claude/skills/app-development/try-app.sh",
+    installPath: "~/fleet/skills/app-development/try-app.sh",
     restartHook: null,
   },
   {
     slug: "app-development-make-icon",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/make-icon.sh",
-    installPath: "~/.claude/skills/app-development/make-icon.sh",
+    installPath: "~/fleet/skills/app-development/make-icon.sh",
     restartHook: null,
   },
   // convo-scoped apps: app-units.sh owns how an app runs under systemd (the
@@ -804,35 +881,35 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     slug: "app-development-app-units",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/app-units.sh",
-    installPath: "~/.claude/skills/app-development/app-units.sh",
+    installPath: "~/fleet/skills/app-development/app-units.sh",
     restartHook: null,
   },
   {
     slug: "app-development-move-app",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/move-app.sh",
-    installPath: "~/.claude/skills/app-development/move-app.sh",
+    installPath: "~/fleet/skills/app-development/move-app.sh",
     restartHook: null,
   },
   {
     slug: "app-development-promote-app",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/promote-app.sh",
-    installPath: "~/.claude/skills/app-development/promote-app.sh",
+    installPath: "~/fleet/skills/app-development/promote-app.sh",
     restartHook: null,
   },
   {
     slug: "app-development-template-gitignore",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/.gitignore",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/.gitignore",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/.gitignore",
     restartHook: null,
   },
   {
     slug: "app-development-template-readme",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/README.md",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/README.md",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/README.md",
     restartHook: null,
   },
   // convo-scoped apps: the single app unit template became five unit templates
@@ -842,147 +919,147 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     slug: "app-development-template-unit-service",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/units/app-SLUG.service.template",
-    installPath: "~/.claude/skills/app-development/templates/units/app-SLUG.service.template",
+    installPath: "~/fleet/skills/app-development/templates/units/app-SLUG.service.template",
     restartHook: null,
   },
   {
     slug: "app-development-template-unit-socket",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/units/app-SLUG.socket.template",
-    installPath: "~/.claude/skills/app-development/templates/units/app-SLUG.socket.template",
+    installPath: "~/fleet/skills/app-development/templates/units/app-SLUG.socket.template",
     restartHook: null,
   },
   {
     slug: "app-development-template-unit-relay",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/units/app-SLUG-relay.service.template",
-    installPath: "~/.claude/skills/app-development/templates/units/app-SLUG-relay.service.template",
+    installPath: "~/fleet/skills/app-development/templates/units/app-SLUG-relay.service.template",
     restartHook: null,
   },
   {
     slug: "app-development-template-unit-marker",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/units/app-SLUG-marker.path.template",
-    installPath: "~/.claude/skills/app-development/templates/units/app-SLUG-marker.path.template",
+    installPath: "~/fleet/skills/app-development/templates/units/app-SLUG-marker.path.template",
     restartHook: null,
   },
   {
     slug: "app-development-template-unit-boot",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/units/app-SLUG-boot.service.template",
-    installPath: "~/.claude/skills/app-development/templates/units/app-SLUG-boot.service.template",
+    installPath: "~/fleet/skills/app-development/templates/units/app-SLUG-boot.service.template",
     restartHook: null,
   },
   {
     slug: "app-development-template-app-json",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/app.json",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/app.json",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/app.json",
     restartHook: null,
   },
   {
     slug: "app-development-template-drizzle-config",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/drizzle.config.ts",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/drizzle.config.ts",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/drizzle.config.ts",
     restartHook: null,
   },
   {
     slug: "app-development-template-package-json",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/package.json",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/package.json",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/package.json",
     restartHook: null,
   },
   {
     slug: "app-development-template-app-css",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/src/app.css",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/src/app.css",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/src/app.css",
     restartHook: null,
   },
   {
     slug: "app-development-template-app-html",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/src/app.html",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/src/app.html",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/src/app.html",
     restartHook: null,
   },
   {
     slug: "app-development-template-db-index",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/src/lib/server/db/index.ts",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/src/lib/server/db/index.ts",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/src/lib/server/db/index.ts",
     restartHook: null,
   },
   {
     slug: "app-development-template-db-schema",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/src/lib/server/db/schema.ts",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/src/lib/server/db/schema.ts",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/src/lib/server/db/schema.ts",
     restartHook: null,
   },
   {
     slug: "app-development-template-layout",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/src/routes/+layout.svelte",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/src/routes/+layout.svelte",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/src/routes/+layout.svelte",
     restartHook: null,
   },
   {
     slug: "app-development-template-page-server",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/src/routes/+page.server.ts",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/src/routes/+page.server.ts",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/src/routes/+page.server.ts",
     restartHook: null,
   },
   {
     slug: "app-development-template-page-svelte",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/src/routes/+page.svelte",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/src/routes/+page.svelte",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/src/routes/+page.svelte",
     restartHook: null,
   },
   {
     slug: "app-development-template-svelte-config",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/svelte.config.js",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/svelte.config.js",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/svelte.config.js",
     restartHook: null,
   },
   {
     slug: "app-development-template-tsconfig",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/tsconfig.json",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/tsconfig.json",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/tsconfig.json",
     restartHook: null,
   },
   {
     slug: "app-development-template-vite-config",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/vite.config.ts",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/vite.config.ts",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/vite.config.ts",
     restartHook: null,
   },
   {
     slug: "app-development-template-migration-sql",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/drizzle/0000_panoramic_micromax.sql",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/drizzle/0000_panoramic_micromax.sql",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/drizzle/0000_panoramic_micromax.sql",
     restartHook: null,
   },
   {
     slug: "app-development-template-migration-journal",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/drizzle/meta/_journal.json",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/drizzle/meta/_journal.json",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/drizzle/meta/_journal.json",
     restartHook: null,
   },
   {
     slug: "app-development-template-migration-snapshot",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/drizzle/meta/0000_snapshot.json",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/drizzle/meta/0000_snapshot.json",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/drizzle/meta/0000_snapshot.json",
     restartHook: null,
   },
 
@@ -996,35 +1073,35 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     slug: "app-development-template-lib-pane",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/src/lib/pane.ts",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/src/lib/pane.ts",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/src/lib/pane.ts",
     restartHook: null,
   },
   {
     slug: "app-development-template-hooks",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/src/hooks.ts",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/src/hooks.ts",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/src/hooks.ts",
     restartHook: null,
   },
   {
     slug: "app-development-template-hooks-server",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/src/hooks.server.ts",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/src/hooks.server.ts",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/src/hooks.server.ts",
     restartHook: null,
   },
   {
     slug: "app-development-template-server-js",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/server.js",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/server.js",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/server.js",
     restartHook: null,
   },
   {
     slug: "app-development-template-about-page",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/src/routes/about/+page.svelte",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/src/routes/about/+page.svelte",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/src/routes/about/+page.svelte",
     restartHook: null,
   },
   // The starter's JSON API: endpoint() helper, the to-do logic, its routes,
@@ -1034,42 +1111,50 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     slug: "app-development-template-lib-api",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/src/lib/api.ts",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/src/lib/api.ts",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/src/lib/api.ts",
     restartHook: null,
   },
   {
     slug: "app-development-template-lib-server-api",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/src/lib/server/api.ts",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/src/lib/server/api.ts",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/src/lib/server/api.ts",
     restartHook: null,
   },
   {
     slug: "app-development-template-lib-server-todos",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/src/lib/server/todos.ts",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/src/lib/server/todos.ts",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/src/lib/server/todos.ts",
     restartHook: null,
   },
   {
     slug: "app-development-template-api-todos",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/src/routes/api/todos/+server.ts",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/src/routes/api/todos/+server.ts",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/src/routes/api/todos/+server.ts",
     restartHook: null,
   },
   {
     slug: "app-development-template-api-todos-id",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/src/routes/api/todos/[id]/+server.ts",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/src/routes/api/todos/[id]/+server.ts",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/src/routes/api/todos/[id]/+server.ts",
     restartHook: null,
   },
   {
     slug: "app-development-template-api-openapi",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/templates/app-starter/src/routes/api/openapi.json/+server.ts",
-    installPath: "~/.claude/skills/app-development/templates/app-starter/src/routes/api/openapi.json/+server.ts",
+    installPath: "~/fleet/skills/app-development/templates/app-starter/src/routes/api/openapi.json/+server.ts",
+    restartHook: null,
+  },
+  {
+    slug: "app-development-skill-standin",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/skills/app-development/SKILL.md",
+    installPath: "~/.claude/skills/app-development/SKILL.md",
+    standin: "app-development",
     restartHook: null,
   },
 

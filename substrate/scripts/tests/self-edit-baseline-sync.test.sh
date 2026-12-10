@@ -457,14 +457,14 @@ EOF
 
 # ============================================================
 # T-S9: sync-script id-skill drift → atomic baseline overwrite + hash marker.
-# The id skill is user-wide (~/.claude/skills/id/SKILL.md), so this test seeds
+# The id skill is user-wide (~/fleet/skills/id/SKILL.md), so this test seeds
 # a hermetic HOME with the skill file alongside the usual identity fixture.
 # ============================================================
 test_T_S9_sync_id_skill() {
   local home_dir="$(make_tmpdir)"
   local ident_dir="$home_dir/fleet/identities/s9name"
   local state_dir="$ident_dir/file-watch"
-  local skill_dir="$home_dir/.claude/skills/id"
+  local skill_dir="$home_dir/fleet/skills/id"
   mkdir -p "$state_dir" "$skill_dir"
 
   # Identity file (role frontmatter present so the sync script's ROLE parse
@@ -651,8 +651,8 @@ test_T_S12_claim_edit_then_release() {
 # ============================================================
 test_T_S13_claim_bash_by_name() {
   seed_fixture "s13role" "s13name"
-  mkdir -p "$HOME_DIR/.claude/skills/id"
-  local skill="$HOME_DIR/.claude/skills/id/SKILL.md"
+  mkdir -p "$HOME_DIR/fleet/skills/id"
+  local skill="$HOME_DIR/fleet/skills/id/SKILL.md"
   printf '# id\n' > "$skill"
   cp "$skill" "$STATE_DIR/last-snapshot.id-skill"
 

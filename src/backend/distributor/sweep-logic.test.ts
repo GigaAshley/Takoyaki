@@ -13,7 +13,9 @@
  */
 import { describe, it, expect } from "vitest";
 import type { CatalogEntry } from "./catalog.js";
+import { renderStandin } from "../utils/skill-standin.js";
 import {
+  rowSource,
   decideItemAction,
   computeInstallMode,
   chooseRestartHook,
@@ -24,7 +26,7 @@ import {
 const SKILL_ENTRY: CatalogEntry = {
   slug: "id-skill",
   bundledPath: "/app/fleet-substrate/skills/id/SKILL.md",
-  installPath: "~/.claude/skills/id/SKILL.md",
+  installPath: "~/fleet/skills/id/SKILL.md",
   restartHook: null,
 };
 
@@ -195,5 +197,29 @@ describe("chooseRestartHook", () => {
       restartHookToFire: null,
     };
     expect(chooseRestartHook(pushSkill, SKILL_ENTRY)).toBe(null);
+  });
+});
+
+describe("rowSource", () => {
+  const real = { bytes: Buffer.from("---\nname: demo\n---\nbody\n"), mode: 0o755 };
+  const plain = {
+    slug: "demo-skill",
+    sourceKind: "bundled" as const,
+    bundledPath: "/app/fleet-substrate/skills/demo/SKILL.md",
+    installPath: "~/fleet/skills/demo/SKILL.md",
+    restartHook: null,
+  };
+
+  it("passes a plain row's bundled file through untouched", () => {
+    expect(rowSource(plain, real)).toBe(real);
+    expect(rowSource(plain, null)).toBeNull();
+  });
+
+  it("renders a stand-in row from the real SKILL.md, mode 0644", () => {
+    const row = { ...plain, slug: "demo-skill-standin", installPath: "~/.claude/skills/demo/SKILL.md", standin: "demo" };
+    const out = rowSource(row, real);
+    expect(out?.bytes.toString("utf-8")).toBe(renderStandin("demo", real.bytes.toString("utf-8")));
+    expect(out?.mode).toBe(0o644);
+    expect(rowSource(row, null)).toBeNull();
   });
 });

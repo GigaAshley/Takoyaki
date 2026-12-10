@@ -32,7 +32,7 @@
  */
 import type { SshChannel } from "../fleet-status/ssh-poll-orchestrator.js";
 import type { CatalogEntry } from "./catalog.js";
-import { decideItemAction, computeInstallMode } from "./sweep-logic.js";
+import { decideItemAction, computeInstallMode, rowSource } from "./sweep-logic.js";
 import {
   readInstalledBytes,
   writeInstalledBytesWithMode,
@@ -179,7 +179,7 @@ export async function runSweepForHost(
           bundledResult =
             runtimeBytes === null ? null : { bytes: runtimeBytes, mode: 0o644 };
         } else {
-          bundledResult = await deps.readBundledBytes(entry.bundledPath);
+          bundledResult = rowSource(entry, await deps.readBundledBytes(entry.bundledPath));
         }
 
         // Phase 114 Plan 05 (D-16 + D-27): removal branch. Runtime row
@@ -194,7 +194,7 @@ export async function runSweepForHost(
           // A withdrawn service file is removed only if it's ours, byte for
           // byte: a file of the same name that someone else put there (the
           // user's own skill, say) is never touched.
-          if (withdrawn && entry.sourceKind === "bundled" && !(await isOurs(channel, entry.installPath, () => deps.readBundledBytes(entry.bundledPath)))) continue;
+          if (withdrawn && entry.sourceKind === "bundled" && !(await isOurs(channel, entry.installPath, async () => rowSource(entry, await deps.readBundledBytes(entry.bundledPath))))) continue;
           const rmResult = await removeInstalledFile(channel, entry.installPath, { installMode });
           if (rmResult.ok === false) {
             itemsFailed++;

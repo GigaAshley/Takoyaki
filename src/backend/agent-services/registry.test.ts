@@ -71,11 +71,14 @@ describe("the services that ship", () => {
     // What machines got before the move; new services just add rows.
     expect(rows).toEqual(
       expect.arrayContaining([
-        ["agent-phone-skill", "~/.claude/skills/agent-phone/SKILL.md"],
+        ["agent-phone-skill", "~/fleet/skills/agent-phone/SKILL.md"],
+        ["agent-phone-skill-standin", "~/.claude/skills/agent-phone/SKILL.md"],
         ["agent-phone-helper", "~/.local/bin/agent-phone"],
-        ["image-gen-skill", "~/.claude/skills/image-gen/SKILL.md"],
+        ["image-gen-skill", "~/fleet/skills/image-gen/SKILL.md"],
+        ["image-gen-skill-standin", "~/.claude/skills/image-gen/SKILL.md"],
         ["image-gen-helper", "~/.local/bin/image-gen"],
-        ["stt-skill", "~/.claude/skills/stt/SKILL.md"],
+        ["stt-skill", "~/fleet/skills/stt/SKILL.md"],
+        ["stt-skill-standin", "~/.claude/skills/stt/SKILL.md"],
         ["stt-helper", "~/.local/bin/stt"],
       ]),
     );
@@ -140,9 +143,10 @@ describe("adding a service is one folder", () => {
     const before = FLEET_SUBSTRATE_CATALOG.length;
     const full = combineCatalog(FLEET_SUBSTRATE_CATALOG, serviceCatalogRows(all), () => {});
     expect(FLEET_SUBSTRATE_CATALOG.length).toBe(before);
-    expect(full.length).toBe(before + serviceCatalogRows(shipped.services).length + 2);
-    expect(full.slice(-2).map((r) => [r.slug, r.installPath])).toEqual([
-      ["sample-skill", "~/.claude/skills/sample/SKILL.md"],
+    expect(full.length).toBe(before + serviceCatalogRows(shipped.services).length + 3);
+    expect(full.slice(-3).map((r) => [r.slug, r.installPath])).toEqual([
+      ["sample-skill", "~/fleet/skills/sample/SKILL.md"],
+      ["sample-skill-standin", "~/.claude/skills/sample/SKILL.md"],
       ["sample-helper", "~/.local/bin/sample"],
     ]);
   });
@@ -157,9 +161,15 @@ describe("adding a service is one folder", () => {
     });
     const { services } = await discoverServices(root, () => {});
     expect(serviceCatalogRows(services).map((r) => [r.slug, r.installPath])).toEqual([
-      ["multi-skill", "~/.claude/skills/multi/SKILL.md"],
-      ["multi-skill-notes-more-md", "~/.claude/skills/multi/notes/more.md"],
+      ["multi-skill", "~/fleet/skills/multi/SKILL.md"],
+      ["multi-skill-notes-more-md", "~/fleet/skills/multi/notes/more.md"],
+      ["multi-skill-standin", "~/.claude/skills/multi/SKILL.md"],
     ]);
+    // The stand-in is rendered from the real SKILL.md, after the real files land.
+    const standin = serviceCatalogRows(services).at(-1)!;
+    expect(standin.standin).toBe("multi");
+    expect(standin.bundledPath).toBe(serviceCatalogRows(services)[0].bundledPath);
+    expect(standin.service).toBe("multi");
   });
 });
 
@@ -253,6 +263,7 @@ describe("a broken service folder", () => {
     const { services, skipped } = await discoverServices(root, () => {});
     expect(skipped).toEqual([]);
     expect(serviceCatalogRows(services).map((r) => r.installPath)).toEqual([
+      "~/fleet/skills/tidy/SKILL.md",
       "~/.claude/skills/tidy/SKILL.md",
       "~/.local/bin/tidy",
     ]);
@@ -274,7 +285,7 @@ describe("a broken service folder", () => {
           slug: "id-skill",
           sourceKind: "bundled",
           bundledPath: "/x/SKILL.md",
-          installPath: "~/.claude/skills/id/SKILL.md",
+          installPath: "~/fleet/skills/id/SKILL.md",
           restartHook: null,
         },
       ],

@@ -22,6 +22,7 @@
 import { createHash } from "node:crypto";
 import type { SshChannel } from "../fleet-status/ssh-poll-orchestrator.js";
 import type { Manifest } from "./model.js";
+import { STANDIN_MARKER_LINE } from "../utils/skill-standin.js";
 
 const EXEC_TIMEOUT_MS = 60_000;
 /** Keep each command well under the remote argv cap (~128 KB). */
@@ -368,4 +369,22 @@ export async function fixOwnership(ch: SshChannel, relDir: string): Promise<void
       `o=$(stat -c '%u:%g' "$H"); [ "$o" != "0:0" ] && chown -R -P "$o" -- "$D" 2>/dev/null; ` +
       `chown "$o" -- "$(dirname -- "$D")" 2>/dev/null; fi; echo OK`,
   );
+}
+
+/**
+ * Remove a skill's stand-in from its folder in the harness's skills folder —
+ * only while it is a stand-in (a real skill there is never touched) — then
+ * the folder if that left it empty. A folder that is a link or leaves $HOME
+ * is left alone.
+ */
+export async function removeStandin(ch: SshChannel, relDir: string): Promise<void> {
+  const out = await run(
+    ch,
+    `{ [ -e "$H"/${shq(relDir)} ] && iw_dir ${shq(relDir)} && [ -d "$D" ]; } || { echo OK; exit 0; }; ` +
+      `f="$D/SKILL.md"; ` +
+      `if [ -f "$f" ] && [ ! -L "$f" ] && [ "$(head -n 1 -- "$f")" = '---' ] && ` +
+      `sed -n '2,/^---$/p' -- "$f" | grep -qx ${shq(STANDIN_MARKER_LINE)}; then rm -f -- "$f" || exit 1; fi; ` +
+      `rmdir -- "$D" 2>/dev/null; echo OK`,
+  );
+  expectOk(out, `removing the stand-in in ${relDir}`);
 }

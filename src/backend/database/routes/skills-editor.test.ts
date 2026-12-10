@@ -217,6 +217,7 @@ const stubHost = {
 // ---------------------------------------------------------------------------
 
 const { default: router, parseSkillListOutput } = await import("./skills-editor.js");
+const { renderStandin } = await import("../../utils/skill-standin.js");
 
 let server: http.Server;
 
@@ -628,7 +629,7 @@ describe("distributed-skill write guard", () => {
       body: JSON.stringify({ hostId: 1, skill: "build", path: "SKILL.md", content: "x" }),
     });
     expect(res.status).toBe(200);
-    expect(writeMarkdownFileAtomic).toHaveBeenCalledTimes(1);
+    expect(writeMarkdownFileAtomic).toHaveBeenCalledTimes(2); // the real SKILL.md + its stand-in;
   });
 
   it("PUT /write-binary → 403 on a distributed skill, nothing written", async () => {
@@ -939,11 +940,12 @@ describe("PUT /skills-editor/write", () => {
     expect(res.status).toBe(200);
     const body = res.body as { mtime: number };
     expect(body.mtime).toBe(1700000042);
-    expect((writeMarkdownFileAtomic as Mock).mock.calls).toHaveLength(1);
+    expect((writeMarkdownFileAtomic as Mock).mock.calls).toHaveLength(2);
     const [, sftpPath, sftpContent] = (writeMarkdownFileAtomic as Mock).mock
       .calls[0] as [unknown, string, string];
-    expect(sftpPath).toBe("/home/testuser/.claude/skills/build/SKILL.md");
+    expect(sftpPath).toBe("/home/testuser/fleet/skills/build/SKILL.md");
     expect(sftpContent).toBe("new content\n");
+    expect((writeMarkdownFileAtomic as Mock).mock.calls[1][1]).toBe("/home/testuser/.claude/skills/build/SKILL.md");
   });
 
   it("409 with byte-identical Phase 23 mtime-mismatch shape on drift", async () => {
@@ -1048,7 +1050,7 @@ describe("POST /skills-editor/create", () => {
     const touchCall = calls.find(([, cmd]) => cmd.startsWith("touch "));
     expect(touchCall).toBeDefined();
     expect(touchCall![1]).toContain(
-      "'/home/testuser/.claude/skills/build/new-file.md'",
+      "'/home/testuser/fleet/skills/build/new-file.md'",
     );
   });
 
@@ -1143,7 +1145,7 @@ describe("POST /skills-editor/skill", () => {
     const mkdirCall = calls.find(([, c]) => c.startsWith("mkdir -p"));
     expect(mkdirCall).toBeDefined();
     expect(mkdirCall![1]).toContain(
-      "'/home/testuser/.claude/skills/new-skill'",
+      "'/home/testuser/fleet/skills/new-skill'",
     );
     // Verify the atomic-write happened at the expected path + BYTE-EXACT seed (D-06 + D-07).
     // Prettified-slug H1 appended 2026-10-03 — MDXEditor needs at least one
@@ -1152,7 +1154,7 @@ describe("POST /skills-editor/skill", () => {
     // space, first char uppercased.
     expect(writeMarkdownFileAtomic).toHaveBeenCalledWith(
       expect.anything(),
-      "/home/testuser/.claude/skills/new-skill/SKILL.md",
+      "/home/testuser/fleet/skills/new-skill/SKILL.md",
       '---\nname: new-skill\ndescription: "A test skill."\n---\n\n# New skill\n',
     );
   });
@@ -1335,7 +1337,7 @@ describe("POST /skills-editor/skill", () => {
     const rmrfCall = calls.find(([, cmd]) => cmd.startsWith("rm -rf"));
     expect(rmrfCall).toBeDefined();
     expect(rmrfCall![1]).toContain(
-      "'/home/testuser/.claude/skills/new-skill'",
+      "'/home/testuser/fleet/skills/new-skill'",
     );
   });
 
@@ -1368,7 +1370,7 @@ describe("POST /skills-editor/skill", () => {
       '---\nname: yaml-test\ndescription: "has \\"quote\\" and \\\\ slash"\n---\n\n# Yaml test\n';
     expect(writeMarkdownFileAtomic).toHaveBeenCalledWith(
       expect.anything(),
-      "/home/testuser/.claude/skills/yaml-test/SKILL.md",
+      "/home/testuser/fleet/skills/yaml-test/SKILL.md",
       expectedSeed,
     );
   });
@@ -1398,7 +1400,7 @@ describe("DELETE /skills-editor/file", () => {
     const rmCall = calls.find(([, cmd]) => cmd.startsWith("rm -f "));
     expect(rmCall).toBeDefined();
     expect(rmCall![1]).toContain(
-      "'/home/testuser/.claude/skills/build/README.md'",
+      "'/home/testuser/fleet/skills/build/README.md'",
     );
   });
 
@@ -1500,7 +1502,7 @@ describe("DELETE /skills-editor/skill", () => {
     const calls = (execCommand as Mock).mock.calls as [unknown, string][];
     const rmrfCall = calls.find(([, cmd]) => cmd.startsWith("rm -rf "));
     expect(rmrfCall).toBeDefined();
-    expect(rmrfCall![1]).toContain("'/home/testuser/.claude/skills/build'");
+    expect(rmrfCall![1]).toContain("'/home/testuser/fleet/skills/build'");
   });
 
   it("400 on invalid skill '../etc' BEFORE any rm -rf runs", async () => {
@@ -1737,7 +1739,7 @@ describe("PUT /skills-editor/write-binary", () => {
     try {
       const res = await put("hostId=1&skill=build&path=docs/spec.pdf");
       expect(res.status).toBe(200);
-      expect(writes.at(-1)).toBe("-> /home/testuser/.claude/skills/build/docs/spec.pdf");
+      expect(writes.at(-1)).toBe("-> /home/testuser/fleet/skills/build/docs/spec.pdf");
     } finally {
       delete realStub.sftp;
     }
@@ -1773,10 +1775,10 @@ describe("POST /skills-editor/rename", () => {
     expect(res.body).toEqual({ name: "ship", mtime: 1700000042 });
     const cmds = (execCommand as Mock).mock.calls.map((c) => c[1] as string);
     const mv = cmds.find((c) => c.startsWith("if [ ! -d "))!;
-    expect(mv).toContain("mv -T '/home/testuser/.claude/skills/build' '/home/testuser/.claude/skills/ship'");
+    expect(mv).toContain("mv -T '/home/testuser/fleet/skills/build' '/home/testuser/fleet/skills/ship'");
     expect(writeMarkdownFileAtomic).toHaveBeenCalledWith(
       stubConn,
-      "/home/testuser/.claude/skills/ship/SKILL.md",
+      "/home/testuser/fleet/skills/ship/SKILL.md",
       "---\nname: ship\ndescription: x\n---\n\n# Build\n",
     );
   });
@@ -1914,7 +1916,7 @@ describe("POST /skills-editor/rename with a draft", () => {
     expect(res.status).toBe(200);
     expect(writeMarkdownFileAtomic).toHaveBeenCalledWith(
       stubConn,
-      "/home/testuser/.claude/skills/ship/SKILL.md",
+      "/home/testuser/fleet/skills/ship/SKILL.md",
       "---\nname: ship\n---\nedited\n",
     );
   });
@@ -1928,5 +1930,145 @@ describe("POST /skills-editor/rename with a draft", () => {
     const res = await rename({ hostId: 1, skill: "build", newName: "ship", content: "x" });
     expect(res.status).toBe(502);
     expect((res.body as { renamed: boolean }).renamed).toBe(true);
+  });
+});
+
+// ===========================================================================
+// Real copy in ~/fleet/skills, stand-in in ~/.claude/skills kept in step
+// ===========================================================================
+
+describe("stand-ins kept in step with the real skill", () => {
+  const FLEET = "/home/testuser/fleet/skills";
+  const HARNESS = "/home/testuser/.claude/skills";
+  /** Remote files the base64 reads see; everything else is missing. */
+  let files: Record<string, string>;
+  const cmds = () => (execCommand as Mock).mock.calls.map((c) => c[1] as string);
+  const writes = () => (writeMarkdownFileAtomic as Mock).mock.calls.map((c) => [c[1], c[2]] as [string, string]);
+
+  beforeEach(() => {
+    files = {};
+    (execCommand as Mock).mockImplementation(async (_c: unknown, cmd: string) => {
+      const b64 = /^base64 -w0 '([^']+)'/.exec(cmd);
+      if (b64) return Buffer.from(files[b64[1]] ?? "").toString("base64");
+      if (cmd.startsWith("if [ ! -d ")) return "ok";
+      if (cmd.startsWith("test -d ")) return cmd.includes("/new-skill'") ? "ok" : "exists";
+      return defaultExecImpl(cmd);
+    });
+  });
+
+  function send(method: string, path: string, body: unknown) {
+    return httpRequest(server, { method, path, body: JSON.stringify(body) });
+  }
+
+  it("lists from the fleet folder and never surfaces the stand-in marker", async () => {
+    (execCommand as Mock).mockImplementation(async (_c: unknown, cmd: string) => {
+      if (cmd.startsWith("find") && cmd.includes("-maxdepth 1"))
+        return "\x1ebuild\nname: build\ndescription: Ship it.\nfleet-skill: stand-in\n";
+      return defaultExecImpl(cmd);
+    });
+    const res = await httpRequest(server, { method: "GET", path: "/skills-editor/skills?hostId=1" });
+    expect(res.status).toBe(200);
+    expect((res.body as { skills: unknown[] }).skills).toEqual([{ name: "build", description: "Ship it." }]);
+    expect(JSON.stringify(res.body)).not.toContain("fleet-skill");
+    const find = cmds().find((c) => c.startsWith("find"))!;
+    expect(find).toContain(`'${FLEET}'`);
+    expect(find).not.toContain(".claude");
+  });
+
+  it("saving SKILL.md writes the real copy, then the stand-in rendered from it", async () => {
+    const content = "---\nname: build\ndescription: Ship it.\nuser-invocable: false\n---\nBody\n";
+    const res = await send("PUT", "/skills-editor/write", { hostId: 1, skill: "build", path: "SKILL.md", content });
+    expect(res.status).toBe(200);
+    expect(writes()).toEqual([
+      [`${FLEET}/build/SKILL.md`, content],
+      [`${HARNESS}/build/SKILL.md`, renderStandin("build", content)],
+    ]);
+    expect(cmds()).toContain(`mkdir -p '${HARNESS}/build'`);
+  });
+
+  it("saving a companion file leaves the stand-in alone", async () => {
+    const res = await send("PUT", "/skills-editor/write", { hostId: 1, skill: "build", path: "notes.md", content: "x" });
+    expect(res.status).toBe(200);
+    expect(writes()).toEqual([[`${FLEET}/build/notes.md`, "x"]]);
+  });
+
+  it("doesn't overwrite a real SKILL.md still in the harness folder", async () => {
+    files[`${HARNESS}/build/SKILL.md`] = "---\nname: build\n---\nstray real copy\n";
+    const res = await send("PUT", "/skills-editor/write", { hostId: 1, skill: "build", path: "SKILL.md", content: "---\nname: build\n---\n" });
+    expect(res.status).toBe(200);
+    expect(writes().map((w) => w[0])).toEqual([`${FLEET}/build/SKILL.md`]);
+  });
+
+  it("a stand-in write failure still saves the real copy", async () => {
+    (writeMarkdownFileAtomic as Mock).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("sftp"));
+    const res = await send("PUT", "/skills-editor/write", { hostId: 1, skill: "build", path: "SKILL.md", content: "---\nname: build\n---\n" });
+    expect(res.status).toBe(200);
+  });
+
+  it("a new skill gets its stand-in from the seed", async () => {
+    const res = await send("POST", "/skills-editor/skill", { hostId: 1, skill: "new-skill", description: "Does things." });
+    expect(res.status).toBe(200);
+    const [real, standin] = writes();
+    expect(real[0]).toBe(`${FLEET}/new-skill/SKILL.md`);
+    expect(standin).toEqual([`${HARNESS}/new-skill/SKILL.md`, renderStandin("new-skill", real[1])]);
+    expect(cmds()).toContain(`mkdir -p '${FLEET}/new-skill'`);
+  });
+
+  it("rename moves the real folder and swaps the stand-in", async () => {
+    files[`${FLEET}/ship/SKILL.md`] = "---\nname: build\ndescription: x\n---\nBody\n";
+    files[`${HARNESS}/build/SKILL.md`] = renderStandin("build", "---\nname: build\ndescription: x\n---\n");
+    const res = await send("POST", "/skills-editor/rename", { hostId: 1, skill: "build", newName: "ship" });
+    expect(res.status).toBe(200);
+    expect(cmds().find((c) => c.includes("mv -T"))).toContain(`mv -T '${FLEET}/build' '${FLEET}/ship'`);
+    expect(cmds()).toContain(`rm -f '${HARNESS}/build/SKILL.md'; rmdir '${HARNESS}/build' 2>/dev/null; true`);
+    const rewritten = "---\nname: ship\ndescription: x\n---\nBody\n";
+    expect(writes()).toEqual([
+      [`${FLEET}/ship/SKILL.md`, rewritten],
+      [`${HARNESS}/ship/SKILL.md`, renderStandin("ship", rewritten)],
+    ]);
+  });
+
+  it("delete removes the real folder and the stand-in, never other files beside it", async () => {
+    files[`${HARNESS}/build/SKILL.md`] = renderStandin("build", "---\nname: build\n---\n");
+    const res = await send("DELETE", "/skills-editor/skill", { hostId: 1, skill: "build" });
+    expect(res.status).toBe(200);
+    const removals = cmds().filter((c) => /^(rm|rmdir) /.test(c));
+    expect(removals).toEqual([
+      `rm -rf '${FLEET}/build'`,
+      `rm -f '${HARNESS}/build/SKILL.md'; rmdir '${HARNESS}/build' 2>/dev/null; true`,
+    ]);
+    expect(removals.some((c) => c.includes(`rm -rf '${HARNESS}`))).toBe(false);
+  });
+
+  it("delete leaves a real SKILL.md in the harness folder for the sweep", async () => {
+    files[`${HARNESS}/build/SKILL.md`] = "---\nname: build\n---\nstray real copy\n";
+    const res = await send("DELETE", "/skills-editor/skill", { hostId: 1, skill: "build" });
+    expect(res.status).toBe(200);
+    expect(cmds().filter((c) => c.includes(HARNESS) && /^(rm|rmdir) /.test(c))).toEqual([]);
+  });
+
+  it("write-binary of SKILL.md brings the stand-in in step", async () => {
+    const realStub = stubConn as typeof stubConn & { sftp?: unknown };
+    realStub.sftp = (cb: (e: Error | null, s: unknown) => void) =>
+      cb(null, {
+        realpath: (p: string, done: (e: Error | null, r: string) => void) =>
+          done(null, p === "." ? "/home/testuser" : p),
+        writeFile: (_p: string, _d: Buffer, _o: unknown, done: (e: Error | null) => void) => done(null),
+        ext_openssh_rename: (_f: string, _t: string, done: (e: Error | null) => void) => done(null),
+        unlink: (_p: string, done: (e: Error | null) => void) => done(null),
+      });
+    const content = "---\nname: build\ndescription: y\n---\n";
+    try {
+      const res = await httpRequest(server, {
+        method: "PUT",
+        path: "/skills-editor/write-binary?hostId=1&skill=build&path=SKILL.md",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: content,
+      });
+      expect(res.status).toBe(200);
+      expect(writes()).toEqual([[`${HARNESS}/build/SKILL.md`, renderStandin("build", content)]]);
+    } finally {
+      delete realStub.sftp;
+    }
   });
 });

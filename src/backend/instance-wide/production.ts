@@ -149,13 +149,14 @@ export function reservedNameCheck(
   catalogInstallPaths: string[],
   retiredDirs: readonly string[],
 ): (kind: "skill" | "role", name: string) => boolean {
+  // A skill's real folder (fleet/skills) or its stand-in (.claude/skills).
   const skills = new Set<string>();
   for (const p of catalogInstallPaths) {
-    const m = /^~\/\.claude\/skills\/([^/]+)\//.exec(p);
+    const m = /^~\/(?:fleet|\.claude)\/skills\/([^/]+)\//.exec(p);
     if (m) skills.add(m[1]);
   }
   for (const d of retiredDirs) {
-    const m = /^\.claude\/skills\/([^/]+)$/.exec(d);
+    const m = /^(?:fleet|\.claude)\/skills\/([^/]+)$/.exec(d);
     if (m) skills.add(m[1]);
   }
   return (kind, name) => kind === "skill" && skills.has(name);

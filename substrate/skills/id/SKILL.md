@@ -1374,8 +1374,10 @@ crown, then gear.
     bottom). On a phone the list takes the editor's place until a file is
     picked. Leaving with unsaved edits — back, another file, Esc, the X —
     asks first.
-  *Agent-side:* skills live at `~/.claude/skills/<skill-name>/SKILL.md`
-  (folder + sentinel file, mirroring this id skill's own layout).
+  *Agent-side:* skills live at `~/fleet/skills/<skill-name>/SKILL.md`
+  with their companion files beside it. `~/.claude/skills/<skill-name>/`
+  holds only a short stand-in the box keeps in step with it — never edit
+  or create skills there.
   Reading is fine; **creating or editing follows the same
   "propose + wait for greenlight" rule as role files, `AGENTS.md`, and
   the user-wide `CLAUDE.md`** — skills become standing behavior for

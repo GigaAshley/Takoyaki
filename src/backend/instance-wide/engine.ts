@@ -36,6 +36,7 @@ import {
   SHARED_ROLES_LIST_DIR,
   SHARED_ROLES_LIST_FILE,
   hostRelDir,
+  standinRelDir,
   isConflictCopy,
   isIgnoredPath,
   itemKey,
@@ -43,10 +44,11 @@ import {
   parseItemKey,
   targetsInclude,
 } from "./model.js";
-import { planMerge, planIsNoop } from "./merge.js";
+import { planMerge, planIsNoop, type MergePlan } from "./merge.js";
 import { InstanceWideStore, sha256, type SyncState, type MachineState, type ItemMeta } from "./store.js";
 import * as hostOps from "./host-ops.js";
 import { systemLogger } from "../utils/logger.js";
+import { renderStandin } from "../utils/skill-standin.js";
 
 export interface SyncMachine {
   /** Physical-machine id (hosts.machine_id). */
@@ -442,6 +444,7 @@ export class InstanceWideEngine {
         const parsed = parseItemKey(key);
         if (!parsed) continue;
         await hostOps.removeFolder(channel, hostRelDir(parsed.kind, parsed.name));
+        if (parsed.kind === "skill") await hostOps.removeStandin(channel, standinRelDir(parsed.name));
         const t = state.tombstones[key];
         if (t) {
           t.pending = t.pending.filter((id) => id !== machine.machineId);
@@ -647,6 +650,7 @@ export class InstanceWideEngine {
     if (plan.hostWrites.length > 0 || plan.conflicts.length > 0) {
       await hostOps.fixOwnership(ch, dir);
     }
+    if (kind === "skill") await this.updateStandin(ch, machine, name, plan);
 
     ms.items[key] = {
       base: plan.nextMaster,
@@ -667,6 +671,40 @@ export class InstanceWideEngine {
       conflicts: plan.conflicts.length,
     });
     return masterChanged;
+  }
+
+  /**
+   * Bring a shared skill's stand-in in step once its SKILL.md changed on the
+   * machine (either way): rendered from the SKILL.md now on both sides, or
+   * removed when the skill has none. Best-effort — the machine's own sweep
+   * (skill-standins) also corrects stand-ins.
+   */
+  private async updateStandin(
+    ch: SshChannel,
+    machine: SyncMachine,
+    name: string,
+    plan: MergePlan,
+  ): Promise<void> {
+    const touched = [plan.hostWrites, plan.hostDeletes, plan.masterWrites, plan.masterDeletes].some((ps) =>
+      ps.includes("SKILL.md"),
+    );
+    if (!touched) return;
+    try {
+      if ("SKILL.md" in plan.nextMaster) {
+        const real = (await this.store.readFile("skill", name, "SKILL.md")).toString("utf-8");
+        await hostOps.writeFileIfChanged(ch, standinRelDir(name), "SKILL.md", Buffer.from(renderStandin(name, real), "utf-8"), 0o644);
+      } else {
+        await hostOps.removeStandin(ch, standinRelDir(name));
+      }
+    } catch (err) {
+      systemLogger.warn("Instance-wide: skill stand-in not updated", {
+        operation: "instance_wide_standin_failed",
+        machineId: machine.machineId,
+        hostName: machine.hostName,
+        item: itemKey("skill", name),
+        error: err instanceof Error ? err.message : "unknown",
+      });
+    }
   }
 
   private machineState(state: SyncState, machine: SyncMachine): MachineState {

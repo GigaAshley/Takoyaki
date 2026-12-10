@@ -28,6 +28,7 @@ import { FLEET_SUBSTRATE_CATALOG } from "./catalog.js";
 import { FULL_SUBSTRATE_CATALOG, catalogForMachine } from "./full-catalog.js";
 import { runSweepForHost } from "./run-sweep.js";
 import { installFleetSubstrateLocally } from "./local-fleet-install.js";
+import { renderStandin } from "../utils/skill-standin.js";
 
 const serviceRows = () =>
   FULL_SUBSTRATE_CATALOG.filter((r): r is BundledCatalogEntry => r.sourceKind === "bundled" && !!r.service);
@@ -52,7 +53,11 @@ describe("catalogForMachine", () => {
     );
     expect(withdrawn.map((r) => r.installPath)).toEqual(serviceRows().map((r) => r.installPath));
     expect(withdrawn.map((r) => r.installPath)).toEqual(
-      expect.arrayContaining(["~/.claude/skills/image-gen/SKILL.md", "~/.local/bin/agent-phone"]),
+      expect.arrayContaining([
+        "~/fleet/skills/image-gen/SKILL.md",
+        "~/.claude/skills/image-gen/SKILL.md",
+        "~/.local/bin/agent-phone",
+      ]),
     );
   });
 });
@@ -69,6 +74,21 @@ const withdrawnRow: CatalogEntry = {
 
 const OURS = Buffer.from("#!/bin/sh\nours\n");
 const ourBytes = async () => ({ bytes: OURS, mode: 0o755 });
+
+// A switched-off service's skill stand-in: removed when it is the stand-in of
+// our SKILL.md, byte for byte.
+const SKILL_MD = "---\nname: image-gen\ndescription: Make images\n---\nbody\n";
+const withdrawnStandin: CatalogEntry = {
+  slug: "image-gen-skill-standin",
+  sourceKind: "bundled",
+  bundledPath: "/nonexistent/image-gen/SKILL.md",
+  installPath: "~/.claude/skills/image-gen/SKILL.md",
+  standin: "image-gen",
+  restartHook: null,
+  service: "image-gen",
+  withdrawn: true,
+};
+const ourSkillMd = async () => ({ bytes: Buffer.from(SKILL_MD), mode: 0o644 });
 
 /** A host whose file at the install path holds `content` (null: no file). */
 function hostWith(content: string | Buffer | null) {
@@ -109,6 +129,22 @@ describe("the SSH sweep", () => {
   });
 });
 
+describe("a withdrawn skill's stand-in", () => {
+  it("is removed over SSH when it is the stand-in of our SKILL.md", async () => {
+    const h = hostWith(renderStandin("image-gen", SKILL_MD));
+    const result = await runSweepForHost(h.channel, { id: "2", name: "thenasty", username: "ubuntu" }, [withdrawnStandin], { readBundledBytes: ourSkillMd });
+    expect(result).toMatchObject({ itemsChanged: 1, itemsFailed: 0 });
+    expect(h.commands.filter((c) => !c.startsWith("base64"))[0]).toContain("~/'.claude/skills/image-gen/SKILL.md'");
+  });
+
+  it("is kept over SSH when it is anything else (the user's own skill of that name)", async () => {
+    const h = hostWith(SKILL_MD);
+    const result = await runSweepForHost(h.channel, { id: "2", name: "thenasty", username: "ubuntu" }, [withdrawnStandin], { readBundledBytes: ourSkillMd });
+    expect(result).toMatchObject({ itemsChanged: 0, itemsFailed: 0 });
+    expect(h.commands.every((c) => c.startsWith("base64"))).toBe(true);
+  });
+});
+
 describe("the local sweep", () => {
   let home: string | null = null;
   const saved = process.env.HOME_HOST_DIR;
@@ -126,6 +162,17 @@ describe("the local sweep", () => {
     fs.mkdirSync(path.dirname(installed), { recursive: true });
     fs.writeFileSync(installed, OURS);
     const result = await installFleetSubstrateLocally({ id: "1", name: "t1000" }, [withdrawnRow], { readBundledBytes: ourBytes });
+    expect(result).toMatchObject({ itemsChanged: 1, itemsFailed: 0 });
+    expect(fs.existsSync(installed)).toBe(false);
+  });
+
+  it("removes a withdrawn skill's stand-in from this machine's home", async () => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), "service-switch-"));
+    process.env.HOME_HOST_DIR = home;
+    const installed = path.join(home, ".claude/skills/image-gen/SKILL.md");
+    fs.mkdirSync(path.dirname(installed), { recursive: true });
+    fs.writeFileSync(installed, renderStandin("image-gen", SKILL_MD));
+    const result = await installFleetSubstrateLocally({ id: "1", name: "t1000" }, [withdrawnStandin], { readBundledBytes: ourSkillMd });
     expect(result).toMatchObject({ itemsChanged: 1, itemsFailed: 0 });
     expect(fs.existsSync(installed)).toBe(false);
   });

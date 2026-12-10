@@ -14,6 +14,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   FLEET_SUBSTRATE_CATALOG,
+  type BundledCatalogEntry,
   type CatalogEntry,
 } from "./catalog.js";
 import {
@@ -148,7 +149,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // Adding a service never changes this count.
     // +2 for the front door (fleet-change + fleet-changes.service) — 81 → 83.
     // +1 for try-app.sh (throwaway app copies for trying changes) — 83 → 84.
-    expect(FLEET_SUBSTRATE_CATALOG.length).toBe(84);
+    // +8 skill stand-ins (one per shipped skill) + skill-standins — 84 → 93.
+    expect(FLEET_SUBSTRATE_CATALOG.length).toBe(93);
   });
 
   it("Test 2: every bundled row's bundledPath starts with /app/fleet-substrate/skills/, /app/fleet-substrate/scripts/, or /app/fleet-substrate/user-onboarding/", () => {
@@ -171,8 +173,9 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // Prior to Phase 114 every row had a `~/`-relative installPath. Phase 114
     // introduces the `installMode: "system-root"` axis: rows so-marked write
     // to absolute paths under /etc/ instead. Split the invariant accordingly:
-    //   - user-home rows (default) → installPath must start with ~/.claude/skills/,
-    //     ~/.local/bin/, or ~/.config/systemd/user/ (existing invariant).
+    //   - user-home rows (default) → installPath must start with ~/fleet/skills/,
+    //     ~/.local/bin/, or ~/.config/systemd/user/ — or be a stand-in row's
+    //     ~/.claude/skills/<name>/SKILL.md.
     //   - system-root rows → installPath must start with /etc/ AND match the
     //     exact D-14 value /etc/claude-code/CLAUDE.md. There is exactly one
     //     such row today; if a future contributor adds a second system-root
@@ -191,8 +194,14 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
           `system-root installPath must match D-14 exact value`,
         ).toBe("/etc/claude-code/CLAUDE.md");
       } else {
+        const isStandin = entry.sourceKind === "bundled" && entry.standin !== undefined;
+        if (isStandin || entry.installPath.startsWith("~/.claude/")) {
+          expect(isStandin, `only stand-ins install into ~/.claude: ${entry.installPath}`).toBe(true);
+          expect(entry.installPath).toMatch(/^~\/\.claude\/skills\/[^/]+\/SKILL\.md$/);
+          continue;
+        }
         const ok =
-          entry.installPath.startsWith("~/.claude/skills/") ||
+          entry.installPath.startsWith("~/fleet/skills/") ||
           entry.installPath.startsWith("~/.local/bin/") ||
           entry.installPath.startsWith("~/.config/systemd/user/");
         expect(ok, `bad installPath: ${entry.installPath}`).toBe(true);
@@ -301,7 +310,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // +6 for the app starter's JSON API — 48 → 54.
     // -3 for the service skills, now in their service folders — 54 → 51.
     // +1 for try-app.sh — 51 → 52.
-    expect(skillRows.length).toBe(52);
+    // +8 skill stand-ins — 52 → 60.
+    expect(skillRows.length).toBe(60);
     // 18 helper scripts: agent-supervisor + wakeup-scheduler +
     // file-watch (4th ambient monitor) + fleet-status-sweep (Phase 92
     // batch sweep) + (usage-reporter / usage-report / claude-usage-collector
@@ -337,7 +347,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // + person-files (SessionStart hook — the About you files of an agent's people)
     // -3 for the service wrappers, now in their service folders — 26 → 23.
     // + fleet-change (the front door for changes to projects and apps) — 23 → 24.
-    expect(scriptRows.length).toBe(24);
+    // + skill-standins (keeps skill stand-ins in step) — 24 → 25.
+    expect(scriptRows.length).toBe(25);
     // user-onboarding files: agent-supervisor.service
     // + scheduled-agents-scheduler.service (this ship: move
     // scheduled-agents scheduler from in-process agent-supervisor child
@@ -354,13 +365,13 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     const idRows = skillRows.filter((e) =>
       e.bundledPath.startsWith("/app/fleet-substrate/skills/id/"),
     );
-    expect(idRows.length).toBe(1);
+    expect(idRows.length).toBe(2); // SKILL.md + its stand-in
 
     // agent-relay has 2 entries (SKILL.md + recv.sh)
     const agentRelayRows = skillRows.filter((e) =>
       e.bundledPath.startsWith("/app/fleet-substrate/skills/agent-relay/"),
     );
-    expect(agentRelayRows.length).toBe(2);
+    expect(agentRelayRows.length).toBe(3); // + its stand-in
 
     // Single-file skills each contribute one entry (backlog, bounty,
     // next-bounty, promote-to-coordinator all retired 2026-09-20; role
@@ -370,10 +381,10 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
       const rows = skillRows.filter((e) =>
         e.bundledPath.startsWith(`/app/fleet-substrate/skills/${slug}/`),
       );
-      expect(rows.length, `expected 1 row for skill ${slug}`).toBe(1);
-      expect(rows[0].bundledPath).toBe(
-        `/app/fleet-substrate/skills/${slug}/SKILL.md`,
-      );
+      expect(rows.length, `expected 1 row + stand-in for skill ${slug}`).toBe(2);
+      for (const row of rows) {
+        expect(row.bundledPath).toBe(`/app/fleet-substrate/skills/${slug}/SKILL.md`);
+      }
     }
 
     // All 10 scripts land under ~/.local/bin/
@@ -504,7 +515,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // folders — 86 → 80.
     // +2 for the front door (fleet-change + fleet-changes.service) — 80 → 82.
     // +1 for try-app.sh — 82 → 83.
-    expect(bundled.length).toBe(83);
+    // +8 skill stand-ins + skill-standins — 83 → 92.
+    expect(bundled.length).toBe(92);
     expect(runtime.length).toBe(1);
 
     // Every bundled row retains bundledPath under /app/fleet-substrate/
@@ -550,7 +562,7 @@ describe("retired substrate paths", () => {
 
   it("the /role skill is retired: no catalog row, and its install path is on the retired list", () => {
     expect(
-      FLEET_SUBSTRATE_CATALOG.some((e) => e.installPath.startsWith("~/.claude/skills/role/")),
+      FLEET_SUBSTRATE_CATALOG.some((e) => /^~\/(fleet|\.claude)\/skills\/role\//.test(e.installPath)),
     ).toBe(false);
     expect(RETIRED_SUBSTRATE_FILES).toContain(".claude/skills/role/SKILL.md");
     expect(RETIRED_SUBSTRATE_DIRS).toContain(".claude/skills/role");
@@ -570,5 +582,55 @@ describe("retired substrate paths", () => {
       }
     }
     expect(forPeople.sort()).toEqual(["call-me", "cleanup", "notify-me"]);
+  });
+});
+
+describe("skill stand-ins", () => {
+  const bundled = FLEET_SUBSTRATE_CATALOG.filter(
+    (e): e is BundledCatalogEntry => e.sourceKind === "bundled",
+  );
+  const skillNames = [
+    ...new Set(
+      bundled
+        .map((e) => /^~\/fleet\/skills\/([^/]+)\//.exec(e.installPath)?.[1])
+        .filter((n): n is string => !!n),
+    ),
+  ];
+
+  it("every shipped skill lands in ~/fleet/skills and nothing else lands in ~/.claude/skills but stand-ins", () => {
+    expect(skillNames.sort()).toEqual(
+      ["agent-relay", "app-development", "call-me", "cleanup", "desktop", "id", "notify-me", "sensor-development"],
+    );
+    for (const e of bundled.filter((r) => r.installPath.startsWith("~/.claude/skills/"))) {
+      expect(e.standin, `${e.slug} installs into ~/.claude/skills but isn't a stand-in`).toBeDefined();
+    }
+  });
+
+  it("each shipped skill has exactly one stand-in row, rendered from its real SKILL.md, listed after its real files", () => {
+    for (const name of skillNames) {
+      const standins = bundled.filter((e) => e.standin === name);
+      expect(standins, name).toHaveLength(1);
+      const [row] = standins;
+      expect(row.slug).toBe(`${name}-skill-standin`);
+      expect(row.installPath).toBe(`~/.claude/skills/${name}/SKILL.md`);
+      expect(row.bundledPath).toBe(`/app/fleet-substrate/skills/${name}/SKILL.md`);
+      expect(row.restartHook).toBeNull();
+      const at = FLEET_SUBSTRATE_CATALOG.indexOf(row);
+      const lastReal = Math.max(
+        ...FLEET_SUBSTRATE_CATALOG.map((e, i) => (e.installPath.startsWith(`~/fleet/skills/${name}/`) ? i : -1)),
+      );
+      expect(at, `${name} stand-in comes after its real files`).toBeGreaterThan(lastReal);
+    }
+  });
+
+  it("skill-standins installs as an executable bin script like the other python helpers", () => {
+    const row = bundled.find((e) => e.slug === "skill-standins");
+    expect(row).toMatchObject({
+      bundledPath: "/app/fleet-substrate/scripts/skill-standins.py",
+      installPath: "~/.local/bin/skill-standins",
+      restartHook: null,
+    });
+    const repoPath = bundledPathToRepoPath(row!.bundledPath);
+    if (existsSync(repoPath)) expect(statSync(repoPath).mode & 0o111).not.toBe(0);
   });
 });

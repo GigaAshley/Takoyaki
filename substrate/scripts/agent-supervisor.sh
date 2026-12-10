@@ -54,7 +54,7 @@ APPS_ARCHIVE_DIR="${AGENT_APPS_ARCHIVE_DIR:-$HOME/fleet/apps-archive}"
 # convo-scoped apps: app-units.sh owns how an app is run under systemd (install /
 # uninstall / stash / restore). Used to stop + stash a conversation's apps when the
 # identity retires and restore them when it is un-archived.
-APP_UNITS_SCRIPT="${AGENT_APP_UNITS_SCRIPT:-$HOME/.claude/skills/app-development/app-units.sh}"
+APP_UNITS_SCRIPT="${AGENT_APP_UNITS_SCRIPT:-$HOME/fleet/skills/app-development/app-units.sh}"
 # systemctl binary + user-systemd unit dir; env-overridable for test hermeticity (tests stub
 # the binary + unit dir).
 SYSTEMCTL_BIN="${AGENT_SYSTEMCTL_BIN:-systemctl}"
@@ -4890,6 +4890,30 @@ ensure_fleet_changes_up() {
   fi
 }
 
+# ---- skill stand-ins ----
+# Each skill's real copy lives in ~/fleet/skills/<name>/; the harness's skills folder holds only a
+# stand-in pointing at it. `skill-standins sweep` keeps the stand-ins in step and moves any real
+# skill found in the harness's folder into the fleet folder. Run in the foreground under a timeout
+# so a hung sweep can't stall the pass; its lines go to the log, and a failure is only logged.
+SKILL_STANDINS_BIN="${AGENT_SKILL_STANDINS_BIN:-$HOME/.local/bin/skill-standins}"
+SKILL_STANDINS_TIMEOUT_SECS="${AGENT_SKILL_STANDINS_TIMEOUT_SECS:-60}"
+
+sweep_skill_standins() {
+  [ "${DRY_RUN:-0}" = 1 ] && return 0
+  [ -f "$SKILL_STANDINS_BIN" ] || return 0
+  local out line rc=0
+  out="$(timeout -k 5 "$SKILL_STANDINS_TIMEOUT_SECS" python3 "$SKILL_STANDINS_BIN" sweep 2>&1)" || rc=$?
+  while IFS= read -r line; do
+    [ -n "$line" ] && log "$line"
+  done <<< "$out"
+  if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+    log "ERROR: skill stand-ins: sweep didn't finish within ${SKILL_STANDINS_TIMEOUT_SECS}s — stopped it; next pass tries again"
+  elif [ "$rc" -ne 0 ]; then
+    log "ERROR: skill stand-ins: sweep failed (exit $rc) — next pass tries again"
+  fi
+  return 0
+}
+
 reconcile() {
   rotate_if_big "$METRICS_LOG"                     # keep the append-only jsonl logs bounded
   rotate_if_big "$MEM_SAMPLES_LOG"
@@ -4899,6 +4923,7 @@ reconcile() {
   snapshot_procs                                   # one ps per tick; remind_background_work finds each claude's child shells from it.
   snapshot_ambient_monitors                        # one ps per tick; repair_ambient_monitor reads from AMBIENT_MONITOR_SNAPSHOT.
   ensure_fleet_changes_up                          # the front door's listener (fleet-changes.service) is running
+  sweep_skill_standins                             # every fleet skill has a correct stand-in in ~/.claude/skills; stray real skills moved into ~/fleet/skills
   run_archive_scan_if_due                          # Phase 94: daily archive-scan branch (24h gate; fast-path no-op on most ticks)
   bounce_old_notes                                 # notes left the old way: never carried out — removed and answered with the command to use
   finish_archiving_identities                      # claimed agent archives: stop the agent, switch its chat account off, move its folder (retried until done)

@@ -454,9 +454,9 @@ test_T_M7_no_roles_key_keeps_running() {
   local name="singname"
   seed_multi_role_fixture "$name" "role: singrole
 project: solo" singrole
-  mkdir -p "$HOME_DIR/fleet/projects/solo" "$HOME_DIR/.claude/skills/id"
+  mkdir -p "$HOME_DIR/fleet/projects/solo" "$HOME_DIR/fleet/skills/id"
   printf -- '---\ndisplayName: solo\n---\n\nproject body\n' > "$HOME_DIR/fleet/projects/solo/project.md"
-  printf '# id skill\n' > "$HOME_DIR/.claude/skills/id/SKILL.md"
+  printf '# id skill\n' > "$HOME_DIR/fleet/skills/id/SKILL.md"
   local bdir="$IDENT_DIR/file-watch"
   launch_watcher "$HOME_DIR" "$IDENT_DIR"
   local b
@@ -480,7 +480,7 @@ project: solo" singrole
   if ! wait_for_stdout_match '📝 \[project-file: solo\] .*project body edited' "$OUT_LOG"; then
     fail "T-M7: project edit not emitted; out=$(cat "$OUT_LOG"); err=$(cat "$ERR_LOG")"; return
   fi
-  atomic_write "$HOME_DIR/.claude/skills/id/SKILL.md" "# id skill (edited)
+  atomic_write "$HOME_DIR/fleet/skills/id/SKILL.md" "# id skill (edited)
 "
   if ! wait_for_stdout_match 'id skill \(edited\)' "$OUT_LOG"; then
     fail "T-M7: id skill edit not emitted; out=$(cat "$OUT_LOG"); err=$(cat "$ERR_LOG")"; return

@@ -319,9 +319,9 @@ everything else.
    the sidebar tile (or the chip and Apps tab) shows.
 4. **Run the create helper:**
 
-       bash ~/.claude/skills/app-development/create-app.sh <slug> "<title>"                 # sidebar app
-       bash ~/.claude/skills/app-development/create-app.sh --conversation <slug> "<title>"  # conversation app
-       bash ~/.claude/skills/app-development/create-app.sh --project <slug> "<title>"       # project app
+       bash ~/fleet/skills/app-development/create-app.sh <slug> "<title>"                 # sidebar app
+       bash ~/fleet/skills/app-development/create-app.sh --conversation <slug> "<title>"  # conversation app
+       bash ~/fleet/skills/app-development/create-app.sh --project <slug> "<title>"       # project app
 
    That does the whole scaffold-plus-install cycle. Log tail from the helper
    tells you the assigned port, confirms the app answers and (for a
@@ -409,7 +409,7 @@ everything else.
 
    1. **Pick a color.** List the palette and what the other apps use:
 
-          bash ~/.claude/skills/app-development/make-icon.sh colors <slug>
+          bash ~/fleet/skills/app-development/make-icon.sh colors <slug>
 
       Choose a free color that suits the app (green for shopping, teal for
       money, …). Only when every color is taken, reuse whichever fits best.
@@ -419,7 +419,7 @@ everything else.
    2. **Draft it.** Name the symbol in a few plain words — one object that
       says what the app is ("a shopping basket", "a stopwatch", "a bell"):
 
-          bash ~/.claude/skills/app-development/make-icon.sh draft <slug> <color> "<symbol>"
+          bash ~/fleet/skills/app-development/make-icon.sh draft <slug> <color> "<symbol>"
 
    3. **Look at the preview before accepting.** Read the preview image the
       draft step prints — never accept a draft unseen. It passes only if the
@@ -430,7 +430,7 @@ everything else.
    4. **Accept it.** Installs it as `icon.webp`, links the favicon, rebuilds
       and restarts:
 
-          bash ~/.claude/skills/app-development/make-icon.sh accept <slug>
+          bash ~/fleet/skills/app-development/make-icon.sh accept <slug>
 
    Rules:
 
@@ -498,12 +498,12 @@ changes are made on a copy (§ Editing an existing app).
 If asked to modify an existing app:
 
 1. **Find it.** `ls ~/fleet/apps/` for sidebar apps, `ls ~/fleet/projects/*/apps/`
-   for project apps, `ls ~/fleet/identities/<you>/apps/` for your conversation apps; `bash ~/.claude/skills/app-development/app-units.sh find <slug>`
+   for project apps, `ls ~/fleet/identities/<you>/apps/` for your conversation apps; `bash ~/fleet/skills/app-development/app-units.sh find <slug>`
    prints any app's folder.
 2. **Back it up FIRST.** Before any editing that could corrupt data or lose
    work:
 
-       bash ~/.claude/skills/app-development/backup-app.sh <slug>
+       bash ~/fleet/skills/app-development/backup-app.sh <slug>
 
    The snapshot lands in `~/fleet/apps-backups/<slug>-<timestamp>/`. If the
    edit goes sideways, you can `cp -r` the snapshot back and restart the
@@ -515,7 +515,7 @@ If asked to modify an existing app:
    applies new migrations to it. So the change is made and tried on a
    throwaway copy (its code plus a consistent snapshot of its data):
 
-       bash ~/.claude/skills/app-development/try-app.sh copy <slug>
+       bash ~/fleet/skills/app-development/try-app.sh copy <slug>
 
    It prints the copy's folder. Work there, not in the app's folder. If the
    app does anything on its own (timers, reminders, calls to other apps,
@@ -531,15 +531,15 @@ If asked to modify an existing app:
    Migrations are additive and immutable.
 6. **Run the copy and make sure it works** (§ Make sure it works):
 
-       bash ~/.claude/skills/app-development/try-app.sh run <slug>
+       bash ~/fleet/skills/app-development/try-app.sh run <slug>
 
    It builds and starts the copy (run it again to restart it) and prints its
    address. Use what you changed in your desktop browser. Sidebar and
    project apps get the second look for anything more than a small change.
 7. **Apply it to the real app** once it works:
 
-       bash ~/.claude/skills/app-development/try-app.sh apply <slug>
-       bash ~/.claude/skills/app-development/try-app.sh stop <slug>
+       bash ~/fleet/skills/app-development/try-app.sh apply <slug>
+       bash ~/fleet/skills/app-development/try-app.sh stop <slug>
 
    `apply` brings the copy's code — never its data — into the app, builds
    it and restarts it; a new migration runs on the real data at this point.
@@ -631,7 +631,7 @@ An agent that needs an app's data — reading the shopping list, adding a
 reminder — uses its API, never its database. Writing to another app's
 `db.sqlite` skips its checks and logic and breaks when its schema changes.
 
-    PORT=$(bash ~/.claude/skills/app-development/app-units.sh port <slug>)
+    PORT=$(bash ~/fleet/skills/app-development/app-units.sh port <slug>)
     curl -s 127.0.0.1:$PORT/api/openapi.json        # what it can do
     curl -s -X POST 127.0.0.1:$PORT/api/todos -H 'content-type: application/json' -d '{"text":"…"}'
 
@@ -685,7 +685,7 @@ Common commands:
 - **Status:** `systemctl --user status app-<slug>` (`inactive` = asleep or
   stopped; `failed` = crash loop, look at the logs)
 - **Tail logs:** `journalctl --user -u app-<slug> -f`
-- **Public port:** `bash ~/.claude/skills/app-development/app-units.sh port <slug>`
+- **Public port:** `bash ~/fleet/skills/app-development/app-units.sh port <slug>`
 
 If `systemctl --user` fails with `Failed to connect to bus`, your shell is
 missing the user-bus env — prefix the command with
@@ -965,7 +965,7 @@ what you're doing — surprises here are worse than a moment of confirmation.
 - **Where's the database?** `<app-dir>/db.sqlite` (`app-units.sh find <slug>`
   prints `<app-dir>`). Inspect with `sqlite3 <app-dir>/db.sqlite '.tables'`.
 - **What port did my app get?**
-  `bash ~/.claude/skills/app-development/app-units.sh port <slug>` prints the
+  `bash ~/fleet/skills/app-development/app-units.sh port <slug>` prints the
   public port (the one the server and `curl` use; the app itself listens on
   public + 10000). Or
   check the create-app helper's output when you ran it.

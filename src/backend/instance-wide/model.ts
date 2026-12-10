@@ -4,11 +4,13 @@
  * An instance-wide item is a whole skill folder or a whole role folder whose
  * master copy lives in the app's data volume. Every fleet-substrate machine
  * holds a copy at the same place agents already use (skills in
- * ~/.claude/skills/<name>, roles in ~/fleet/roles/<name>), and the sync
- * engine (engine.ts) keeps those copies in step with the master.
+ * ~/fleet/skills/<name>, with a stand-in in ~/.claude/skills/<name>; roles in
+ * ~/fleet/roles/<name>), and the sync engine (engine.ts) keeps those copies
+ * in step with the master.
  *
  * Shape: .planning/shapes/shape-instance-wide-roles-and-skills.md
  */
+import { FLEET_SKILLS_REL, HARNESS_SKILLS_REL } from "../utils/skill-standin.js";
 
 export type ItemKind = "skill" | "role";
 
@@ -43,7 +45,12 @@ export function isValidItemName(v: unknown): v is string {
 
 /** Folder of an item on a host, relative to that host's $HOME. */
 export function hostRelDir(kind: ItemKind, name: string): string {
-  return kind === "skill" ? `.claude/skills/${name}` : `fleet/roles/${name}`;
+  return kind === "skill" ? `${FLEET_SKILLS_REL}/${name}` : `fleet/roles/${name}`;
+}
+
+/** Folder of a skill's stand-in on a host, relative to that host's $HOME. */
+export function standinRelDir(name: string): string {
+  return `${HARNESS_SKILLS_REL}/${name}`;
 }
 
 /**

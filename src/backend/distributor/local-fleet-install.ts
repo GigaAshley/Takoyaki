@@ -20,7 +20,7 @@
  * `spawn-requests/scan-orchestrator.ts` and `agent-services/engine/scan-orchestrator.ts`:
  *   - The container has the host's user-home bind-mounted at
  *     `getLocalHomeRoot()` (=`HOME_HOST_DIR`, typically `/host-home`), so
- *     writes to `<home-root>/.claude/skills/…`, `<home-root>/.local/bin/…`,
+ *     writes to `<home-root>/fleet/skills/…`, `<home-root>/.local/bin/…`,
  *     `<home-root>/.config/systemd/user/…` land at the same paths a
  *     `~/…`-based SSH push would touch on the local host's filesystem.
  *   - Prior to the 2026-09-18 fix this used `path.dirname(IDENTITIES_HOST_DIR)`
@@ -100,7 +100,7 @@ import { randomBytes } from "crypto";
 import { execFile as execFileCb } from "child_process";
 import { promisify } from "util";
 import { systemLogger } from "../utils/logger.js";
-import { computeInstallMode } from "./sweep-logic.js";
+import { computeInstallMode, rowSource } from "./sweep-logic.js";
 import type { CatalogEntry } from "./catalog.js";
 import type { BootstrapResult } from "./run-bootstrap.js";
 import {
@@ -125,6 +125,7 @@ import {
   RETIRED_DISTRIBUTED_SKILL_MARKER_RE,
 } from "./run-bootstrap.js";
 import { migrateRolesKeyUnder } from "./roles-key-migration.js";
+import { FLEET_SKILLS_REL, HARNESS_SKILLS_REL } from "../utils/skill-standin.js";
 import { migrateRoleSkillsUnder, logRoleSkillsMigration } from "./role-skills-migration.js";
 
 /**
@@ -195,8 +196,8 @@ export interface LocalInstallResult {
  * Return the local user-home root — the container path where the host's
  * `~/` is bind-mounted. In production: `/host-home` (via `HOME_HOST_DIR`).
  * In dev: `os.homedir()`. This is the directory whose contents map 1:1
- * onto the host user-home, so `~/.claude/skills/foo/SKILL.md` on the host
- * is `<home-root>/.claude/skills/foo/SKILL.md` inside the container.
+ * onto the host user-home, so `~/fleet/skills/foo/SKILL.md` on the host
+ * is `<home-root>/fleet/skills/foo/SKILL.md` inside the container.
  *
  * Distinct from local-fleet-scan.ts's `getLocalFleetRoot()`, which returns
  * the *fleet* root (`~/fleet`) — a subdirectory of this one.
@@ -682,12 +683,18 @@ async function removeRetiredSubstrateFilesLocally(host: {
   }
   // A retired skill's name may since be someone's own skill: only the
   // shipped copy (still marked distributed) goes.
-  for (const name of RETIRED_DISTRIBUTED_SKILLS) {
-    const skillMd = path.join(homeRoot, ".claude/skills", name, "SKILL.md");
+  // Its stand-in (or an older shipped real copy) goes once no real copy is
+  // left in the fleet folder.
+  const isShipped = async (skillMd: string): Promise<boolean> => {
     const text = await fs.readFile(skillMd, "utf-8").catch(() => null);
-    if (text !== null && RETIRED_DISTRIBUTED_SKILL_MARKER_RE.test(text.replace(/\r/g, ""))) {
-      await unlinkQuiet("unlink_retired_skill", skillMd);
-    }
+    return text !== null && RETIRED_DISTRIBUTED_SKILL_MARKER_RE.test(text.replace(/\r/g, ""));
+  };
+  for (const name of RETIRED_DISTRIBUTED_SKILLS) {
+    const realMd = path.join(homeRoot, FLEET_SKILLS_REL, name, "SKILL.md");
+    if (await isShipped(realMd)) await unlinkQuiet("unlink_retired_skill", realMd);
+    const standinMd = path.join(homeRoot, HARNESS_SKILLS_REL, name, "SKILL.md");
+    const realLeft = await fs.stat(realMd).then(() => true, () => false);
+    if (!realLeft && (await isShipped(standinMd))) await unlinkQuiet("unlink_retired_skill", standinMd);
   }
   for (const rel of RETIRED_SUBSTRATE_TREES) {
     const target = path.join(homeRoot, rel);
@@ -708,7 +715,10 @@ async function removeRetiredSubstrateFilesLocally(host: {
     }
   };
   for (const rel of RETIRED_SUBSTRATE_DIRS) await rmdirIfEmpty(path.join(homeRoot, rel));
-  for (const name of RETIRED_DISTRIBUTED_SKILLS) await rmdirIfEmpty(path.join(homeRoot, ".claude/skills", name));
+  for (const name of RETIRED_DISTRIBUTED_SKILLS) {
+    await rmdirIfEmpty(path.join(homeRoot, FLEET_SKILLS_REL, name));
+    await rmdirIfEmpty(path.join(homeRoot, HARNESS_SKILLS_REL, name));
+  }
   // The context watch goes only once the installed ambient-monitor no longer
   // starts it (see CONTEXT_WATCH_RETIRED in run-bootstrap.ts).
   let monitorStillStartsIt = false;
@@ -907,7 +917,7 @@ export async function installFleetSubstrateLocally(
               ? null
               : { bytes: runtimeBytes, mode: 0o644 };
         } else {
-          bundledResult = await deps.readBundledBytes(entry.bundledPath);
+          bundledResult = rowSource(entry, await deps.readBundledBytes(entry.bundledPath));
         }
 
         // ---- Runtime removal branch (D-16 mirror) ----
@@ -917,7 +927,7 @@ export async function installFleetSubstrateLocally(
           // A withdrawn service file is removed only if it's ours, byte for
           // byte: a file of the same name someone else put there stays.
           if (withdrawn && entry.sourceKind === "bundled") {
-            const ours = await deps.readBundledBytes(entry.bundledPath).catch(() => null);
+            const ours = rowSource(entry, await deps.readBundledBytes(entry.bundledPath).catch(() => null));
             const installed = await readInstalledBytesLocal(finalPath);
             if (!ours || installed.readOk !== true || !installed.bytes || !installed.bytes.equals(ours.bytes)) continue;
           }

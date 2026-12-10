@@ -4,7 +4,8 @@
  *
  * A service is one folder under `services/<name>/`:
  *   service.ts      default-exports `defineService({ name: "<name>", ... })`
- *   skill/          optional; installed to ~/.claude/skills/<name>/ on hosts
+ *   skill/          optional; installed to ~/fleet/skills/<name>/ on hosts
+ *                   (with its stand-in in ~/.claude/skills/<name>/)
  *   bin/            optional; each file installed to ~/.local/bin/<file>
  * Nothing else in the app names a service. See README.md. (Identity
  * reactivate rides the same requests but is the app's own machinery,

@@ -142,7 +142,7 @@ describe("AW1 — atomic-write semantics", () => {
       slug: "test-file",
       sourceKind: "bundled",
       bundledPath: "/app/fleet-substrate/skills/foo/SKILL.md",
-      installPath: "~/.claude/skills/foo/SKILL.md",
+      installPath: "~/fleet/skills/foo/SKILL.md",
       restartHook: null,
     };
 
@@ -164,7 +164,7 @@ describe("AW1 — atomic-write semantics", () => {
     expect(result.itemsFailed).toBe(0);
 
     // Final path expansion: ~/.claude/... → <tmpRoot>/.claude/...
-    const finalPath = path.join(tmpRoot, ".claude/skills/foo/SKILL.md");
+    const finalPath = path.join(tmpRoot, "fleet/skills/foo/SKILL.md");
 
     // The final path must NEVER be the target of a direct writeFile.
     for (const call of writeFileSpy.mock.calls) {
@@ -223,7 +223,7 @@ describe("CM1 — chmod correctness (executable vs 0644)", () => {
       slug: "data-file",
       sourceKind: "bundled",
       bundledPath: "/app/fleet-substrate/skills/foo/SKILL.md",
-      installPath: "~/.claude/skills/foo/SKILL.md",
+      installPath: "~/fleet/skills/foo/SKILL.md",
       restartHook: null,
     };
 
@@ -232,7 +232,7 @@ describe("CM1 — chmod correctness (executable vs 0644)", () => {
       readBundledBytes: makeBundledReader({ [entry.bundledPath]: bundled }),
     });
 
-    const finalPath = path.join(tmpRoot, ".claude/skills/foo/SKILL.md");
+    const finalPath = path.join(tmpRoot, "fleet/skills/foo/SKILL.md");
     const stat = await fs.stat(finalPath);
     expect(stat.mode & 0o777).toBe(0o644);
   });
@@ -250,12 +250,12 @@ describe("HS1 — hash-skip parity (bytes-match → no writeFile, no rename, no 
       slug: "stable",
       sourceKind: "bundled",
       bundledPath: "/app/fleet-substrate/skills/foo/SKILL.md",
-      installPath: "~/.claude/skills/foo/SKILL.md",
+      installPath: "~/fleet/skills/foo/SKILL.md",
       restartHook: null,
     };
 
     // Pre-plant the installed file so bytes match on first sweep.
-    const finalPath = path.join(tmpRoot, ".claude/skills/foo/SKILL.md");
+    const finalPath = path.join(tmpRoot, "fleet/skills/foo/SKILL.md");
     await fs.mkdir(path.dirname(finalPath), { recursive: true });
     await fs.writeFile(finalPath, bytes);
     await fs.chmod(finalPath, 0o644);
@@ -297,7 +297,7 @@ describe("NT1 — never-throw on FS error", () => {
       slug: "missing",
       sourceKind: "bundled",
       bundledPath: "/app/fleet-substrate/skills/missing/SKILL.md",
-      installPath: "~/.claude/skills/missing/SKILL.md",
+      installPath: "~/fleet/skills/missing/SKILL.md",
       restartHook: null,
     };
 
@@ -318,7 +318,7 @@ describe("NT1 — never-throw on FS error", () => {
       slug: "eacces",
       sourceKind: "bundled",
       bundledPath: "/app/fleet-substrate/skills/foo/SKILL.md",
-      installPath: "~/.claude/skills/foo/SKILL.md",
+      installPath: "~/fleet/skills/foo/SKILL.md",
       restartHook: null,
     };
 
@@ -348,7 +348,7 @@ describe("NT1 — never-throw on FS error", () => {
       slug: "eexist-race",
       sourceKind: "bundled",
       bundledPath: "/app/fleet-substrate/skills/foo/SKILL.md",
-      installPath: "~/.claude/skills/foo/SKILL.md",
+      installPath: "~/fleet/skills/foo/SKILL.md",
       restartHook: null,
     };
 
@@ -458,7 +458,7 @@ describe("RH1 — restart-hook fires after changed items", () => {
       slug: "no-hook",
       sourceKind: "bundled",
       bundledPath: "/app/fleet-substrate/skills/foo/SKILL.md",
-      installPath: "~/.claude/skills/foo/SKILL.md",
+      installPath: "~/fleet/skills/foo/SKILL.md",
       restartHook: null,
     };
 
@@ -1061,22 +1061,35 @@ describe("BR2 — bootstrap patches settings.json + runs gsd-context-monitor cle
     await expect(fs.access(path.join(tmpRoot, ".claude/skills"))).resolves.toBeUndefined();
   });
 
-  it("retired queue skill: the shipped copy goes, someone's own queue skill stays", async () => {
+  it("retired queue skill: the shipped copy and its stand-in go, someone's own queue skill stays", async () => {
     process.env.SKYNET_PUBLIC_URL = "https://skynet.example.com";
-    const queueDir = path.join(tmpRoot, ".claude/skills/queue");
-    await fs.mkdir(queueDir, { recursive: true });
-    await fs.writeFile(path.join(queueDir, "SKILL.md"), "---\nname: queue\ndistributed: true\n---\n");
+    const realDir = path.join(tmpRoot, "fleet/skills/queue");
+    const standinDir = path.join(tmpRoot, ".claude/skills/queue");
+    await fs.mkdir(realDir, { recursive: true });
+    await fs.mkdir(standinDir, { recursive: true });
+    await fs.writeFile(path.join(realDir, "SKILL.md"), "---\nname: queue\ndistributed: true\n---\n");
+    await fs.writeFile(
+      path.join(standinDir, "SKILL.md"),
+      "---\nname: queue\ndistributed: true\nfleet-skill: stand-in\n---\npointer\n",
+    );
     let { bootstrapFleetSubstrateLocally } = await importFresh();
     let result = await bootstrapFleetSubstrateLocally(host);
     expect(result.hadError).toBe(false);
-    await expect(fs.access(queueDir)).rejects.toThrow();
+    await expect(fs.access(realDir)).rejects.toThrow();
+    await expect(fs.access(standinDir)).rejects.toThrow();
 
-    await fs.mkdir(queueDir, { recursive: true });
-    await fs.writeFile(path.join(queueDir, "SKILL.md"), "---\nname: queue\ndescription: mine\n---\n");
+    await fs.mkdir(realDir, { recursive: true });
+    await fs.mkdir(standinDir, { recursive: true });
+    await fs.writeFile(path.join(realDir, "SKILL.md"), "---\nname: queue\ndescription: mine\n---\n");
+    await fs.writeFile(
+      path.join(standinDir, "SKILL.md"),
+      "---\nname: queue\ndescription: mine\nfleet-skill: stand-in\n---\npointer\n",
+    );
     ({ bootstrapFleetSubstrateLocally } = await importFresh());
     result = await bootstrapFleetSubstrateLocally(host);
     expect(result.hadError).toBe(false);
-    await expect(fs.readFile(path.join(queueDir, "SKILL.md"), "utf-8")).resolves.toContain("description: mine");
+    await expect(fs.readFile(path.join(realDir, "SKILL.md"), "utf-8")).resolves.toContain("description: mine");
+    await expect(fs.readFile(path.join(standinDir, "SKILL.md"), "utf-8")).resolves.toContain("description: mine");
   });
 
   it("retired substrate cleanup: folder with hand-added files is kept (only SKILL.md removed)", async () => {
@@ -1521,7 +1534,7 @@ describe("Structured logging convention (operation: local_fleet_install_* / loca
       slug: "logtest",
       sourceKind: "bundled",
       bundledPath: "/app/fleet-substrate/skills/foo/SKILL.md",
-      installPath: "~/.claude/skills/foo/SKILL.md",
+      installPath: "~/fleet/skills/foo/SKILL.md",
       restartHook: null,
     };
 
@@ -1549,7 +1562,7 @@ describe("Structured logging convention (operation: local_fleet_install_* / loca
       slug: "logfail",
       sourceKind: "bundled",
       bundledPath: "/app/fleet-substrate/skills/foo/SKILL.md",
-      installPath: "~/.claude/skills/foo/SKILL.md",
+      installPath: "~/fleet/skills/foo/SKILL.md",
       restartHook: null,
     };
 
@@ -1763,5 +1776,40 @@ describe("BR5 — bootstrap converts runbooks into role skills", () => {
     expect(again.roleSkillsMigrationOk).toBe(true);
     expect(await activityLogs("info")).toHaveLength(0);
     expect(await activityLogs("warn")).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Skill stand-in rows
+// ---------------------------------------------------------------------------
+
+describe("skill stand-in rows", () => {
+  it("install the real SKILL.md in the fleet folder and its rendered stand-in in the harness folder, then sit still", async () => {
+    const { renderStandin } = await import("../utils/skill-standin.js");
+    const real = Buffer.from("---\nname: foo\ndescription: Foo things\n---\nThe real text.\n");
+    const bundledPath = "/app/fleet-substrate/skills/foo/SKILL.md";
+    const rows: CatalogEntry[] = [
+      { slug: "foo-skill", sourceKind: "bundled", bundledPath, installPath: "~/fleet/skills/foo/SKILL.md", restartHook: null },
+      {
+        slug: "foo-skill-standin",
+        sourceKind: "bundled",
+        bundledPath,
+        installPath: "~/.claude/skills/foo/SKILL.md",
+        standin: "foo",
+        restartHook: null,
+      },
+    ];
+    const deps = { readBundledBytes: makeBundledReader({ [bundledPath]: { bytes: real, mode: 0o755 } }) };
+    const { installFleetSubstrateLocally } = await importFresh();
+
+    const first = await installFleetSubstrateLocally(host, catalogOf(rows), deps);
+    expect(first).toMatchObject({ itemsChecked: 2, itemsChanged: 2, itemsFailed: 0 });
+    await expect(fs.readFile(path.join(tmpRoot, "fleet/skills/foo/SKILL.md"))).resolves.toEqual(real);
+    const standinPath = path.join(tmpRoot, ".claude/skills/foo/SKILL.md");
+    await expect(fs.readFile(standinPath, "utf-8")).resolves.toBe(renderStandin("foo", real.toString("utf-8")));
+    expect((await fs.stat(standinPath)).mode & 0o777).toBe(0o644);
+
+    const second = await installFleetSubstrateLocally(host, catalogOf(rows), deps);
+    expect(second).toMatchObject({ itemsChanged: 0, itemsFailed: 0 });
   });
 });

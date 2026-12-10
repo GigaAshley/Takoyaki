@@ -70,7 +70,7 @@ describe("writeInstalledBytesWithMode", () => {
 
     const result = await writeInstalledBytesWithMode(
       channel,
-      "~/.claude/skills/id/SKILL.md",
+      "~/fleet/skills/id/SKILL.md",
       bytes,
       0o644,
     );
@@ -117,7 +117,7 @@ describe("writeInstalledBytesWithMode", () => {
 
     const result = await writeInstalledBytesWithMode(
       channel,
-      "~/.claude/skills/large/blob.bin",
+      "~/fleet/skills/large/blob.bin",
       bytes,
       0o644,
     );
@@ -162,7 +162,7 @@ describe("writeInstalledBytesWithMode", () => {
   it("Test 7: installPath tilde expansion — command references the install path with a shell-expandable tilde prefix", async () => {
     const { channel, exec } = makeChannel(async () => "__WRITE_OK__");
     const bytes = Buffer.from("y");
-    const installPath = "~/.claude/skills/id/SKILL.md";
+    const installPath = "~/fleet/skills/id/SKILL.md";
 
     await writeInstalledBytesWithMode(channel, installPath, bytes, 0o644);
 
@@ -170,10 +170,10 @@ describe("writeInstalledBytesWithMode", () => {
     // The tilde-preservation fix (phase-72 BLOCKER) emits `~/` UNQUOTED so
     // the remote shell expands it, followed by the rest of the path
     // shell-single-quoted for safety. So the command contains the sequence
-    // `~/'.claude/skills/id/SKILL.md'`. The alternative `$HOME/...` form is
+    // `~/'fleet/skills/id/SKILL.md'`. The alternative `$HOME/...` form is
     // still accepted for forward-compat.
-    const hasTildeQuoted = cmd.includes("~/'.claude/skills/id/SKILL.md'");
-    const hasHome = cmd.includes("$HOME/.claude/skills/id/SKILL.md");
+    const hasTildeQuoted = cmd.includes("~/'fleet/skills/id/SKILL.md'");
+    const hasHome = cmd.includes("$HOME/fleet/skills/id/SKILL.md");
     expect(hasTildeQuoted || hasHome).toBe(true);
   });
 
@@ -183,25 +183,25 @@ describe("writeInstalledBytesWithMode", () => {
 
     await writeInstalledBytesWithMode(
       channel,
-      "~/.claude/skills/id/SKILL.md",
+      "~/fleet/skills/id/SKILL.md",
       bytes,
       0o644,
     );
 
     const cmd = exec.mock.calls[0][0] as string;
     expect(cmd).toContain("mkdir -p");
-    // Parent dir path with the tilde-preservation fix: `~/'.claude/skills/id'`
+    // Parent dir path with the tilde-preservation fix: `~/'fleet/skills/id'`
     // (unquoted `~/` prefix, single-quoted remainder). `$HOME` form accepted
     // as a forward-compat alternative.
-    const hasParentTildeQuoted = cmd.includes("~/'.claude/skills/id'");
-    const hasParentHome = cmd.includes("$HOME/.claude/skills/id");
+    const hasParentTildeQuoted = cmd.includes("~/'fleet/skills/id'");
+    const hasParentHome = cmd.includes("$HOME/fleet/skills/id");
     expect(hasParentTildeQuoted || hasParentHome).toBe(true);
   });
 
   it("Test 8b: tilde-preservation — no `'~/` literal (single-quoted tilde-slash) appears in the write command for a catalog-shaped path", async () => {
     // BLOCKER regression (phase-72 code review): the previous implementation
-    // wrapped `~/.claude/skills/id/SKILL.md` in shellSingleQuote(...) producing
-    // `'~/.claude/skills/id/SKILL.md'`. Shell tilde expansion does NOT run
+    // wrapped `~/fleet/skills/id/SKILL.md` in shellSingleQuote(...) producing
+    // `'~/fleet/skills/id/SKILL.md'`. Shell tilde expansion does NOT run
     // inside single quotes, so the remote shell would create a literal `~`
     // directory in cwd (typically $HOME) instead of writing into $HOME. This
     // test asserts the emitted command NEVER contains the single-quote-tilde-
@@ -211,7 +211,7 @@ describe("writeInstalledBytesWithMode", () => {
 
     await writeInstalledBytesWithMode(
       channel,
-      "~/.claude/skills/id/SKILL.md",
+      "~/fleet/skills/id/SKILL.md",
       bytes,
       0o644,
     );
@@ -231,7 +231,7 @@ describe("writeInstalledBytesWithMode", () => {
     // (base64 -w0 '<path>') which also embeds the install path.
     const { channel, exec } = makeChannel(async () => "__READ_ENOENT__");
 
-    await readInstalledBytes(channel, "~/.claude/skills/id/SKILL.md");
+    await readInstalledBytes(channel, "~/fleet/skills/id/SKILL.md");
 
     const cmd = exec.mock.calls[0][0] as string;
     expect(cmd).not.toContain("'~/");
@@ -294,7 +294,7 @@ describe("writeInstalledBytesWithMode — installMode branching (Phase 114 Plan 
 
     await writeInstalledBytesWithMode(
       channel,
-      "~/.claude/skills/x",
+      "~/fleet/skills/x",
       bytes,
       0o755,
     );
@@ -317,7 +317,7 @@ describe("writeInstalledBytesWithMode — installMode branching (Phase 114 Plan 
 
     await writeInstalledBytesWithMode(
       channel,
-      "~/.claude/skills/x",
+      "~/fleet/skills/x",
       bytes,
       0o644,
       { installMode: "user-home" },

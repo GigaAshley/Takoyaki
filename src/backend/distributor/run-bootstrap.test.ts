@@ -485,9 +485,13 @@ describe("runBootstrapForHost", () => {
     for (const rel of RETIRED_SUBSTRATE_DIRS) {
       expect(cleanupCmd).toContain(`rmdir "$HOME/${rel}" 2>/dev/null || true`);
     }
-    // A retired skill's SKILL.md goes only while it's still the shipped copy.
+    // A retired skill's SKILL.md goes only while it's still the shipped copy;
+    // its stand-in only once no real copy is left.
     expect(cleanupCmd).toContain(
-      `if grep -qs '^distributed: *true[[:blank:]]*$' "$HOME/.claude/skills/queue"/SKILL.md; then rm -f "$HOME/.claude/skills/queue"/SKILL.md; fi`,
+      `if grep -qs '^distributed: *true[[:blank:]]*$' "$HOME/fleet/skills/queue"/SKILL.md; then rm -f "$HOME/fleet/skills/queue"/SKILL.md; fi`,
+    );
+    expect(cleanupCmd).toContain(
+      `if [ ! -e "$HOME/fleet/skills/queue"/SKILL.md ] && grep -qs '^distributed: *true[[:blank:]]*$' "$HOME/.claude/skills/queue"/SKILL.md; then rm -f "$HOME/.claude/skills/queue"/SKILL.md; fi`,
     );
     expect(cleanupCmd).not.toContain(`rm -f "$HOME/.claude/skills/queue/SKILL.md"`);
     // Recursive delete only for the explicitly whole-tree retirements —
@@ -524,6 +528,34 @@ describe("runBootstrapForHost", () => {
       expect(run(home).trimEnd().endsWith("__CLEANUP_OK__")).toBe(true);
       await expect(fsp.access(nodePath.join(roleDir, "SKILL.md"))).rejects.toThrow();
       await expect(fsp.readFile(nodePath.join(roleDir, "notes.md"), "utf-8")).resolves.toBe("keep me");
+
+      // (3b) retired distributed skill (queue): the shipped real copy in
+      //      ~/fleet/skills and its stand-in both go, with their folders...
+      const queueReal = nodePath.join(home, "fleet/skills/queue");
+      const queueStandin = nodePath.join(home, ".claude/skills/queue");
+      const shipped = "---\nname: queue\ndistributed: true\n---\nbody\n";
+      await fsp.mkdir(queueReal, { recursive: true });
+      await fsp.mkdir(queueStandin, { recursive: true });
+      await fsp.writeFile(nodePath.join(queueReal, "SKILL.md"), shipped);
+      await fsp.writeFile(
+        nodePath.join(queueStandin, "SKILL.md"),
+        "---\nname: queue\ndistributed: true\nfleet-skill: stand-in\n---\npointer\n",
+      );
+      expect(run(home).trimEnd().endsWith("__CLEANUP_OK__")).toBe(true);
+      await expect(fsp.access(queueReal)).rejects.toThrow();
+      await expect(fsp.access(queueStandin)).rejects.toThrow();
+      // ...but a person's own queue skill and its stand-in stay.
+      const own = "---\nname: queue\n---\nmine\n";
+      const ownStandin = "---\nname: queue\nfleet-skill: stand-in\n---\npointer\n";
+      await fsp.mkdir(queueReal, { recursive: true });
+      await fsp.mkdir(queueStandin, { recursive: true });
+      await fsp.writeFile(nodePath.join(queueReal, "SKILL.md"), own);
+      await fsp.writeFile(nodePath.join(queueStandin, "SKILL.md"), ownStandin);
+      expect(run(home).trimEnd().endsWith("__CLEANUP_OK__")).toBe(true);
+      await expect(fsp.readFile(nodePath.join(queueReal, "SKILL.md"), "utf-8")).resolves.toBe(own);
+      await expect(fsp.readFile(nodePath.join(queueStandin, "SKILL.md"), "utf-8")).resolves.toBe(ownStandin);
+      await fsp.rm(queueReal, { recursive: true });
+      await fsp.rm(queueStandin, { recursive: true });
 
       // (4) retired context watch: script gone, each identity's state folder gone,
       //     a folder holding something unexpected kept; no identities at all is fine.

@@ -25,7 +25,7 @@
 #   3. For each baseline, derive the corresponding real file from the filename
 #      convention file-watch.py uses:
 #          last-snapshot.identity         → ~/fleet/identities/<name>/<name>.md
-#          last-snapshot.id-skill         → ~/.claude/skills/id/SKILL.md
+#          last-snapshot.id-skill         → ~/fleet/skills/id/SKILL.md
 #          last-snapshot.user-claudemd    → ~/.claude/CLAUDE.md
 #          last-snapshot.role.<role>      → ~/fleet/roles/<role>/<role>.md
 #          last-snapshot.role-skill.<role>.<slug>
@@ -198,7 +198,7 @@ timeout 2 bash -c '
         # id skill + user-wide CLAUDE.md. A missing target file (fresh box
         # pre-distributor-sweep, a user with no CLAUDE.md, a hermetic test
         # env) short-circuits via sync_one'"'"'s `[ -f "$real" ]` guard.
-        printf "%s\t%s\t0\n" "$STATE_DIR/last-snapshot.id-skill" "$HOME/.claude/skills/id/SKILL.md"
+        printf "%s\t%s\t0\n" "$STATE_DIR/last-snapshot.id-skill" "$HOME/fleet/skills/id/SKILL.md"
         printf "%s\t%s\t0\n" "$STATE_DIR/last-snapshot.user-claudemd" "$HOME/.claude/CLAUDE.md"
 
         # Role baselines — `last-snapshot.role.<role>` (file-watch.py

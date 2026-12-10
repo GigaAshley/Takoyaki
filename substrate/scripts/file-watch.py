@@ -2226,13 +2226,13 @@ def main():
     )
 
     # --- id skill target — user-wide, fleet-substrate-distributed. Watching
-    # `~/.claude/skills/id/SKILL.md` catches the mid-session "in-context copy
-    # drifted from disk" gap (2026-09-29 incident: workstation agent grepped
+    # the real copy at `~/fleet/skills/id/SKILL.md` catches the mid-session
+    # "in-context copy drifted from disk" gap (2026-09-29 incident: workstation agent grepped
     # current on-disk file while running against pre-rename in-context copy).
     # Gated on file existence so a fresh box mid-distributor-install, or a
     # hermetic test env, doesn't fatal — same posture as role_skills_watched.
     # If the file lands later, the next watcher process pick it up on cold-start.
-    id_skill_path = os.path.expanduser("~/.claude/skills/id/SKILL.md")
+    id_skill_path = os.path.expanduser("~/fleet/skills/id/SKILL.md")
     id_skill_watched = os.path.isfile(id_skill_path)
     if id_skill_watched:
         id_skill_baseline_path = os.path.join(baseline_dir, "last-snapshot.id-skill")

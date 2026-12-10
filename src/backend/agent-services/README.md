@@ -80,7 +80,7 @@ services/<name>/
 - **The server finds it.** `registry.ts` loads every folder under
   `services/`. Nothing else in the app lists services.
 - **Switched-on machines get its skill and wrapper.** The distributor pushes
-  `skill/` to `~/.claude/skills/<name>/` and each file in `bin/` to
+  `skill/` to `~/fleet/skills/<name>/` and each file in `bin/` to
   `~/.local/bin/<file>` on every machine the service is switched on for,
   next to its hand-kept catalog (`src/backend/distributor/full-catalog.ts`),
   and removes them from the rest. Requests from a machine it isn't switched
