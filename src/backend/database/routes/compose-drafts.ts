@@ -6,6 +6,7 @@ import { eq, and, sql } from "drizzle-orm";
 import type { Request, Response } from "express";
 import { databaseLogger } from "../../utils/logger.js";
 import { AuthManager } from "../../utils/auth-manager.js";
+import { DatabaseSaveTrigger } from "../../utils/database-save-trigger.js";
 
 // Patch #57: per-pane ComposeBox draft persistence.
 //
@@ -220,8 +221,125 @@ export function handlePutDraft(
 }
 
 // ---------------------------------------------------------------------------
+// shape-ask-tray-refinements: the open question's tray picks, saved with the
+// draft so a half-answered tray comes back on leaving, reloading or another
+// device. Stored as JSON {key, drafts} — the key names the exact question
+// (the client only applies picks whose key matches) — or '' for none.
+//
+//   GET  /ask-picks?hostId=<int>&tmuxSession=<str|omitted> → 200 { picks: {key, drafts} | null }
+//   PUT  /ask-picks  body { hostId, tmuxSession?, picks: {key, drafts} | null } → 204
+// ---------------------------------------------------------------------------
+
+export interface AskPicks {
+  key: string;
+  drafts: unknown[];
+}
+
+const MAX_ASK_PICKS_BYTES = 64 * 1024;
+const MAX_ASK_QUESTIONS = 4;
+
+/** Valid picks from a request (or null to clear); an error string when the shape is wrong. */
+export function validateAskPicksFromRequest(raw: unknown): { ok: true; value: AskPicks | null } | { ok: false; error: string } {
+  if (raw === null) return { ok: true, value: null };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: "invalid picks shape" };
+  const r = raw as Record<string, unknown>;
+  if (typeof r.key !== "string" || r.key.length === 0 || r.key.length > 512) return { ok: false, error: "invalid picks key" };
+  if (!Array.isArray(r.drafts) || r.drafts.length === 0 || r.drafts.length > MAX_ASK_QUESTIONS) {
+    return { ok: false, error: "invalid picks drafts" };
+  }
+  if (!r.drafts.every((d) => d === null || (typeof d === "object" && !Array.isArray(d)))) {
+    return { ok: false, error: "invalid picks drafts" };
+  }
+  const value = { key: r.key, drafts: r.drafts };
+  if (JSON.stringify(value).length > MAX_ASK_PICKS_BYTES) return { ok: false, error: "picks too large" };
+  return { ok: true, value };
+}
+
+/** Stored picks back to {key, drafts}, or null when none or unreadable. Never throws. */
+export function parseAskPicksFromStorage(raw: string | null | undefined): AskPicks | null {
+  if (!raw) return null;
+  try {
+    const v = validateAskPicksFromRequest(JSON.parse(raw));
+    return v.ok ? v.value : null;
+  } catch {
+    databaseLogger.warn("compose_drafts ask_picks JSON parse failure, treating as none", {
+      operation: "load_ask_picks_corrupt",
+    });
+    return null;
+  }
+}
+
+export function handleGetAskPicks(userId: string, hostId: number, storageTmuxSession: string, res: Response): void {
+  try {
+    const row = db
+      .select({ askPicks: composeDrafts.askPicks })
+      .from(composeDrafts)
+      .where(
+        and(
+          eq(composeDrafts.userId, userId),
+          eq(composeDrafts.hostId, hostId),
+          eq(composeDrafts.tmuxSession, storageTmuxSession),
+        ),
+      )
+      .get();
+    res.json({ picks: parseAskPicksFromStorage(row?.askPicks) });
+  } catch (e) {
+    databaseLogger.error("Failed to load ask picks", e, { operation: "load_ask_picks", userId });
+    res.status(500).json({ error: "Failed to load ask picks" });
+  }
+}
+
+/** Upsert only the picks — the draft's words are left as they are. */
+export function handlePutAskPicks(
+  userId: string,
+  hostId: number,
+  storageTmuxSession: string,
+  picks: AskPicks | null,
+  res: Response,
+): void {
+  try {
+    const json = picks ? JSON.stringify(picks) : "";
+    db.run(sql`
+      INSERT INTO compose_drafts (user_id, host_id, tmux_session, body, queue_slots, ask_picks, updated_at)
+      VALUES (${userId}, ${hostId}, ${storageTmuxSession}, '', '[]', ${json}, CURRENT_TIMESTAMP)
+      ON CONFLICT (user_id, host_id, tmux_session)
+      DO UPDATE SET ask_picks = excluded.ask_picks, updated_at = CURRENT_TIMESTAMP
+    `);
+    void DatabaseSaveTrigger.triggerSave("ask_picks").catch(() => {});
+    res.status(204).end();
+  } catch (e) {
+    databaseLogger.error("Failed to save ask picks", e, { operation: "save_ask_picks", userId });
+    res.status(500).json({ error: "Failed to save ask picks" });
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Express routes
 // ---------------------------------------------------------------------------
+
+router.get("/ask-picks", authenticateJWT, async (req: Request, res: Response) => {
+  const userId = (req as AuthenticatedRequest).userId;
+  const hostId = parseHostId(req.query.hostId);
+  if (hostId === null) {
+    return res.status(400).json({ error: "hostId is required" });
+  }
+  const storageTmuxSession = tmuxSessionForStorage(parseTmuxSession(req.query.tmuxSession));
+  return handleGetAskPicks(userId, hostId, storageTmuxSession, res);
+});
+
+router.put("/ask-picks", authenticateJWT, async (req: Request, res: Response) => {
+  const userId = (req as AuthenticatedRequest).userId;
+  const hostId = parseHostId(req.body?.hostId);
+  if (hostId === null) {
+    return res.status(400).json({ error: "hostId is required" });
+  }
+  const storageTmuxSession = tmuxSessionForStorage(parseTmuxSession(req.body?.tmuxSession));
+  const validation = validateAskPicksFromRequest(req.body?.picks ?? null);
+  if (!validation.ok) {
+    return res.status(400).json({ error: (validation as { ok: false; error: string }).error });
+  }
+  return handlePutAskPicks(userId, hostId, storageTmuxSession, (validation as { ok: true; value: AskPicks | null }).value, res);
+});
 
 router.get("/", authenticateJWT, async (req: Request, res: Response) => {
   const userId = (req as AuthenticatedRequest).userId;

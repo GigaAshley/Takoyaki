@@ -192,11 +192,12 @@ select.pv-ask-input { appearance: auto; }
 .pv-ask-open { flex-shrink: 0; padding: 2px 6px; }
 .pv-ask-foot { display: flex; align-items: center; gap: 10px; }
 .pv-ask-hint { flex: 1; min-width: 0; font-size: 12px; color: var(--k-t3); }
-.pv-ask-send {
-  height: 34px; padding: 0 18px; border-radius: 999px; border: 0;
-  background: var(--k-t1); color: #15161a !important; font-weight: 650;
-}
-.pv-ask-send:hover:enabled { background: #fff; }
+/* Why a typed number won't count yet; untouched ordering and sliders. */
+.pv-ask-number { flex-wrap: wrap; }
+.pv-ask-problem { flex-basis: 100%; font-size: 12px; color: #ff8a8e; }
+.pv-ask-unset { font-size: 12px; font-style: italic; color: var(--k-t3); margin-bottom: 6px; }
+.pv-ask-slider[data-unset] input { opacity: 0.55; }
+.pv-ask-slider[data-unset] .pv-ask-slider-v { font-size: 12px; font-weight: 500; font-style: italic; color: var(--k-t3); min-width: 0; }
 
 /* Collapsed: one slim line naming the waiting question. */
 .pv-ask-collapsed { padding: 0; overflow: hidden; }
@@ -218,6 +219,9 @@ select.pv-ask-input { appearance: auto; }
 }
 .pv-ask-marker svg { width: 15px; height: 15px; flex-shrink: 0; margin-top: 2px; opacity: 0.8; }
 .pv-ask-marker b { font-weight: 600; color: #f1ede4; }
+/* What became of it, under the question. */
+.pv-ask-outcome { display: block; margin-top: 3px; font-size: 12px; opacity: 0.85; }
+.pv-ask-outcome[data-kind="words"], .pv-ask-outcome[data-kind="waiting"], .pv-ask-outcome[data-kind="replaced"] { font-style: italic; opacity: 0.7; }
 .pv-ask-fallback { white-space: pre-wrap; margin: 0.5em 0; font-size: 13.5px; }
 
 /* ── Your answer bubble ── */
@@ -235,5 +239,6 @@ select.pv-ask-input { appearance: auto; }
   background: rgba(255, 255, 255, 0.09); border: 1px solid rgba(255, 255, 255, 0.1);
   font-size: 13.5px; font-weight: 550; line-height: 1.45;
 }
+.pv-answer-chip[data-unanswered] { opacity: 0.55; font-style: italic; font-weight: 500; background: transparent; border: 1px dashed currentColor; }
 .pv-answer-chip-n { font-size: 11.5px; color: var(--k-t2); font-variant-numeric: tabular-nums; }
 .pv-answer-note { white-space: pre-wrap; }

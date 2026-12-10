@@ -3,9 +3,11 @@ import { parse as parseYaml } from "yaml";
 import { parseAskBlock, type Ask } from "./ask-format";
 import {
   buildAnswerMessage,
+  outcomeOfReply,
   parseAnswerMessage,
   replacedNotice,
   stripTrayNotices,
+  trayWrapReply,
   withWordsNotice,
   type QuestionAnswer,
 } from "./answer-format";
@@ -111,7 +113,7 @@ describe("parseAnswerMessage", () => {
     const msg = buildAnswerMessage(ship, [{ kind: "options", picked: [ship.questions[0].options[0]] }], "thanks");
     expect(parseAnswerMessage(msg)).toEqual({
       askId: "ship",
-      answers: [{ question: "How should I ship it?", chips: ["Ship now"], other: false, ordered: false }],
+      answers: [{ question: "How should I ship it?", chips: ["Ship now"], other: false, ordered: false, unanswered: false }],
       note: "thanks",
     });
   });
@@ -119,8 +121,8 @@ describe("parseAnswerMessage", () => {
   it("numbers ranked answers and shows decisions as pairs", () => {
     const parsed = parseAnswerMessage("```answer\nask: r\nanswers:\n  - question: Order?\n    answer: [b, a]\n    ranked: true\n  - question: Triage?\n    answer: { x: Keep }\n```");
     expect(parsed?.answers).toEqual([
-      { question: "Order?", chips: ["b", "a"], other: false, ordered: true },
-      { question: "Triage?", chips: ["x → Keep"], other: false, ordered: false },
+      { question: "Order?", chips: ["b", "a"], other: false, ordered: true, unanswered: false },
+      { question: "Triage?", chips: ["x → Keep"], other: false, ordered: false, unanswered: false },
     ]);
   });
 
@@ -156,5 +158,64 @@ describe("notices for multi-line questions (review fix)", () => {
     expect(stripTrayNotices(words)).toBe("ok");
     const answer = buildAnswerMessage(ship, [{ kind: "options", picked: [ship.questions[0].options[0]] }], "", [multi]);
     expect(parseAnswerMessage(answer)?.askId).toBe("ship");
+  });
+});
+
+describe("every send carries the picks (shape-ask-tray-refinements)", () => {
+  const two = ask("id: two\nquestions:\n  - question: Plan?\n    options: [Keep, Change]\n  - question: Scale?\n    options: [Yes, No]");
+  const keep: QuestionAnswer = { kind: "options", picked: [two.questions[0].options[0]] };
+
+  it("words with picks become the answer, the words its note", () => {
+    const sent = trayWrapReply("and get salsa", two, [], [keep, { kind: "options", picked: [two.questions[1].options[0]] }]);
+    expect(yamlOf(sent).answers).toEqual([
+      { question: "Plan?", answer: "Keep" },
+      { question: "Scale?", answer: "Yes" },
+    ]);
+    expect(parseAnswerMessage(sent)?.note).toBe("and get salsa");
+  });
+
+  it("picks with no words still go", () => {
+    const sent = trayWrapReply("", ship, [], [{ kind: "options", picked: [ship.questions[0].options[0]] }]);
+    expect(yamlOf(sent)).toMatchObject({ answer: "Ship now" });
+    expect(parseAnswerMessage(sent)?.note).toBe("");
+  });
+
+  it("a question left unanswered is restated and marked so", () => {
+    const sent = trayWrapReply("", two, [], [keep, null]);
+    expect(yamlOf(sent).answers).toEqual([
+      { question: "Plan?", answer: "Keep" },
+      { question: "Scale?", unanswered: true },
+    ]);
+    const back = parseAnswerMessage(sent)!;
+    expect(back.answers[1]).toEqual({ question: "Scale?", chips: [], other: false, ordered: false, unanswered: true });
+  });
+
+  it("nothing picked is a reply in words, as before", () => {
+    const sent = trayWrapReply("hmm, let's talk", two, [], [null, null]);
+    expect(sent).toContain("I replied in words");
+    expect(stripTrayNotices(sent)).toBe("hmm, let's talk");
+  });
+
+  it("a skill command goes alone, whatever is picked", () => {
+    expect(trayWrapReply("/explain the tray", two, [], [keep, null])).toBe("/explain the tray");
+  });
+
+  it("replaced notices still ride on top of an answer", () => {
+    const old = ask("id: old\nquestion: Old?\noptions: [a, b]");
+    const sent = trayWrapReply("", two, [old], [keep, null]);
+    expect(sent.startsWith("[tray] ")).toBe(true);
+    expect(parseAnswerMessage(sent)?.askId).toBe("two");
+  });
+});
+
+describe("outcomeOfReply", () => {
+  it("reads a reply in words", () => {
+    expect(outcomeOfReply(withWordsNotice("no thanks", ship, []))).toEqual({ kind: "words" });
+  });
+
+  it("reads picks, skipped questions and a note", () => {
+    const two = ask("id: two\nquestions:\n  - question: Plan?\n    options: [Keep, Change]\n  - question: Scale?\n    options: [Yes, No]");
+    const sent = buildAnswerMessage(two, [{ kind: "options", picked: [two.questions[0].options[0]] }, null], "and salsa");
+    expect(outcomeOfReply(sent)).toEqual({ kind: "picked", answers: ["Keep", "not answered"], withNote: true });
   });
 });

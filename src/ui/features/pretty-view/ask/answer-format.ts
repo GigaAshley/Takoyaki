@@ -44,21 +44,35 @@ export function stripTrayNotices(content: string): string {
   return lines.slice(i).join("\n");
 }
 
+/** A skill command: a command to the agent, not a reply — it goes alone. */
+export function isSkillCommand(text: string): boolean {
+  return text.trimStart().startsWith("/");
+}
+
 /** A typed message sent while a question was open: the notices go on top. */
 export function withWordsNotice(text: string, open: Ask, replaced: readonly Ask[]): string {
   // Slash commands must stay first on the line or the harness won't run them.
-  if (text.trimStart().startsWith("/")) return text;
+  if (isSkillCommand(text)) return text;
   const notices = [...replaced.map(replacedNotice), wordsNotice(open)];
   return `${notices.join("\n")}\n\n${text}`;
 }
 
 /**
- * What a send carries while a question is open: the tray's own answer (or a
- * message already carrying notices) goes as is; anything else is a reply in
- * words and gets the notices on top.
+ * What a send carries while a question is open. A skill command goes alone,
+ * and a message already carrying an answer or notices goes as is. With
+ * anything picked in the tray, the send is the answer — picked questions
+ * answered, the rest marked unanswered — with the words as its note.
+ * Otherwise it is a reply in words, with the notices on top.
  */
-export function trayWrapReply(text: string, open: Ask, replaced: readonly Ask[]): string {
+export function trayWrapReply(
+  text: string,
+  open: Ask,
+  replaced: readonly Ask[],
+  answers: ReadonlyArray<QuestionAnswer | null> = [],
+): string {
+  if (isSkillCommand(text)) return text;
   if (text.startsWith(TRAY_NOTICE_PREFIX) || parseAnswerMessage(text) !== null) return text;
+  if (answers.some((a) => a !== null)) return buildAnswerMessage(open, answers, text, replaced);
   return withWordsNotice(text, open, replaced).trim();
 }
 
@@ -147,17 +161,23 @@ function answerEntry(q: AskQuestion, a: QuestionAnswer): Record<string, unknown>
   return e;
 }
 
+/** A question left unanswered: restated and marked so for the agent. */
+function unansweredEntry(q: AskQuestion): Record<string, unknown> {
+  return { question: q.question, unanswered: true };
+}
+
 export function buildAnswerMessage(
   ask: Ask,
-  answers: readonly QuestionAnswer[],
+  answers: ReadonlyArray<QuestionAnswer | null>,
   note: string,
   replaced: readonly Ask[] = [],
 ): string {
   const doc: Record<string, unknown> = { ask: ask.id };
+  const entryOf = (q: AskQuestion, a: QuestionAnswer | null | undefined) => (a ? answerEntry(q, a) : unansweredEntry(q));
   if (ask.questions.length === 1) {
-    Object.assign(doc, answerEntry(ask.questions[0], answers[0]));
+    Object.assign(doc, entryOf(ask.questions[0], answers[0]));
   } else {
-    doc.answers = ask.questions.map((q, i) => answerEntry(q, answers[i]));
+    doc.answers = ask.questions.map((q, i) => entryOf(q, answers[i]));
   }
   const yaml = stringifyYaml(doc, { lineWidth: 0 }).trimEnd();
   const notices = replaced.map(replacedNotice);
@@ -172,6 +192,8 @@ export interface AnswerView {
   chips: string[];
   other: boolean;
   ordered: boolean;
+  /** Skipped when the rest were sent. */
+  unanswered: boolean;
 }
 
 export interface ParsedAnswerMessage {
@@ -192,12 +214,14 @@ function chipsOf(answer: unknown): { chips: string[] } {
 }
 
 function viewOf(entry: Record<string, unknown>): AnswerView {
-  const { chips } = chipsOf(entry.answer);
+  const unanswered = entry.unanswered === true;
+  const { chips } = unanswered ? { chips: [] } : chipsOf(entry.answer);
   return {
     question: typeof entry.question === "string" ? entry.question : "",
     chips,
     other: entry.other === true,
     ordered: entry.ranked === true,
+    unanswered,
   };
 }
 
@@ -222,4 +246,22 @@ export function parseAnswerMessage(content: string): ParsedAnswerMessage | null 
     .map((e) => viewOf(e));
   if (answers.length === 0) return null;
   return { askId, answers, note: (m[2] ?? "").trim() };
+}
+
+/** What became of a question, as its line in the agent's bubble says it. */
+export type AskOutcome =
+  | { kind: "waiting" }
+  | { kind: "replaced" }
+  | { kind: "words" }
+  | { kind: "picked"; answers: string[]; withNote: boolean };
+
+/** The outcome told by the user message that answered the open question. */
+export function outcomeOfReply(content: string): AskOutcome {
+  const parsed = parseAnswerMessage(content);
+  if (!parsed) return { kind: "words" };
+  return {
+    kind: "picked",
+    answers: parsed.answers.map((a) => (a.unanswered ? "not answered" : a.chips.join(", "))),
+    withNote: parsed.note.length > 0,
+  };
 }

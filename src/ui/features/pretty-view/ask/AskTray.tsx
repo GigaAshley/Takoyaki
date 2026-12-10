@@ -1,15 +1,16 @@
 // The tray above the compose box: the agent's open question, answered by tap,
 // tick, order or fill-in (shape-interactive-responses). The app owns how each
-// kind looks and behaves; the agent supplies only the content. Answering hands
-// the finished answers to the compose box, which adds the typed note and sends
-// an ordinary message. Look: ask.css.
-import { useEffect, useMemo, useRef, useState } from "react";
+// kind looks and behaves; the agent supplies only the content. The tray is
+// only where you pick: the compose box holds the picks and its Send carries
+// them, with any typed words as the note (shape-ask-tray-refinements). Look:
+// ask.css.
+import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronUp, FileText, MessageCircleQuestion } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fileNameOfPath } from "../file-url";
-import { faceUrl, initialDraft, isAnswered, splitLeft, type Draft } from "./tray-helpers";
-import { formatSlotTime, type Ask, type AskOption, type AskQuestion } from "./ask-format";
-import { formatMoney, type QuestionAnswer } from "./answer-format";
+import { faceUrl, initialDraft, isAnswered, numberProblem, splitLeft, type Draft } from "./tray-helpers";
+import { formatSlotTime, type AskOption, type AskQuestion } from "./ask-format";
+import { formatMoney } from "./answer-format";
 import type { OpenAsk } from "./open-ask";
 import type { VoiceLogContext } from "../useVoiceRecording";
 import { AskFieldMic } from "./AskFieldMic";
@@ -17,10 +18,14 @@ import "./ask.css";
 
 export interface AskTrayProps {
   open: OpenAsk;
+  /** The picks so far, one per question (null = not answered). Held by the compose box. */
+  drafts: readonly Draft[];
+  /** A pick changed. */
+  onDrafts: (drafts: Draft[]) => void;
+  /** Enter in one of the tray's own fields: send, as the compose box's Send would. */
+  onSubmit: () => void;
   /** Target host, for picture and file option faces given as paths. */
   hostName?: string;
-  /** Answers complete: the compose box adds the note and sends. */
-  onAnswer: (ask: Ask, answers: QuestionAnswer[]) => void;
   /** Open a file option in the file window. */
   onOpenFile?: (url: string, filename: string) => void;
   /** Host and session for the Something-else mic's log lines. */
@@ -28,49 +33,44 @@ export interface AskTrayProps {
   disabled?: boolean;
 }
 
-export function AskTray({ open, hostName, onAnswer, onOpenFile, voiceLogContext, disabled }: AskTrayProps) {
+const HINT_NOTHING = "Pick here, then Send below — anything you type goes along";
+
+/** The tray's bottom line: what Send will do with what's picked. */
+export function trayHint(questions: readonly AskQuestion[], drafts: readonly Draft[]): string {
+  const done = questions.filter((q, i) => isAnswered(q, drafts[i] ?? null)).length;
+  if (done === 0) return HINT_NOTHING;
+  if (questions.length === 1) return "Picked · tap another to change, then Send below — anything you type goes along";
+  if (done < questions.length) return `${done} of ${questions.length} answered · Send now and the rest go as unanswered`;
+  return "All answered · they go with your next Send, plus anything you type";
+}
+
+export function AskTray({ open, drafts, onDrafts, onSubmit, hostName, onOpenFile, voiceLogContext, disabled }: AskTrayProps) {
   const { ask } = open;
   const multi = ask.questions.length > 1;
-  const [drafts, setDrafts] = useState<Draft[]>(() => ask.questions.map(initialDraft));
-  const [tab, setTab] = useState(0);
+  const askKey = `${open.eventId}:${ask.id}`;
+  // The tab is remembered per question; a new question starts on the first.
+  const [tabFor, setTabFor] = useState<{ key: string; tab: number }>({ key: askKey, tab: 0 });
+  const tab = tabFor.key === askKey ? tabFor.tab : 0;
+  const setTab = (t: number) => setTabFor({ key: askKey, tab: t });
   // A collapse is remembered until the next question; a new one arrives open.
   const [collapsedFor, setCollapsedFor] = useState<string | null>(null);
   const collapsed = collapsedFor === open.eventId;
 
-  // New ask (or a different message carrying one): fresh drafts, first tab.
-  const askKey = `${open.eventId}:${ask.id}`;
-  const lastKey = useRef(askKey);
-  useEffect(() => {
-    if (lastKey.current === askKey) return;
-    lastKey.current = askKey;
-    setDrafts(ask.questions.map(initialDraft));
-    setTab(0);
-  }, [askKey, ask.questions]);
-
-  const allAnswered = ask.questions.every((q, i) => isAnswered(q, drafts[i]));
   const q = ask.questions[Math.min(tab, ask.questions.length - 1)];
   const draft = drafts[q.index] ?? null;
-  // One plain pick-one question answers on tap — no Send needed.
-  const tapToSend = !multi && (q.kind === "pick-one");
+  const answeredCount = ask.questions.filter((qq) => isAnswered(qq, drafts[qq.index] ?? null)).length;
 
   function setDraft(i: number, d: Draft) {
-    setDrafts((prev) => prev.map((x, j) => (j === i ? d : x)));
+    onDrafts(ask.questions.map((_, j) => (j === i ? d : drafts[j] ?? null)));
   }
 
-  function send(ds: Draft[]) {
-    if (disabled) return;
-    if (!ask.questions.every((qq, i) => isAnswered(qq, ds[i]))) return;
-    onAnswer(ask, ds as QuestionAnswer[]);
-  }
-
+  // A tap selects; tapping the chosen option again takes it back.
   function pickOne(option: AskOption) {
-    const d: Draft = { kind: "options", picked: [option] };
-    if (tapToSend) {
-      send([d]);
-      return;
-    }
-    const next = drafts.map((x, j) => (j === q.index ? d : x));
-    setDrafts(next);
+    const on = draft?.kind === "options" && draft.picked.some((p) => p.value === option.value);
+    const d: Draft = on ? null : { kind: "options", picked: [option] };
+    const next = ask.questions.map((_, j) => (j === q.index ? d : drafts[j] ?? null));
+    onDrafts(next);
+    if (!d) return;
     // Move on to the next unanswered question.
     const after = ask.questions.findIndex((qq, j) => j > q.index && !isAnswered(qq, next[j]));
     if (after >= 0) setTab(after);
@@ -81,8 +81,10 @@ export function AskTray({ open, hostName, onAnswer, onOpenFile, voiceLogContext,
       <div className="pv-ask pv-ask-collapsed" data-testid="ask-tray" data-collapsed="true">
         <button type="button" className="pv-ask-strip" onClick={() => setCollapsedFor(null)} aria-label="Show the question">
           <MessageCircleQuestion aria-hidden="true" />
-          <span className="pv-ask-strip-label">Question waiting:</span>
-          <span className="pv-ask-strip-q">{ask.questions[0].question}{multi ? ` (+${ask.questions.length - 1})` : ""}</span>
+          <span className="pv-ask-strip-label">Question waiting{answeredCount > 0 ? ` · ${answeredCount} picked — ${answeredCount === 1 ? "goes" : "go"} with your next Send` : ":"}</span>
+          {answeredCount === 0 && (
+            <span className="pv-ask-strip-q">{ask.questions[0].question}{multi ? ` (+${ask.questions.length - 1})` : ""}</span>
+          )}
           <ChevronUp aria-hidden="true" />
         </button>
       </div>
@@ -95,7 +97,7 @@ export function AskTray({ open, hostName, onAnswer, onOpenFile, voiceLogContext,
         {multi ? (
           <div className="pv-ask-tabs" role="tablist">
             {ask.questions.map((qq) => {
-              const done = isAnswered(qq, drafts[qq.index]);
+              const done = isAnswered(qq, drafts[qq.index] ?? null);
               return (
                 <button
                   key={qq.index}
@@ -130,29 +132,14 @@ export function AskTray({ open, hostName, onAnswer, onOpenFile, voiceLogContext,
           onOpenFile={onOpenFile}
           onPickOne={pickOne}
           onDraft={(d) => setDraft(q.index, d)}
-          onEnter={() => send(drafts)}
+          onEnter={onSubmit}
           voiceLogContext={voiceLogContext}
           disabled={disabled}
         />
       </div>
-      {!tapToSend && (
-        <div className="pv-ask-foot">
-          <span className="pv-ask-hint">
-            {multi
-              ? `${ask.questions.filter((qq) => isAnswered(qq, drafts[qq.index])).length} of ${ask.questions.length} answered`
-              : "Anything you type below goes along as a note"}
-          </span>
-          <button
-            type="button"
-            className="pv-ask-send"
-            disabled={!allAnswered || disabled}
-            onClick={() => send(drafts)}
-            data-testid="ask-send"
-          >
-            Send
-          </button>
-        </div>
-      )}
+      <div className="pv-ask-foot">
+        <span className="pv-ask-hint" data-testid="ask-hint">{trayHint(ask.questions, drafts)}</span>
+      </div>
     </div>
   );
 }
@@ -269,7 +256,9 @@ function KindBody({ q, draft, hostName, onOpenFile, onPickOne, onDraft, onEnter,
       );
     }
     case "order": {
+      // Untouched, the agent's order shows but isn't an answer until something moves.
       const ordered = draft?.kind === "order" ? draft.ordered : q.options;
+      const unset = draft?.kind !== "order";
       const move = (i: number, d: -1 | 1) => {
         const j = i + d;
         if (j < 0 || j >= ordered.length) return;
@@ -278,6 +267,8 @@ function KindBody({ q, draft, hostName, onOpenFile, onPickOne, onDraft, onEnter,
         onDraft({ kind: "order", ordered: next });
       };
       return (
+        <>
+        {unset && <div className="pv-ask-unset" data-testid="ask-unset">Not set — move one to answer</div>}
         <ol className="pv-ask-order">
           {ordered.map((o, i) => (
             <li key={o.value} className="pv-ask-order-row">
@@ -295,6 +286,7 @@ function KindBody({ q, draft, hostName, onOpenFile, onPickOne, onDraft, onEnter,
             </li>
           ))}
         </ol>
+        </>
       );
     }
     case "decide": {
@@ -302,10 +294,11 @@ function KindBody({ q, draft, hostName, onOpenFile, onPickOne, onDraft, onEnter,
       const choiceOf = (o: AskOption) => decided.find((d) => d.item.value === o.value)?.choice;
       const set = (o: AskOption, choice: string) => {
         const rest = decided.filter((d) => d.item.value !== o.value);
-        const next = [...rest, { item: o, choice }];
+        // Tapping the chosen label again takes it back.
+        const next = choiceOf(o) === choice ? rest : [...rest, { item: o, choice }];
         // Keep the agent's item order.
         next.sort((a, b) => q.options.indexOf(a.item) - q.options.indexOf(b.item));
-        onDraft({ kind: "decide", decided: next });
+        onDraft(next.length ? { kind: "decide", decided: next } : null);
       };
       return (
         <div className="pv-ask-decide">
@@ -380,9 +373,11 @@ function KindBody({ q, draft, hostName, onOpenFile, onPickOne, onDraft, onEnter,
     case "slider": {
       const min = q.min ?? 0;
       const max = q.max ?? 100;
+      // Untouched (and no starting value from the agent): not an answer yet.
+      const unset = draft?.kind !== "number";
       const value = draft?.kind === "number" ? draft.value : min;
       return (
-        <div className="pv-ask-slider">
+        <div className="pv-ask-slider" data-unset={unset ? "true" : undefined}>
           <input
             type="range"
             min={min}
@@ -392,7 +387,7 @@ function KindBody({ q, draft, hostName, onOpenFile, onPickOne, onDraft, onEnter,
             aria-label={q.question}
             onChange={(e) => onDraft({ kind: "number", value: Number(e.target.value) })}
           />
-          <span className="pv-ask-slider-v">{q.unit ? `${value} ${q.unit}` : value}</span>
+          <span className="pv-ask-slider-v">{unset ? "Not set — drag to answer" : q.unit ? `${value} ${q.unit}` : value}</span>
         </div>
       );
     }
@@ -418,6 +413,7 @@ function NumberField({ q, draft, onDraft, onEnter }: { q: AskQuestion; draft: Dr
   // the answer even on a tab never opened.
   const [raw, setRaw] = useState(draft?.kind === "number" ? String(draft.value) : "");
   const money = q.kind === "money";
+  const problem = numberProblem(q, raw);
   const prefix = money ? formatMoney(0, q.currency ?? "USD").replace(/[\d.,\s]/g, "") : "";
   return (
     <div className="pv-ask-number">
@@ -447,6 +443,7 @@ function NumberField({ q, draft, onDraft, onEnter }: { q: AskQuestion; draft: Dr
           {q.min !== undefined && q.max !== undefined ? `${q.min}–${q.max}` : q.min !== undefined ? `at least ${q.min}` : `at most ${q.max}`}
         </span>
       )}
+      {problem && <span className="pv-ask-problem" role="alert">{problem}</span>}
     </div>
   );
 }

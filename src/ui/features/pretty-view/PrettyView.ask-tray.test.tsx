@@ -1,9 +1,11 @@
 /**
- * shape-interactive-responses — in-process flows for the ask tray: the agent's
- * question shows above the compose box, answering sends an ordinary message
- * that restates it, typing instead is a reply in words, the tray outlives
- * agent activity but not the user's own messages, newer questions replace
- * older ones, several questions answer with one Send, and it collapses.
+ * shape-interactive-responses + shape-ask-tray-refinements — in-process flows
+ * for the ask tray: the agent's question shows above the compose box; a tap
+ * only picks, and the compose box's Send (or Enter, or a quick reply) carries
+ * the picks with any words as the note; nothing picked is a reply in words; a
+ * skill command leaves the picks waiting; picks are saved and come back; the
+ * tray outlives agent activity but not the user's own messages; newer
+ * questions replace older ones; and each question says what became of it.
  * Harness mirrors ComposeBox.send-funnel.test.tsx (real PrettyView, WS stub).
  */
 
@@ -46,6 +48,12 @@ vi.mock("@/api/claude-session-api", () => ({
     return ws;
   }),
 }));
+
+const askPicksApi = vi.hoisted(() => ({
+  getAskPicks: vi.fn(),
+  putAskPicks: vi.fn(),
+}));
+vi.mock("@/api/ask-picks-api", () => askPicksApi);
 
 vi.mock("@/api/compose-drafts-api", () => ({
   getComposeDraft: vi.fn().mockResolvedValue({ body: "", queueSlots: [] }),
@@ -142,6 +150,8 @@ describe("Interactive responses — the tray above the compose box", () => {
       return { observe: vi.fn(), unobserve: vi.fn(), disconnect: vi.fn() };
     }));
     onSendMock = vi.fn((_text: string, _mqid?: string) => true);
+    askPicksApi.getAskPicks.mockResolvedValue(null);
+    askPicksApi.putAskPicks.mockResolvedValue(undefined);
     localStorage.clear();
     autoAnswerKitDialogs({ confirm: true });
   });
@@ -161,19 +171,27 @@ describe("Interactive responses — the tray above the compose box", () => {
   }
 
   const sent = (i = 0) => onSendMock.mock.calls[i]![0] as string;
+  const sendButton = () => screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
 
-  it("an ask shows in the tray and as a marker in the bubble; one tap answers it", async () => {
+  it("an ask shows in the tray and as a marker in the bubble; a tap picks, Send sends it", async () => {
     const { ws, container } = await mount();
     frame(ws, "assistant", SHIP);
     await waitFor(() => expect(tray()).not.toBeNull());
     expect(tray()!.textContent).toContain("How should I ship the relay fix?");
     expect(within(tray()!).getByText("recommended")).toBeTruthy();
-    // The bubble has a quiet marker, never controls.
+    // The bubble has a quiet marker, never controls, and says it's waiting.
     const marker = screen.getByTestId("ask-marker");
     expect(marker.textContent).toContain("Asked you:");
     expect(marker.querySelector("button")).toBeNull();
+    expect(screen.getByTestId("ask-outcome").textContent).toBe("Waiting for your answer");
+    // No Send of the tray's own; the round button is the thumbs-up until something is picked.
+    expect(within(tray()!).queryByRole("button", { name: "Send" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
 
     act(() => { fireEvent.click(within(tray()!).getByRole("radio", { name: /Ship now/ })); });
+    expect(onSendMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Send 'thumbs up'" })).toBeNull();
+    act(() => { fireEvent.click(sendButton()); });
     expect(onSendMock).toHaveBeenCalledOnce();
     expect(sent()).toBe("```answer\nask: ship\nquestion: How should I ship the relay fix?\nanswer: Ship now\n```");
     // Closed at once, and the pending bubble reads as an answer.
@@ -181,17 +199,38 @@ describe("Interactive responses — the tray above the compose box", () => {
     await waitFor(() => expect(container.querySelector('[data-event-id^="pending-"] [data-testid="answer-bubble"]')).not.toBeNull());
   });
 
-  it("what is typed in the compose box rides along as the note", async () => {
+  it("pick first, then type: the words go along as the note", async () => {
     const { ws, container } = await mount();
     frame(ws, "assistant", SHIP);
     await waitFor(() => expect(tray()).not.toBeNull());
-    act(() => { fireEvent.change(textarea(container), { target: { value: "after lunch" } }); });
     act(() => { fireEvent.click(within(tray()!).getByRole("radio", { name: /Hold it/ })); });
-    expect(sent().endsWith("```\n\nafter lunch")).toBe(true);
+    act(() => { fireEvent.change(textarea(container), { target: { value: "after lunch" } }); });
+    act(() => { fireEvent.click(sendButton()); });
+    expect(sent()).toBe("```answer\nask: ship\nquestion: How should I ship the relay fix?\nanswer: Hold it\n```\n\nafter lunch");
     expect(textarea(container).value).toBe("");
   });
 
-  it("typing a reply instead closes the tray and tells the agent it was answered in words", async () => {
+  it("the salsa case: picks on every tab, then words sent with Enter — all of it goes in one message", async () => {
+    const { ws, container } = await mount();
+    frame(ws, "assistant", BOX);
+    await waitFor(() => expect(tray()).not.toBeNull());
+    const t = () => within(tray()!);
+    act(() => { fireEvent.click(t().getByRole("radio", { name: /8 GB/ })); });
+    act(() => { fireEvent.click(t().getByRole("checkbox", { name: /Jarvis/ })); });
+    act(() => { fireEvent.click(t().getByRole("tab", { name: /Name/ })); });
+    act(() => { fireEvent.change(t().getByLabelText("Name it?"), { target: { value: "giga" } }); });
+    act(() => {
+      fireEvent.change(textarea(container), { target: { value: "I also need you to pick up salsa" } });
+      fireEvent.keyDown(textarea(container), { key: "Enter" });
+    });
+    expect(onSendMock).toHaveBeenCalledOnce();
+    expect(sent()).toBe(
+      "```answer\nask: box\nanswers:\n  - question: What size?\n    answer: 8 GB\n  - question: Which agents move?\n    answer:\n      - Jarvis\n  - question: Name it?\n    answer: giga\n```\n\nI also need you to pick up salsa",
+    );
+    expect(tray()).toBeNull();
+  });
+
+  it("nothing picked: typing a reply closes the tray and tells the agent it was answered in words", async () => {
     const { ws, container } = await mount();
     frame(ws, "assistant", SHIP);
     await waitFor(() => expect(tray()).not.toBeNull());
@@ -209,6 +248,46 @@ describe("Interactive responses — the tray above the compose box", () => {
     expect(pending.textContent).not.toContain("[tray]");
   });
 
+  it("a pick taken back again is not sent: the reply goes in words", async () => {
+    const { ws, container } = await mount();
+    frame(ws, "assistant", SHIP);
+    await waitFor(() => expect(tray()).not.toBeNull());
+    act(() => { fireEvent.click(within(tray()!).getByRole("radio", { name: /Ship now/ })); });
+    act(() => { fireEvent.click(within(tray()!).getByRole("radio", { name: /Ship now/ })); });
+    act(() => {
+      fireEvent.change(textarea(container), { target: { value: "let me just say it" } });
+      fireEvent.keyDown(textarea(container), { key: "Enter" });
+    });
+    expect(sent().startsWith("[tray] I replied in words")).toBe(true);
+  });
+
+  it("a skill command goes alone and leaves the picks waiting for the next send", async () => {
+    const { ws, container } = await mount();
+    frame(ws, "assistant", SHIP);
+    await waitFor(() => expect(tray()).not.toBeNull());
+    act(() => { fireEvent.click(within(tray()!).getByRole("radio", { name: /Hold it/ })); });
+    act(() => {
+      fireEvent.change(textarea(container), { target: { value: "/explain the relay fix" } });
+      fireEvent.keyDown(textarea(container), { key: "Enter" });
+    });
+    expect(sent(0)).toBe("/explain the relay fix");
+    // The command comes back in the transcript; the question stays open with the pick.
+    frame(ws, "user", "<command-message>explain</command-message>\n<command-name>/explain</command-name>\n<command-args>the relay fix</command-args>");
+    await waitFor(() => expect(tray()).not.toBeNull());
+    expect(within(tray()!).getByRole("radio", { name: /Hold it/ }).getAttribute("aria-checked")).toBe("true");
+    act(() => { fireEvent.click(sendButton()); });
+    expect(sent(1)).toContain("answer: Hold it");
+  });
+
+  it("a thumbs-up with nothing picked carries the replied-in-words notice", async () => {
+    const { ws } = await mount();
+    frame(ws, "assistant", SHIP);
+    await waitFor(() => expect(tray()).not.toBeNull());
+    act(() => { fireEvent.click(screen.getByRole("button", { name: "Send 'thumbs up'" })); });
+    expect(sent()).toMatch(/^\[tray\] I replied in words .*\n\nthumbs up$/);
+    expect(tray()).toBeNull();
+  });
+
   it("stays up through later agent replies; only a message from the user closes it (any device)", async () => {
     const { ws } = await mount();
     frame(ws, "assistant", SHIP);
@@ -218,6 +297,8 @@ describe("Interactive responses — the tray above the compose box", () => {
     frame(ws, "user", "```answer\nask: ship\nquestion: How should I ship the relay fix?\nanswer: Hold it\n```");
     await waitFor(() => expect(tray()).toBeNull());
     expect(screen.getByTestId("answer-bubble").textContent).toContain("Hold it");
+    // The question now says what became of it.
+    expect(screen.getByTestId("ask-outcome").textContent).toBe("You picked: Hold it");
   });
 
   it("a newer question replaces the open one; the next message says so", async () => {
@@ -226,31 +307,29 @@ describe("Interactive responses — the tray above the compose box", () => {
     frame(ws, "assistant", "Actually:\n\n```ask\nid: when\nquestion: When should I ship?\noptions: [Now, Tonight]\n```\n");
     await waitFor(() => expect(tray()?.textContent).toContain("When should I ship?"));
     act(() => { fireEvent.click(within(tray()!).getByRole("radio", { name: /Tonight/ })); });
+    act(() => { fireEvent.click(sendButton()); });
     expect(sent().startsWith('[tray] Your earlier question "How should I ship the relay fix?" (ask ship) was replaced by a newer one before I answered it.\n\n```answer\nask: when\n')).toBe(true);
   });
 
-  it("several questions: tabs tick as answered, one Send once all are answered, Something else per question", async () => {
-    const { ws } = await mount();
+  it("several questions: tabs tick as answered, Something else per question, skipped ones go as unanswered", async () => {
+    const { ws, container } = await mount();
     frame(ws, "assistant", BOX);
     await waitFor(() => expect(tray()).not.toBeNull());
     const t = () => within(tray()!);
-    const send = () => t().getByTestId("ask-send") as HTMLButtonElement;
-    expect(send().disabled).toBe(true);
     // Picking in the first question moves on to the next.
     act(() => { fireEvent.click(t().getByRole("radio", { name: /8 GB/ })); });
     expect(t().getByRole("tab", { name: /Size/ }).getAttribute("data-done")).toBe("true");
     expect(t().getByRole("tab", { name: /Agents/ }).getAttribute("aria-selected")).toBe("true");
-    act(() => { fireEvent.click(t().getByRole("checkbox", { name: /Jarvis/ })); });
-    act(() => { fireEvent.click(t().getByRole("checkbox", { name: /Sparrow/ })); });
+    expect(t().getByTestId("ask-hint").textContent).toBe("1 of 3 answered · Send now and the rest go as unanswered");
     act(() => { fireEvent.click(t().getByRole("tab", { name: /Name/ })); });
-    expect(send().disabled).toBe(true);
     act(() => { fireEvent.click(t().getByText("Something else…")); });
     act(() => { fireEvent.change(t().getByLabelText("Something else"), { target: { value: "you pick" } }); });
-    expect(send().disabled).toBe(false);
-    act(() => { fireEvent.click(send()); });
+    act(() => { fireEvent.click(sendButton()); });
     expect(sent()).toBe(
-      "```answer\nask: box\nanswers:\n  - question: What size?\n    answer: 8 GB\n  - question: Which agents move?\n    answer:\n      - Jarvis\n      - Sparrow\n  - question: Name it?\n    answer: you pick\n    other: true\n```",
+      "```answer\nask: box\nanswers:\n  - question: What size?\n    answer: 8 GB\n  - question: Which agents move?\n    unanswered: true\n  - question: Name it?\n    answer: you pick\n    other: true\n```",
     );
+    // The skipped question shows in the user's bubble as not answered.
+    await waitFor(() => expect(container.querySelector('[data-event-id^="pending-"] [data-unanswered]')?.textContent).toBe("Not answered"));
   });
 
   it("collapses to a one-line strip and opens again; a new question arrives open", async () => {
@@ -276,27 +355,65 @@ describe("Interactive responses — the tray above the compose box", () => {
   });
 });
 
-describe("Interactive responses — every send path tells the agent (review fix)", () => {
+describe("Interactive responses — picks are saved with the draft", () => {
+  let onSendMock: ReturnType<typeof vi.fn<(text: string, mqid?: string) => boolean>>;
+
   beforeEach(() => {
     vi.clearAllMocks();
     wsStubs.length = 0;
     vi.stubGlobal("ResizeObserver", vi.fn(function () {
       return { observe: vi.fn(), unobserve: vi.fn(), disconnect: vi.fn() };
     }));
+    onSendMock = vi.fn((_text: string, _mqid?: string) => true);
+    askPicksApi.getAskPicks.mockResolvedValue(null);
+    askPicksApi.putAskPicks.mockResolvedValue(undefined);
     localStorage.clear();
   });
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  it("a thumbs-up while a question waits carries the replied-in-words notice", async () => {
-    const onSend = vi.fn((_t: string, _m?: string) => true);
-    const r = render(<PrettyView hostId={1} tmuxSession="s1" isVisible={true} onSend={onSend} hostName="box" />);
+  async function mount() {
+    const r = render(<PrettyView hostId={1} tmuxSession="s1" isVisible={true} onSend={onSendMock} hostName="box" />);
     const ws = getCurrentWs();
     flipToStreaming(ws);
     await waitFor(() => expect(textarea(r.container)).not.toBeNull());
-    frame(ws, "assistant", SHIP);
+    return { ...r, ws };
+  }
+
+  it("a pick is saved, keyed to the exact question; sending clears it", async () => {
+    const { ws } = await mount();
+    frame(ws, "assistant", SHIP, "ev-ship");
     await waitFor(() => expect(tray()).not.toBeNull());
-    act(() => { fireEvent.click(screen.getByRole("button", { name: "Send 'thumbs up'" })); });
-    expect(onSend.mock.calls[0]![0]).toMatch(/^\[tray\] I replied in words .*\n\nthumbs up$/);
-    expect(tray()).toBeNull();
+    act(() => { fireEvent.click(within(tray()!).getByRole("radio", { name: /Hold it/ })); });
+    await waitFor(() =>
+      expect(askPicksApi.putAskPicks).toHaveBeenCalledWith(1, "s1", {
+        key: "ev-ship:ship",
+        drafts: [expect.objectContaining({ kind: "options", picked: [expect.objectContaining({ label: "Hold it" })] })],
+      }),
+    );
+    act(() => { fireEvent.click(screen.getByRole("button", { name: "Send" })); });
+    expect(askPicksApi.putAskPicks).toHaveBeenLastCalledWith(1, "s1", null);
+  });
+
+  it("saved picks come back when the conversation opens", async () => {
+    askPicksApi.getAskPicks.mockResolvedValue({
+      key: "ev-ship:ship",
+      drafts: [{ kind: "options", picked: [{ label: "Hold it", value: "Hold it" }] }],
+    });
+    const { ws } = await mount();
+    frame(ws, "assistant", SHIP, "ev-ship");
+    await waitFor(() => expect(within(tray()!).getByRole("radio", { name: /Hold it/ }).getAttribute("aria-checked")).toBe("true"));
+    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+  });
+
+  it("saved picks for a different question are dropped, never applied", async () => {
+    askPicksApi.getAskPicks.mockResolvedValue({
+      key: "ev-older:other",
+      drafts: [{ kind: "options", picked: [{ label: "Hold it", value: "Hold it" }] }],
+    });
+    const { ws } = await mount();
+    frame(ws, "assistant", SHIP, "ev-ship");
+    await waitFor(() => expect(askPicksApi.putAskPicks).toHaveBeenCalledWith(1, "s1", null));
+    expect(within(tray()!).getByRole("radio", { name: /Hold it/ }).getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
   });
 });

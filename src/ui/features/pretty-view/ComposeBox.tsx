@@ -7,6 +7,7 @@ import {
   getComposeDraft,
   putComposeDraft,
 } from "@/api/compose-drafts-api";
+import { getAskPicks, putAskPicks } from "@/api/ask-picks-api";
 import { stampIdentitySendLog } from "@/api/identity-send-log-api";
 import { seedSessionLastMessageAt } from "@/state/session-working-store";
 import type { StagedAttachmentLike } from "./AttachmentChipStrip";
@@ -30,8 +31,8 @@ import { rankSkills } from "./skill-match";
 import { MicPill } from "./MicPill";
 import { appendVoiceLabel } from "./voice-label";
 import { AskTray } from "./ask/AskTray";
-import { buildAnswerMessage, trayWrapReply, type QuestionAnswer } from "./ask/answer-format";
-import type { Ask } from "./ask/ask-format";
+import { isSkillCommand, parseAnswerMessage, trayWrapReply } from "./ask/answer-format";
+import { anyAnswered, answersToSend, initialDraft, type Draft } from "./ask/tray-helpers";
 import type { OpenAsk } from "./ask/open-ask";
 import { blockedCommandIn, COMMAND_REFUSED_MESSAGE, isBlockedSkillName } from "@/types/blocked-commands";
 import { markTextAreaSend, type TextAreaSendKind } from "./text-area-sends";
@@ -1411,16 +1412,105 @@ export function ComposeBox({
     });
   }, [clearDebounce, hostId, tmuxSessionKey, keepsDraft]);
 
+  // shape-ask-tray-refinements: the tray's picks live here, keyed to the exact
+  // question, so every send can carry them. They are saved with the draft so a
+  // half-answered tray comes back after leaving, reloading or on another
+  // device; a different question never takes them.
+  const openAskKey = openAsk ? `${openAsk.eventId}:${openAsk.ask.id}` : null;
+  const [trayPicks, setTrayPicks] = useState<{ key: string; drafts: Draft[] } | null>(null);
+  const trayDrafts: Draft[] = openAsk
+    ? trayPicks && trayPicks.key === openAskKey
+      ? trayPicks.drafts
+      : openAsk.ask.questions.map(initialDraft)
+    : [];
+  const hasPicks = openAsk !== null && anyAnswered(openAsk.ask.questions, trayDrafts);
+  const trayDraftsRef = useRef(trayDrafts);
+  trayDraftsRef.current = trayDrafts;
+  const picksSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The save still waiting on its debounce, so leaving the conversation can send it at once.
+  const picksSavePendingRef = useRef<(() => void) | null>(null);
+  const savePicks = useCallback(
+    (picks: { key: string; drafts: Draft[] } | null, immediate = false) => {
+      if (!keepsDraft) return;
+      if (picksSaveTimerRef.current) clearTimeout(picksSaveTimerRef.current);
+      picksSaveTimerRef.current = null;
+      const put = () => {
+        picksSavePendingRef.current = null;
+        putAskPicks(hostId, tmuxSessionKey, picks).catch(() => {
+          console.warn(`[ask] picks-save-failed hostId=${hostId} tmuxSession=${tmuxSessionKey ?? "null"}`);
+        });
+      };
+      if (immediate) put();
+      else {
+        picksSavePendingRef.current = put;
+        picksSaveTimerRef.current = setTimeout(put, DEBOUNCE_MS);
+      }
+    },
+    [hostId, tmuxSessionKey, keepsDraft],
+  );
+  const setPicks = (drafts: Draft[]) => {
+    if (!openAskKey) return;
+    const next = { key: openAskKey, drafts };
+    setTrayPicks(next);
+    savePicks(next);
+  };
+  const clearPicks = useCallback(() => {
+    setTrayPicks(null);
+    savePicks(null, true);
+  }, [savePicks]);
+
+  // Saved picks for this conversation come back when it opens.
+  useEffect(() => {
+    setTrayPicks(null);
+    if (!keepsDraft) return;
+    let cancelled = false;
+    getAskPicks(hostId, tmuxSessionKey)
+      .then((saved) => {
+        if (cancelled || !saved) return;
+        console.info(`[ask] picks-load hostId=${hostId} tmuxSession=${tmuxSessionKey ?? "null"} key=${saved.key} questions=${saved.drafts.length}`);
+        // Picks made while the saved ones were loading win.
+        setTrayPicks((prev) => prev ?? { key: saved.key, drafts: saved.drafts as Draft[] });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      // Leaving this conversation: a save still waiting goes now.
+      if (picksSaveTimerRef.current) clearTimeout(picksSaveTimerRef.current);
+      picksSaveTimerRef.current = null;
+      picksSavePendingRef.current?.();
+    };
+  }, [hostId, tmuxSessionKey, keepsDraft]);
+
+  // Picks made on a question that has since been replaced are dropped. (No
+  // question at all may just mean the history is still loading: keep them.)
+  useEffect(() => {
+    if (!openAskKey || !trayPicks || trayPicks.key === openAskKey) return;
+    console.info(`[ask] picks-dropped reason=question_changed hostId=${hostId} tmuxSession=${tmuxSessionKey ?? "null"} picksKey=${trayPicks.key} openKey=${openAskKey}`);
+    clearPicks();
+  }, [openAskKey, trayPicks, clearPicks, hostId, tmuxSessionKey]);
+
   const funnel = useComposeSend({ hostId, tmuxSession, identityName, onSend, onOptimisticSend });
-  // shape-interactive-responses: every send while a question is open — typed,
-  // queued, voice, quick reply, with or without files — is a reply in words
-  // unless it is the tray's own answer; trayWrap adds the notice for the agent.
-  // Read through a ref so long-lived callbacks (voice mode) see the current ask.
+  // shape-interactive-responses + shape-ask-tray-refinements: every send while
+  // a question is open — typed, queued, voice, quick reply, with or without
+  // files — carries the tray's picks, with its words as the note; with nothing
+  // picked it is a reply in words. A skill command goes alone and leaves the
+  // picks waiting. Read through refs so long-lived callbacks (voice mode) see
+  // the current question and picks.
   const openAskRef = useRef(openAsk);
   openAskRef.current = openAsk;
   const trayWrap = (payload: string): string => {
     const open = openAskRef.current;
-    return open ? trayWrapReply(payload, open.ask, open.replaced) : payload;
+    if (!open) return payload;
+    const answers = answersToSend(open.ask.questions, trayDraftsRef.current);
+    const wrapped = trayWrapReply(payload, open.ask, open.replaced, answers);
+    if (wrapped !== payload && parseAnswerMessage(wrapped) !== null) {
+      const answered = answers.filter((a) => a !== null).length;
+      console.info(`[ask] answer hostId=${hostId} tmuxSession=${tmuxSession ?? "null"} ask=${open.ask.id} questions=${open.ask.questions.length} answered=${answered} noteLen=${payload.trim().length}`);
+      clearPicks();
+    } else if (isSkillCommand(payload) && answers.some((a) => a !== null)) {
+      console.info(`[ask] picks-kept reason=skill_command hostId=${hostId} tmuxSession=${tmuxSession ?? "null"} ask=${open.ask.id}`);
+    }
+    return wrapped;
   };
   const funnelSend: typeof funnel.send = (payload, opts) => funnel.send(trayWrap(payload), opts);
 
@@ -1533,14 +1623,6 @@ export function ComposeBox({
   // of the current `text` state. All other handleSend logic (attachment
   // branching, newline normalization, Phase 50 D-18 optimistic-bubble
   // seeding) still applies.
-  // The tray's answers: the typed text rides along as the note, then the
-  // message goes through the normal send path (attachments, queue, failure).
-  function handleAskAnswer(ask: Ask, answers: QuestionAnswer[]) {
-    const message = buildAnswerMessage(ask, answers, text, openAsk?.replaced ?? []);
-    console.info(`[ask] answer hostId=${hostId} tmuxSession=${tmuxSession ?? "null"} ask=${ask.id} questions=${ask.questions.length} noteLen=${text.trim().length}`);
-    handleSend(message, "send-button", null);
-  }
-
   // `textArea` says where the words came from: "typed" (the text area itself),
   // "spoken" (dictation sent straight from the mic), or null — a button's own
   // message (the answer tray, anything future), never checked for commands.
@@ -1647,7 +1729,8 @@ export function ComposeBox({
       return;
     }
 
-    if (!trimmed) return;
+    // Picks in the tray are something to send even with no words.
+    if (!trimmed && !hasPicks) return;
 
     setErrorMessage(null); // clear any prior error
 
@@ -1866,7 +1949,7 @@ export function ComposeBox({
     : relaySendBlocked ||
     reconnectingActive === true ||
     (canSend === false && !hasAttachments) ||
-    (text.trim() === "" && !hasAttachments);
+    (text.trim() === "" && !hasAttachments && !hasPicks);
 
   // Hands-free voice mode (2026-10-06). Runs alongside — never instead of —
   // the normal compose: it has its own mic stream and sends each transcript
@@ -1985,7 +2068,7 @@ export function ComposeBox({
   // the agent works and 👍 when it doesn't (Resume while an aside is up).
   // Relay rooms get only the mic and Send. No Stop here (shape-stop-on-orb): the working orb is the Stop.
   const harness = mode !== "relay";
-  const hasDraft = text.trim() !== "" || hasAttachments || showTranscribingSend;
+  const hasDraft = text.trim() !== "" || hasAttachments || showTranscribingSend || hasPicks;
   const quickDisabled = asideActive === true || reconnectingActive === true;
   const mainAction: "resume" | "send" | "bell" | "thumbs" = asideActive
     ? "resume"
@@ -2019,8 +2102,10 @@ export function ComposeBox({
     {openAsk && (
       <AskTray
         open={openAsk}
+        drafts={trayDrafts}
+        onDrafts={setPicks}
+        onSubmit={() => handleSend(undefined, "enter-key", "typed")}
         hostName={hostName}
-        onAnswer={handleAskAnswer}
         onOpenFile={onOpenAskFile}
         voiceLogContext={{ hostId: hostId ?? undefined, sessionId: tmuxSession ?? undefined }}
         disabled={reconnectingActive === true || canSend === false}

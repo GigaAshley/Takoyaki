@@ -1,95 +1,96 @@
 import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { AskTray } from "./AskTray";
-import { parseAskBlock } from "./ask-format";
-import type { QuestionAnswer } from "./answer-format";
-
-function mount(body: string, extra: Partial<React.ComponentProps<typeof AskTray>> = {}) {
-  const r = parseAskBlock(body);
-  if (!r.ok) throw new Error(r.error);
-  const onAnswer = vi.fn();
-  render(<AskTray open={{ ask: r.ask, eventId: "e1", replaced: [] }} onAnswer={onAnswer} hostName="box" {...extra} />);
-  const tray = within(screen.getByTestId("ask-tray"));
-  const send = () => tray.getByTestId("ask-send") as HTMLButtonElement;
-  const answers = (): QuestionAnswer[] => onAnswer.mock.calls[0]![1];
-  return { tray, send, onAnswer, answers };
-}
+import { act, fireEvent, within } from "@testing-library/react";
+import { mountTray as mount } from "./tray-test-harness";
 
 describe("AskTray — each kind of question", () => {
-  it("pick several: ticks in the agent's order, Send waits for one", () => {
-    const { tray, send, answers } = mount("question: Which?\nkind: pick-several\noptions: [a, b, c]");
-    expect(send().disabled).toBe(true);
+  it("pick several: ticks in the agent's order; one tick is enough to send", () => {
+    const { tray, sendable, answers } = mount("question: Which?\nkind: pick-several\noptions: [a, b, c]");
+    expect(sendable()).toBe(false);
     act(() => { fireEvent.click(tray.getByRole("checkbox", { name: /c/ })); });
     act(() => { fireEvent.click(tray.getByRole("checkbox", { name: /a/ })); });
-    act(() => { fireEvent.click(send()); });
     expect(answers()[0]).toMatchObject({ kind: "options", picked: [{ label: "a" }, { label: "c" }] });
   });
 
-  it("put in order: answered from the start, arrows reorder", () => {
-    const { tray, send, answers } = mount("question: Order?\nkind: order\nitems: [a, b, c]");
-    expect(send().disabled).toBe(false);
+  it("put in order: not an answer until something moves, then arrows reorder", () => {
+    const { tray, sendable, answers } = mount("question: Order?\nkind: order\nitems: [a, b, c]");
+    expect(sendable()).toBe(false);
+    expect(tray.getByTestId("ask-unset").textContent).toBe("Not set — move one to answer");
     act(() => { fireEvent.click(tray.getByRole("button", { name: "Move c up" })); });
-    act(() => { fireEvent.click(send()); });
+    expect(tray.queryByTestId("ask-unset")).toBeNull();
     const a = answers()[0];
-    expect(a.kind === "order" && a.ordered.map((o) => o.label)).toEqual(["a", "c", "b"]);
+    expect(a?.kind === "order" && a.ordered.map((o) => o.label)).toEqual(["a", "c", "b"]);
   });
 
-  it("decide each: Send waits for every item", () => {
-    const { tray, send, answers } = mount("question: Triage?\nkind: decide\nitems: [x, y]\nchoices: [Keep, Drop]");
-    act(() => { fireEvent.click(within(tray.getByRole("radiogroup", { name: "x" })).getByRole("radio", { name: "Keep" })); });
-    expect(send().disabled).toBe(true);
-    act(() => { fireEvent.click(within(tray.getByRole("radiogroup", { name: "y" })).getByRole("radio", { name: "Drop" })); });
-    act(() => { fireEvent.click(send()); });
+  it("decide each: answered once every item has a label; tapping a label again takes it back", () => {
+    const { tray, answers } = mount("question: Triage?\nkind: decide\nitems: [x, y]\nchoices: [Keep, Drop]");
+    const radio = (item: string, c: string) => within(tray.getByRole("radiogroup", { name: item })).getByRole("radio", { name: c });
+    act(() => { fireEvent.click(radio("x", "Keep")); });
+    expect(answers()[0]).toBeNull();
+    act(() => { fireEvent.click(radio("y", "Drop")); });
     const a = answers()[0];
-    expect(a.kind === "decide" && a.decided.map((d) => `${d.item.label}:${d.choice}`)).toEqual(["x:Keep", "y:Drop"]);
+    expect(a?.kind === "decide" && a.decided.map((d) => `${d.item.label}:${d.choice}`)).toEqual(["x:Keep", "y:Drop"]);
+    act(() => { fireEvent.click(radio("y", "Drop")); });
+    expect(radio("y", "Drop").getAttribute("aria-checked")).toBe("false");
+    expect(answers()[0]).toBeNull();
   });
 
-  it("short text answers on Enter", () => {
+  it("short text: Enter sends, as the compose box's Send would", () => {
     const t = mount("question: Name?\nkind: text");
     act(() => { fireEvent.change(t.tray.getByLabelText("Name?"), { target: { value: "thor" } }); });
     act(() => { fireEvent.keyDown(t.tray.getByLabelText("Name?"), { key: "Enter" }); });
+    expect(t.onSubmit).toHaveBeenCalledTimes(1);
     expect(t.answers()[0]).toEqual({ kind: "text", text: "thor" });
   });
 
-  it("number respects min and max", () => {
+  it("number respects min and max, and says why one won't count", () => {
     const n = mount("question: How many?\nkind: number\nmin: 1\nmax: 5");
     act(() => { fireEvent.change(n.tray.getByLabelText("How many?"), { target: { value: "9" } }); });
-    expect(n.send().disabled).toBe(true);
+    expect(n.sendable()).toBe(false);
+    expect(n.tray.getByRole("alert").textContent).toBe("Must be between 1 and 5 — this one won't count until it is");
+    act(() => { fireEvent.change(n.tray.getByLabelText("How many?"), { target: { value: "x" } }); });
+    expect(n.tray.getByRole("alert").textContent).toBe("That isn't a number — this one won't count until it is");
     act(() => { fireEvent.change(n.tray.getByLabelText("How many?"), { target: { value: "3" } }); });
-    expect(n.send().disabled).toBe(false);
+    expect(n.tray.queryByRole("alert")).toBeNull();
+    expect(n.answers()[0]).toEqual({ kind: "number", value: 3 });
   });
 
   it("money rounds to cents", () => {
     const m = mount("question: Budget?\nkind: money");
     act(() => { fireEvent.change(m.tray.getByLabelText("Budget?"), { target: { value: "1,200.456" } }); });
-    act(() => { fireEvent.click(m.send()); });
     expect(m.answers()[0]).toEqual({ kind: "number", value: 1200.46 });
   });
 
   it("a default counts as the answer", () => {
     const m = mount("question: Count?\nkind: number\ndefault: 4");
-    act(() => { fireEvent.click(m.send()); });
     expect(m.answers()[0]).toEqual({ kind: "number", value: 4 });
   });
 
-  it("slider starts at its default", () => {
+  it("slider starts at its default, which counts as the answer", () => {
     const s = mount("question: Volume?\nkind: slider\nmin: 0\nmax: 10\ndefault: 7\nunit: dB");
     expect(s.tray.getByText("7 dB")).toBeTruthy();
-    act(() => { fireEvent.click(s.send()); });
     expect(s.answers()[0]).toEqual({ kind: "number", value: 7 });
+  });
+
+  it("slider with no default isn't an answer until dragged", () => {
+    const s = mount("questions:\n  - question: Volume?\n    header: Vol\n    kind: slider\n    min: 0\n    max: 10\n  - question: Name?\n    header: Name\n    kind: text");
+    expect(s.tray.getByText("Not set — drag to answer")).toBeTruthy();
+    expect(s.tray.getByRole("tab", { name: /Vol/ }).getAttribute("data-done")).toBeNull();
+    expect(s.sendable()).toBe(false);
+    act(() => { fireEvent.change(s.tray.getByLabelText("Volume?"), { target: { value: "4" } }); });
+    expect(s.tray.getByText("4")).toBeTruthy();
+    expect(s.tray.getByRole("tab", { name: /Vol/ }).getAttribute("data-done")).toBe("true");
+    expect(s.answers()[0]).toEqual({ kind: "number", value: 4 });
   });
 
   it("date", () => {
     const d = mount("question: When?\nkind: date");
     act(() => { fireEvent.change(d.tray.getByLabelText("When?"), { target: { value: "2026-10-27" } }); });
-    act(() => { fireEvent.click(d.send()); });
     expect(d.answers()[0]).toEqual({ kind: "date", value: "2026-10-27" });
   });
 
   it("dropdown", () => {
     const d = mount("question: Region?\nkind: dropdown\noptions: [us-east, eu-west]");
     act(() => { fireEvent.change(d.tray.getByLabelText("Region?"), { target: { value: "eu-west" } }); });
-    act(() => { fireEvent.click(d.send()); });
     expect(d.answers()[0]).toMatchObject({ kind: "options", picked: [{ value: "eu-west" }] });
   });
 
@@ -97,12 +98,11 @@ describe("AskTray — each kind of question", () => {
     const s = mount("question: Split?\nkind: split\ntotal: 10\nitems: [x, y]");
     act(() => { fireEvent.change(s.tray.getByLabelText("x"), { target: { value: "6" } }); });
     expect(s.tray.getByText("4 left to place of 10")).toBeTruthy();
-    expect(s.send().disabled).toBe(true);
+    expect(s.sendable()).toBe(false);
     act(() => { fireEvent.change(s.tray.getByLabelText("y"), { target: { value: "4" } }); });
     expect(s.tray.getByText("Adds up to 10")).toBeTruthy();
-    act(() => { fireEvent.click(s.send()); });
     const a = s.answers()[0];
-    expect(a.kind === "split" && a.parts.map((p) => p.amount)).toEqual([6, 4]);
+    expect(a?.kind === "split" && a.parts.map((p) => p.amount)).toEqual([6, 4]);
   });
 
   it("week of time slots: days across, times down", () => {
@@ -118,7 +118,6 @@ options:
     const slots = w.tray.getAllByRole("button", { pressed: false }).filter((b) => b.className.includes("week-slot"));
     expect(slots).toHaveLength(3);
     act(() => { fireEvent.click(slots[2]); });
-    act(() => { fireEvent.click(w.send()); });
     expect(w.answers()[0]).toMatchObject({ kind: "options", picked: [{ value: "2026-10-28T14:00" }] });
   });
 
@@ -147,7 +146,64 @@ options:
   it("disabled while the agent restarts", () => {
     const d = mount("question: Ship?\noptions: [a, b]", { disabled: true });
     act(() => { fireEvent.click(d.tray.getByRole("radio", { name: /a/ })); });
-    expect(d.onAnswer).not.toHaveBeenCalled();
+    expect(d.sendable()).toBe(false);
+  });
+});
+
+describe("AskTray — one Send, tap selects", () => {
+  it("a single pick-one question: a tap selects and sends nothing; tapping another changes it", () => {
+    const t = mount("question: Ship?\noptions: [Now, Tonight]");
+    act(() => { fireEvent.click(t.tray.getByRole("radio", { name: /Now/ })); });
+    expect(t.onSubmit).not.toHaveBeenCalled();
+    expect(t.tray.getByRole("radio", { name: /Now/ }).getAttribute("aria-checked")).toBe("true");
+    act(() => { fireEvent.click(t.tray.getByRole("radio", { name: /Tonight/ })); });
+    expect(t.answers()[0]).toMatchObject({ kind: "options", picked: [{ label: "Tonight" }] });
+  });
+
+  it("tapping the chosen option again takes it back", () => {
+    const t = mount("question: Ship?\noptions: [Now, Tonight]");
+    act(() => { fireEvent.click(t.tray.getByRole("radio", { name: /Now/ })); });
+    act(() => { fireEvent.click(t.tray.getByRole("radio", { name: /Now/ })); });
+    expect(t.tray.getByRole("radio", { name: /Now/ }).getAttribute("aria-checked")).toBe("false");
+    expect(t.sendable()).toBe(false);
+  });
+
+  it("tap-again works on a tabbed question too, and the tab loses its tick", () => {
+    const t = mount("questions:\n  - question: Plan?\n    header: Plan\n    options: [Keep, Change]\n  - question: Scale?\n    header: Scale\n    options: [Yes, No]");
+    act(() => { fireEvent.click(t.tray.getByRole("radio", { name: /Keep/ })); });
+    // Picking moves on to the next unanswered question.
+    expect(t.tray.getByRole("tab", { name: /Scale/ }).getAttribute("aria-selected")).toBe("true");
+    act(() => { fireEvent.click(t.tray.getByRole("tab", { name: /Plan/ })); });
+    act(() => { fireEvent.click(t.tray.getByRole("radio", { name: /Keep/ })); });
+    expect(t.tray.getByRole("tab", { name: /Plan/ }).getAttribute("data-done")).toBeNull();
+    expect(t.answers()).toEqual([null, null]);
+  });
+
+  it("there is no Send in the tray; its bottom line says what Send will do", () => {
+    const t = mount("questions:\n  - question: Plan?\n    header: Plan\n    options: [Keep, Change]\n  - question: Scale?\n    header: Scale\n    options: [Yes, No]");
+    expect(t.tray.queryByRole("button", { name: "Send" })).toBeNull();
+    const hint = () => t.tray.getByTestId("ask-hint").textContent;
+    expect(hint()).toBe("Pick here, then Send below — anything you type goes along");
+    act(() => { fireEvent.click(t.tray.getByRole("radio", { name: /Keep/ })); });
+    expect(hint()).toBe("1 of 2 answered · Send now and the rest go as unanswered");
+    act(() => { fireEvent.click(t.tray.getByRole("radio", { name: /Yes/ })); });
+    expect(hint()).toBe("All answered · they go with your next Send, plus anything you type");
+  });
+
+  it("a single question's bottom line once picked", () => {
+    const t = mount("question: Ship?\noptions: [Now, Tonight]");
+    act(() => { fireEvent.click(t.tray.getByRole("radio", { name: /Now/ })); });
+    expect(t.tray.getByTestId("ask-hint").textContent).toBe("Picked · tap another to change, then Send below — anything you type goes along");
+  });
+
+  it("collapsed with picks waiting, the strip says they go with the next Send", () => {
+    const t = mount("question: Ship?\noptions: [Now, Tonight]");
+    act(() => { fireEvent.click(t.tray.getByRole("button", { name: "Hide the question for now" })); });
+    expect(t.view.getByTestId("ask-tray").textContent).toContain("Question waiting:");
+    act(() => { fireEvent.click(t.view.getByRole("button", { name: "Show the question" })); });
+    act(() => { fireEvent.click(within(t.view.getByTestId("ask-tray")).getByRole("radio", { name: /Now/ })); });
+    act(() => { fireEvent.click(t.view.getByRole("button", { name: "Hide the question for now" })); });
+    expect(t.view.getByTestId("ask-tray").textContent).toContain("Question waiting · 1 picked — goes with your next Send");
   });
 });
 
@@ -155,13 +211,12 @@ describe("AskTray — review fixes", () => {
   it("text and date defaults start filled in", () => {
     const t = mount("question: Draft it\nkind: long-text\ndefault: Dear team,");
     expect((t.tray.getByLabelText("Draft it") as HTMLTextAreaElement).value).toBe("Dear team,");
-    expect(t.send().disabled).toBe(false);
+    expect(t.sendable()).toBe(true);
   });
 
   it("a number default counts even on a tab never opened", () => {
     const t = mount("questions:\n  - question: Name?\n    kind: text\n  - question: Count?\n    kind: number\n    default: 3");
-    act(() => { fireEvent.change(t.tray.getByLabelText("Name?"), { target: { value: "x" } }); });
-    expect(t.send().disabled).toBe(false);
+    expect(t.answers()[1]).toEqual({ kind: "number", value: 3 });
   });
 
   it("split takes decimals as typed and refuses negatives", () => {
@@ -171,8 +226,8 @@ describe("AskTray — review fixes", () => {
     act(() => { fireEvent.change(s.tray.getByLabelText("x"), { target: { value: "0.7" } }); });
     act(() => { fireEvent.change(s.tray.getByLabelText("y"), { target: { value: "0.3" } }); });
     expect(s.tray.getByText("Adds up to 1")).toBeTruthy();
-    expect(s.send().disabled).toBe(false);
+    expect(s.sendable()).toBe(true);
     act(() => { fireEvent.change(s.tray.getByLabelText("y"), { target: { value: "-0.3" } }); });
-    expect(s.send().disabled).toBe(true);
+    expect(s.sendable()).toBe(false);
   });
 });

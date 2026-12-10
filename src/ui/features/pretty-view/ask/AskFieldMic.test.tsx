@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import type { UseVoiceRecordingReturn, VoiceRecordingState } from "../useVoiceRecording";
 import {
   __resetVoiceModeRegistryForTests,
@@ -47,26 +47,18 @@ vi.mock("../useVoiceRecording", async () => {
   };
 });
 
-import { AskTray } from "./AskTray";
 import { appendTranscript } from "./AskFieldMic";
-import { parseAskBlock } from "./ask-format";
-import type { QuestionAnswer } from "./answer-format";
+import { mountTray } from "./tray-test-harness";
 
 const TWO_QUESTIONS = "questions:\n  - question: Plan?\n    header: Plan\n    options: [Keep, Change]\n  - question: Scale?\n    header: Scale\n    options: [Yes, No]";
 
 function mount() {
-  const r = parseAskBlock(TWO_QUESTIONS);
-  if (!r.ok) throw new Error(r.error);
-  const ask = r.ask;
-  const onAnswer = vi.fn();
-  const view = render(<AskTray open={{ ask, eventId: "e1", replaced: [] }} onAnswer={onAnswer} hostName="box" />);
-  const setDisabled = (disabled: boolean) =>
-    view.rerender(<AskTray open={{ ask, eventId: "e1", replaced: [] }} onAnswer={onAnswer} hostName="box" disabled={disabled} />);
-  const tray = within(screen.getByTestId("ask-tray"));
+  const m = mountTray(TWO_QUESTIONS);
+  const { tray } = m;
   act(() => { fireEvent.click(tray.getByRole("button", { name: "Something else…" })); });
   const field = () => tray.getByLabelText("Something else") as HTMLInputElement;
   const mic = () => tray.getByTestId("ask-field-mic") as HTMLButtonElement;
-  return { tray, field, mic, onAnswer, view, setDisabled };
+  return { ...m, field, mic };
 }
 
 beforeEach(() => {
@@ -91,7 +83,7 @@ describe("appendTranscript", () => {
 
 describe("Something-else mic", () => {
   it("tap records, tap again adds the words after what's typed — and sends nothing", async () => {
-    const { field, mic, onAnswer } = mount();
+    const { field, mic, onSubmit } = mount();
     act(() => { fireEvent.change(field(), { target: { value: "Well" } }); });
     act(() => { fireEvent.click(mic()); });
     expect(fake.start).toHaveBeenCalledTimes(1);
@@ -99,19 +91,17 @@ describe("Something-else mic", () => {
     await act(async () => { fireEvent.click(mic()); });
     expect(fake.endAppend).toHaveBeenCalledWith("Well");
     expect(field().value).toBe("Well spoken words");
-    expect(onAnswer).not.toHaveBeenCalled();
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it("the dictated answer goes out as the Something-else answer on Send", async () => {
-    const { tray, field, mic, onAnswer } = mount();
+    const { tray, field, mic, answers } = mount();
     act(() => { fireEvent.click(mic()); });
     await act(async () => { fireEvent.click(mic()); });
     expect(field().value).toBe("spoken words");
     act(() => { fireEvent.click(tray.getByRole("tab", { name: /Scale/ })); });
     act(() => { fireEvent.click(tray.getByRole("radio", { name: "Yes" })); });
-    act(() => { fireEvent.click(tray.getByTestId("ask-send")); });
-    const answers: QuestionAnswer[] = onAnswer.mock.calls[0]![1];
-    expect(answers[0]).toEqual({ kind: "other", text: "spoken words" });
+    expect(answers()[0]).toEqual({ kind: "other", text: "spoken words" });
   });
 
   it("a failed transcription leaves the field as it was", async () => {
@@ -166,16 +156,14 @@ describe("Something-else mic", () => {
   it("words still being written down when the field closes don't land on the answer", async () => {
     let release = () => {};
     fake.gate = new Promise<void>((r) => { release = r; });
-    const { tray, mic, onAnswer } = mount();
+    const { tray, mic, answers } = mount();
     act(() => { fireEvent.click(mic()); });
     await act(async () => { fireEvent.click(mic()); });
     act(() => { fireEvent.click(tray.getByRole("button", { name: "Back to the choices" })); });
     act(() => { fireEvent.click(tray.getByRole("radio", { name: "Keep" })); });
     await act(async () => { release(); await Promise.resolve(); });
     act(() => { fireEvent.click(tray.getByRole("radio", { name: "Yes" })); });
-    act(() => { fireEvent.click(tray.getByTestId("ask-send")); });
-    const answers: QuestionAnswer[] = onAnswer.mock.calls[0]![1];
-    expect(answers[0]).toMatchObject({ kind: "options", picked: [{ label: "Keep" }] });
+    expect(answers()[0]).toMatchObject({ kind: "options", picked: [{ label: "Keep" }] });
   });
 
   it("a recording can still be stopped if the tray greys out meanwhile", () => {
@@ -194,23 +182,19 @@ describe("Something-else mic", () => {
 
 describe("Typed-answer mic", () => {
   function mountKind(kind: "text" | "long-text") {
-    const r = parseAskBlock(`kind: ${kind}\nquestion: What's number 1?`);
-    if (!r.ok) throw new Error(r.error);
-    const onAnswer = vi.fn();
-    render(<AskTray open={{ ask: r.ask, eventId: "e1", replaced: [] }} onAnswer={onAnswer} hostName="box" />);
-    const tray = within(screen.getByTestId("ask-tray"));
-    const field = () => tray.getByLabelText("What's number 1?") as HTMLInputElement | HTMLTextAreaElement;
-    const mic = () => tray.getByTestId("ask-field-mic") as HTMLButtonElement;
-    return { tray, field, mic, onAnswer };
+    const m = mountTray(`kind: ${kind}\nquestion: What's number 1?`);
+    const field = () => m.tray.getByLabelText("What's number 1?") as HTMLInputElement | HTMLTextAreaElement;
+    const mic = () => m.tray.getByTestId("ask-field-mic") as HTMLButtonElement;
+    return { ...m, field, mic };
   }
 
   it.each(["text", "long-text"] as const)("a %s answer has a mic that adds the words to it", async (kind) => {
-    const { field, mic, onAnswer } = mountKind(kind);
+    const { field, mic, onSubmit } = mountKind(kind);
     act(() => { fireEvent.change(field(), { target: { value: "The" } }); });
     act(() => { fireEvent.click(mic()); });
     await act(async () => { fireEvent.click(mic()); });
     expect(field().value).toBe("The spoken words");
-    expect(onAnswer).not.toHaveBeenCalled();
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it("a long-text answer's mic sits at the box's bottom", () => {

@@ -25,7 +25,7 @@ import { AppChip } from "./AppChip";
 import { parseSkynetAppUrl } from "../apps/app-link";
 import { AskMarker, AnswerBubbleBody } from "./ask/AskBubbleParts";
 import { lastAskBody } from "./ask/ask-format";
-import { parseAnswerMessage, stripTrayNotices } from "./ask/answer-format";
+import { parseAnswerMessage, stripTrayNotices, type AskOutcome } from "./ask/answer-format";
 import { buildSkynetFileUrl, encodeFileLinkSpaces, isSkynetFileUrl } from "./file-url";
 import { RICH_COMPONENTS, RICH_REMARK_PLUGINS, richPre } from "./rich/rich-markdown";
 import { QUOTE_NAME_ATTR, QUOTE_SOURCE_ATTR } from "./quote-selection";
@@ -92,6 +92,7 @@ export const ChatMessage = React.memo(function ChatMessage({
   attachments,
   hostName,
   askTray = true,
+  askOutcome,
   quoteName = null,
   roomFile,
 }: {
@@ -141,6 +142,9 @@ export const ChatMessage = React.memo(function ChatMessage({
   // shape-interactive-responses: false where no tray exists (relay rooms) —
   // an ask block then shows as plain text so it can be answered in words.
   askTray?: boolean;
+  // shape-ask-tray-refinements: what became of this message's question,
+  // shown under its "Asked you" line.
+  askOutcome?: AskOutcome;
   // shape-quote-reply: who a quote from this bubble is attributed to —
   // set in relay rooms only; null quotes without a name.
   quoteName?: string | null;
@@ -345,7 +349,7 @@ export const ChatMessage = React.memo(function ChatMessage({
       const askBody = askBodyFromPre(node);
       if (askBody !== null) {
         const inTray = trayAskBody !== null && askBody.trimEnd() === trayAskBody.trimEnd();
-        return <AskMarker body={askBody} trayShown={inTray} />;
+        return <AskMarker body={askBody} trayShown={inTray} outcome={inTray ? askOutcome : undefined} />;
       }
       // Wealthy text: charts, diagrams and display formulas in agent replies.
       const rich = isUser ? null : richPre(node);
@@ -359,7 +363,7 @@ export const ChatMessage = React.memo(function ChatMessage({
     ),
     // Wealthy text: workable tables and inline formulas, agent replies only.
     ...(isUser ? {} : RICH_COMPONENTS),
-  }), [eventId, onOpenEditor, fileDragOrigin, trayAskBody, isUser]);
+  }), [eventId, onOpenEditor, fileDragOrigin, trayAskBody, askOutcome, isUser]);
   const titleText = useMemo(
     () => (ts !== undefined ? new Date(ts).toLocaleString() : undefined),
     [ts],

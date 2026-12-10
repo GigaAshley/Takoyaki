@@ -511,6 +511,7 @@ async function initializeCompleteDatabase(): Promise<void> {
         tmux_session TEXT NOT NULL DEFAULT '',
         body TEXT NOT NULL DEFAULT '',
         queue_slots TEXT NOT NULL DEFAULT '[]',
+        ask_picks TEXT NOT NULL DEFAULT '',
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (user_id, host_id, tmux_session),
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
@@ -1267,6 +1268,8 @@ const migrateSchema = async () => {
   // Existing installs pick this up via addColumnIfNotExists; fresh installs get it
   // from the CREATE TABLE IF NOT EXISTS block above.
   addColumnIfNotExists("compose_drafts", "queue_slots", "TEXT NOT NULL DEFAULT '[]'");
+  // shape-ask-tray-refinements: the open question's picks, saved with the draft.
+  addColumnIfNotExists("compose_drafts", "ask_picks", "TEXT NOT NULL DEFAULT ''");
 
   addColumnIfNotExists("user_open_tabs", "target_tmux_session", "TEXT");
   // Phase 120 — app-tab tuple's slug half. Idempotent per addColumnIfNotExists's SELECT-probe-then-ALTER shape.

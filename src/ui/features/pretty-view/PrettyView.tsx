@@ -95,7 +95,7 @@ import { INTERRUPT_THROTTLE_MS, type InterruptFeedback } from "./interrupt-feedb
 import { DropOverlay } from "./DropOverlay";
 import { isOsFileDrag } from "./os-file-drag";
 import { HarnessTasksPanel } from "./HarnessTasksPanel";
-import { deriveOpenAsk } from "./ask/open-ask";
+import { deriveAskOutcomes, deriveOpenAsk, isSkillCommandContent } from "./ask/open-ask";
 import { usePrettyViewUploads } from "./use-pretty-view-uploads";
 import { buildCancelledSendRestore, fetchRestoreFiles } from "./cancelled-send-restore";
 import {
@@ -1012,6 +1012,11 @@ export function PrettyView({
   // (A user send still in flight closes it — see pendingSends below.)
   const openAskFromHistory = useMemo(
     () => (source.kind === "relay" ? null : deriveOpenAsk(harnessVisibleMessages, false)),
+    [source.kind, harnessVisibleMessages],
+  );
+  // What became of each question, for the line under it in the agent's bubble.
+  const askOutcomes = useMemo(
+    () => deriveAskOutcomes(source.kind === "relay" ? [] : harnessVisibleMessages),
     [source.kind, harnessVisibleMessages],
   );
   // A condense's guidance arrives as its own frame two lines after the summary
@@ -1980,7 +1985,8 @@ export function PrettyView({
   };
   const [pendingSends, setPendingSends] = useState<PendingSend[]>([]);
   // Anything the user is sending closes the tray at once, before its echo.
-  const openAsk = pendingSends.some((p) => p.state === "sending") ? null : openAskFromHistory;
+  // A skill command on its way doesn't close the question: it isn't a reply.
+  const openAsk = pendingSends.some((p) => p.state === "sending" && !isSkillCommandContent(p.content)) ? null : openAskFromHistory;
   const pendingSendsRef = useRef<PendingSend[]>([]);
   // eventId → the React key of the optimistic bubble it settled (FIFO head
   // match), so the confirmed bubble keeps that key and React reuses the DOM
@@ -5190,6 +5196,7 @@ export function PrettyView({
                   fileDragOrigin={fileDragOrigin}
                   // Relay rooms have no tray: an ask reads as plain text there.
                   askTray={source.kind !== "relay"}
+                  askOutcome={askOutcomes.get(m.eventId)}
                   quoteName={m.role === "user" ? roomSelfName : null}
                   // Phase 124 Plan 02 (shape 3 — message thumbs, D-38):
                   // wire the thumbs callback plumbing ONLY to the

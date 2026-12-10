@@ -6,15 +6,19 @@ import type { QuestionAnswer } from "./answer-format";
 
 export type Draft = QuestionAnswer | null;
 
-/** The starting answer: the order as given, a slider's position, or the agent's default. */
+/**
+ * The starting answer: the agent's default, or nothing. An ordering question
+ * or a slider the agent gave no starting value isn't answered until moved —
+ * the tray never answers for you.
+ */
 export function initialDraft(q: AskQuestion): Draft {
-  if (q.kind === "order") return { kind: "order", ordered: q.options.slice() };
+  if (q.kind === "order") return null;
   const d = q.default;
+  if (d === undefined || d === "") return null;
   if (q.kind === "slider") {
     const n = typeof d === "number" ? d : Number(d);
-    return { kind: "number", value: d !== undefined && Number.isFinite(n) ? n : q.min ?? 0 };
+    return Number.isFinite(n) ? { kind: "number", value: n } : null;
   }
-  if (d === undefined || d === "") return null;
   if (q.kind === "text" || q.kind === "long-text") return { kind: "text", text: String(d) };
   if (q.kind === "date") return /^\d{4}-\d{2}-\d{2}$/.test(String(d)) ? { kind: "date", value: String(d) } : null;
   if (q.kind === "number" || q.kind === "money") {
@@ -58,3 +62,30 @@ export function faceUrl(ref: string | undefined, hostName?: string): string | nu
   return null;
 }
 
+
+/** At least one question has an answer, so the next send carries the picks. */
+export function anyAnswered(questions: readonly AskQuestion[], drafts: readonly Draft[]): boolean {
+  return questions.some((q, i) => isAnswered(q, drafts[i] ?? null));
+}
+
+/** What the next send carries: each answered question's answer, null for the rest. */
+export function answersToSend(questions: readonly AskQuestion[], drafts: readonly Draft[]): Array<QuestionAnswer | null> {
+  return questions.map((q, i) => {
+    const d = drafts[i] ?? null;
+    return d && isAnswered(q, d) ? d : null;
+  });
+}
+
+/** Why a typed number won't count yet, or null when it's fine (or empty). */
+export function numberProblem(q: AskQuestion, raw: string): string | null {
+  const t = raw.trim();
+  if (t === "") return null;
+  const n = Number(t.replace(/[,\s$€£¥]/g, ""));
+  const tail = " — this one won't count until it is";
+  if (!Number.isFinite(n)) return `That isn't a number${tail}`;
+  const { min, max } = q;
+  if (min !== undefined && max !== undefined && (n < min || n > max)) return `Must be between ${min} and ${max}${tail}`;
+  if (min !== undefined && max === undefined && n < min) return `Must be at least ${min}${tail}`;
+  if (max !== undefined && min === undefined && n > max) return `Must be at most ${max}${tail}`;
+  return null;
+}

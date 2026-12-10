@@ -23,6 +23,7 @@
  *   BQ 11: PUT with empty queueSlots array [] is valid (204)
  *   PARSE 1-3: parseQueueSlotsFromStorage edge cases
  *   VALIDATE 1-4: validateQueueSlotsFromRequest edge cases
+ *   PICKS 1-6: the open question's tray picks (shape-ask-tray-refinements)
  */
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
@@ -38,6 +39,7 @@ type Row = {
   tmuxSession: string;
   body: string;
   queueSlots: string;
+  askPicks?: string;
   updatedAt: string;
 };
 
@@ -90,6 +92,22 @@ const mockDb = {
     // for the WITH queueSlots branch.
     // For the body-only branch: [userId, hostId, tmuxSession, body, '[]']
     const params = sqlStatement.params ?? [];
+    // The picks upsert touches only ask_picks: [userId, hostId, tmuxSession, picksJson].
+    if ((sqlStatement as { _isAskPicksUpsert?: boolean })._isAskPicksUpsert) {
+      const [u, h, t, picksJson] = params as [string, number, string, string];
+      const k = rowKey(u, h, t);
+      const prev = rows.get(k);
+      rows.set(k, {
+        userId: u,
+        hostId: h,
+        tmuxSession: t,
+        body: prev?.body ?? "",
+        queueSlots: prev?.queueSlots ?? "[]",
+        askPicks: picksJson,
+        updatedAt: new Date().toISOString(),
+      });
+      return { changes: 1 };
+    }
     if (params.length < 4) return { changes: 0 };
 
     const [userId, hostId, tmuxSession, body] = params as [string, number, string, string];
@@ -162,6 +180,7 @@ vi.mock("drizzle-orm", async () => {
           sql: rawSql,
           params: values,
           _isQueueSlotsUpsert: isQueueSlotsUpsert,
+          _isAskPicksUpsert: rawSql.includes("ask_picks = excluded.ask_picks"),
           _: "sql" as const,
         };
       },
@@ -175,6 +194,7 @@ vi.mock("../db/schema.js", () => ({
   composeDrafts: {
     body: { name: "body" },
     queueSlots: { name: "queue_slots" },
+    askPicks: { name: "ask_picks" },
     userId: { name: "user_id" },
     hostId: { name: "host_id" },
     tmuxSession: { name: "tmux_session" },
@@ -187,6 +207,10 @@ vi.mock("../../utils/auth-manager.js", () => ({
       createAuthMiddleware: () => (_req: unknown, _res: unknown, next: () => void) => next(),
     }),
   },
+}));
+
+vi.mock("../../utils/database-save-trigger.js", () => ({
+  DatabaseSaveTrigger: { triggerSave: vi.fn().mockResolvedValue(undefined) },
 }));
 
 vi.mock("../../utils/logger.js", () => ({
@@ -202,11 +226,16 @@ vi.mock("../../utils/logger.js", () => ({
 // ---------------------------------------------------------------------------
 
 import {
+  handleGetAskPicks,
   handleGetDraft,
+  handlePutAskPicks,
   handlePutDraft,
+  parseAskPicksFromStorage,
   parseQueueSlotsFromStorage,
+  validateAskPicksFromRequest,
   validateQueueSlotsFromRequest,
 } from "./compose-drafts.js";
+import { DatabaseSaveTrigger } from "../../utils/database-save-trigger.js";
 
 // ---------------------------------------------------------------------------
 // Express Response mock (debug.test.ts shape)
@@ -464,5 +493,63 @@ describe("parseQueueSlotsFromStorage", () => {
   it("PARSE 5 — array items with missing/wrong-type fields returns []", () => {
     expect(parseQueueSlotsFromStorage('[{"id":42,"text":"hi"}]')).toEqual([]);
     expect(parseQueueSlotsFromStorage('[{"text":"hi"}]')).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// shape-ask-tray-refinements: the open question's tray picks
+// ---------------------------------------------------------------------------
+
+describe("ask picks", () => {
+  const picks = { key: "ev-1:ship", drafts: [{ kind: "options", picked: [{ label: "Now", value: "Now" }] }, null] };
+
+  it("PICKS 1 — no row: GET gives picks null", () => {
+    const res = makeRes();
+    prepareSelect(USER_ID, HOST_ID, TMUX_SESSION);
+    handleGetAskPicks(USER_ID, HOST_ID, TMUX_SESSION, res as unknown as Response);
+    expect(res._body).toEqual({ picks: null });
+  });
+
+  it("PICKS 2 — PUT saves them (and asks for a disk save); GET reads them back", () => {
+    const put = makeRes();
+    handlePutAskPicks(USER_ID, HOST_ID, TMUX_SESSION, picks, put as unknown as Response);
+    expect(put._status).toBe(204);
+    expect(DatabaseSaveTrigger.triggerSave).toHaveBeenCalledWith("ask_picks");
+    const get = makeRes();
+    prepareSelect(USER_ID, HOST_ID, TMUX_SESSION);
+    handleGetAskPicks(USER_ID, HOST_ID, TMUX_SESSION, get as unknown as Response);
+    expect(get._body).toEqual({ picks });
+  });
+
+  it("PICKS 3 — saving picks leaves the typed draft alone", () => {
+    seedRow("half a thought", "[]");
+    handlePutAskPicks(USER_ID, HOST_ID, TMUX_SESSION, picks, makeRes() as unknown as Response);
+    expect(rows.get(rowKey(USER_ID, HOST_ID, TMUX_SESSION))?.body).toBe("half a thought");
+  });
+
+  it("PICKS 4 — PUT null clears them", () => {
+    handlePutAskPicks(USER_ID, HOST_ID, TMUX_SESSION, picks, makeRes() as unknown as Response);
+    handlePutAskPicks(USER_ID, HOST_ID, TMUX_SESSION, null, makeRes() as unknown as Response);
+    const get = makeRes();
+    prepareSelect(USER_ID, HOST_ID, TMUX_SESSION);
+    handleGetAskPicks(USER_ID, HOST_ID, TMUX_SESSION, get as unknown as Response);
+    expect(get._body).toEqual({ picks: null });
+  });
+
+  it("PICKS 5 — validation: null clears; a key and one to four drafts are required; size is capped", () => {
+    expect(validateAskPicksFromRequest(null)).toEqual({ ok: true, value: null });
+    expect(validateAskPicksFromRequest(picks)).toEqual({ ok: true, value: picks });
+    expect(validateAskPicksFromRequest({ drafts: [null] }).ok).toBe(false);
+    expect(validateAskPicksFromRequest({ key: "k", drafts: [] }).ok).toBe(false);
+    expect(validateAskPicksFromRequest({ key: "k", drafts: [null, null, null, null, null] }).ok).toBe(false);
+    expect(validateAskPicksFromRequest({ key: "k", drafts: ["text"] }).ok).toBe(false);
+    expect(validateAskPicksFromRequest({ key: "k", drafts: [{ kind: "text", text: "x".repeat(70_000) }] }).ok).toBe(false);
+  });
+
+  it("PICKS 6 — unreadable stored picks read as none, without throwing", () => {
+    expect(parseAskPicksFromStorage("")).toBeNull();
+    expect(parseAskPicksFromStorage("{nope")).toBeNull();
+    expect(parseAskPicksFromStorage(JSON.stringify({ key: "", drafts: [null] }))).toBeNull();
+    expect(parseAskPicksFromStorage(JSON.stringify(picks))).toEqual(picks);
   });
 });
