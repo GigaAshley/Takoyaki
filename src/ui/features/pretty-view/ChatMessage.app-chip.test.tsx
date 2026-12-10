@@ -7,7 +7,8 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, act } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { ChatMessage } from "./ChatMessage";
 import { publishAppSnapshot, __resetForTest as resetAppTiles } from "@/state/app-tiles-store";
 import { APP_TILE_MIME, OPEN_APP_EVENT, parseSkynetAppUrl, type OpenAppDetail } from "../apps/app-link";
@@ -25,6 +26,14 @@ const mobile = { value: false };
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => mobile.value }));
 
 const ORIGIN = window.location.origin;
+
+if (typeof window !== "undefined" && !window.ResizeObserver) {
+  window.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
 
 const tally: AppState = {
   hostId: "6",
@@ -111,7 +120,7 @@ describe("ChatMessage — app chip", () => {
   it("isn't draggable on a phone", () => {
     mobile.value = true;
     const { container } = renderMessage(`[board](${ORIGIN}/apps/6/tally/pane/)`);
-    expect((container.querySelector("[data-app-chip]") as HTMLElement).getAttribute("draggable")).toBeNull();
+    expect((container.querySelector("[data-app-chip]") as HTMLElement).getAttribute("draggable")).toBe("false");
   });
 
   it("an unknown app still renders as a chip, named by its slug", () => {
@@ -194,6 +203,150 @@ describe("ChatMessage — app chip", () => {
       expect(
         (container.querySelector("[data-app-chip]") as HTMLElement).getAttribute("data-app-chip-known"),
       ).toBe("false");
+    });
+  });
+});
+
+describe("ChatMessage — app chip menu", () => {
+  const opened: Array<[string | URL | undefined, string | undefined, string | undefined]> = [];
+  const appOpens: OpenAppDetail[] = [];
+  const onOpen = (e: Event) => appOpens.push((e as CustomEvent<OpenAppDetail>).detail);
+
+  beforeEach(() => {
+    opened.length = 0;
+    appOpens.length = 0;
+    vi.spyOn(window, "open").mockImplementation((u, t, f) => {
+      opened.push([u, t, f]);
+      return null;
+    });
+    window.addEventListener(OPEN_APP_EVENT, onOpen);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.removeEventListener(OPEN_APP_EVENT, onOpen);
+  });
+
+  function chipOf(container: HTMLElement): HTMLElement {
+    return container.querySelector("[data-app-chip]") as HTMLElement;
+  }
+
+  function menuLabels(): string[] {
+    return screen.getAllByRole("menuitem").map((el) => el.textContent ?? "");
+  }
+
+  it("right-click opens a menu with just the two opens, instead of the browser's", async () => {
+    const { container } = renderMessage(`[board](${ORIGIN}/apps/6/tally/pane/)`);
+    const browserMenuAllowed = fireEvent.contextMenu(chipOf(container), { clientX: 50, clientY: 60 });
+    expect(browserMenuAllowed).toBe(false);
+    await screen.findByRole("menuitem", { name: "Open standalone" });
+    expect(menuLabels()).toEqual(["Open in new tab", "Open standalone"]);
+  });
+
+  it("Open standalone opens the app alone in a new tab, without also opening it here", async () => {
+    const { container } = renderMessage(`[board](${ORIGIN}/apps/6/tally/pane/)`);
+    fireEvent.contextMenu(chipOf(container), { clientX: 50, clientY: 60 });
+    await userEvent.setup().click(await screen.findByRole("menuitem", { name: "Open standalone" }));
+    expect(opened).toEqual([["/apps/6/tally", "_blank", "noopener,noreferrer"]]);
+    expect(appOpens).toEqual([]);
+    expect(screen.queryByRole("menuitem")).toBeNull();
+  });
+
+  it("Open in new tab opens the client in a new tab showing just the app", async () => {
+    const { container } = renderMessage(`[board](${ORIGIN}/apps/6/tally/pane/)`);
+    fireEvent.contextMenu(chipOf(container), { clientX: 50, clientY: 60 });
+    await userEvent.setup().click(await screen.findByRole("menuitem", { name: "Open in new tab" }));
+    expect(opened).toHaveLength(1);
+    expect(String(opened[0][0]).startsWith("#")).toBe(true);
+    expect(opened[0][1]).toBe("_blank");
+    expect(appOpens).toEqual([]);
+  });
+
+  it("opens through the viewer's own host row, like a click does", async () => {
+    publishAppSnapshot([{ ...tally, hostId: "22", machineId: "3" }]);
+    const { container } = renderMessage(`[board](${ORIGIN}/apps/3/tally/pane/)`);
+    fireEvent.contextMenu(chipOf(container), { clientX: 50, clientY: 60 });
+    await userEvent.setup().click(await screen.findByRole("menuitem", { name: "Open standalone" }));
+    expect(opened[0][0]).toBe("/apps/22/tally");
+  });
+
+  it("an unknown app's chip gets the same menu", async () => {
+    const { container } = renderMessage(`[old](${ORIGIN}/apps/6/gone-app/pane/)`);
+    fireEvent.contextMenu(chipOf(container), { clientX: 50, clientY: 60 });
+    await screen.findByRole("menuitem", { name: "Open standalone" });
+    expect(menuLabels()).toEqual(["Open in new tab", "Open standalone"]);
+  });
+
+  it("the menu key opens it", async () => {
+    const { container } = renderMessage(`[board](${ORIGIN}/apps/6/tally/pane/)`);
+    fireEvent.keyDown(chipOf(container), { key: "ContextMenu" });
+    expect(await screen.findByRole("menuitem", { name: "Open standalone" })).toBeTruthy();
+  });
+
+  it("Shift+F10 opens it", async () => {
+    const { container } = renderMessage(`[board](${ORIGIN}/apps/6/tally/pane/)`);
+    fireEvent.keyDown(chipOf(container), { key: "F10", shiftKey: true });
+    expect(await screen.findByRole("menuitem", { name: "Open standalone" })).toBeTruthy();
+  });
+
+  it("isn't draggable on a touch screen, even a wide one", () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((q: string) => ({ matches: q === "(pointer: coarse)", media: q })) as typeof window.matchMedia;
+    try {
+      const { container } = renderMessage(`[board](${ORIGIN}/apps/6/tally/pane/)`);
+      expect(chipOf(container).getAttribute("draggable")).toBe("false");
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
+  it("a plain click still opens the app and opens no menu", () => {
+    const { container } = renderMessage(`[board](${ORIGIN}/apps/6/tally/pane/)`);
+    fireEvent.click(chipOf(container));
+    expect(appOpens).toEqual([{ hostId: 6, slug: "tally", title: "Tally Board" }]);
+    expect(screen.queryByRole("menuitem")).toBeNull();
+  });
+
+  describe("on a phone", () => {
+    beforeEach(() => {
+      mobile.value = true;
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function touch(el: Element, x: number, y: number) {
+      return [{ identifier: 0, clientX: x, clientY: y, target: el }];
+    }
+
+    it("holding the chip opens the menu without Open in new tab, and doesn't also open the app", () => {
+      const { container } = renderMessage(`[board](${ORIGIN}/apps/6/tally/pane/)`);
+      const chip = chipOf(container);
+      expect(chip.hasAttribute("data-hold-menu")).toBe(true);
+      const t = touch(chip, 30, 40);
+      fireEvent.touchStart(chip, { touches: t, changedTouches: t });
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      fireEvent.touchEnd(chip, { touches: [], changedTouches: t });
+      fireEvent.click(chip);
+      expect(appOpens).toEqual([]);
+      expect(screen.getByTestId("row-kebab-context-anchor").style.left).toBe("30px");
+      expect(menuLabels()).toEqual(["Open standalone"]);
+    });
+
+    it("moving the finger (a scroll) opens no menu", () => {
+      const { container } = renderMessage(`[board](${ORIGIN}/apps/6/tally/pane/)`);
+      const chip = chipOf(container);
+      const t = touch(chip, 30, 40);
+      fireEvent.touchStart(chip, { touches: t, changedTouches: t });
+      const moved = touch(chip, 30, 80);
+      fireEvent.touchMove(chip, { touches: moved, changedTouches: moved });
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      fireEvent.touchEnd(chip, { touches: [], changedTouches: moved });
+      expect(screen.queryByTestId("row-kebab-context-anchor")).toBeNull();
     });
   });
 });
