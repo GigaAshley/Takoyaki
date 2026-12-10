@@ -1534,6 +1534,8 @@ crown, then gear.
   A link to an app the client doesn't know (its conversation was archived)
   still shows as a chip, with a generic app glyph and the app's name from
   the link.
+  Right-clicking it (or holding it on a touch screen) offers **Open in new
+  tab** (desktop) and **Open standalone**.
   *Agent-side:* hand an app over by linking its pane address (§ Sending
   files to the user); the `app-development` skill has the details.
 
