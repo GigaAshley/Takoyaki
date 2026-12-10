@@ -9,7 +9,7 @@
 
 import { fail, type ServiceResult } from "../../engine/types.js";
 import { formatTime, parseTimeIn } from "../../zoho/times.js";
-import { domainOf } from "../../zoho/domains.js";
+import { domainOf, plainAddress } from "../../zoho/domains.js";
 import { PLACES, type In, type ZohoWorkDriveInput } from "./input.js";
 import { ZohoError, type Resource, type WorkDriveApi } from "./workdrive-api.js";
 
@@ -123,7 +123,6 @@ const KIND_FILTER: Record<string, string> = {
   images: "image",
   audio: "audio",
   video: "video",
-  zip: "zip",
 };
 
 function pageOf(input: { limit?: number; offset?: number }) {
@@ -200,14 +199,16 @@ export async function readAction(m: DriveCtx, input: ZohoWorkDriveInput, level: 
       });
     }
     case "shares": {
+      const it = await m.api.one({ method: "GET", path: `/files/${input.item}` });
+      const folder = it ? summarize(it, m.zone).kind === "folder" : false;
       const s = await m.api.list({ method: "GET", path: `/files/${input.item}/permissions` });
-      return done({ shares: s.items.map((x) => shareView(x, m.zone)), ...timesNote(m) });
+      return done({ shares: s.items.map((x) => shareView(x, m.zone, folder)), ...timesNote(m) });
     }
     case "comments": {
       const c = await m.api.list({ method: "GET", path: `/files/${input.file}/comments` });
       return done({
         comments: c.items.map((x) => {
-          const at = num(x.attributes.created_time_in_millisecond ?? x.attributes.created_time_in_milliseconds);
+          const at = num(x.attributes.created_time_in_millis ?? x.attributes.created_time_in_millisecond ?? x.attributes.created_time_in_milliseconds);
           return {
             id: x.id,
             text: str(x.attributes.comment_text) ?? str(x.attributes.comment_html),
@@ -248,7 +249,7 @@ export async function readAction(m: DriveCtx, input: ZohoWorkDriveInput, level: 
     case "stats": {
       const body = await m.api.call<{ data?: { attributes?: Record<string, unknown> } }>({ method: "GET", path: `/files/${input.item}/statistics` });
       const a = body.data?.attributes ?? {};
-      return done({ views: num(a.view_count ?? a.views), downloads: num(a.download_count ?? a.downloads) });
+      return done({ views: num(a.viewCount ?? a.view_count ?? a.preview_count), downloads: num(a.downloadCount ?? a.download_count) });
     }
     default:
       return fail("invalid_request", "unknown action");
@@ -264,18 +265,21 @@ function teamFolderView(r: Resource): Record<string, unknown> {
   };
 }
 
-const SHARE_ROLE_NAME: Record<number, string> = { 34: "viewer", 6: "commenter", 5: "editor", 4: "co-owner", 3: "organizer", 7: "uploader", 33: "viewer_and_fill" };
-const SHARE_ROLE_ID: Record<string, number> = { viewer: 34, commenter: 6, editor: 5, organizer: 3, uploader: 7 };
+/** Zoho's share roles differ for files and folders. */
+const FILE_ROLE_ID: Record<string, number> = { viewer: 34, commenter: 6, editor: 5 };
+const FOLDER_ROLE_ID: Record<string, number> = { viewer: 6, editor: 5, organizer: 3, uploader: 7 };
+const FILE_ROLE_NAME: Record<number, string> = { 34: "viewer", 6: "commenter", 5: "editor", 4: "co-owner", 33: "viewer_and_fill" };
+const FOLDER_ROLE_NAME: Record<number, string> = { 6: "viewer", 5: "editor", 3: "organizer", 7: "uploader" };
 const MEMBER_ROLE_NAME: Record<number, string> = { 1: "admin", 2: "organizer", 5: "editor", 6: "commenter", 34: "viewer" };
 const MEMBER_ROLE_ID: Record<string, number> = { admin: 1, organizer: 2, editor: 5, commenter: 6, viewer: 34 };
 
-function shareView(x: Resource, zone: string): Record<string, unknown> {
+function shareView(x: Resource, zone: string, folder: boolean): Record<string, unknown> {
   const until = num(x.attributes.expiry_in_millis);
   return {
     id: x.id,
     with: str(x.attributes.email_id) ?? str(x.attributes.shared_to_entity) ?? str(x.attributes.display_name),
     type: str(x.attributes.shared_type),
-    role: SHARE_ROLE_NAME[num(x.attributes.role_id) ?? -1] ?? null,
+    role: (folder ? FOLDER_ROLE_NAME : FILE_ROLE_NAME)[num(x.attributes.role_id) ?? -1] ?? null,
     ...(until ? { until: formatTime(until, zone) } : {}),
   };
 }
@@ -354,6 +358,7 @@ async function downloadAction(m: DriveCtx, input: In<"download">): Promise<Outco
     const format = input.as ?? "docx";
     if (!WRITER_FORMATS.has(format)) return fail("invalid_request", `a Writer document exports as ${[...WRITER_FORMATS].join(", ")}`);
     const got = await m.api.bytes({ method: "GET", path: `${m.api.hosts.api}/writer/api/v1/download/${input.item}`, query: { format } }, MAX_FILE_BYTES);
+    if (/json/i.test(got.type ?? "")) return fail("zoho_rejected", "Writer didn't export the document", { zoho_says: got.bytes.toString("utf8").slice(0, 300) });
     return saved(m, item, got.bytes, format, { exported_as: format });
   }
   if (item.kind === "sheet" && !input.version) {
@@ -375,9 +380,22 @@ async function downloadAction(m: DriveCtx, input: In<"download">): Promise<Outco
     { method: "GET", path: `${m.api.hosts.download}/v1/workdrive/download/${input.item}`, query: { version: input.version } },
     MAX_FILE_BYTES,
   );
-  const fromHeader = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(got.disposition ?? "")?.[1];
-  const ext = extOf(fromHeader ? decodeURIComponent(fromHeader) : String(item.name));
+  const ext = extOf(headerName(got.disposition) ?? String(item.name));
   return saved(m, item, got.bytes, ext, input.version ? { version: input.version } : {});
+}
+
+/** The file name in a Content-Disposition header, or null. */
+function headerName(disposition: string | null): string | null {
+  if (!disposition) return null;
+  const star = /filename\*\s*=\s*(?:UTF-8|utf-8)?''([^;]+)/.exec(disposition)?.[1];
+  if (star) {
+    try {
+      return decodeURIComponent(star.trim());
+    } catch {
+      // fall through to the plain name
+    }
+  }
+  return /filename\s*=\s*"?([^";]+)"?/i.exec(disposition)?.[1]?.trim() ?? null;
 }
 
 function saved(m: DriveCtx, item: Record<string, unknown>, bytes: Buffer, ext: string, extra: Record<string, unknown>): Outcome {
@@ -385,7 +403,8 @@ function saved(m: DriveCtx, item: Record<string, unknown>, bytes: Buffer, ext: s
   return done({ file, name: item.name, kind: item.kind, size: bytes.byteLength, ...extra });
 }
 
-const ZIP_WAIT_MS = 5 * 60_000;
+/** Leaves room to fetch the zip before the agent's command gives up (9 minutes). */
+const ZIP_WAIT_MS = 3 * 60_000;
 
 async function zipFolder(m: DriveCtx, folder: string, name: string): Promise<Outcome> {
   const body = await m.api.call<Record<string, unknown>>({
@@ -492,10 +511,15 @@ export async function workAction(m: DriveCtx, input: ZohoWorkDriveInput, sentNam
       const r = await m.api.one({ method: "PATCH", path: `/files/${input.item}`, json: { data: { type: "files", attributes: { name: input.name } } } });
       return done({ renamed: r ? summarize(r, m.zone) : { id: input.item, name: input.name } });
     }
-    case "move":
+    case "move": {
+      const exposed = await sharedOutside(m, [folderOf(m, input.to_folder)]);
+      if (exposed) return exposed;
       await m.api.call({ method: "PATCH", path: "/files", json: files(input.items, { parent_id: folderOf(m, input.to_folder) }) });
       return done({ moved: input.items, to_folder: folderOf(m, input.to_folder) });
+    }
     case "copy": {
+      const exposed = await sharedOutside(m, [folderOf(m, input.to_folder)]);
+      if (exposed) return exposed;
       const r = await m.api.list({
         method: "POST",
         path: `/files/${folderOf(m, input.to_folder)}/copy`,
@@ -507,9 +531,19 @@ export async function workAction(m: DriveCtx, input: ZohoWorkDriveInput, sentNam
       // 51 is Trash. 61 (deleting for good) is never sent.
       await m.api.call({ method: "PATCH", path: "/files", json: files(input.items, { status: "51" }) });
       return done({ in_trash: input.items, note: "In Trash: restore brings them back." });
-    case "restore":
+    case "restore": {
+      // Restoring puts each item back in its old folder: that folder mustn't reach outside.
+      const parents: string[] = [];
+      for (const id of input.items) {
+        const r = await m.api.one({ method: "GET", path: `/files/${id}` });
+        const parent = r ? str(r.attributes.parent_id) : null;
+        if (parent) parents.push(parent);
+      }
+      const exposed = await sharedOutside(m, parents);
+      if (exposed) return exposed;
       await m.api.call({ method: "PATCH", path: "/files", json: files(input.items, { status: "1" }) });
       return done({ restored: input.items });
+    }
     case "restore_version": {
       const v = input.version.includes(".") ? input.version : `${input.version}.0`;
       await m.api.call({ method: "POST", path: "/versions", json: { data: { type: "versions", attributes: { resource_id: input.file, revert_to: v } } } });
@@ -520,6 +554,8 @@ export async function workAction(m: DriveCtx, input: ZohoWorkDriveInput, sentNam
       return done({ items: input.items, favorite: input.on });
     case "label": {
       if (!input.add?.length && !input.remove?.length) return fail("invalid_request", "give labels to add or remove");
+      const steps = ((input.add?.length ?? 0) + (input.remove?.length ?? 0)) * input.items.length;
+      if (steps > 100) return fail("invalid_request", "at most 100 label changes per request (items × labels); split it up");
       for (const label of input.add ?? []) {
         for (const id of input.items) {
           await m.api.call({ method: "POST", path: `/labels/${label}/relationships/files`, json: { data: { type: "files", id, attributes: { resource_id: id } } } });
@@ -583,8 +619,23 @@ export async function workAction(m: DriveCtx, input: ZohoWorkDriveInput, sentNam
       return share(m, input);
     case "update_share": {
       if (!input.role && !input.until) return fail("invalid_request", "give a new role or until");
+      if (input.until && pastDay(m, input.until)) return fail("bad_time", "until is already past");
+      // Only shares inside the organisation are changed: never widen or lengthen one that reaches outside.
+      const current = await m.api.one({ method: "GET", path: `/permissions/${input.share}` });
+      if (!current) return fail("not_found", "WorkDrive has no such share");
+      if (!shareInside(m, current)) {
+        return fail("outside_share", "that share reaches outside the organisation; agents can end it (unshare) but not change it");
+      }
+      let roleId: number | undefined;
       if (input.role) {
-        await m.api.call({ method: "PATCH", path: `/permissions/${input.share}`, json: { data: { type: "permissions", attributes: { role_id: SHARE_ROLE_ID[input.role] } } } });
+        const item = str(current.attributes.resource_id);
+        const r = item ? await m.api.one({ method: "GET", path: `/files/${item}` }) : null;
+        const folder = r ? summarize(r, m.zone).kind === "folder" : false;
+        roleId = (folder ? FOLDER_ROLE_ID : FILE_ROLE_ID)[input.role];
+        if (roleId === undefined) return fail("invalid_request", roleError(folder));
+      }
+      if (roleId !== undefined) {
+        await m.api.call({ method: "PATCH", path: `/permissions/${input.share}`, json: { data: { type: "permissions", attributes: { role_id: roleId } } } });
       }
       if (input.until) {
         await m.api.call({ method: "PATCH", path: `/permissions/${input.share}`, json: { data: { type: "permissions", attributes: { expiration_date: untilOf(input.until) } } } });
@@ -618,9 +669,11 @@ export async function workAction(m: DriveCtx, input: ZohoWorkDriveInput, sentNam
     }
     case "add_member": {
       if ((input.address === undefined) === (input.group === undefined)) return fail("invalid_request", "give one of address or group");
-      if (input.address !== undefined && !inside(m, input.address)) return outside(m, [input.address]);
-      const attributes = input.address
-        ? { resource_id: input.team_folder, shared_type: "workspace", email_id: input.address, role_id: MEMBER_ROLE_ID[input.role] }
+      const address = input.address !== undefined ? plainAddress(input.address) : null;
+      if (input.address !== undefined && !address) return fail("invalid_request", "address must be one plain email address");
+      if (address && !inside(m, address)) return outside(m, [address]);
+      const attributes = address
+        ? { resource_id: input.team_folder, shared_type: "workspace", email_id: address, role_id: MEMBER_ROLE_ID[input.role] }
         : { resource_id: input.team_folder, shared_type: "groupmembers", share_to: input.group, role_id: MEMBER_ROLE_ID[input.role] };
       const r = await m.api.one({ method: "POST", path: "/members", json: { data: { type: "members", attributes } } });
       return done({ member: r ? { id: r.id, role: input.role } : null, team_folder: input.team_folder });
@@ -655,15 +708,74 @@ function outside(m: DriveCtx, addresses: string[]): Outcome {
   );
 }
 
+/** A day that has ended everywhere on Earth. */
+const pastDay = (m: DriveCtx, day: string) => Date.parse(`${day}T23:59:59-12:00`) < m.now();
+
+const roleError = (folder: boolean) =>
+  folder ? "a folder can be shared as viewer, editor, organizer or uploader" : "a file can be shared as viewer, commenter or editor";
+
+/** Share types that stay inside the organisation (a personal share only to an inside address). */
+const INSIDE_TYPES = new Set(["groupmembers", "teammembers", "workspace", "group", "team"]);
+
+function shareInside(m: DriveCtx, p: Resource): boolean {
+  const type = str(p.attributes.shared_type);
+  if (type === "personal") {
+    const a = str(p.attributes.email_id);
+    return a !== null && inside(m, a);
+  }
+  return type !== null && INSIDE_TYPES.has(type);
+}
+
+/**
+ * Whether any of these folders, or a folder above them, reaches outside the
+ * organisation (an external link, a public or embedded share, or a share
+ * with an outside address): anything put there would reach outside too.
+ * Returns the refusal, or null when they're all inside.
+ */
+async function sharedOutside(m: DriveCtx, folders: string[]): Promise<Outcome | null> {
+  const seen = new Set<string>();
+  for (const folder of folders) {
+    const crumbs = await quiet(m.api.list({ method: "GET", path: `/files/${folder}/breadcrumbs` }));
+    for (const id of [...(crumbs?.items.map((c) => c.id) ?? []), folder]) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const links = await quiet(m.api.list({ method: "GET", path: `/files/${id}/links` }));
+      const perms = await quiet(m.api.list({ method: "GET", path: `/files/${id}/permissions` }));
+      if ((links?.items.length ?? 0) > 0 || perms?.items.some((p) => !shareInside(m, p))) {
+        return fail("destination_shared_outside", "that folder (or one above it) is shared outside the organisation, so anything put there would be too; nothing was changed", {
+          folder: id,
+        });
+      }
+    }
+  }
+  return null;
+}
+
+/** A lookup that doesn't apply to this kind of folder (e.g. a team folder's own top) counts as nothing there. */
+async function quiet<T>(p: Promise<T>): Promise<T | null> {
+  try {
+    return await p;
+  } catch (err) {
+    if (err instanceof ZohoError && (err.kind === "not_found" || err.kind === "rejected")) return null;
+    throw err;
+  }
+}
+
 async function share(m: DriveCtx, input: In<"share">): Promise<Outcome> {
   const targets = [input.with_address, input.with_group, input.with_team].filter((v) => v !== undefined);
   if (targets.length !== 1) return fail("invalid_request", "give exactly one of with_address, with_group or with_team");
-  if (input.until && Date.parse(`${input.until}T23:59:59Z`) < m.now()) return fail("bad_time", "until is already past");
-  const role = SHARE_ROLE_ID[input.role];
+  if (input.until && pastDay(m, input.until)) return fail("bad_time", "until is already past");
+  const item = await m.api.one({ method: "GET", path: `/files/${input.item}` });
+  if (!item) return fail("not_found", "WorkDrive has no such file or folder");
+  const folder = summarize(item, m.zone).kind === "folder";
+  const role = (folder ? FOLDER_ROLE_ID : FILE_ROLE_ID)[input.role];
+  if (role === undefined) return fail("invalid_request", roleError(folder));
   let attributes: Record<string, unknown>;
   if (input.with_address !== undefined) {
-    if (!inside(m, input.with_address)) return outside(m, [input.with_address]);
-    attributes = { shared_type: "personal", email_id: input.with_address, send_notification_mail: input.notify ?? true };
+    const address = plainAddress(input.with_address);
+    if (!address) return fail("invalid_request", "with_address must be one plain email address");
+    if (!inside(m, address)) return outside(m, [address]);
+    attributes = { shared_type: "personal", email_id: address, send_notification_mail: input.notify ?? true };
   } else if (input.with_group !== undefined) {
     attributes = { shared_type: "groupmembers", share_to: input.with_group };
   } else {
@@ -680,7 +792,7 @@ async function share(m: DriveCtx, input: In<"share">): Promise<Outcome> {
       },
     },
   });
-  return done({ share: r ? shareView(r, m.zone) : null, item: input.item, ...timesNote(m) });
+  return done({ share: r ? shareView(r, m.zone, folder) : null, item: input.item, ...timesNote(m) });
 }
 
 // ── upload ──────────────────────────────────────────────────────────────
@@ -689,6 +801,8 @@ async function upload(m: DriveCtx, input: In<"upload">, sentName: string | null)
   if (!m.sentFile || !sentName) return fail("invalid_request", "attach the file to upload");
   if (m.sentFile.bytes.byteLength > MAX_FILE_BYTES) return fail("too_large", "the most that can be uploaded is 250 MB");
   const folder = folderOf(m, input.folder);
+  const exposed = await sharedOutside(m, [folder]);
+  if (exposed) return exposed;
   // Never pick silently when the name is taken: find out first.
   const existing = await findByName(m, folder, sentName);
   if (existing && !input.if_exists) {
@@ -700,7 +814,7 @@ async function upload(m: DriveCtx, input: In<"upload">, sentName: string | null)
   form.append("filename", encodeURIComponent(sentName));
   form.append("parent_id", folder);
   if (existing) form.append("override-name-exist", input.if_exists === "new_version" ? "true" : "false");
-  form.append("content", new Blob([new Uint8Array(m.sentFile.bytes)]), sentName);
+  form.append("content", new Blob([m.sentFile.bytes as Uint8Array<ArrayBuffer>]), sentName);
   let body: Record<string, unknown>;
   try {
     body = await m.api.call({ method: "POST", path: "/upload", form, transfer: true });
@@ -727,7 +841,8 @@ const FIND_PAGES = 40;
 async function findByName(m: DriveCtx, folder: string, name: string): Promise<Resource | null> {
   const want = name.toLowerCase();
   for (let i = 0; i < FIND_PAGES; i++) {
-    const r = await m.api.list({ method: "GET", path: `/files/${folder}/files`, query: { "page[limit]": 50, "page[offset]": i * 50 } });
+    const path = folder === m.acct.myFoldersId ? `/privatespace/${folder}/files` : `/files/${folder}/files`;
+    const r = await m.api.list({ method: "GET", path, query: { "page[limit]": 50, "page[offset]": i * 50 } });
     const hit = r.items.find((x) => x.attributes.is_folder !== true && (str(x.attributes.name) ?? "").toLowerCase() === want);
     if (hit) return hit;
     if (r.items.length < 50) return null;

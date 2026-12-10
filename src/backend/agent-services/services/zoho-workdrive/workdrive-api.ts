@@ -137,8 +137,7 @@ export class WorkDriveApi {
     }
     const length = Number(res.headers?.get("content-length") ?? NaN);
     if (Number.isFinite(length) && length > maxBytes) throw new ZohoError("too_large", `over ${maxBytes} bytes`, null);
-    const bytes = Buffer.from(await res.arrayBuffer());
-    if (bytes.byteLength > maxBytes) throw new ZohoError("too_large", `over ${maxBytes} bytes`, null);
+    const bytes = await readCapped(res, maxBytes);
     return { bytes, type: res.headers?.get("content-type") ?? null, disposition: res.headers?.get("content-disposition") ?? null };
   }
 
@@ -163,7 +162,10 @@ export class WorkDriveApi {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(c.query ?? {})) if (v !== undefined) qs.set(k, String(v));
     if (qs.size > 0) url += `${url.includes("?") ? "&" : "?"}${qs}`;
-    const headers: Record<string, string> = { Authorization: `Zoho-oauthtoken ${this.accessToken}`, Accept: "application/vnd.api+json" };
+    const headers: Record<string, string> = {
+      Authorization: `Zoho-oauthtoken ${this.accessToken}`,
+      Accept: c.transfer ? "*/*" : "application/vnd.api+json",
+    };
     let body: string | FormData | undefined;
     if (c.json !== undefined) {
       headers["Content-Type"] = "application/vnd.api+json";
@@ -186,6 +188,29 @@ export class WorkDriveApi {
   }
 }
 
+/** The whole body, stopping as soon as it passes `maxBytes` (it's never all held). */
+async function readCapped(res: ResponseLike, maxBytes: number): Promise<Buffer> {
+  if (!res.body) {
+    const whole = Buffer.from(await res.arrayBuffer());
+    if (whole.byteLength > maxBytes) throw new ZohoError("too_large", `over ${maxBytes} bytes`, null);
+    return whole;
+  }
+  const chunks: Buffer[] = [];
+  let total = 0;
+  const reader = res.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw new ZohoError("too_large", `over ${maxBytes} bytes`, null);
+    }
+    chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+  }
+  return Buffer.concat(chunks, total);
+}
+
 function isResource(r: unknown): r is Resource {
   return !!r && typeof r === "object" && typeof (r as Resource).id === "string" && typeof (r as Resource).attributes === "object";
 }
@@ -199,7 +224,10 @@ function errorFor(status: number, body: unknown): ZohoError {
   if (code === "F7004") return new ZohoError("forbidden", detail, status);
   if (code === "F7008") return new ZohoError("rate_limited", detail, status);
   if (code === "R004" || code === "R009") return new ZohoError("not_found", detail, status);
-  if (status === 401) return new ZohoError("refused", detail, status);
+  // WorkDrive answers 401 for ordinary permission problems too (U038, R012,
+  // R208, an upload into someone else's folder): only a bad token, or no
+  // explanation at all, means the access itself was refused.
+  if (status === 401) return code === null || /^F700[0-9]$/.test(code) || code === "A001" ? new ZohoError("refused", detail, status) : new ZohoError("no_access", detail, status);
   if (status === 403) return new ZohoError("forbidden", detail, status);
   if (status === 404) return new ZohoError("not_found", detail, status);
   if (status === 409) return new ZohoError("conflict", detail, status);
@@ -223,6 +251,8 @@ export interface ResponseLike {
   status: number;
   ok: boolean;
   headers?: { get(name: string): string | null };
+  /** Read as it arrives, when there is one (real fetch). */
+  body?: ReadableStream<Uint8Array> | null;
   text(): Promise<string>;
   arrayBuffer(): Promise<ArrayBuffer>;
 }

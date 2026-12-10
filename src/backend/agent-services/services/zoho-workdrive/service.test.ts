@@ -466,3 +466,128 @@ describe("zoho-workdrive: when Zoho says no, and what the log keeps", () => {
     for (const s of ["secret", "diagnosis", "Report", "sam@", "Patient", "PDF!!"]) expect(logged).not.toContain(s);
   });
 });
+
+describe("zoho-workdrive: fixes from review", () => {
+  it("takes only one plain address, so nothing slips past the inside check", async () => {
+    const t = setup();
+    for (const a of ["sam@client.example,ann@org.example", "sam@client.example ann@org.example", "Sam <ann@org.example>", "ann@org.example\nsam@client.example"]) {
+      const r = failed(await t.call({ action: "share", item: FILE, with_address: a, role: "viewer" }));
+      expect(r.code).toBe("invalid_request");
+      expect(failed(await t.call({ action: "add_member", team_folder: TF, address: a, role: "viewer" })).code).toBe("invalid_request");
+    }
+    expect(writes(t.z.calls)).toEqual([]);
+  });
+
+  it("won't put anything into a folder that reaches outside, through a link or a share above it", async () => {
+    const PARENT = "ly9zmparent000000000000000000000000001";
+    const linked = setup({ routes: { [`GET /workdrive/api/v1/files/${FOLDER}/links`]: () => ({ json: { data: [{ id: "lnk-1", type: "links", attributes: {} }] } }) } });
+    const r = failed(await linked.call({ action: "move", items: [FILE], to_folder: FOLDER }));
+    expect(r.code).toBe("destination_shared_outside");
+    expect(writes(linked.z.calls)).toEqual([]);
+    const above = setup({
+      routes: {
+        [`GET /workdrive/api/v1/files/${FOLDER}/breadcrumbs`]: () => ({ json: { data: [{ id: PARENT, type: "files", attributes: { name: "Top" } }] } }),
+        [`GET /workdrive/api/v1/files/${PARENT}/permissions`]: () => ({
+          json: { data: [{ id: "perm-9", type: "permissions", attributes: { shared_type: "personal", email_id: "sam@client.example" } }] },
+        }),
+      },
+    });
+    expect(failed(await above.call({ action: "copy", items: [FILE], to_folder: FOLDER })).details?.folder).toBe(PARENT);
+    expect(failed(await above.call({ action: "upload", folder: FOLDER, file: { slot: "file", name: "New.pdf" } }, sent("New.pdf"))).code).toBe(
+      "destination_shared_outside",
+    );
+    expect(above.z.calls.some((c) => c.url.pathname.endsWith("/upload"))).toBe(false);
+    // Inside shares above are fine.
+    const fine = setup({
+      routes: {
+        [`GET /workdrive/api/v1/files/${FOLDER}/permissions`]: () => ({
+          json: { data: [{ id: "p", type: "permissions", attributes: { shared_type: "personal", email_id: "ann@org.example" } }, { id: "q", type: "permissions", attributes: { shared_type: "teammembers" } }] },
+        }),
+      },
+    });
+    okResult(await fine.call({ action: "move", items: [FILE], to_folder: FOLDER }));
+  });
+
+  it("restores only into folders that stay inside", async () => {
+    const t = setup({ routes: { [`GET /workdrive/api/v1/files/${FOLDER}/links`]: () => ({ json: { data: [{ id: "lnk-1", type: "links", attributes: {} }] } }) } });
+    expect(failed(await t.call({ action: "restore", items: [FILE] })).code).toBe("destination_shared_outside");
+    expect(writes(t.z.calls)).toEqual([]);
+  });
+
+  it("changes only inside shares", async () => {
+    const t = setup({
+      routes: {
+        "GET /workdrive/api/v1/permissions/out-1": () => ({ json: { data: { id: "out-1", type: "permissions", attributes: { shared_type: "personal", email_id: "sam@client.example", resource_id: FILE } } } }),
+        "GET /workdrive/api/v1/permissions/pub-1": () => ({ json: { data: { id: "pub-1", type: "permissions", attributes: { shared_type: "everyone", resource_id: FILE } } } }),
+        "GET /workdrive/api/v1/permissions/in-1": () => ({ json: { data: { id: "in-1", type: "permissions", attributes: { shared_type: "personal", email_id: "ann@org.example", resource_id: FILE } } } }),
+        "PATCH /workdrive/api/v1/permissions/in-1": () => ({ json: {} }),
+      },
+    });
+    expect(failed(await t.call({ action: "update_share", share: "out-1", role: "editor" })).code).toBe("outside_share");
+    expect(failed(await t.call({ action: "update_share", share: "pub-1", until: "2027-06-01" })).code).toBe("outside_share");
+    expect(writes(t.z.calls)).toEqual([]);
+    okResult(await t.call({ action: "update_share", share: "in-1", role: "commenter" }));
+    expect(bodyOf(t.z.calls.at(-1)!).data.attributes).toEqual({ role_id: 6 });
+  });
+
+  it("uses Zoho's folder roles for folders", async () => {
+    const t = setup();
+    okResult(await t.call({ action: "share", item: FOLDER, with_team: true, role: "viewer" }));
+    expect(bodyOf(t.z.calls.at(-1)!).data.attributes.role_id).toBe(6);
+    expect(failed(await t.call({ action: "share", item: FOLDER, with_team: true, role: "commenter" })).code).toBe("invalid_request");
+    expect(failed(await t.call({ action: "share", item: FILE, with_team: true, role: "uploader" })).code).toBe("invalid_request");
+  });
+
+  it("treats WorkDrive's other 401s as no access, keeping the connection", async () => {
+    const t = setup({ routes: { [`GET /workdrive/api/v1/files/${FILE}`]: () => ({ status: 401, json: { errors: [{ id: "U038", title: "can't give more than your own" }] } }) } });
+    expect(failed(await t.call({ action: "info", item: FILE })).code).toBe("no_access");
+    expect(t.rejected).not.toHaveBeenCalled();
+  });
+
+  it("doesn't count a sign-up-anywhere domain as inside", async () => {
+    const t = setup({ routes: { "GET /workdrive/api/v1/users/me": () => ({ json: { data: { id: "1", type: "users", attributes: { zuid: "1", email_id: "pat@gmail.com", preferred_team_id: TEAM } } } }) } });
+    expect(failed(await t.call({ action: "share", item: FILE, with_address: "anyone@gmail.com", role: "viewer" })).code).toBe("outside_recipients");
+  });
+
+  it("reads a file name with % in it", async () => {
+    const t = setup({ routes: { [`GET /v1/workdrive/download/${FILE}`]: () => ({ bytes: Buffer.from("x"), headers: { "content-disposition": 'attachment; filename="100% plan.xlsx"' } }) } });
+    expect(okResult(await t.call({ action: "download", item: FILE })).files?.[0].ext).toBe("xlsx");
+  });
+
+  it("stops reading a download as soon as it passes 250 MB", async () => {
+    const z = standIn();
+    let read = 0;
+    const big = (url: string, init: RequestInitLike) =>
+      url.includes("/v1/workdrive/download/")
+        ? Promise.resolve({
+            status: 200,
+            ok: true,
+            headers: { get: () => null },
+            text: async () => "",
+            arrayBuffer: async () => new ArrayBuffer(0),
+            body: new ReadableStream<Uint8Array>({
+              pull(c) {
+                read += 64 * 1024 * 1024;
+                c.enqueue(new Uint8Array(64 * 1024 * 1024));
+              },
+            }),
+          } as ResponseLike)
+        : z.fetch(url, init);
+    const svc = createZohoWorkDriveService({ fetch: big, personTimeZone: async () => null });
+    const ctx = {
+      requestId: "r",
+      host: { id: "1", idNum: 1 },
+      attachments: {},
+      secrets: {},
+      settings: {},
+      userSecrets: {},
+      user: { id: "u1", username: "pat" },
+      account: { level: "read", allowedLevel: "read", accessToken: "tok", region: "us", accountsServer: "", apiDomain: null, address: null, require: () => null, rejected: () => {} },
+      log: { info: vi.fn(), warn: vi.fn() },
+      now: () => Date.now(),
+    } as unknown as ServiceContext;
+    const r = failed(await svc.handle(zohoWorkDriveInput.parse({ action: "download", item: FILE }), ctx));
+    expect(r.code).toBe("too_large");
+    expect(read).toBeLessThanOrEqual(320 * 1024 * 1024);
+  });
+});

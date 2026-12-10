@@ -451,6 +451,19 @@ describe("zoho-mail: inside the organisation", () => {
     expect(t.z.sent()).toBe(0);
   });
 
+  it("doesn't count a sign-up-anywhere domain as inside", async () => {
+    const t = setup({
+      level: "send_inside",
+      routes: {
+        "GET /api/accounts": () => ({
+          json: { status: { code: 200 }, data: [{ accountId: ACCT, primaryEmailAddress: "pat@gmail.com", emailAddress: [{ mailId: "pat@gmail.com", isPrimary: true, isConfirmed: true }], vacationResponse: [] }] },
+        }),
+      },
+    });
+    expect(failed(await t.call({ action: "send", kind: "new", to: ["anyone@gmail.com"], subject: "x", text: "y" })).code).toBe("outside_recipients");
+    expect(t.z.sent()).toBe(0);
+  });
+
   it("checks a reply's own recipients too, and allows the admin's extra domains", async () => {
     const t = setup({ level: "send_inside" });
     expect(failed(await t.call({ action: "send", kind: "reply", message: MSG, folder: INBOX, text: "ok" })).code).toBe("outside_recipients");

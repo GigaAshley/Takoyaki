@@ -26,3 +26,37 @@ export function domainOf(address: string): string {
   const at = a.lastIndexOf("@");
   return at < 0 ? "" : a.slice(at + 1);
 }
+
+const LOCAL_RE = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}$/;
+
+/**
+ * One plain address (local@domain), tidied to lower case, or null: never a
+ * list, a display name, or anything with spaces or separators in it, so the
+ * domain checked is the only one the address can reach.
+ */
+export function plainAddress(raw: string): string | null {
+  const a = raw.trim().toLowerCase();
+  const parts = a.split("@");
+  if (parts.length !== 2) return null;
+  const [local, domain] = parts;
+  return LOCAL_RE.test(local) && DOMAIN_RE.test(domain) ? a : null;
+}
+
+/**
+ * Mail providers anyone can sign up at. A person whose own address is at one
+ * of these doesn't make everyone there "inside"; an admin can still list one.
+ */
+const OPEN_DOMAINS = new Set([
+  "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com",
+  "yahoo.com", "ymail.com", "aol.com", "icloud.com", "me.com", "mac.com",
+  "proton.me", "protonmail.com", "pm.me", "gmx.com", "gmx.net", "mail.com",
+  "zoho.com", "zohomail.com", "zohomail.eu", "zohomail.in", "yandex.com", "fastmail.com", "tutanota.com",
+]);
+
+export const isOpenDomain = (domain: string) => OPEN_DOMAINS.has(domain);
+
+/** Inside the organisation: the person's own domain (unless anyone can sign up there) plus the admin's list. */
+export function insideDomains(ownAddress: string | null, adminList: readonly string[]): string[] {
+  const own = ownAddress ? domainOf(ownAddress) : "";
+  return [...new Set([...(own && !isOpenDomain(own) ? [own] : []), ...adminList])];
+}

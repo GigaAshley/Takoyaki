@@ -22,7 +22,7 @@
 
 import { defineService, fail, ok, type ConnectedAccount, type ServiceContext, type ServiceOutputFile } from "../../engine/types.js";
 import { getPersonTimeZone } from "../../../utils/person-time-zone.js";
-import { checkInsideDomains, domainOf, parseDomains } from "../../zoho/domains.js";
+import { checkInsideDomains, insideDomains, parseDomains } from "../../zoho/domains.js";
 import { loadAccount, readAction, workAction, MAX_FILE_BYTES, type DriveAccount, type DriveCtx } from "./drive.js";
 import { actionLevel, LEVELS, zohoWorkDriveInput } from "./input.js";
 import { REGION_HOSTS, WorkDriveApi, ZohoError, type DriveFetch } from "./workdrive-api.js";
@@ -52,6 +52,8 @@ const WORK_SCOPES = [
   ...READ_SCOPES,
   "WorkDrive.files.CREATE",
   "WorkDrive.files.UPDATE",
+  // Looking a share up before changing it: only inside shares are changed.
+  "WorkDrive.files.sharing.READ",
   "WorkDrive.files.sharing.CREATE",
   "WorkDrive.files.sharing.UPDATE",
   "WorkDrive.files.sharing.DELETE",
@@ -154,7 +156,6 @@ export function createZohoWorkDriveService(
         } catch {
           zoneUnread = true;
         }
-        const ownDomain = domainOf(acct.address ?? account.address ?? "");
         const m: DriveCtx = {
           api,
           acct,
@@ -164,7 +165,7 @@ export function createZohoWorkDriveService(
             : zoneUnread
               ? "Their time zone couldn't be read just now, so times are in UTC."
               : "This person hasn't set a time zone yet, so times are in UTC. They can set one in Preferences → Account → Time zone.",
-          insideDomains: [...new Set([...(ownDomain ? [ownDomain] : []), ...parseDomains(ctx.settings.inside_domains ?? "")])],
+          insideDomains: insideDomains(acct.address ?? account.address, parseDomains(ctx.settings.inside_domains ?? "")),
           sentFile: ctx.attachments.file ? { bytes: ctx.attachments.file.bytes } : null,
           now: () => ctx.now(),
           addFile: (ext, bytes) => files.push({ ext, bytes }) - 1,

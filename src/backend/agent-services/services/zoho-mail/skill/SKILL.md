@@ -101,7 +101,7 @@ The answer says what happened: `sent`, `scheduled` or `drafted`, with `from`, `t
 - If it reached them through a group or list, they were blind-copied, or it went to several of their addresses, you get `choose_from_address`. It lists how the message reached them (`reached_via`) and their addresses (`your_addresses`). Pick one and pass it as `from`; ask the user if it isn't obvious.
 - New messages and forwards go from their main address unless you pass `from`.
 
-**Inside the organisation.** At Send inside, every recipient (to, cc, bcc and the reply's own recipients) must be in the organisation's domains. If any isn't, nothing is sent and you get `outside_recipients` with the `outside` addresses. Leave them off, or save it as a `draft` for the person to send themselves. Don't work around it.
+**Inside the organisation.** At Send inside, every recipient (to, cc, bcc and the reply's own recipients) must be in the organisation's domains: the person's own domain (unless anyone can sign up there, like gmail.com) and the ones an admin listed. If any isn't, nothing is sent and you get `outside_recipients` with the `outside` addresses. Leave them off, or save it as a `draft` for the person to send themselves. Don't work around it.
 
 **Hourly cap.** Each person can send only so many messages an hour (`send_limit`, with `next_free`). Drafts don't count.
 

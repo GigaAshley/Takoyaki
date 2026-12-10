@@ -50,7 +50,7 @@ zoho-workdrive upload '{"folder":"<folder id>"}' --file report.pdf
 | `changes` | `folder`, `since`, `next` | what changed in a folder |
 | `stats` | `item` | view and download counts |
 
-- `kind`: `all`, `files`, `folders`, `documents`, `spreadsheets`, `presentations`, `pdf`, `images`, `audio`, `video`, `zip`.
+- `kind`: `all`, `files`, `folders`, `documents`, `spreadsheets`, `presentations`, `pdf`, `images`, `audio`, `video`.
 - An item: `id, name, kind (folder, file, writer, sheet, show), extension, size, parent, modified, modified_by, created, created_by`.
 - Zoho's own documents download readable: Writer as `docx` (or `as`: `pdf`, `txt`, `html`, `odt`, `rtf`), Sheet as `xlsx` (or `csv`, `pdf`, `ods`, `tsv`). Show presentations download as WorkDrive gives them.
 - `changes`: with `since` (up to a month back), what changed since then; without, a starting point. Pass the answer's `next` to see what changed after it.
@@ -82,11 +82,13 @@ zoho-workdrive upload '{"folder":"<folder id>"}' --file report.pdf
 | `add_member` | `team_folder`, `address` or `group`, `role` (`admin`, `organizer`, `editor`, `commenter`, `viewer`) |
 | `update_member` / `remove_member` | `member`, `role` |
 
-`items` is a list of ids (up to 50). Share roles: `viewer`, `commenter`, `editor`, and for folders `organizer`, `uploader`.
+`items` is a list of ids (up to 50). Share roles: a file `viewer`, `commenter` or `editor`; a folder `viewer`, `editor`, `organizer` or `uploader`. `label` makes at most 100 changes (items × labels) per request.
 
 **A name that's taken.** If the folder already has a file of the upload's name, nothing is uploaded and you get `name_taken` with the `existing` file. Choose and retry with `if_exists`: `new_version` replaces what everyone sees (the old one stays as a version), `copy` adds a second file with a dated name. Ask the user when it isn't obvious.
 
-**Inside the organisation.** `share` and `add_member` by address only work for addresses at the person's own domain or the domains an admin listed. Otherwise nothing is shared and you get `outside_recipients`. Don't work around it.
+**Inside the organisation.** `share` and `add_member` take one plain address, and only at the person's own domain or the domains an admin listed (a domain anyone can sign up at, like gmail.com, only counts if an admin listed it). Otherwise nothing is shared and you get `outside_recipients`. Don't work around it.
+
+**Folders that reach outside.** `upload`, `move`, `copy` and `restore` refuse a destination that is, or sits inside, a folder shared outside the organisation (a link, a public share, or an outside address): you get `destination_shared_outside` naming the folder, and nothing changes. A share that reaches outside can be ended with `unshare` but not changed (`outside_share`). Tell the user; don't look for another way in.
 
 **Removing.** `trash_items` moves to Trash; `restore` brings back. Nothing can be deleted for good.
 
@@ -107,6 +109,8 @@ Failure: non-zero exit, `{reason, message?, ...}` on **stderr**.
 | needs_reconnect | Their level changed (or Zoho cancelled the connection); they reconnect in Preferences → Services. |
 | name_taken | See above. Nothing was uploaded. |
 | outside_recipients | See above. Nothing was shared. |
+| destination_shared_outside | See above. Nothing was changed. |
+| outside_share | That share reaches outside; it can only be ended. |
 | no_access | They can't reach that in WorkDrive, or it doesn't exist. Check the id. |
 | not_found | Wrong id, or it's gone. |
 | too_large | Over 250 MB. |
@@ -123,7 +127,7 @@ Failure: non-zero exit, `{reason, message?, ...}` on **stderr**.
 | ambiguous_user | Several people registered this machine; retry with `--as <username>` for the one you act for. |
 | not_configured / not_enabled | An admin hasn't set up Zoho or switched the service on for this machine (Admin → Services). |
 | expired / queue_full | Busy. Retry shortly. |
-| timeout | No answer within the wait; it may still finish. Get the answer with `fleet-service collect <id> --out-dir ~/fleet/zoho-workdrive-outputs` (the id is in `message`). Never resend an `upload` that timed out: collect it, or `list` the folder. |
+| timeout | No answer within the wait; it may still finish. Get the answer with `fleet-service collect <id> --out-dir ~/fleet/zoho-workdrive-outputs` (the id is in `message`). Never resend an `upload` that timed out: collect it, or `list` the folder. A large download or folder zip can take minutes: collect it rather than asking again. |
 | unreachable / not_set_up / revoked | This machine can't reach the app or has no service credential. Retry later; if it persists, escalate to the operator. |
 | internal | Escalate to the operator. |
 

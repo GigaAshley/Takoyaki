@@ -21,7 +21,7 @@ const name = z.string().min(1).max(200);
 const address = z.string().min(3).max(254);
 
 /** What a list or search may be narrowed to. */
-export const KINDS = ["all", "files", "folders", "documents", "spreadsheets", "presentations", "pdf", "images", "audio", "video", "zip"] as const;
+export const KINDS = ["all", "files", "folders", "documents", "spreadsheets", "presentations", "pdf", "images", "audio", "video"] as const;
 const kind = z.enum(KINDS).optional();
 const page = { limit: z.number().int().min(1).max(50).optional(), offset: z.number().int().min(0).max(100_000).optional() };
 

@@ -30,6 +30,7 @@ import {
 } from "./mail-text.js";
 import { addressesOf, done, extOf, fetchMessage, rawAddresses, type MailCtx, type MessageFacts, type Outcome } from "./mailbox.js";
 import { formatTime, parseTimeIn, zohoClock, zohoTime, zohoZoneLabel } from "../../zoho/times.js";
+import { insideDomains } from "../../zoho/domains.js";
 import { zid, ZohoError } from "./zoho-api.js";
 
 /** Zoho's answers that mean the message surely wasn't sent. */
@@ -196,7 +197,7 @@ export async function compose(m: MailCtx, input: ComposeInput, env: ComposeEnv, 
 
   // ── inside the organisation ──
   if (sending && env.level === "send_inside") {
-    const inside = new Set([domainOf(m.acct.main), ...env.insideDomains]);
+    const inside = new Set(insideDomains(m.acct.main, env.insideDomains));
     const outside = uniqByAddress([...toList, ...ccList, ...bccList]).filter((r) => !inside.has(domainOf(r.address)));
     if (outside.length > 0) {
       return fail(
