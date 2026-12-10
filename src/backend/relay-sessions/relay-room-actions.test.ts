@@ -85,6 +85,7 @@ function makeDeps(over: Partial<RoomActionDeps> = {}): RoomActionDeps {
     adminLeaveRoom: vi.fn().mockResolvedValue({ ok: true }),
     putPowerLevelsAsAdmin: vi.fn().mockResolvedValue({ ok: true }),
     claimRoom: vi.fn().mockResolvedValue("claimed"),
+    sleep: vi.fn().mockResolvedValue(undefined),
     ...over,
   };
 }
@@ -175,6 +176,18 @@ describe("planRenameGrant", () => {
       powerLevels({ users: { [AGENT]: 100, [ADMIN]: 100 } }),
     ];
     expect(planRenameGrant(events, ME, isHuman, ADMIN).kind).toBe("grant");
+  });
+
+  it("treats someone on another chat server who controls the room as a person", () => {
+    const events = [
+      member("@them:elsewhere", 1),
+      member(ME, 2),
+      powerLevels({ users: { "@them:elsewhere": 100, [ADMIN]: 100 } }),
+    ];
+    expect(planRenameGrant(events, ME, isHuman, ADMIN)).toEqual({
+      kind: "refuse",
+      reason: "person_controls_room",
+    });
   });
 
   it("needs the room claimed first when the admin isn't on its list", () => {
@@ -362,6 +375,43 @@ describe("renameRelayRoom", () => {
       reason: "failed",
     });
     expect(deps.adminLeaveRoom).toHaveBeenCalledWith("!r:hs");
+  });
+
+  it("leaves the admin's membership alone when it was already in the room", async () => {
+    const deps = makeDeps({
+      setRoomNameAsUser: vi.fn().mockResolvedValueOnce(forbidden).mockResolvedValueOnce({ ok: true }),
+      getRoomStateAdmin: vi.fn().mockResolvedValue({ ok: true, events: agentRoom([member(ADMIN, 300)]) }),
+    });
+    expect((await renameRelayRoom("u-me", ME, "!r:hs", "Plans", isHuman, deps)).ok).toBe(true);
+    expect(deps.inviteAsUser).not.toHaveBeenCalled();
+    expect(deps.adminJoinRoom).not.toHaveBeenCalled();
+    expect(deps.adminLeaveRoom).not.toHaveBeenCalled();
+  });
+
+  it("keeps trying to take the admin back out", async () => {
+    const leave = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 502, error: "x" })
+      .mockResolvedValueOnce({ ok: true });
+    const deps = makeDeps({
+      setRoomNameAsUser: vi.fn().mockResolvedValueOnce(forbidden).mockResolvedValueOnce({ ok: true }),
+      adminLeaveRoom: leave,
+    });
+    expect((await renameRelayRoom("u-me", ME, "!r:hs", "Plans", isHuman, deps)).ok).toBe(true);
+    expect(leave).toHaveBeenCalledTimes(2);
+  });
+
+  it("isn't 'stranded' when the admin is on the list but couldn't be given enough to grant", async () => {
+    const weak = [member(AGENT, 1), member(ME, 2), powerLevels({ users: { [AGENT]: 50, [ADMIN]: 50, [ME]: 50 }, events: { "m.room.name": 60, "m.room.power_levels": 50 } })];
+    const deps = makeDeps({
+      setRoomNameAsUser: vi.fn().mockResolvedValue(forbidden),
+      getRoomStateAdmin: vi.fn().mockResolvedValue({ ok: true, events: weak }),
+      claimRoom: vi.fn().mockResolvedValue("already"),
+    });
+    expect(await renameRelayRoom("u-me", ME, "!r:hs", "Plans", isHuman, deps)).toEqual({
+      ok: false,
+      reason: "not_allowed",
+    });
   });
 
   it("claims an unclaimed room first, then grants", async () => {

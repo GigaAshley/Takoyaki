@@ -19,6 +19,7 @@ vi.mock("./admin-rooms-ignore-list.js", () => ({ listAdminRooms: vi.fn() }));
 
 import {
   claimRoom,
+  GranterThrottle,
   needsClaim,
   planClaim,
   runClaimPass,
@@ -50,32 +51,56 @@ describe("planClaim", () => {
     ];
     expect(planClaim(events, ADMIN)).toEqual({
       kind: "claim",
-      granterCandidates: [AGENT],
-      content: expect.objectContaining({ users: { [AGENT]: 100, [ADMIN]: 100 } }),
+      steps: [{ granter: AGENT, content: expect.objectContaining({ users: { [AGENT]: 100, [ADMIN]: 100 } }) }],
     });
   });
 
   it("acts through a person who controls the room as readily as an agent", () => {
     const events = [member(ME, 1), member(AGENT, 2), powerLevels({ users: { [ME]: 100 } })];
     const plan = planClaim(events, ADMIN);
-    expect(plan.kind === "claim" && plan.granterCandidates).toEqual([ME]);
+    expect(plan.kind === "claim" && plan.steps.map((x) => x.granter)).toEqual([ME]);
   });
 
-  it("offers every member at the top level, and only them", () => {
+  it("offers every member who can, strongest first, each giving no more than they hold", () => {
     const events = [
-      member(AGENT, 1),
+      member(ME, 1),
       member(AGENT2, 2),
-      member(ME, 3),
-      powerLevels({ users: { [AGENT]: 100, [AGENT2]: 100, [ME]: 60 } }),
+      member(AGENT, 3),
+      powerLevels({ users: { [AGENT]: 100, [AGENT2]: 50, [ME]: 10 } }),
     ];
     const plan = planClaim(events, ADMIN);
-    expect(plan.kind === "claim" && plan.granterCandidates).toEqual([AGENT, AGENT2]);
+    expect(plan.kind === "claim" && plan.steps.map((x) => [x.granter, (x.content.users as Record<string, number>)[ADMIN]])).toEqual([
+      [AGENT, 100],
+      [AGENT2, 50],
+    ]);
+  });
+
+  it("an unlimited creator (room version 12) can claim, handing out 100", () => {
+    const events = [
+      { type: "m.room.create", state_key: "", sender: ME, content: { room_version: "12" } },
+      member(ME, 1),
+      powerLevels({ users: {} }),
+    ];
+    const plan = planClaim(events, ADMIN);
+    expect(plan.kind === "claim" && plan.steps[0]).toMatchObject({
+      granter: ME,
+      content: { users: { [ADMIN]: 100 } },
+    });
   });
 
   it("opens inviting to everyone in the room, since that's how the admin gets back in", () => {
     const events = [member(AGENT, 1), member(ME, 2), powerLevels({ users: { [AGENT]: 100 }, invite: 50 })];
     const plan = planClaim(events, ADMIN);
-    expect(plan.kind === "claim" && plan.content.invite).toBe(0);
+    expect(plan.kind === "claim" && plan.steps[0].content.invite).toBe(0);
+  });
+
+  it("sends nothing when the change would leave the levels as they are", () => {
+    const events = [
+      member(AGENT, 1),
+      member(ME, 2),
+      powerLevels({ users: { [AGENT]: 40, [ADMIN]: 100 }, invite: 50, events: { "m.room.power_levels": 40 } }),
+    ];
+    expect(planClaim(events, ADMIN)).toEqual({ kind: "already" });
   });
 
   it("re-claims a room where the admin is listed but inviting is closed", () => {
@@ -153,6 +178,22 @@ describe("claimRoom", () => {
     expect(await claimRoom("!r:hs", d)).toBe("stranded");
   });
 
+  it("a member held back by the homeserver means later, not stranded, and isn't asked again meanwhile", async () => {
+    const throttle = new GranterThrottle(() => 0);
+    const put = vi.fn().mockResolvedValue({ ok: false, status: 429, error: "limited", retryAfterMs: 5_000 });
+    const d = deps({ putPowerLevelsAs: put });
+    expect(await claimRoom("!r:hs", d, throttle)).toBe("failed");
+    expect(throttle.isHeld(AGENT)).toBe(true);
+    put.mockClear();
+    expect(await claimRoom("!r2:hs", d, throttle)).toBe("failed");
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("a room the homeserver won't show is set aside with the stranded ones", async () => {
+    const d = deps({ getRoomStateAdmin: vi.fn().mockResolvedValue({ ok: false, status: 404, error: "x" }) });
+    expect(await claimRoom("!r:hs", d)).toBe("stranded");
+  });
+
   it("an outage is a retry, not a verdict", async () => {
     const d = deps({ putPowerLevelsAs: vi.fn().mockResolvedValue({ ok: false, status: 504, error: "timeout" }) });
     expect(await claimRoom("!r:hs", d)).toBe("failed");
@@ -167,6 +208,8 @@ describe("needsClaim", () => {
     expect(needsClaim(undefined, now)).toBe(true);
     expect(needsClaim({ outcome: "claimed", checkedAt: 0 }, now)).toBe(false);
     expect(needsClaim({ outcome: "empty", checkedAt: 0 }, now)).toBe(false);
+    expect(needsClaim({ outcome: "empty", checkedAt: 0 }, now, 0)).toBe(false);
+    expect(needsClaim({ outcome: "empty", checkedAt: 0 }, now, 2)).toBe(true);
     expect(needsClaim({ outcome: "stranded", checkedAt: now - 1000 }, now)).toBe(false);
     expect(needsClaim({ outcome: "stranded", checkedAt: now - STRANDED_RECHECK_MS }, now)).toBe(true);
   });

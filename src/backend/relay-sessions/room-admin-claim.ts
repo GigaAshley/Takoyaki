@@ -77,7 +77,20 @@ export interface RoomLevels {
   nameLevel: number;
   /** Level needed to invite someone. */
   inviteLevel: number;
+  /** A member's level. Room creators in room version 12+ are unlimited. */
   level: (mxid: string) => number;
+}
+
+/** Room version 12+ gives its creators unlimited power, outside the users list. */
+function unlimitedCreators(events: readonly RoomStateEvent[]): Set<string> {
+  const create = events.find((e) => e.type === "m.room.create" && (e.state_key ?? "") === "");
+  const version = Number.parseInt(String(create?.content?.room_version ?? "1"), 10);
+  if (!create || !Number.isFinite(version) || version < 12) return new Set();
+  const extra = create.content?.additional_creators;
+  return new Set([
+    ...(typeof create.sender === "string" ? [create.sender] : []),
+    ...(Array.isArray(extra) ? extra.filter((m): m is string => typeof m === "string") : []),
+  ]);
 }
 
 export function readRoomLevels(events: readonly RoomStateEvent[]): RoomLevels | null {
@@ -90,6 +103,7 @@ export function readRoomLevels(events: readonly RoomStateEvent[]): RoomLevels | 
   const eventsMap = asMap(content.events);
   const stateDefault = num(content.state_default, 50);
   const usersDefault = num(content.users_default, 0);
+  const creators = unlimitedCreators(events);
   return {
     content,
     usersMap,
@@ -98,7 +112,7 @@ export function readRoomLevels(events: readonly RoomStateEvent[]): RoomLevels | 
     editLevel: num(eventsMap["m.room.power_levels"], stateDefault),
     nameLevel: num(eventsMap["m.room.name"], stateDefault),
     inviteLevel: num(content.invite, 0),
-    level: (m) => num(usersMap[m], usersDefault),
+    level: (m) => (creators.has(m) ? Number.POSITIVE_INFINITY : num(usersMap[m], usersDefault)),
   };
 }
 
@@ -112,22 +126,28 @@ export function sameServer(mxid: string, adminMxid: string): boolean {
 // Pure decision
 // ---------------------------------------------------------------------------
 
+export interface ClaimStep {
+  /** The member who makes the change. */
+  granter: string;
+  /** The room's new power levels, as that member can set them. */
+  content: Record<string, unknown>;
+}
+
 export type ClaimPlan =
   | { kind: "already" }
   | { kind: "empty" }
   | { kind: "stranded"; reason: "no_power_levels" | "nobody_controls_room" }
-  | {
-      kind: "claim";
-      /** Members who could make the change, strongest first. */
-      granterCandidates: string[];
-      content: Record<string, unknown>;
-    };
+  /** One way to make the change per member who could, strongest first. */
+  | { kind: "claim"; steps: ClaimStep[] };
 
 /**
- * Decide what claiming a room for the admin takes. The admin is raised to
- * the level of the strongest member present who can edit the room's power
- * levels (a member can't hand out more than it holds), and inviting is
- * opened to everyone in the room when that member is allowed to change it.
+ * Decide what claiming a room for the admin takes. Each member present who
+ * can edit the room's power levels is a possible granter, strongest first;
+ * through each, the admin is raised to that member's level (a member can't
+ * hand out more than it holds — and an unlimited creator hands out 100),
+ * and inviting is opened to everyone in the room when that member may
+ * change it. A change that would leave the levels as they are is no change:
+ * the room counts as already handled.
  */
 export function planClaim(events: readonly RoomStateEvent[], adminMxid: string): ClaimPlan {
   const joined = joinedMembersInJoinOrder(events).filter((m) => m !== adminMxid);
@@ -146,14 +166,67 @@ export function planClaim(events: readonly RoomStateEvent[], adminMxid: string):
     .sort((a, b) => pl.level(b) - pl.level(a));
   if (controllers.length === 0) return { kind: "stranded", reason: "nobody_controls_room" };
 
-  const top = pl.level(controllers[0]);
-  const granterCandidates = controllers.filter((m) => pl.level(m) === top);
-  const content: Record<string, unknown> = {
-    ...pl.content,
-    users: { ...pl.usersMap, [adminMxid]: Math.max(adminLevel, top) },
-  };
-  if (!inviteOpen && top >= pl.inviteLevel) content.invite = pl.usersDefault;
-  return { kind: "claim", granterCandidates, content };
+  const steps: ClaimStep[] = [];
+  for (const granter of controllers) {
+    const granterLevel = Math.min(pl.level(granter), 100);
+    const newAdminLevel = Math.max(adminLevel, granterLevel);
+    const openInvite = !inviteOpen && pl.level(granter) >= pl.inviteLevel;
+    if (newAdminLevel === adminLevel && !openInvite) continue;
+    const content: Record<string, unknown> = {
+      ...pl.content,
+      users: { ...pl.usersMap, [adminMxid]: newAdminLevel },
+    };
+    if (openInvite) content.invite = pl.usersDefault;
+    steps.push({ granter, content });
+  }
+  if (steps.length === 0) return { kind: "already" };
+  return { kind: "claim", steps };
+}
+
+// ---------------------------------------------------------------------------
+// One change to a room's levels at a time
+// ---------------------------------------------------------------------------
+
+const roomLocks = new Map<string, Promise<unknown>>();
+
+/**
+ * Run `fn` with the room to itself: claims and rename grants each read the
+ * room's whole permission list and write it back, so two at once on the same
+ * room would undo each other.
+ */
+export function withRoomLock<T>(roomId: string, fn: () => Promise<T>): Promise<T> {
+  const prior = roomLocks.get(roomId) ?? Promise.resolve();
+  const run = prior.then(fn, fn);
+  const tail = run.catch(() => undefined);
+  roomLocks.set(roomId, tail);
+  void tail.then(() => {
+    if (roomLocks.get(roomId) === tail) roomLocks.delete(roomId);
+  });
+  return run;
+}
+
+// ---------------------------------------------------------------------------
+// Members the homeserver is holding back
+// ---------------------------------------------------------------------------
+
+/** Default wait after a 429 without a retry-after. */
+const THROTTLE_DEFAULT_MS = 60_000;
+
+/**
+ * Members the homeserver has told to slow down (each member's changes count
+ * against their own send limit), and until when. A room whose only possible
+ * granters are held back is left for a later pass, not called stranded.
+ */
+export class GranterThrottle {
+  private until = new Map<string, number>();
+  constructor(private now: () => number = () => Date.now()) {}
+  isHeld(mxid: string): boolean {
+    const t = this.until.get(mxid);
+    return t !== undefined && t > this.now();
+  }
+  hold(mxid: string, ms: number | undefined): void {
+    this.until.set(mxid, this.now() + (ms ?? THROTTLE_DEFAULT_MS));
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -174,27 +247,50 @@ const defaultClaimDeps: ClaimDeps = {
   putPowerLevelsAs,
 };
 
+/** One process-wide view of who's being held back, shared by every pass. */
+const sharedThrottle = new GranterThrottle();
+
 /**
- * Claim one room for the admin account. "failed" means try again later
- * (outage, timeout); "stranded" means nobody present can make the change.
- * Never throws.
+ * Claim one room for the admin account, with the room to itself. "failed"
+ * means try again later (outage, timeout, members held back by the
+ * homeserver); "stranded" means nobody present can make the change, or the
+ * room can't be read at all. Never throws.
  */
-export async function claimRoom(
+export function claimRoom(
   roomId: string,
   deps: ClaimDeps = defaultClaimDeps,
+  throttle: GranterThrottle = sharedThrottle,
+): Promise<ClaimOutcome> {
+  return withRoomLock(roomId, () => claimRoomUnlocked(roomId, deps, throttle));
+}
+
+/** claimRoom for a caller that already holds the room's lock. */
+export async function claimRoomUnlocked(
+  roomId: string,
+  deps: ClaimDeps = defaultClaimDeps,
+  throttle: GranterThrottle = sharedThrottle,
 ): Promise<ClaimOutcome> {
   try {
     const adminMxid = await deps.getAdminMxid();
     if (adminMxid === null) return "failed";
     const state = await deps.getRoomStateAdmin(roomId);
     if (state.ok === false) {
+      // A room the homeserver won't show (purged, blocked) is no retry
+      // every minute — it's looked at again with the stranded ones.
+      const permanent = state.status >= 400 && state.status < 500 && state.status !== 408 && state.status !== 429;
       databaseLogger.debug("room admin claim: state read failed", {
         operation: "room_admin_claim_state_failed",
         roomId,
         status: state.status,
         error: state.error,
       });
-      return "failed";
+      if (!permanent) return "failed";
+      databaseLogger.info("room admin claim: room is stranded, nobody can claim it", {
+        operation: "room_admin_claim_stranded",
+        roomId,
+        reason: "state_unreadable",
+      });
+      return "stranded";
     }
     const plan = planClaim(state.events, adminMxid);
     if (plan.kind === "already" || plan.kind === "empty") return plan.kind;
@@ -207,9 +303,13 @@ export async function claimRoom(
       return "stranded";
     }
 
-    let transient = false;
-    for (const granter of plan.granterCandidates) {
-      const r = await deps.putPowerLevelsAs(granter, roomId, plan.content);
+    let retryLater = false;
+    for (const { granter, content } of plan.steps) {
+      if (throttle.isHeld(granter)) {
+        retryLater = true;
+        continue;
+      }
+      const r = await deps.putPowerLevelsAs(granter, roomId, content);
       if (r.ok === true) {
         databaseLogger.info("room admin claim: room claimed", {
           operation: "room_admin_claimed",
@@ -218,9 +318,11 @@ export async function claimRoom(
         });
         return "claimed";
       }
-      // A refusal (deactivated account, no longer allowed) moves on to the
-      // next member; an outage means the room's state is still unknown.
-      if (r.status >= 500) transient = true;
+      // Held back, timed out or an outage: the room's fate is still open.
+      // A plain refusal (shut-down account, no longer allowed) moves on to
+      // the next member.
+      if (r.status === 429) throttle.hold(granter, r.retryAfterMs);
+      if (r.status === 429 || r.status === 408 || r.status >= 500) retryLater = true;
       databaseLogger.debug("room admin claim: member couldn't make the change", {
         operation: "room_admin_claim_granter_failed",
         roomId,
@@ -229,7 +331,7 @@ export async function claimRoom(
         error: r.error,
       });
     }
-    if (transient) return "failed";
+    if (retryLater) return "failed";
     databaseLogger.info("room admin claim: room is stranded, nobody can claim it", {
       operation: "room_admin_claim_stranded",
       roomId,
@@ -272,10 +374,15 @@ export function recordClaim(roomId: string, outcome: ClaimRecord["outcome"]): vo
   void DatabaseSaveTrigger.triggerSave("room-admin-claim");
 }
 
-/** Whether a room needs looking at in this pass. */
-export function needsClaim(record: ClaimRecord | undefined, now: number): boolean {
+/**
+ * Whether a room needs looking at in this pass. `joined` is the member count
+ * from the room list (null when unknown): an empty room that has people in
+ * it again is looked at again.
+ */
+export function needsClaim(record: ClaimRecord | undefined, now: number, joined: number | null = null): boolean {
   if (record === undefined) return true;
   if (record.outcome === "stranded") return now - record.checkedAt >= STRANDED_RECHECK_MS;
+  if (record.outcome === "empty") return joined !== null && joined > 0;
   return false;
 }
 
@@ -328,8 +435,9 @@ export async function runClaimPass(
         const room = asMap(raw);
         const roomId = room.room_id;
         if (typeof roomId !== "string" || skip.has(roomId)) continue;
-        if (!needsClaim(records.get(roomId), now)) continue;
-        todo.push({ roomId, joined: typeof room.joined_members === "number" ? room.joined_members : null });
+        const joined = typeof room.joined_members === "number" ? room.joined_members : null;
+        if (!needsClaim(records.get(roomId), now, joined)) continue;
+        todo.push({ roomId, joined });
       }
       from = page.nextBatch;
     }

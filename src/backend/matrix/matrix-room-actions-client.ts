@@ -33,7 +33,13 @@ const ERR_TIMEOUT = "matrix_room_action_timeout";
 const ERR_PROXY = "matrix_room_action_proxy_error";
 const ERR_MALFORMED = "matrix_room_action_malformed_response";
 
-export type RoomActionErr = { ok: false; status: number; error: string };
+export type RoomActionErr = {
+  ok: false;
+  status: number;
+  error: string;
+  /** On a 429, how long the homeserver asked us to wait. */
+  retryAfterMs?: number;
+};
 
 /** One state event as the admin room-state API returns it. */
 export interface RoomStateEvent {
@@ -167,7 +173,16 @@ export async function putPowerLevelsAs(
     );
     if (res.ok === false) return res;
     if (!res.response.ok) {
-      return { ok: false, status: res.response.status, error: ERR_NON_2XX };
+      const err: RoomActionErr = { ok: false, status: res.response.status, error: ERR_NON_2XX };
+      if (res.response.status === 429) {
+        try {
+          const body = (await res.response.json()) as { retry_after_ms?: unknown };
+          if (typeof body.retry_after_ms === "number") err.retryAfterMs = body.retry_after_ms;
+        } catch {
+          // no body — the caller falls back to its own wait
+        }
+      }
+      return err;
     }
     return { ok: true };
   } finally {

@@ -23,7 +23,13 @@
 
 import { databaseLogger } from "../utils/logger.js";
 import { invalidateRoomMembers, joinedMembersInJoinOrder } from "./relay-room-faces.js";
-import { claimRoom, readRoomLevels, type ClaimOutcome } from "./room-admin-claim.js";
+import {
+  claimRoomUnlocked,
+  readRoomLevels,
+  sameServer,
+  withRoomLock,
+  type ClaimOutcome,
+} from "./room-admin-claim.js";
 import {
   adminJoinRoom,
   adminLeaveRoom,
@@ -69,7 +75,8 @@ export type RenameGrantPlan =
  *
  * Refused when the user isn't joined, or when another person in the room
  * controls it — the admin never goes around a person. `isHuman` says
- * whether an mxid belongs to a person (a user of this instance).
+ * whether an mxid belongs to a person (a user of this instance); members of
+ * other chat servers are treated as people too.
  */
 export function planRenameGrant(
   events: readonly RoomStateEvent[],
@@ -86,8 +93,11 @@ export function planRenameGrant(
   const current = pl.level(userMxid);
   if (current >= needed) return { kind: "refuse", reason: "already_allowed" };
 
+  // Someone on another chat server can't be told apart from a person, so
+  // they're treated as one: the admin never goes around them either.
   const others = joined.filter((m) => m !== userMxid);
-  if (others.some((m) => isHuman(m) && pl.level(m) >= pl.editLevel)) {
+  const personLike = (m: string) => isHuman(m) || !sameServer(m, adminMxid);
+  if (others.some((m) => personLike(m) && pl.level(m) >= pl.editLevel)) {
     return { kind: "refuse", reason: "person_controls_room" };
   }
 
@@ -139,7 +149,10 @@ export interface RoomActionDeps {
   adminJoinRoom: typeof adminJoinRoom;
   adminLeaveRoom: typeof adminLeaveRoom;
   putPowerLevelsAsAdmin: typeof putPowerLevelsAsAdmin;
+  /** Claim the room; called while the rename already holds the room's lock. */
   claimRoom: (roomId: string) => Promise<ClaimOutcome>;
+  /** Pause between attempts to take the admin back out. */
+  sleep: (ms: number) => Promise<void>;
 }
 
 const defaultDeps: RoomActionDeps = {
@@ -153,7 +166,8 @@ const defaultDeps: RoomActionDeps = {
   adminJoinRoom,
   adminLeaveRoom,
   putPowerLevelsAsAdmin,
-  claimRoom: (roomId) => claimRoom(roomId),
+  claimRoom: (roomId) => claimRoomUnlocked(roomId),
+  sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
 };
 
 export async function leaveRelayRoom(
@@ -226,8 +240,23 @@ export async function renameRelayRoom(
   const adminMxid = await deps.getAdminMxid();
   if (adminMxid === null) return failed(500, "matrix_admin_creds_missing");
 
+  return withRoomLock(roomId, () =>
+    grantAndRename(userId, userMxid, roomId, name, isHuman, adminMxid, deps),
+  );
+}
+
+async function grantAndRename(
+  userId: string,
+  userMxid: string,
+  roomId: string,
+  name: string,
+  isHuman: (mxid: string) => boolean,
+  adminMxid: string,
+  deps: RoomActionDeps,
+): Promise<RenameResult> {
   // Plan the grant; if the admin isn't on the room's list yet, claim the
   // room (as a member who has control) and plan again.
+  let claimed: ClaimOutcome | null = null;
   let events: RoomStateEvent[] = [];
   let plan: RenameGrantPlan | null = null;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -245,7 +274,7 @@ export async function renameRelayRoom(
     events = state.events;
     plan = planRenameGrant(events, userMxid, isHuman, adminMxid);
     if (plan.kind !== "needs_claim" || attempt === 1) break;
-    const claimed = await deps.claimRoom(roomId);
+    claimed = await deps.claimRoom(roomId);
     if (claimed === "failed") return failed(502, "room_claim_failed");
     if (claimed === "stranded" || claimed === "empty") break;
   }
@@ -259,13 +288,17 @@ export async function renameRelayRoom(
     return { ok: false, reason: "not_allowed" };
   }
   if (plan.kind === "needs_claim") {
+    // Stranded only when nobody left could let the admin on. If the admin
+    // is on the list but the room's strongest member present couldn't
+    // give it enough to grant this, renaming is up to that member.
+    const stranded = claimed === "stranded" || claimed === "empty";
     databaseLogger.info("relay room rename refused", {
       operation: "relay_room_rename_refused",
       userId,
       roomId,
-      reason: "stranded",
+      reason: stranded ? "stranded" : "admin_level_too_low",
     });
-    return { ok: false, reason: "stranded" };
+    return stranded ? { ok: false, reason: "stranded" } : { ok: false, reason: "not_allowed" };
   }
 
   const grant = await grantThroughAdmin(roomId, userMxid, adminMxid, events, plan.content, deps);
@@ -307,10 +340,15 @@ export async function renameRelayRoom(
   return { ok: true, granted: true };
 }
 
+/** Attempts at taking the admin back out, and the pause between them. */
+const ADMIN_LEAVE_ATTEMPTS = 3;
+const ADMIN_LEAVE_RETRY_MS = 2_000;
+
 /**
  * The user invites the admin in, the admin joins, sets the new levels, and
- * always leaves again — even when a step fails part-way, so it is never left
- * behind as a member (or with an invite hanging open).
+ * leaves again — even when a step fails part-way — so a visit never leaves
+ * it behind as a member or with an invite hanging open. If the admin was
+ * already a member before this rename, its membership is left as it was.
  */
 async function grantThroughAdmin(
   roomId: string,
@@ -321,27 +359,32 @@ async function grantThroughAdmin(
   deps: RoomActionDeps,
 ): Promise<{ ok: true } | { ok: false; step: string; status: number; error: string }> {
   const membership = membershipOf(events, adminMxid);
-  if (membership !== "join" && membership !== "invite") {
+  if (membership === "join") {
+    const put = await deps.putPowerLevelsAsAdmin(roomId, content);
+    return put.ok === false ? { ...put, step: "grant" } : { ok: true };
+  }
+  if (membership !== "invite") {
     const invited = await deps.inviteAsUser(userMxid, roomId, adminMxid);
     if (invited.ok === false) return { ...invited, step: "invite" };
   }
   try {
-    if (membership !== "join") {
-      const joined = await deps.adminJoinRoom(roomId);
-      if (joined.ok === false) return { ...joined, step: "join" };
-    }
+    const joined = await deps.adminJoinRoom(roomId);
+    if (joined.ok === false) return { ...joined, step: "join" };
     const put = await deps.putPowerLevelsAsAdmin(roomId, content);
     if (put.ok === false) return { ...put, step: "grant" };
     return { ok: true };
   } finally {
-    const left = await deps.adminLeaveRoom(roomId);
-    if (left.ok === false) {
+    for (let attempt = 1; attempt <= ADMIN_LEAVE_ATTEMPTS; attempt++) {
+      const left = await deps.adminLeaveRoom(roomId);
+      if (left.ok === true) break;
       databaseLogger.warn("relay room rename: admin couldn't leave the room", {
         operation: "relay_room_rename_admin_leave_failed",
         roomId,
+        attempt,
         status: left.status,
         error: left.error,
       });
+      if (attempt < ADMIN_LEAVE_ATTEMPTS) await deps.sleep(ADMIN_LEAVE_RETRY_MS);
     }
   }
 }
