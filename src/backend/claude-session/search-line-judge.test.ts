@@ -10,10 +10,8 @@
  * about what counts — or a conversation change search doesn't follow — fails
  * here.
  */
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSearchLineJudge, type JudgedLine } from "./search-line-judge.js";
 import { parseSessionLine } from "./session-file-parser.js";
@@ -24,10 +22,7 @@ import {
 import { agentBubbleText, userBubbleText } from "../../ui/features/pretty-view/bubble-text.js";
 import { detectFilePointer, pointerPreview } from "../../ui/features/pretty-view/relay-pointer-detect.js";
 
-vi.mock("../database/db/index.js", () => ({ db: {} }));
-const { __composeGrepCommandForTests: composeGrepCommand, SCAN_FILTER_AWK } = await import(
-  "../database/routes/conversation-search.js"
-);
+const INDEXER = join(__dirname, "../../../substrate/scripts/search-index.py");
 
 const T0 = Date.parse("2026-10-25T12:00:00Z");
 let n = 0;
@@ -195,25 +190,21 @@ describe("search line judge — parity with the conversation", () => {
     });
   });
 
-  it("every line search shows survives the fast scan's structural filter", () => {
-    const dir = mkdtempSync(join(tmpdir(), "judge-scan-"));
-    try {
-      const file = join(dir, "t.jsonl");
-      writeFileSync(file, lines.join("\n") + "\n");
-      // "type" is in every line, so the scan's filter alone decides what's kept.
-      const { command, stdin } = composeGrepCommand("type", [file], 1000);
-      const out = execFileSync("sh", ["-c", command], { encoding: "utf8", input: stdin });
-      const kept = new Set(out.split("\n").filter(Boolean).map((l) => Number(l.split("\t")[2])));
-      const judge = createSearchLineJudge();
-      CASES.forEach(([label], i) => {
-        if (judge.judge(lines[i]) !== null) expect({ label, kept: kept.has(i + 1) }).toEqual({ label, kept: true });
-      });
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("the scan filter holds no single quote (it is pasted inside one)", () => {
-    expect(SCAN_FILTER_AWK).not.toContain("'");
+  it("every line search shows survives the search index's coarse cut", () => {
+    // The host-side indexer drops lines that can never be a bubble before the
+    // server judges anything; it must never drop one the conversation shows.
+    const driver =
+      "import importlib.util, json, sys\n" +
+      "spec = importlib.util.spec_from_file_location('m', sys.argv[1])\n" +
+      "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n" +
+      "lines = json.loads(sys.stdin.read())\n" +
+      "print(json.dumps([m.maybe_bubble(l.encode('utf-8')) for l in lines]))\n";
+    const kept = JSON.parse(
+      execFileSync("python3", ["-I", "-c", driver, INDEXER], { encoding: "utf8", input: JSON.stringify(lines) }),
+    ) as boolean[];
+    const judge = createSearchLineJudge();
+    CASES.forEach(([label], i) => {
+      if (judge.judge(lines[i]) !== null) expect({ label, kept: kept[i] }).toEqual({ label, kept: true });
+    });
   });
 });

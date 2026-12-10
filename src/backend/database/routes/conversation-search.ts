@@ -1,14 +1,13 @@
 /**
  * POST /conversation-search — Phase 122 Plan 122-02 Task 2.
  *
- * Content-search across the caller's SSH+autoTmux hosts. Reads BOTH
- * `~/fleet/identities/` and `~/fleet/identities-archive/` on each host,
- * finds each identity's history file from its own history folder (newest
- * file whose first user turn is `/id <identity>` — the same file its
- * conversation view shows; agent-history-file.ts), then runs a
- * shell-injection-safe fixed-string grep across those files. One row per
- * identity. Returns a mtime-sorted paginated slice of results with per-hit
- * windowed snippets.
+ * Content-search across the caller's SSH+autoTmux hosts. Each host keeps an
+ * index of the words its conversations show — each live and archived
+ * agent's own history file, the same file its conversation view shows
+ * (search-index-host.ts, shape-search-index). Per host: bring the index up to
+ * the moment, ask it for the query, re-check each match against the words the
+ * bubble displays. One row per identity. Returns a mtime-sorted paginated
+ * slice of results with per-hit windowed snippets.
  *
  * REQUEST BODY:
  *   { query: string, offset?: number, limit?: number }
@@ -27,8 +26,8 @@
  *   snippet           — pre-windowed ±80-char text around the query match
  *   hitStart          — char offset of match inside snippet (or -1 on fallback)
  *   hitLength         — length of match (or 0 on fallback)
- *   isArchived        — true iff identityKey came from
- *                       listArchivedIdentityKeysOnHost, false otherwise
+ *   isArchived        — true iff the agent is only in
+ *                       ~/fleet/identities-archive/ (live wins)
  *   tmuxSessionName   — the tmux session name to attach to when opening this
  *                       conversation. By convention, fleet identity directory
  *                       names ARE the tmux session names (case-preserving),
@@ -45,13 +44,9 @@
  *
  * SECURITY DISPOSITIONS (Phase 122 plan threat register):
  *   T-122-01 (Tampering, shell-injection):
- *     Query is passed to the remote shell as a positional argument via
- *     `sh -c '<script>' -- "$QUERY"`. The script body reads it as "$1";
- *     the query bytes never enter the shell parser. Grep uses `-F`
- *     (fixed-string) to disable regex evaluation. Defense-in-depth:
- *     query is additionally single-quote-wrapped at the JS-composed
- *     command string boundary using the same `shellSingleQuote` idiom
- *     as `discover-identity-session-file.ts:247`.
+ *     The query travels inside a JSON request on the indexer's stdin; the
+ *     command line is a fixed loader. The index takes it as a quoted phrase
+ *     (or an escaped LIKE pattern under three characters), never as syntax.
  *
  *   T-122-02 (Information Disclosure, cross-tenant):
  *     Host projection scoped by `eq(hosts.userId, userId)` — user only
@@ -61,9 +56,9 @@
  *
  *   T-122-03/04 (DoS, slow host + pathological query):
  *     Per-host Promise.race([work, timeout(PER_HOST_TIMEOUT_MS)]) at
- *     30s; per-host try/catch → return [] so one host's failure yields
- *     an empty slice not global 500. MAX_QUERY_LEN=500 caps argv size;
- *     grep `--max-count=3` caps hits per file.
+ *     25s; per-host try/catch → return [] so one host's failure yields
+ *     an empty slice not global 500 (logged at warn). MAX_QUERY_LEN=500;
+ *     the index returns at most HITS_PER_CONVERSATION matches per file.
  *
  *   T-122-06 (Client-side XSS via snippet):
  *     snippet field is plain text. Frontend (plan 03) MUST render via
@@ -81,11 +76,7 @@
 import type { AuthenticatedRequest } from "../../../types/index.js";
 import express from "express";
 import type { Request, Response } from "express";
-import { eq } from "drizzle-orm";
-import { db } from "../db/index.js";
-import { hosts } from "../db/schema.js";
 import { AuthManager } from "../../utils/auth-manager.js";
-import { SimpleDBOps } from "../../utils/simple-db-ops.js";
 import { sshLogger, systemLogger } from "../../utils/logger.js";
 import { resolveHostById } from "../../ssh/host-resolver.js";
 import { connectOneShot } from "../../ssh/ssh-one-shot.js";
@@ -96,24 +87,26 @@ import {
   composeCancelPassCommand,
 } from "./conversation-search-cancels.js";
 import { discoverIdentitySessionFile } from "../../claude-session/discover-identity-session-file.js";
-import { findAgentHistoryFiles } from "../../claude-session/agent-history-file.js";
 import {
   extractCosmeticsFromFrontmatter,
   extractRoleFromMarkdown,
   extractRolesFromMarkdown,
-  listIdentityKeysOnHost,
 } from "../../claude-session/identity-artifact-reader.js";
-import { listArchivedIdentityKeysOnHost } from "../../claude-session/list-archived-identity-keys.js";
 import {
   judgedMatches,
   passageForJudged,
   snippetForJudged,
   type SearchPassage,
 } from "../../claude-session/session-search-snippet.js";
+import type { JudgedLine } from "../../claude-session/search-line-judge.js";
+import { searchableHostRows } from "../../search-index/search-index-timer.js";
 import {
-  createSearchLineJudge,
-  type JudgedLine,
-} from "../../claude-session/search-line-judge.js";
+  catchUpHost,
+  machineKeyFor,
+  queryHost,
+  type IndexExec,
+  type IndexHit,
+} from "../../search-index/search-index-host.js";
 import {
   readIdentityFrontmattersBatch,
   readRoleFrontmattersBatch,
@@ -153,68 +146,24 @@ function getPerHostTimeoutMs(): number {
   return 25_000;
 }
 
-/**
- * Max concurrent identity-discovery calls per host. OpenSSH's default
- * `MaxSessions` is 10; going above that queues (or in worst case rejects)
- * excess channels on the shared `ssh2.Client` for the host. Six leaves
- * safe headroom under the default while still parallelizing enough to
- * clear ~150 identities in a few seconds. Applied to both the live and
- * archived identity-key discovery Promise.all loops in resolveIdentityPaths.
- */
-const DISCOVERY_CONCURRENCY = 6;
-
-/**
- * Bounded-concurrency parallel map. Preserves input order. No dep on
- * p-limit; keeps the endpoint zero-new-dep.
- */
-async function concurrentMap<T, U>(
-  items: readonly T[],
-  concurrency: number,
-  fn: (item: T) => Promise<U>,
-): Promise<U[]> {
-  const results: U[] = new Array(items.length);
-  let cursor = 0;
-  async function worker(): Promise<void> {
-    while (true) {
-      const idx = cursor++;
-      if (idx >= items.length) return;
-      results[idx] = await fn(items[idx]);
-    }
-  }
-  const workers = Array.from(
-    { length: Math.min(concurrency, items.length) },
-    worker,
-  );
-  await Promise.all(workers);
-  return results;
-}
-
-/** Bound argv size. Query length cap per Security Domain V5. */
+/** Query length cap per Security Domain V5. */
 const MAX_QUERY_LEN = 500;
 
 /**
- * Candidate lines kept per file in the row pass. The scan drops lines that can
- * never be a bubble before counting (see buildGrepScript), so what's left is
- * mostly real conversation; the headroom covers the rest (harness notices,
- * hidden user-shaped lines) that only the line judge can rule out. Dedup by
- * transcriptPath keeps one row per conversation regardless of this cap.
+ * Matching bubbles the index returns per conversation, in transcript order.
+ * The row takes the first one the conversation still shows; the passages and
+ * the "+N more" count come from the same set, so this doubles as the count's
+ * ceiling.
  */
-const MAX_HITS_PER_FILE = 10;
+const HITS_PER_CONVERSATION = 30;
 
 /** Passages shown per result row. */
 const MAX_PASSAGES = 3;
 
 /**
- * Lines scanned per transcript in the passage pass. The pass only runs on
- * each host's top offset+limit rows (never every matching transcript), so
- * the higher cap stays bounded. Doubles as the "+N more" count ceiling.
- */
-const PASSAGE_SCAN_LINES = 30;
-
-/**
- * Ceiling on the passage pass's per-host row count. topN is offset+limit
- * (client-controlled); without a cap a deep offset would re-grep every
- * matching transcript. Rows ranked past this fall back to the snippet.
+ * Ceiling on the per-host rows that get passages (and the cancelled-message
+ * check over their extra matches). topN is offset+limit (client-controlled);
+ * rows ranked past this keep the single snippet.
  */
 const PASSAGE_MAX_ROWS_PER_HOST = 200;
 
@@ -300,217 +249,6 @@ type SearchRowLook = Pick<
 const router = express.Router();
 const authManager = AuthManager.getInstance();
 const authenticateJWT = authManager.createAuthMiddleware();
-
-// ---------------------------------------------------------------------------
-// Shell script + escaping helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Single-quote wrap for use as a shell literal. Mirror of the export at
- * discover-identity-session-file.ts:247. Duplicated here rather than
- * imported to avoid cross-module coupling: this route module's use is
- * defense-in-depth on top of the positional-argument passing below.
- */
-function shellSingleQuote(s: string): string {
-  return "'" + s.replace(/'/g, "'\\''") + "'";
-}
-
-/**
- * The scan's structural filter, run on every line grep matched and before the
- * per-file cap counts it. Drops lines that can never become a conversation
- * bubble, so hidden text can't use up the cap ahead of a real match further
- * down the file:
- *   - skill bodies and other machinery turns (isMeta),
- *   - tool output (no line of real transcripts mixes it with message text),
- *   - thinking and tool calls with no text block beside them — except tool
- *     calls that are relay sends,
- *   - attachments other than queued commands, queue records other than
- *     enqueues, and every other record type (system, bookkeeping, hooks).
- * Markers are the transcript's own compact JSON keys: quotes inside message
- * text are stored escaped, so `"type":"tool_result"` only ever matches
- * structure. A coarse cut only — the line judge decides what is a match, and
- * the parity test checks every shown line shape survives this filter.
- */
-export const SCAN_FILTER_AWK =
-  'index($0, "\\"isMeta\\":true") || index($0, "\\"type\\":\\"tool_result\\"") { next } ' +
-  '(index($0, "\\"type\\":\\"thinking\\"") || index($0, "\\"type\\":\\"tool_use\\"")) && ' +
-  '!index($0, "\\"type\\":\\"text\\"") && !index($0, "mcp__relay__send") && !index($0, "m.room.message") { next } ' +
-  'index($0, "\\"type\\":\\"attachment\\"") && !index($0, "\\"type\\":\\"queued_command\\"") { next } ' +
-  'index($0, "\\"type\\":\\"queue-operation\\"") && !index($0, "\\"operation\\":\\"enqueue\\"") { next } ' +
-  '!(index($0, "\\"type\\":\\"user\\"") || index($0, "\\"type\\":\\"assistant\\"") || ' +
-  'index($0, "\\"type\\":\\"queue-operation\\"") || index($0, "\\"type\\":\\"queued_command\\"")) { next } ' +
-  "{ print; if (++n >= max) exit }";
-
-/**
- * Build the per-host grep shell script.
- *
- * The script reads QUERY from $1 and the transcript paths from stdin, one
- * per line. Paths go on stdin, not argv: a single remote command is one
- * argument to the login shell, capped at 128 KB (MAX_ARG_STRLEN), and a host
- * with ~900 agents already passes that — the shell then refuses the whole
- * scan. Neither the query nor the paths enter the shell parser as syntax, so
- * shell metacharacters in either are inert.
- *
- * Emits: `<mtime>\t<path>\t<lineno>\t<raw-line>\n` per kept line.
- *
- *   grep -F -i -n  fixed-string, case-insensitive (D-02), with line numbers
- *   awk            SCAN_FILTER_AWK, then stop after `maxCount` kept lines
- *
- * Wrapped so that a missing file (`stat` fail) or empty grep result never
- * causes non-zero exit to propagate; internal 2>/dev/null suppresses
- * per-file "no such file" chatter.
- */
-function buildGrepScript(maxCount: number = MAX_HITS_PER_FILE): string {
-  return (
-    'QUERY="$1"; ' +
-    'while IFS= read -r path; do ' +
-    '  [ -n "$path" ] || continue; ' +
-    '  mtime=$(stat -c "%Y" "$path" 2>/dev/null || echo 0); ' +
-    '  [ "$mtime" = "0" ] && continue; ' +
-    '  grep -F -i -n -- "$QUERY" "$path" 2>/dev/null | ' +
-    `  awk -v max=${maxCount} '${SCAN_FILTER_AWK}' | ` +
-    '  while IFS=: read -r lineno content; do ' +
-    '    printf "%s\\t%s\\t%s\\t%s\\n" "$mtime" "$path" "$lineno" "$content"; ' +
-    '  done; ' +
-    "done"
-  );
-}
-
-/**
- * The query as it appears inside the transcript's JSON strings. Transcripts
- * store quote marks, backslashes and control characters escaped, so the raw
- * scan looks for the escaped form; the line judge then matches the plain
- * query against the words each bubble displays.
- */
-export function queryAsStoredInTranscript(query: string): string {
-  return JSON.stringify(query).slice(1, -1);
-}
-
-/**
- * Compose the remote scan: the command, and the path list for its stdin.
- *
- * The command is:
- *   sh -c '<script>' -- '<query>'
- *
- * Everything past `sh -c '<script>' --` is a positional argument (the
- * shell parser inside `sh -c` sees only the script). The query is ALSO
- * single-quote-wrapped as defense-in-depth against a hypothetical
- * `execCommand` implementation change. Paths travel on stdin, one per line
- * (see buildGrepScript for why).
- */
-function composeGrepCommand(
-  query: string,
-  paths: string[],
-  maxCount: number = MAX_HITS_PER_FILE,
-): { command: string; stdin: string } {
-  const script = buildGrepScript(maxCount);
-  const command = [
-    "sh",
-    "-c",
-    shellSingleQuote(script),
-    "--",
-    shellSingleQuote(queryAsStoredInTranscript(query)),
-  ].join(" ");
-  return { command, stdin: paths.map((p) => `${p}\n`).join("") };
-}
-
-/** Run a composed scan on the host, the path list on stdin. */
-function runGrep(
-  conn: Parameters<typeof discoverIdentitySessionFile>[0],
-  scan: { command: string; stdin: string },
-): Promise<string> {
-  return execCommandWithStdin(
-    conn as Parameters<typeof execCommandWithStdin>[0],
-    scan.command,
-    Buffer.from(scan.stdin, "utf-8"),
-  );
-}
-
-export const __composeGrepCommandForTests = composeGrepCommand;
-
-// ---------------------------------------------------------------------------
-// Grep-output parser
-// ---------------------------------------------------------------------------
-
-interface RawHit {
-  mtime: number;
-  path: string;
-  lineno: number;
-  rawLine: string;
-}
-
-function parseGrepOutput(stdout: string): RawHit[] {
-  if (!stdout || stdout.length === 0) return [];
-  const hits: RawHit[] = [];
-  const lines = stdout.split("\n");
-  for (const line of lines) {
-    if (line.length === 0) continue;
-    // Format: <mtime>\t<path>\t<lineno>\t<raw-line>
-    // Only split on FIRST 3 tabs — the raw JSONL line may contain tabs.
-    const t1 = line.indexOf("\t");
-    if (t1 === -1) continue;
-    const t2 = line.indexOf("\t", t1 + 1);
-    if (t2 === -1) continue;
-    const t3 = line.indexOf("\t", t2 + 1);
-    if (t3 === -1) continue;
-    const mtimeStr = line.slice(0, t1);
-    const path = line.slice(t1 + 1, t2);
-    const linenoStr = line.slice(t2 + 1, t3);
-    const rawLine = line.slice(t3 + 1);
-    const mtime = Number(mtimeStr);
-    const lineno = Number(linenoStr);
-    if (!Number.isFinite(mtime) || !Number.isFinite(lineno) || path.length === 0) continue;
-    hits.push({ mtime, path, lineno, rawLine });
-  }
-  return hits;
-}
-
-// ---------------------------------------------------------------------------
-// Per-host worker
-// ---------------------------------------------------------------------------
-
-interface ResolvedIdentity {
-  key: string;
-  path: string;
-  isArchived: boolean;
-}
-
-async function resolveIdentityPaths(
-  conn: Parameters<typeof discoverIdentitySessionFile>[0],
-): Promise<ResolvedIdentity[]> {
-  const [liveKeys, archivedKeys] = await Promise.all([
-    listIdentityKeysOnHost(conn).catch(() => [] as string[]),
-    listArchivedIdentityKeysOnHost(conn).catch(() => [] as string[]),
-  ]);
-
-  // One SSH exec per host: each agent's history is the newest `/id <name>`
-  // file in its OWN history folder (agent-history-file.ts) — the same file
-  // its conversation view shows. Archived agents keep their folder (archiving
-  // moves the identity, not the transcripts). No machine-wide scan.
-  const allKeys = Array.from(new Set([...liveKeys, ...archivedKeys]));
-  if (allKeys.length === 0) return [];
-  const liveKeySet = new Set<string>(liveKeys);
-
-  let byKey: Map<string, string | null>;
-  try {
-    byKey = await findAgentHistoryFiles(
-      conn as Parameters<typeof findAgentHistoryFiles>[0],
-      allKeys,
-    );
-  } catch {
-    return [];
-  }
-
-  const resolved: ResolvedIdentity[] = [];
-  for (const key of allKeys) {
-    const path = byKey.get(key);
-    if (!path) continue;
-    // Live wins: a key with BOTH folders (stale/partial archive) is a live
-    // identity — matches runOneHost's pathIndex rule.
-    resolved.push({ key, path, isArchived: !liveKeySet.has(key) });
-  }
-  return resolved;
-}
 
 /**
  * Phase 129 Plan 129-04: gate a host's search hits by the D-2 intersection
@@ -683,8 +421,8 @@ class CancelVerdicts {
   ) {}
 
   /** Lines worth asking about: the user's own messages that carry an id. */
-  static askable(judged: JudgedLine, rawLine: string): boolean {
-    return judged.speaker === "user" && rawLine.includes('"uuid":"');
+  static askable(hit: IndexHit): boolean {
+    return hit.speaker === "user" && hit.hasUuid;
   }
 
   async settle(ask: Map<string, number[]>): Promise<void> {
@@ -729,176 +467,73 @@ class CancelVerdicts {
   }
 }
 
-/**
- * Passage pass: for this host's newest `topN` rows (a superset of whatever
- * lands on the requested page), re-grep just those transcripts with a
- * higher per-file cap and build the multi-passage preview from the bubbles
- * the line judge accepts, in transcript order. Failure leaves rows with
- * empty passages — the frontend falls back to the single snippet.
- */
-async function attachPassages(
-  conn: Parameters<typeof discoverIdentitySessionFile>[0],
-  hostId: number,
-  rows: ConversationSearchResult[],
-  query: string,
-  topN: number,
-  cancels: CancelVerdicts,
-): Promise<ConversationSearchResult[]> {
-  const top = [...rows]
-    .sort((a, b) => b.transcriptMtime - a.transcriptMtime)
-    .slice(0, topN);
-  if (top.length === 0) return rows;
-  let hits: RawHit[];
-  try {
-    const stdout = await runGrep(
-      conn,
-      composeGrepCommand(
-        query,
-        top.map((r) => r.transcriptPath),
-        PASSAGE_SCAN_LINES,
-      ),
-    );
-    hits = parseGrepOutput(stdout);
-  } catch (err) {
-    systemLogger.warn("conversation-search: passage pass failed — rows keep single snippet", {
-      operation: "search_passage_pass_error",
-      hostId,
-      rowCount: top.length,
-      error: err instanceof Error ? err.message : String(err),
-    });
-    return rows;
+/** A stored bubble as the line judge described it, for the snippet helpers. */
+function judgedOf(hit: IndexHit): JudgedLine {
+  const judged: JudgedLine = { speaker: hit.speaker, text: hit.text };
+  if (hit.speaker === "relay") {
+    judged.relayFrom = hit.relayFrom;
+    judged.relayTo = hit.relayTo;
+    judged.relayRoom = hit.relayRoom;
   }
-  const byPath = new Map<
-    string,
-    {
-      found: Array<{ hit: RawHit; judged: JudgedLine; passage: SearchPassage }>;
-      lines: number;
-      judge: ReturnType<typeof createSearchLineJudge>;
-    }
-  >();
-  const ask = new Map<string, number[]>();
-  for (const hit of hits) {
-    let entry = byPath.get(hit.path);
-    if (!entry) {
-      entry = { found: [], lines: 0, judge: createSearchLineJudge() };
-      byPath.set(hit.path, entry);
-    }
-    entry.lines += 1;
-    const judged = entry.judge.judge(hit.rawLine);
-    const passage = judged ? passageForJudged(judged, query) : null;
-    if (!judged || !passage) continue;
-    entry.found.push({ hit, judged, passage });
-    if (CancelVerdicts.askable(judged, hit.rawLine)) {
-      const list = ask.get(hit.path) ?? [];
-      list.push(hit.lineno);
-      ask.set(hit.path, list);
-    }
-  }
-  await cancels.settle(ask);
-  return rows.map((row) => {
-    const entry = byPath.get(row.transcriptPath);
-    if (!entry) return row;
-    const passages = entry.found
-      .filter((f) => !cancels.isCancelled(f.hit.path, f.hit.lineno))
-      .map((f) => f.passage);
-    if (passages.length === 0) return row;
-    return {
-      ...row,
-      passages: passages.slice(0, MAX_PASSAGES),
-      matchCount: passages.length,
-      matchCountCapped: entry.lines >= PASSAGE_SCAN_LINES,
-    };
-  });
+  return judged;
 }
 
-async function runOneHost(
-  conn: Parameters<typeof discoverIdentitySessionFile>[0],
+/**
+ * Index hits → one row per conversation. The index matched the words loosely
+ * (three-letter pieces, its own case folding); each hit is re-checked against
+ * the words the bubble displays, exactly as before. A row comes from the
+ * conversation's first match it still shows: the user's own messages ahead of
+ * its first other match might have been cancelled, so those are settled first.
+ */
+async function rowsFromHits(
+  hits: IndexHit[],
   hostId: number,
   hostName: string,
   query: string,
   cancels: CancelVerdicts,
-): Promise<ConversationSearchResult[]> {
-  const identities = await resolveIdentityPaths(conn);
-  if (identities.length === 0) return [];
-
-  // Build a map path → { key, isArchived } so we can reattach each hit to its
-  // originating identity + archived flag after the grep.
-  const pathIndex = new Map<string, { key: string; isArchived: boolean }>();
-  for (const id of identities) {
-    // If two identities share the same JSONL path (rare but possible), the
-    // LIVE identity wins — matches the "live is authoritative" preference.
-    if (!pathIndex.has(id.path) || !id.isArchived) {
-      pathIndex.set(id.path, { key: id.key, isArchived: id.isArchived });
-    }
-  }
-
-  const stdout = await runGrep(conn, composeGrepCommand(query, Array.from(pathIndex.keys())));
-  const hits = parseGrepOutput(stdout);
-
-  // The scan is a coarse pre-filter; the line judge decides. A hit counts
-  // only if it is a bubble the conversation shows AND the query is in the
-  // words that bubble displays (shape-search-matches-conversation). Every
-  // hit of a file goes through its judge, in order — the dedup steps are
-  // stateful.
-  const matchesByPath = new Map<string, Array<{ hit: RawHit; judged: JudgedLine }>>();
-  const judges = new Map<string, ReturnType<typeof createSearchLineJudge>>();
+): Promise<{ rows: ConversationSearchResult[]; byPath: Map<string, IndexHit[]> }> {
+  const byPath = new Map<string, IndexHit[]>();
+  const capped = new Set<string>();
+  const counts = new Map<string, number>();
   for (const hit of hits) {
-    if (!pathIndex.has(hit.path)) continue; // grep matched a path we didn't feed in — shouldn't happen
-    let judge = judges.get(hit.path);
-    if (!judge) {
-      judge = createSearchLineJudge();
-      judges.set(hit.path, judge);
-    }
-    const judged = judge.judge(hit.rawLine);
-    if (judged === null || !judgedMatches(judged, query)) continue;
-    const list = matchesByPath.get(hit.path) ?? [];
-    list.push({ hit, judged });
-    matchesByPath.set(hit.path, list);
+    counts.set(hit.path, (counts.get(hit.path) ?? 0) + 1);
+    if (!judgedMatches(judgedOf(hit), query)) continue;
+    const list = byPath.get(hit.path) ?? [];
+    list.push(hit);
+    byPath.set(hit.path, list);
   }
+  for (const [path, n] of counts) if (n >= HITS_PER_CONVERSATION) capped.add(path);
 
-  // A file's row comes from its first match the conversation still shows. The
-  // user's own messages ahead of its first other match might have been
-  // cancelled; settle those before picking.
   const ask = new Map<string, number[]>();
-  for (const [path, matches] of matchesByPath) {
+  for (const [path, list] of byPath) {
     const lines: number[] = [];
-    for (const { hit, judged } of matches) {
-      if (!CancelVerdicts.askable(judged, hit.rawLine)) break;
-      lines.push(hit.lineno);
+    for (const hit of list) {
+      if (!CancelVerdicts.askable(hit)) break;
+      lines.push(hit.line);
     }
     if (lines.length > 0) ask.set(path, lines);
   }
   await cancels.settle(ask);
 
   const rows: ConversationSearchResult[] = [];
-  for (const [path, matches] of matchesByPath) {
-    const meta = pathIndex.get(path)!;
-    const first = matches.find((m) => !cancels.isCancelled(path, m.hit.lineno));
+  for (const [path, list] of byPath) {
+    const first = list.find((h) => !cancels.isCancelled(path, h.line));
     if (!first) continue;
-    const { hit, judged } = first;
-    const { snippet, hitStart, hitLength } = snippetForJudged(judged, query);
+    const { snippet, hitStart, hitLength } = snippetForJudged(judgedOf(first), query);
     rows.push({
-      transcriptPath: hit.path,
-      transcriptMtime: hit.mtime * 1000, // shell emits seconds; contract is ms
-      identityKey: meta.key,
+      transcriptPath: path,
+      transcriptMtime: Math.round(first.mtime * 1000), // host reports seconds; contract is ms
+      identityKey: first.agent,
       hostId,
       hostName,
       aiTitle: null, // deferred per plan Task 2 action item 7 (Open Question 3)
       snippet,
       hitStart,
       hitLength,
-      isArchived: meta.isArchived,
-      // Fleet convention: identity directory name (meta.key) IS the tmux
-      // session name (case-preserving). See conversation-store.ts:906 —
-      // fleet sessions populate `targetTmuxSession: session.sessionName`
-      // and sessionMatchKey lowercases sessionName to derive identityKey.
-      // So the inverse ("identityKey → tmux session") is identity here.
-      tmuxSessionName: meta.key,
-      // Appearance fields — populated by gateHostRows (which already reads
-      // the frontmatter for the visibility gate). Null-initialized here so
-      // the defensive callerUsername===null short-circuit path still emits
-      // a well-shaped row; the frontend row falls back to identityKey /
-      // fallback hue when null.
+      isArchived: first.archived,
+      // Fleet convention: identity directory name IS the tmux session name.
+      tmuxSessionName: first.agent,
+      // Appearance fields — populated by gateHostRows.
       displayName: null,
       colorHue: null,
       task: null,
@@ -906,10 +541,45 @@ async function runOneHost(
       avatarUrl: null,
       passages: [],
       matchCount: 0,
-      matchCountCapped: false,
+      matchCountCapped: capped.has(path),
     });
   }
-  return rows;
+  return { rows, byPath };
+}
+
+/**
+ * Multi-passage previews for this host's newest `topN` rows (a superset of
+ * whatever lands on the requested page), from the matches the index already
+ * returned: every bubble the conversation still shows, in transcript order.
+ */
+async function attachPassages(
+  rows: ConversationSearchResult[],
+  byPath: Map<string, IndexHit[]>,
+  query: string,
+  topN: number,
+  cancels: CancelVerdicts,
+): Promise<ConversationSearchResult[]> {
+  const top = new Set(
+    [...rows]
+      .sort((a, b) => b.transcriptMtime - a.transcriptMtime)
+      .slice(0, topN)
+      .map((r) => r.transcriptPath),
+  );
+  const ask = new Map<string, number[]>();
+  for (const path of top) {
+    const lines = (byPath.get(path) ?? []).filter(CancelVerdicts.askable).map((h) => h.line);
+    if (lines.length > 0) ask.set(path, lines);
+  }
+  await cancels.settle(ask);
+  return rows.map((row) => {
+    if (!top.has(row.transcriptPath)) return row;
+    const passages = (byPath.get(row.transcriptPath) ?? [])
+      .filter((h) => !cancels.isCancelled(h.path, h.line))
+      .map((h) => passageForJudged(judgedOf(h), query))
+      .filter((p): p is SearchPassage => p !== null);
+    if (passages.length === 0) return row;
+    return { ...row, passages: passages.slice(0, MAX_PASSAGES), matchCount: passages.length };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -986,25 +656,7 @@ router.post(
     // --- Host projection (T-122-02 scoped to caller) ----------------------
     let candidates: Array<Record<string, unknown>>;
     try {
-      const rows = (await SimpleDBOps.select(
-        db.select().from(hosts).where(eq(hosts.userId, userId)),
-        "ssh_data",
-        userId,
-      )) as Array<Record<string, unknown>>;
-      candidates = rows.filter((h) => {
-        if (!h.enableSsh) return false;
-        let cfg: Record<string, unknown> = {};
-        if (typeof h.terminalConfig === "string" && h.terminalConfig) {
-          try {
-            cfg = JSON.parse(h.terminalConfig as string);
-          } catch {
-            /* ignore */
-          }
-        } else if (h.terminalConfig && typeof h.terminalConfig === "object") {
-          cfg = h.terminalConfig as Record<string, unknown>;
-        }
-        return cfg.autoTmux !== false;
-      });
+      candidates = await searchableHostRows(userId);
     } catch (e) {
       sshLogger.debug("conversation-search: host projection failed", {
         operation: "conversation_search_host_projection_failed",
@@ -1024,11 +676,10 @@ router.post(
         try {
           const resolved = await resolveHostById(hostId, userId);
           if (!resolved) return [];
-          // The whole SSH motion (connect + grep / gate batch / passage execs +
-          // conn.end) holds ONE per-host semaphore slot (verify:ssh-cap). One
-          // slot per request is the right granularity: the per-host pipeline
-          // opens at most two channels at once (live + archived key listing) and
-          // is otherwise serial, and nothing below re-acquires this semaphore.
+          // The whole SSH motion (connect + index catch-up / query / gate batch /
+          // cancel pass + conn.end) holds ONE per-host semaphore slot
+          // (verify:ssh-cap). The per-host pipeline is serial, and nothing
+          // below re-acquires this semaphore.
           return await getHostSemaphore(hostId).run(async () => {
             const conn = await connectOneShot(
               resolved as unknown as Parameters<typeof connectOneShot>[0],
@@ -1038,23 +689,33 @@ router.post(
               const c = conn as unknown as Parameters<
                 typeof discoverIdentitySessionFile
               >[0];
-              // Every SSH exec for this host — grep, gate frontmatter batch,
-              // passage pass — runs inside ONE per-host timeout, so a host that
-              // stalls at any step costs its own rows, never the whole request.
+              const exec: IndexExec = (command, stdin) =>
+                execCommandWithStdin(
+                  conn as Parameters<typeof execCommandWithStdin>[0],
+                  command,
+                  stdin,
+                  { timeoutMs: perHostTimeoutMs },
+                );
+              // Every SSH exec for this host — index catch-up and query, gate
+              // frontmatter batch, cancel pass — runs inside ONE per-host
+              // timeout, so a host that stalls at any step costs its own rows,
+              // never the whole request.
               return await Promise.race<ConversationSearchResult[]>([
                 (async () => {
                   const cancels = new CancelVerdicts(c, hostId, Date.now() + perHostTimeoutMs);
-                  const rows = await runOneHost(c, hostId, hostName, query, cancels);
+                  // The index is brought up to the moment first, so a message
+                  // said a moment ago is findable.
+                  await catchUpHost(exec, machineKeyFor(resolved));
+                  const hits = await queryHost(exec, query, HITS_PER_CONVERSATION);
+                  const { rows, byPath } = await rowsFromHits(hits, hostId, hostName, query, cancels);
                   // Phase 129 Plan 129-04: D-7 deep-gate seam #4 — batched
-                  // frontmatter fetch, fail-CLOSED filter. Applied AFTER
-                  // runOneHost so live and archived hits share one pass; BEFORE
+                  // frontmatter fetch, fail-CLOSED filter. Applied BEFORE
                   // flatten so hidden hits never enter the aggregated response.
                   // See gateHostRows docblock for the fail-closed rationale.
                   const gatedRows = await gateHostRows(c, hostId, callerUsername, rows);
                   return attachPassages(
-                    c,
-                    hostId,
                     gatedRows,
+                    byPath,
                     query,
                     Math.min(offset + limit, PASSAGE_MAX_ROWS_PER_HOST),
                     cancels,

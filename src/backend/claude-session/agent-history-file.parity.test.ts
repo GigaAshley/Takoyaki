@@ -92,7 +92,7 @@ describe("agent-history lookup — shell and Python sweeps agree", () => {
     expect(Object.fromEntries(pickNewestOwned(names, parseAgentHistoryStdout(out)))).toEqual(expected);
   });
 
-  for (const script of ["pv-context-pct-sweep.py", "fleet-status-sweep.py"]) {
+  for (const script of ["pv-context-pct-sweep.py", "fleet-status-sweep.py", "search-index.py"]) {
     it(`${script} agrees`, async () => {
       const driver =
         "import importlib.util, json, sys\n" +
@@ -137,7 +137,7 @@ describe("agent-history lookup — symlinked home (Bazzite: /home → /var/home)
     expect(pickNewestOwned(["rune"], parseAgentHistoryStdout(out)).get("rune")).toBe(expectedPath);
   });
 
-  for (const script of ["pv-context-pct-sweep.py", "fleet-status-sweep.py"]) {
+  for (const script of ["pv-context-pct-sweep.py", "fleet-status-sweep.py", "search-index.py"]) {
     it(`${script} names the folder from the resolved home`, async () => {
       const driver =
         "import importlib.util, sys\n" +
@@ -194,7 +194,7 @@ describe("agent-history lookup — inside the Skynet container, ties and symlink
     expect(Object.fromEntries(pickNewestOwned(names, parseAgentHistoryStdout(out)))).toEqual(expected);
   });
 
-  for (const script of ["pv-context-pct-sweep.py", "fleet-status-sweep.py"]) {
+  for (const script of ["pv-context-pct-sweep.py", "fleet-status-sweep.py", "search-index.py"]) {
     it(script, async () => {
       const driver =
         "import importlib.util, json, sys\n" +

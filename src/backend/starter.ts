@@ -1776,6 +1776,14 @@ if (process.env.VITEST !== "true") {
       });
     }
 
+    // Conversation search's per-host index: a catch-up every 10 minutes on
+    // each reachable host, so a search's own catch-up stays small
+    // (shape-search-index).
+    {
+      const { startSearchIndexTimer } = await import("./search-index/search-index-timer.js");
+      startSearchIndexTimer();
+    }
+
     // =========================================================================
     // Spawn-request scan orchestrator (bounty
     // fleet-status-orchestrator-coupling-with-spawn-request-scanning)

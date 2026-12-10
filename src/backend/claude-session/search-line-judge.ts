@@ -52,13 +52,27 @@ export interface JudgedLine {
 
 export interface SearchLineJudge {
   judge(rawLine: string): JudgedLine | null;
+  /** What the dedup steps remember so far — enough to carry on judging the
+   *  same transcript later from where this judge stopped (the search index
+   *  judges each transcript a piece at a time). */
+  state(): SearchLineJudgeState;
 }
 
-export function createSearchLineJudge(): SearchLineJudge {
-  const queueDedup = new Map<string, number>();
-  const seenRelayEvents = new Set<string>();
+export interface SearchLineJudgeState {
+  /** Queued sends still waiting for their dequeue repeat. */
+  queued: Array<[string, number]>;
+  /** Relay events already shown. */
+  relayEvents: string[];
+}
+
+export function createSearchLineJudge(from?: SearchLineJudgeState | null): SearchLineJudge {
+  const queueDedup = new Map<string, number>(from?.queued ?? []);
+  const seenRelayEvents = new Set<string>(from?.relayEvents ?? []);
 
   return {
+    state(): SearchLineJudgeState {
+      return { queued: [...queueDedup], relayEvents: [...seenRelayEvents] };
+    },
     judge(rawLine: string): JudgedLine | null {
       const parsed = parseSessionLineQuietly(rawLine);
 
