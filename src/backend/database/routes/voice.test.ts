@@ -1632,6 +1632,39 @@ describe("TTS_FALLBACK_PROVIDER (backup provider takes over)", () => {
     expect(res._streamedEnded).toBe(true);
   });
 
+  describe("Gemini selected, stream left open after the audio", () => {
+    const reply = Array.from({ length: 9 }, (_, k) => `Here is sentence number ${k} of it.`).join(" "); // 296 chars
+    beforeEach(() => {
+      process.env.TTS_PROVIDER = "gemini";
+      process.env.TTS_FALLBACK_PROVIDER = "elevenlabs";
+    });
+
+    it("audio already covers the whole message → finished; nothing is spoken again", async () => {
+      // 18.75 s of 24 kHz audio for 296 chars ≈ 15.8 chars/s: all of it was said.
+      answer([() => pcm(4)], [() => stalling(900_000)]);
+
+      const res = await speakStream({ text: reply });
+
+      expect(backupCalls()).toHaveLength(1);
+      expect(mainCalls()).toHaveLength(0);
+      expect(pcmBytesOut(res)).toBe(900_000);
+      expect(res._streamedEnded).toBe(true);
+      expect(res._destroyed).toBe(false);
+    });
+
+    it("too little audio for the message → still resumed on Gemini", async () => {
+      // 10 s for 296 chars ≈ 30 chars/s: cut off partway.
+      answer([() => pcm(4)], [() => stalling(480_000), () => pcm(6)]);
+
+      const res = await speakStream({ text: reply });
+
+      expect(backupCalls()).toHaveLength(2);
+      expect(backupText(1).length).toBeLessThan(reply.length);
+      expect(mainCalls()).toHaveLength(0);
+      expect(pcmBytesOut(res)).toBe(480_000 + 6);
+    });
+  });
+
   it("a later chunk stalls → retried on the primary starting exactly at that chunk", async () => {
     const a = `${"alpha ".repeat(600)}end.`;
     const b = `${"bravo ".repeat(600)}end.`; // ~3600 chars each → one ElevenLabs chunk each

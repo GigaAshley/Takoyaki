@@ -3,6 +3,7 @@ import {
   BENCH_MS,
   PcmResampler,
   RESUME_CHARS_PER_SEC,
+  audioCoversText,
   benchProvider,
   clearProviderBench,
   isProviderBenched,
@@ -53,6 +54,21 @@ describe("resumeText", () => {
     const out = resumeText([run], 0, 200 / RESUME_CHARS_PER_SEC);
     expect(out.length).toBeLessThan(run.length - 150);
     expect(run.endsWith(out)).toBe(true);
+  });
+});
+
+describe("audioCoversText", () => {
+  it("Gemini: audio at a plausible full-message pace counts as finished", () => {
+    expect(audioCoversText("gemini", 315, 18.52)).toBe(true); // 17 chars/s
+    expect(audioCoversText("gemini", 180, 10)).toBe(true); // exactly 18 chars/s
+  });
+  it("Gemini: audio too short for the text is not finished", () => {
+    expect(audioCoversText("gemini", 1324, 66)).toBe(false); // 20 chars/s
+    expect(audioCoversText("gemini", 315, 0)).toBe(false);
+  });
+  it("providers without a known pace never count as finished early", () => {
+    expect(audioCoversText("elevenlabs", 100, 60)).toBe(false);
+    expect(audioCoversText("polly", 100, 60)).toBe(false);
   });
 });
 

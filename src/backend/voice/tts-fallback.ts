@@ -59,6 +59,21 @@ export function clearProviderBench(): void {
  */
 export const RESUME_CHARS_PER_SEC = 12;
 
+/**
+ * The fastest each provider plausibly speaks a whole message, in chars/sec.
+ * When a stream stalls after at least textLen / this many seconds of audio,
+ * the message is already all out (the provider just never closed the stream)
+ * and nothing is resumed. Gemini measured 12-18.5 chars/sec over a day of
+ * complete replies. Providers not listed never count as finished early.
+ */
+const FINISHED_MAX_CHARS_PER_SEC: Partial<Record<TtsProviderId, number>> = { gemini: 18 };
+
+/** True when `playedSec` of audio is enough to have spoken all `textLen` chars. */
+export function audioCoversText(providerId: TtsProviderId, textLen: number, playedSec: number): boolean {
+  const max = FINISHED_MAX_CHARS_PER_SEC[providerId];
+  return max !== undefined && playedSec > 0 && textLen / playedSec <= max;
+}
+
 /** Sentences longer than this are also split at clause breaks for resuming. */
 const RESUME_UNIT_MAX_CHARS = 200;
 

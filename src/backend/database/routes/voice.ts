@@ -28,7 +28,8 @@ import {
   type VoiceChoice,
 } from "../../voice/tts-provider.js";
 import { TtsNotConfiguredError, TtsStallError } from "../../voice/tts-errors.js";
-import { PcmResampler, benchProvider, isProviderBenched, resumeText } from "../../voice/tts-fallback.js";
+import { PcmResampler, audioCoversText, benchProvider, isProviderBenched, resumeText } from "../../voice/tts-fallback.js";
+import { describeStreamTail } from "../../voice/tts-stream-tail.js";
 import {
   isSttQuotaExhausted,
   resolveSttFallback,
@@ -846,10 +847,20 @@ export async function handleSpeakStream(req: Request, res: Response): Promise<vo
           });
           liveStreams.delete(stream);
           if (clientGone) break;
+          // Stalled after the whole chunk's worth of audio: the provider never
+          // closed the stream. Resuming would speak most of it again.
+          if (stalled && streamedBytes > 0 && audioCoversText(p.id, chunkTextLen, streamedBytes / bytesPerSec)) {
+            databaseLogger.warn(
+              `[voice-server] speak-stall reqId=${reqId} chunk=0 provider=${p.id} attempt=${attempt}/${STALL_MAX_ATTEMPTS} streamedBytes=${streamedBytes} textLen=${chunkTextLen} action=finished ${describeStreamTail(stream)}`,
+              { operation: "voice_speak_stall", reqId, provider: p.id, attempt, action: "finished" },
+            );
+            if (streamedBytes % 2 === 1) res.write(Buffer.alloc(1));
+            break;
+          }
           if (canHandOff && (stalled || failure !== null)) {
             const playedSec = streamedBytes / bytesPerSec;
             databaseLogger.warn(
-              `[voice-server] speak-stall reqId=${reqId} chunk=0 provider=${p.id} attempt=${attempt}/${STALL_MAX_ATTEMPTS} streamedBytes=${streamedBytes} action=handoff reason=${stalled ? "stall" : reasonOf(failure)}`,
+              `[voice-server] speak-stall reqId=${reqId} chunk=0 provider=${p.id} attempt=${attempt}/${STALL_MAX_ATTEMPTS} streamedBytes=${streamedBytes} textLen=${chunkTextLen} action=handoff reason=${stalled ? "stall" : reasonOf(failure)} ${describeStreamTail(stream)}`,
               { operation: "voice_speak_stall", reqId, provider: p.id, attempt, action: "handoff" },
             );
             totalAudioSec += playedSec;
@@ -869,7 +880,7 @@ export async function handleSpeakStream(req: Request, res: Response): Promise<vo
 
           const retry = streamedBytes === 0 && attempt < STALL_MAX_ATTEMPTS;
           databaseLogger.warn(
-            `[voice-server] speak-stall reqId=${reqId} chunk=0 provider=${p.id} attempt=${attempt}/${STALL_MAX_ATTEMPTS} streamedBytes=${streamedBytes} action=${retry ? "retry" : "end"}`,
+            `[voice-server] speak-stall reqId=${reqId} chunk=0 provider=${p.id} attempt=${attempt}/${STALL_MAX_ATTEMPTS} streamedBytes=${streamedBytes} textLen=${chunkTextLen} action=${retry ? "retry" : "end"} ${describeStreamTail(stream)}`,
             { operation: "voice_speak_stall", reqId, provider: p.id, attempt, action: retry ? "retry" : "end" },
           );
           if (!retry) {

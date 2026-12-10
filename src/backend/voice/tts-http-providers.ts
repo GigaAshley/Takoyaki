@@ -22,6 +22,7 @@ import { Readable } from "node:stream";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { TtsHttpError, TtsNetworkError, TtsNotConfiguredError } from "./tts-errors.js";
 import type { TtsProvider, TtsProviderId, TtsVoice } from "./tts-provider.js";
+import { setStreamTail } from "./tts-stream-tail.js";
 
 /**
  * Time allowed for the provider to START answering (response headers). Not a
@@ -266,14 +267,26 @@ async function* readSseEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<
   }
 }
 
+/** The last SSE event a Gemini stream received (see tts-stream-tail.ts). */
+interface GeminiTail {
+  event: string;
+  at: number;
+  sawStepStop: boolean;
+}
+
 /**
  * The PCM bytes carried by a Gemini stream, in order. An `error` event (or a
  * stream that ends without audio) throws TtsHttpError, so retry / backup
  * classification works the same as for an HTTP error.
  */
-async function* geminiPcm(body: ReadableStream<Uint8Array>): AsyncGenerator<Buffer> {
+async function* geminiPcm(body: ReadableStream<Uint8Array>, tail?: GeminiTail): AsyncGenerator<Buffer> {
   let sawAudio = false;
   for await (const ev of readSseEvents(body)) {
+    if (tail) {
+      tail.event = ev.event_type === "step.delta" ? `step.delta:${ev.delta?.type ?? "?"}` : (ev.event_type ?? "?");
+      tail.at = Date.now();
+      if (ev.event_type === "step.stop") tail.sawStepStop = true;
+    }
     if (ev.event_type === "error") {
       // Seen as {code: "invalid_request"}; Google's usual shape is
       // {code: 429, status: "RESOURCE_EXHAUSTED"} — accept either.
@@ -321,7 +334,8 @@ async function synthesizeGemini(text: string, voiceId: string): Promise<Readable
     },
     controller.signal,
   );
-  const pcm = geminiPcm(res.body as unknown as ReadableStream<Uint8Array>);
+  const tail: GeminiTail = { event: "none", at: Date.now(), sawStepStop: false };
+  const pcm = geminiPcm(res.body as unknown as ReadableStream<Uint8Array>, tail);
   // Headers and first audio share one RESPONSE_START_TIMEOUT_MS budget.
   const timer = setTimeout(
     () => controller.abort(new Error("no audio before response-start timeout")),
@@ -380,6 +394,7 @@ async function synthesizeGemini(text: string, voiceId: string): Promise<Readable
     destroyFrom(err, cb);
   };
   out.once("close", () => controller.abort());
+  setStreamTail(out, () => `lastEvent=${tail.event} sinceMs=${Date.now() - tail.at} stepStop=${tail.sawStepStop}`);
   return out;
 }
 
