@@ -43,6 +43,7 @@ import {
 } from "@/components/kit";
 import { AdminBack, adminErrorMessage, formatAdminDate, relativeAdminTime, useEscBack } from "./admin-ui";
 import { ServiceKeyRow } from "./ServiceKeyRow";
+import { CurrentModels } from "./AdminModelsPane";
 
 const STATE_CHIP: Record<ServiceState, { text: string; tone: "warn" | "ok" | "danger" }> = {
   not_set_up: { text: "Not set up", tone: "warn" },
@@ -387,17 +388,11 @@ function AdminServiceView({
       )}
 
       {modelSlot !== undefined && onOpenModel && (
-        <KitSettingsGroup title="Model" data-testid="admin-service-model">
-          <KitSettingsRow
-            label="Which model it uses"
-            description="Set under Models, where it can be changed when the provider retires one."
-            control={
-              <KitButton size="sm" variant="secondary" onClick={() => onOpenModel(modelSlot)} data-testid="admin-service-open-model">
-                Open Models
-              </KitButton>
-            }
-          />
-        </KitSettingsGroup>
+        <CurrentModels
+          pick={(r) => (modelSlot === null ? r.group === "speech-to-text" && r.inUse : r.id === modelSlot)}
+          onOpen={onOpenModel}
+          testId="admin-service-model"
+        />
       )}
 
       {keys.length > 0 && (

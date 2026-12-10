@@ -28,7 +28,7 @@ import {
 } from "../../../voice/stt-provider.js";
 import { SttNotConfiguredError } from "../../../voice/stt-errors.js";
 import { STT_SECRETS, STT_SETTINGS, sttEnv } from "./setup.js";
-import { ModelGoneError } from "../../../models/gone.js";
+import { ModelGoneError, providerReply } from "../../../models/gone.js";
 
 /** Same cap as POST /voice/transcribe uploads. */
 export const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
@@ -126,6 +126,7 @@ export function createSttService({
           provider: provider?.id,
           errName: err instanceof Error ? err.name : "unknown",
           errMessage: err instanceof Error ? err.message : String(err),
+          ...(err instanceof ModelGoneError ? { model: err.model, providerReply: providerReply(err) } : {}),
         });
         if (err instanceof ModelGoneError) return fail("model_gone", err.message);
         if (

@@ -327,3 +327,57 @@ function AdminModelView({ slot, onBack }: { slot: string; onBack: () => void }) 
     </div>
   );
 }
+
+/**
+ * What model a feature is on right now, with a way to Admin → Models — for
+ * the Services and System pages. `pick` chooses the rows shown.
+ */
+export function CurrentModels({
+  pick,
+  onOpen,
+  title = "Model",
+  testId,
+}: {
+  pick: (row: AdminModelRow) => boolean;
+  onOpen: (slot: string | null) => void;
+  title?: string;
+  testId?: string;
+}) {
+  const [rows, setRows] = useState<AdminModelRow[] | null>(null);
+  useEffect(() => {
+    listAdminModels()
+      .then(setRows)
+      .catch(() => setRows([]));
+  }, []);
+  const shown = (rows ?? []).filter(pick);
+  return (
+    <KitSettingsGroup
+      title={title}
+      footer="Changed under Models, when the provider retires one."
+      data-testid={testId}
+    >
+      {rows === null ? (
+        <KitSettingsRow label="Loading…" />
+      ) : shown.length === 0 ? (
+        <KitSettingsRow
+          label="Models"
+          control={
+            <KitButton size="sm" variant="secondary" onClick={() => onOpen(null)} data-testid={`${testId}-open`}>
+              Open Models
+            </KitButton>
+          }
+        />
+      ) : (
+        shown.map((r) => (
+          <KitSettingsRow
+            key={r.id}
+            label={r.label}
+            description={`${r.providerLabel} · ${r.model} · ${SOURCE_WORDS[r.source]}`}
+            onClick={() => onOpen(r.id)}
+            data-testid={`${testId}-${r.id}`}
+          />
+        ))
+      )}
+    </KitSettingsGroup>
+  );
+}

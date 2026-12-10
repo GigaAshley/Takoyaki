@@ -58,3 +58,11 @@ export class ModelGoneError extends Error {
 export function modelGoneBody(slotId: string): { reason: "model_gone"; slot: string; message: string } {
   return { reason: "model_gone", slot: slotId, message: modelGoneMessage(slotId) };
 }
+
+/** The provider's own answer behind a gone model, for logs. */
+export function providerReply(err: ModelGoneError): string {
+  const cause = (err as { cause?: unknown }).cause;
+  const body = (cause as { body?: unknown } | undefined)?.body;
+  const text = typeof body === "string" ? body : cause instanceof Error ? cause.message : "";
+  return text.replace(/\s+/g, " ").slice(0, 300);
+}

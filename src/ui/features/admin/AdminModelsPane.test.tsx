@@ -41,7 +41,7 @@ vi.mock("@/api/admin-models-api", () => ({
   }),
 }));
 
-import { AdminModelsPane } from "./AdminModelsPane";
+import { AdminModelsPane, CurrentModels } from "./AdminModelsPane";
 import { setAdminModel } from "@/api/admin-models-api";
 
 function row(over: Partial<AdminModelRow>): AdminModelRow {
@@ -179,5 +179,18 @@ describe("Admin → Models", () => {
     await screen.findByTestId("admin-model-option-deepgram_nova-3");
     expect((screen.getByTestId("admin-model-try") as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(/Can only be tried on a real call/)).toBeTruthy();
+  });
+});
+
+describe("the current model on Services and System", () => {
+  it("shows what each feature is on, and opens that model under Models", async () => {
+    const user = userEvent.setup();
+    const onOpen = vi.fn();
+    render(<CurrentModels pick={(r) => r.group === "pictures"} onOpen={onOpen} testId="cm" />);
+    const r = await screen.findByTestId("cm-avatar-image");
+    expect(r.textContent).toContain("OpenAI · gpt-image-2.6-flare · default");
+    expect(screen.queryByTestId("cm-tts-elevenlabs")).toBeNull();
+    await user.click(r);
+    expect(onOpen).toHaveBeenCalledWith("avatar-image");
   });
 });

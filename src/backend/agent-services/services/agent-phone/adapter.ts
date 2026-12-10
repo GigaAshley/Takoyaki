@@ -41,7 +41,7 @@ import { SttNotConfiguredError } from "../../../voice/stt-errors.js";
 import { loadSttEnv } from "../stt/setup.js";
 import { CALL_LANGUAGE, buildCallTwiml } from "./call-script.js";
 import type { PhoneCallOutcome } from "./types.js";
-import { ModelGoneError } from "../../../models/gone.js";
+import { ModelGoneError, providerReply } from "../../../models/gone.js";
 
 const TWILIO_API_BASE = "https://api.twilio.com/2010-04-01";
 
@@ -398,6 +398,7 @@ export async function placeCallAndAwait(
         callSid,
         recordingSid: recording.sid,
         error: errorText(err),
+        ...(err instanceof ModelGoneError ? { model: err.model, providerReply: providerReply(err) } : {}),
       });
     }
     await deleteRecording(recording.sid);

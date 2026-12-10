@@ -42,7 +42,7 @@ import { SttNotConfiguredError } from "../../voice/stt-errors.js";
 import { splitIntoSentences, packChunks } from "../../voice/chunk-and-stitch.js";
 import { buildRiffHeader } from "../../voice/riff-header-builder.js";
 import { maybePruneRecordings } from "../../voice/recording-retention.js";
-import { ModelGoneError, modelGoneBody } from "../../models/gone.js";
+import { ModelGoneError, modelGoneBody, providerReply } from "../../models/gone.js";
 
 // Voice list: GET /voices serves the ACTIVE provider's list — the app keeps
 // no copy of its own (supersedes Phase 98 Plan 03's inlined Polly list).
@@ -240,8 +240,8 @@ export async function handleTranscribe(req: Request, res: Response): Promise<Res
     //      message and the Admin → Models slot an admin changes.
     if (err instanceof ModelGoneError) {
       databaseLogger.warn(
-        `[voice-server] transcribe-model-gone reqId=${reqId} provider=${provider?.id ?? "none"} slot=${err.slotId} model="${err.model}"`,
-        { operation: "voice_transcribe_model_gone", reqId, provider: provider?.id, slot: err.slotId, model: err.model },
+        `[voice-server] transcribe-model-gone reqId=${reqId} provider=${provider?.id ?? "none"} slot=${err.slotId} model="${err.model}" reply="${providerReply(err)}"`,
+        { operation: "voice_transcribe_model_gone", providerReply: providerReply(err), reqId, provider: provider?.id, slot: err.slotId, model: err.model },
       );
       return res.status(502).json({ error: "STT error", status: 502, ...modelGoneBody(err.slotId) });
     }
@@ -399,8 +399,8 @@ export async function handleSpeak(req: Request, res: Response): Promise<Response
 
     if (err instanceof ModelGoneError) {
       databaseLogger.warn(
-        `[voice-server] speak-model-gone reqId=${reqId} ${failureContext(provider, choice)} slot=${err.slotId} model="${err.model}"`,
-        { operation: "voice_speak_model_gone", reqId, provider: provider?.id, slot: err.slotId, model: err.model },
+        `[voice-server] speak-model-gone reqId=${reqId} ${failureContext(provider, choice)} slot=${err.slotId} model="${err.model}" reply="${providerReply(err)}"`,
+        { operation: "voice_speak_model_gone", providerReply: providerReply(err), reqId, provider: provider?.id, slot: err.slotId, model: err.model },
       );
       return res.status(502).json({ error: "TTS error", status: 502, ...modelGoneBody(err.slotId) });
     }
@@ -1088,8 +1088,8 @@ export async function handleSpeakStream(req: Request, res: Response): Promise<vo
 
     if (err instanceof ModelGoneError) {
       databaseLogger.warn(
-        `[voice-server] speak-stream-model-gone reqId=${reqId} ${failureContext(provider, choice)} fallback=${backupId} slot=${err.slotId} model="${err.model}" headersFlushed=${headersFlushed}`,
-        { operation: "voice_speak_stream_model_gone", reqId, provider: provider?.id, slot: err.slotId, model: err.model, headersFlushed },
+        `[voice-server] speak-stream-model-gone reqId=${reqId} ${failureContext(provider, choice)} fallback=${backupId} slot=${err.slotId} model="${err.model}" reply="${providerReply(err)}" headersFlushed=${headersFlushed}`,
+        { operation: "voice_speak_stream_model_gone", providerReply: providerReply(err), reqId, provider: provider?.id, slot: err.slotId, model: err.model, headersFlushed },
       );
       if (!headersFlushed) {
         res.status(502).json({ error: "TTS stream error", status: 502, ...modelGoneBody(err.slotId) });

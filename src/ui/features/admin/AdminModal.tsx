@@ -302,7 +302,7 @@ export default function AdminModal({ open, onOpenChange, currentUserId, initialM
             )}
             {tab === "models" && <AdminModelsPane selected={selectedModel} onSelect={setSelectedModel} />}
             {tab === "signin" && <AdminSignInPane oidcInUse={oidcInUse} />}
-            {tab === "system" && <AdminSystemPane onOpenModels={() => openModel(null)} />}
+            {tab === "system" && <AdminSystemPane onOpenModels={openModel} />}
           </div>
         </ModalBody>
       </>

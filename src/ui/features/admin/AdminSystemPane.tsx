@@ -22,6 +22,7 @@ import {
   KitSettingsRow,
 } from "@/components/kit";
 import { adminErrorMessage } from "./admin-ui";
+import { CurrentModels } from "./AdminModelsPane";
 
 const LOG_LEVELS = ["debug", "info", "warn", "error"] as const;
 
@@ -41,7 +42,7 @@ const UPDATE_STATUS_TEXT: Record<string, string> = {
 
 export function AdminSystemPane({
   onOpenModels,
-}: { onOpenModels?: () => void } = {}) {
+}: { onOpenModels?: (slot: string | null) => void } = {}) {
   const [version, setVersion] = useState<VersionState | null>(null);
   const [checking, setChecking] = useState(false);
   const [versionError, setVersionError] = useState<string | null>(null);
@@ -284,22 +285,12 @@ export function AdminSystemPane({
           </KitSettingsGroup>
         </div>
         {onOpenModels && (
-          <KitSettingsGroup data-testid="admin-system-voice-models">
-            <KitSettingsRow
-              label="Models"
-              description="Which model each voice service uses is set under Models."
-              control={
-                <KitButton
-                  size="sm"
-                  variant="secondary"
-                  onClick={onOpenModels}
-                  data-testid="admin-system-open-models"
-                >
-                  Open Models
-                </KitButton>
-              }
-            />
-          </KitSettingsGroup>
+          <CurrentModels
+            title="Voice models"
+            pick={(r) => (r.group === "read-aloud" || r.group === "speech-to-text") && r.inUse}
+            onOpen={onOpenModels}
+            testId="admin-system-voice-models"
+          />
         )}
         {ttsError && (
           <KitBanner tone="danger" data-testid="admin-system-tts-error">
