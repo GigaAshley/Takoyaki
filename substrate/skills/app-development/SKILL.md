@@ -89,6 +89,54 @@ publish it anyway (rename `app.json.pending` → `app.json`) so it reaches them
 as a tile. Conversation apps have no publish step: nothing appears anywhere
 until you link the chip, so just don't link it before it works.
 
+## Building it well — ask, make sure it works, name your guesses
+
+These apply to every app you build and every change you make to one.
+
+### Ask what the app needs
+
+Ask the user as many questions as the app needs to serve them for whatever
+it's for. This is a default, not a gate: if the user wants to dictate how
+the app works, skip the questions, or talk it through at length, do that
+instead.
+
+### Make sure it works
+
+Before you hand an app over (or call a change done), open it in your
+desktop browser (the `desktop` skill), use every action it offers, and fix
+whatever is broken. The page loading, or the API answering `curl`, is not
+enough.
+
+- **A new app** holds no one's data yet: try it directly, then remove what
+  you added before handing it over (through the app, or — if nothing real
+  is in it — stop it, delete its `db.sqlite*` and start it again for a
+  fresh, empty database).
+- **An app that already holds the user's data** is never changed or tried
+  in place: the change is made and tried on a throwaway copy, and only
+  moved into the real app once it works (§ Editing an existing app).
+- Size the browser to a phone (390×844) when someone will use the app on a
+  phone, and to a desktop (1280×800) when they'll use it on a computer.
+- When its data has to last, restart it (`systemctl --user restart
+  app-<slug>`, or `try-app.sh run <slug>` again for a copy) and check it's
+  all still there.
+- Watch the browser console for errors while you go.
+
+### A second look for apps meant to last
+
+Sidebar and project apps also get a review before handover. Start a
+sub-agent that hasn't seen you build the app, give it the app's folder and
+one line on what the app is for, and ask it to review the code for bugs.
+Check each finding yourself, fix the real ones, and try the app again.
+Conversation apps made for one task skip this.
+
+### Name your guesses at handover
+
+When you hand the app over, say in a line what it does, then list any
+choices you made that the user didn't specify — what it shows first, how
+it sorts, what a button does, what you left out — so they know what to look
+at and can ask for something different. Keep it short: no screenshots, no
+testing report.
+
 ## The stack — one canonical shape, not a menu
 
 Every app uses the same stack. No branches, no "pick your framework". This
@@ -247,6 +295,12 @@ everything else.
   the other apps use; `draft <slug> <color> "<symbol>"` generates a draft
   and a preview; `accept <slug>` installs the draft, rebuilds and restarts.
 
+- **`try-app.sh copy|run|apply|stop <slug>`** — changes an app that holds
+  the user's data on a throwaway copy: `copy` makes it (code plus a
+  consistent snapshot of the data), `run` builds and starts it, `apply`
+  brings its code (never its data) into the real app and restarts it,
+  `stop` removes it. See § Editing an existing app.
+
 - **`backup-app.sh <slug>`** — snapshots the app folder (sidebar or conversation) and the
   systemd unit file into `~/fleet/apps-backups/<slug>-<timestamp>/`. Restoring
   from a backup is a manual step; the backup is a safety net, not a formal
@@ -254,8 +308,9 @@ everything else.
 
 ## Making a new app — the recipe
 
-0. **Pick the kind** — conversation, project or sidebar app (§ Which kind to
-   build). Ask if it's unclear.
+0. **Ask what the app needs** (§ Building it well) and **pick the kind** —
+   conversation, project or sidebar app (§ Which kind to build). Ask if it's
+   unclear.
 1. **Bootstrap if needed.** If `~/fleet/apps/` doesn't exist, run
    `bootstrap.sh`. Skip if it already exists.
 2. **Pick a slug** — kebab-case, meaningful in three months. `grocery-list`,
@@ -330,11 +385,16 @@ everything else.
    Then confirm it's live: `curl -s -o /dev/null -w '%{http_code}\n'
    127.0.0.1:<port>/` should print 200 (this also wakes a sleeping app —
    `systemctl --user status app-<slug>` reads `inactive` while it's asleep,
-   which is fine). Walk the golden path yourself — this is the last moment
-   before it reaches the user. Read `127.0.0.1:<port>/api/openapi.json`
-   too: every action the page offers should be in it, with a summary that
-   says what it does. If anything is still broken, do NOT continue —
-   the remaining steps (icon, handover) assume a working app.
+   which is fine). Read `127.0.0.1:<port>/api/openapi.json` too: every
+   action the page offers should be in it, with a summary that says what it
+   does.
+
+   Then **make sure it works** (§ Make sure it works): every action, in
+   your desktop browser. For a sidebar or project
+   app, then get **the second look** (§ A second look for apps meant to
+   last) and fix what it finds. This is the last moment before it reaches
+   the user. If anything is still broken, do NOT continue — the remaining
+   steps (icon, handover) assume a working app.
 8. **Make an icon.** Every app — sidebar tile or conversation-app chip — gets a visual mark;
    without one, the client falls back to a generic app glyph. The house
    style is one white, logo-like symbol — simple, not visually busy —
@@ -386,7 +446,9 @@ everything else.
      and restart.
    - **Replacing an existing app's icon** is the same steps; `accept`
      overwrites the old one.
-9. **Hand it over.** Only once step 7 has actually passed.
+9. **Hand it over.** Only once step 7 has actually passed. With it, say
+   what the app does and name your guesses (§ Name your guesses at
+   handover).
    - **Sidebar app — publish.** This is the moment the tile appears on the
      user's sidebar:
 
@@ -427,6 +489,10 @@ Don't leave the app in dev mode. Dev mode has no supervision — if it
 crashes it stays down. Production mode runs under systemd with
 `Restart=always`, which is what the user needs.
 
+This rhythm is for a new app, before it holds anyone's data. Once it does,
+both `bun run dev` and `bun run build` in its folder touch that data, so
+changes are made on a copy (§ Editing an existing app).
+
 ## Editing an existing app
 
 If asked to modify an existing app:
@@ -444,18 +510,43 @@ If asked to modify an existing app:
    unit. Backing up costs seconds; not backing up costs the user's data.
 3. **Read what's there.** Start with `README.md`, then `app.json`, then the
    Drizzle schema, then the routes. Get oriented before you change anything.
-4. **Make the changes.** Use dev mode for iteration. Anything you add goes
-   in through the API (§ The API).
-5. **If the schema changes,** generate a new migration:
+4. **Make a copy to work in.** The app holds the user's real data, and
+   building or running it in its own folder opens that data — a build even
+   applies new migrations to it. So the change is made and tried on a
+   throwaway copy (its code plus a consistent snapshot of its data):
 
-       cd ~/fleet/apps/<slug>
-       bun run db:generate
+       bash ~/.claude/skills/app-development/try-app.sh copy <slug>
 
-   Drizzle emits `drizzle/NNNN_<hash>_<name>.sql` — numbered forever
-   forward. NEVER edit a migration that's already been applied. Migrations
-   are additive and immutable.
-6. **Build and restart** as in § Making a new app step 7.
-7. **Update `README.md`** if the app's behavior changed enough to matter.
+   It prints the copy's folder. Work there, not in the app's folder. If the
+   app does anything on its own (timers, reminders, calls to other apps,
+   devices or outside services, files that wake an agent), the copy will do
+   it too as soon as it runs — make it harmless first, in the copy's code
+   or with `NAME=value` arguments to `run`.
+5. **Make the changes in the copy.** Ask as much as the change needs
+   (§ Building it well). `bun run dev` in the copy's folder works for
+   iterating. Anything you add goes in through the API (§ The API). If the
+   schema changes, generate a new migration there with `bun run
+   db:generate` — Drizzle emits `drizzle/NNNN_<hash>_<name>.sql`, numbered
+   forever forward. NEVER edit a migration that's already been applied.
+   Migrations are additive and immutable.
+6. **Run the copy and make sure it works** (§ Make sure it works):
+
+       bash ~/.claude/skills/app-development/try-app.sh run <slug>
+
+   It builds and starts the copy (run it again to restart it) and prints its
+   address. Use what you changed in your desktop browser. Sidebar and
+   project apps get the second look for anything more than a small change.
+7. **Apply it to the real app** once it works:
+
+       bash ~/.claude/skills/app-development/try-app.sh apply <slug>
+       bash ~/.claude/skills/app-development/try-app.sh stop <slug>
+
+   `apply` brings the copy's code — never its data — into the app, builds
+   it and restarts it; a new migration runs on the real data at this point.
+   Look at the real app (look only), then `stop` removes the copy. Tell the
+   user what changed and name your guesses.
+8. **Update `README.md`** if the app's behavior changed enough to matter
+   (in the copy, before `apply`, or in the app afterwards).
 
 ## Persistence — Drizzle + SQLite + numbered migrations
 
@@ -857,6 +948,13 @@ what you're doing — surprises here are worse than a moment of confirmation.
 - About to `mv app.json.pending app.json` for a new sidebar app before it
   actually works end-to-end → **stop.** Publishing early flashes a
   broken app onto their sidebar. Verify step 7 first.
+- About to hand over an app, or call a change done, having only loaded the
+  page or `curl`ed the API → **stop.** Use every action in your desktop
+  browser first (§ Make sure it works).
+- About to add, change or delete something in a live app to test it, or to
+  run `bun run dev` / `bun run build` in the folder of an app that holds
+  the user's data → **stop.** That touches their real data. Work on
+  `try-app.sh copy <slug>` (§ Editing an existing app).
 - About to write `app.json` directly for a new sidebar app (skipping the
   pending file) → **stop.** Use the pending flow — the whole point is
   the app is invisible to the sidebar until you publish.
@@ -871,11 +969,10 @@ what you're doing — surprises here are worse than a moment of confirmation.
   public port (the one the server and `curl` use; the app itself listens on
   public + 10000). Or
   check the create-app helper's output when you ran it.
-- **How do I test locally without disturbing the running instance?** Stop
-  the unit (`systemctl --user stop app-<slug>`), then `cd <app-dir>
-  && bun run dev`, then restart the unit when done. Dev mode binds to a
-  different port by default so you can even skip the stop step, but the
-  cleaner story is stop-dev-restart.
+- **How do I test without disturbing the running instance?** For an app
+  that holds the user's data, on a copy: `try-app.sh copy`, change it, `run`,
+  `apply` (§ Editing an existing app). A new app holds nothing yet, so the
+  dev-mode rhythm in § Iteration workflow is fine.
 - **How do I see what apps are on this box?** `ls ~/fleet/apps/` (sidebar),
   `ls ~/fleet/projects/*/apps/` (project apps) and
   `ls ~/fleet/identities/*/apps/` (conversation apps).

@@ -147,7 +147,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // now ship from their service folders (full-catalog.ts) — 87 → 81.
     // Adding a service never changes this count.
     // +2 for the front door (fleet-change + fleet-changes.service) — 81 → 83.
-    expect(FLEET_SUBSTRATE_CATALOG.length).toBe(83);
+    // +1 for try-app.sh (throwaway app copies for trying changes) — 83 → 84.
+    expect(FLEET_SUBSTRATE_CATALOG.length).toBe(84);
   });
 
   it("Test 2: every bundled row's bundledPath starts with /app/fleet-substrate/skills/, /app/fleet-substrate/scripts/, or /app/fleet-substrate/user-onboarding/", () => {
@@ -299,7 +300,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // +1 for move-app.sh (project-scoped apps) — 47 → 48.
     // +6 for the app starter's JSON API — 48 → 54.
     // -3 for the service skills, now in their service folders — 54 → 51.
-    expect(skillRows.length).toBe(51);
+    // +1 for try-app.sh — 51 → 52.
+    expect(skillRows.length).toBe(52);
     // 18 helper scripts: agent-supervisor + wakeup-scheduler +
     // file-watch (4th ambient monitor) + fleet-status-sweep (Phase 92
     // batch sweep) + (usage-reporter / usage-report / claude-usage-collector
@@ -501,7 +503,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // -6 for the service skills and wrappers, now in their service
     // folders — 86 → 80.
     // +2 for the front door (fleet-change + fleet-changes.service) — 80 → 82.
-    expect(bundled.length).toBe(82);
+    // +1 for try-app.sh — 82 → 83.
+    expect(bundled.length).toBe(83);
     expect(runtime.length).toBe(1);
 
     // Every bundled row retains bundledPath under /app/fleet-substrate/

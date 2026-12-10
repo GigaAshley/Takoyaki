@@ -783,6 +783,13 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     restartHook: null,
   },
   {
+    slug: "app-development-try-app",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/skills/app-development/try-app.sh",
+    installPath: "~/.claude/skills/app-development/try-app.sh",
+    restartHook: null,
+  },
+  {
     slug: "app-development-make-icon",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/app-development/make-icon.sh",
