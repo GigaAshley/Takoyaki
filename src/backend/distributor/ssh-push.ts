@@ -229,8 +229,11 @@ export async function writeInstalledBytesWithMode(
         `{ test -f ${escapedPath} && test ! -L ${escapedPath} && echo __WRITE_OK__ || echo __WRITE_SYMLINK_FAIL__ ; } ` +
         `|| echo __WRITE_FAIL__`;
     } else {
+      // Write beside the target and rename into place: the host's skill sweep
+      // reads these folders every pass and must never see a half-written file.
+      const tmp = `${escapedPath}.tmp.$$`;
       cmd =
-        `mkdir -p ${escapedParent} && base64 -d > ${escapedPath} && chmod ${modeStr} ${escapedPath} && echo __WRITE_OK__ || echo __WRITE_FAIL__`;
+        `mkdir -p ${escapedParent} && base64 -d > ${tmp} && chmod ${modeStr} ${tmp} && mv -f ${tmp} ${escapedPath} && echo __WRITE_OK__ || { rm -f ${tmp}; echo __WRITE_FAIL__; }`;
     }
 
     const b64 = bytes.toString("base64");

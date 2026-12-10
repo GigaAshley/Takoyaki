@@ -692,6 +692,8 @@ export class InstanceWideEngine {
     try {
       if ("SKILL.md" in plan.nextMaster) {
         const real = (await this.store.readFile("skill", name, "SKILL.md")).toString("utf-8");
+        // A real skill still sitting in the harness folder is the sweep's to set aside, not ours to overwrite.
+        if (!(await hostOps.standinSlotFree(ch, standinRelDir(name)))) return;
         await hostOps.writeFileIfChanged(ch, standinRelDir(name), "SKILL.md", Buffer.from(renderStandin(name, real), "utf-8"), 0o644);
       } else {
         await hostOps.removeStandin(ch, standinRelDir(name));

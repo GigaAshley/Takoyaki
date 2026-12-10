@@ -24,6 +24,8 @@ check() { if eval "$2"; then ok; else bad "$1"; fi; }
 fresh() { T="$(mktemp -d)"; mkdir -p "$T/.claude/skills" "$T/fleet/skills"; }
 run()   { HOME="$T" python3 "$TOOL" "$@"; }
 skill() { mkdir -p "$1"; printf -- '---\nname: %s\ndescription: %s\n---\n%s\n' "$2" "$3" "$4" > "$1/SKILL.md"; }
+# A stray written just now may still be mid-write; the sweep waits for it to settle.
+aged()  { touch -d '1 minute ago' "$1/SKILL.md"; }
 
 # --- the renderer matches the shared fixtures (byte for byte) ---
 for out in "$FIX"/*.out.md; do
@@ -79,6 +81,9 @@ fresh
 skill "$T/.claude/skills/mine" mine "My own skill" "MY BODY"
 echo data > "$T/.claude/skills/mine/notes.txt"
 out="$(run sweep)"
+check "fresh stray left to settle" '[ -z "$out" ] && grep -q "MY BODY" "$T/.claude/skills/mine/SKILL.md"'
+aged "$T/.claude/skills/mine"
+out="$(run sweep)"
 check "moved to fleet" 'grep -q "MY BODY" "$T/fleet/skills/mine/SKILL.md"'
 check "companion moved" '[ -f "$T/fleet/skills/mine/notes.txt" ]'
 check "stand-in left" 'grep -q "^fleet-skill: stand-in$" "$T/.claude/skills/mine/SKILL.md"'
@@ -88,21 +93,58 @@ check "move reported" '[[ "$out" == *"moved"* ]]'
 # --- a clash: the fleet copy wins, the stray is set aside, nothing lost ---
 fresh
 skill "$T/fleet/skills/dup" dup "Fleet copy" "FLEET BODY"
-skill "$T/.claude/skills/dup" dup "Stray copy" "STRAY BODY"
+skill "$T/.claude/skills/dup" dup "Stray copy" "STRAY BODY"; aged "$T/.claude/skills/dup"
 out="$(run sweep)"
 check "fleet copy kept" 'grep -q "FLEET BODY" "$T/fleet/skills/dup/SKILL.md"'
 check "stray set aside" 'grep -rq "STRAY BODY" "$T/fleet/skills-set-aside/"'
 check "stand-in from fleet copy" 'grep -q "^description: Fleet copy$" "$T/.claude/skills/dup/SKILL.md"'
 check "clash reported" '[[ "$out" == *"clashed"* ]]'
 
-# --- folders without a SKILL.md, symlinks and odd names are left alone ---
+# --- a fleet folder with no SKILL.md isn't a clash: it is set aside, the real skill moves in ---
+fresh
+mkdir -p "$T/fleet/skills/half"; echo leftover > "$T/fleet/skills/half/helper.sh"
+skill "$T/.claude/skills/half" half "Real one" "REAL HALF"; aged "$T/.claude/skills/half"
+run sweep >/dev/null
+check "real skill moved over incomplete folder" 'grep -q "REAL HALF" "$T/fleet/skills/half/SKILL.md"'
+check "incomplete folder kept aside" '[ -f "$T"/fleet/skills-set-aside/half-*-incomplete/helper.sh ]'
+check "stand-in written for it" 'grep -q "^fleet-skill: stand-in$" "$T/.claude/skills/half/SKILL.md"'
+
+# --- an empty SKILL.md is never taken in ---
+fresh
+mkdir -p "$T/.claude/skills/blank"; : > "$T/.claude/skills/blank/SKILL.md"; aged "$T/.claude/skills/blank"
+run sweep >/dev/null
+check "empty SKILL.md left alone" '[ -f "$T/.claude/skills/blank/SKILL.md" ] && [ ! -e "$T/fleet/skills/blank" ]'
+
+# --- folders without a SKILL.md are left alone; a linked skill moves in as a link ---
 fresh
 mkdir -p "$T/.claude/skills/empty"
-mkdir -p "$T/elsewhere"; skill "$T/elsewhere/linked" linked "Linked" "x"
+mkdir -p "$T/elsewhere"; skill "$T/elsewhere/linked" linked "Linked" "LINKED BODY"; aged "$T/elsewhere/linked"
 ln -s "$T/elsewhere/linked" "$T/.claude/skills/linked"
 run sweep >/dev/null
 check "no-SKILL.md folder untouched" '[ -d "$T/.claude/skills/empty" ] && [ ! -e "$T/fleet/skills/empty" ]'
-check "symlink untouched" '[ -L "$T/.claude/skills/linked" ] && [ ! -e "$T/fleet/skills/linked" ]'
+check "linked skill moved in as a link" '[ -L "$T/fleet/skills/linked" ] && grep -q "LINKED BODY" "$T/fleet/skills/linked/SKILL.md"'
+check "link target untouched" 'grep -q "LINKED BODY" "$T/elsewhere/linked/SKILL.md"'
+check "real stand-in folder left for it" '[ ! -L "$T/.claude/skills/linked" ] && grep -q "^fleet-skill: stand-in$" "$T/.claude/skills/linked/SKILL.md"'
+
+# --- a harness entry that links to the fleet copy is never written through ---
+fresh
+skill "$T/fleet/skills/via" via "Via" "VIA BODY"
+ln -s "$T/fleet/skills/via" "$T/.claude/skills/via"
+run sweep >/dev/null; run sync via
+check "fleet copy not overwritten through a link" 'grep -q "VIA BODY" "$T/fleet/skills/via/SKILL.md"'
+
+# --- the two roots are the same folder: do nothing at all ---
+T="$(mktemp -d)"; mkdir -p "$T/fleet/skills" "$T/.claude"; ln -s "$T/fleet/skills" "$T/.claude/skills"
+skill "$T/fleet/skills/one" one "One" "ONE BODY"; aged "$T/fleet/skills/one"
+out="$(run sweep)"
+check "same-root: skill stays put" 'grep -q "ONE BODY" "$T/fleet/skills/one/SKILL.md" && [ ! -e "$T/fleet/skills-set-aside" ]'
+check "same-root: reported" '[[ "$out" == *"same folder"* ]]'
+
+# --- names the Skills window allows are handled the same way ---
+fresh
+skill "$T/fleet/skills/_draft" _draft "Draft" "x"
+run sweep >/dev/null
+check "underscore name gets a stand-in" '[ -f "$T/.claude/skills/_draft/SKILL.md" ]'
 
 # --- missing folders are fine ---
 T="$(mktemp -d)"

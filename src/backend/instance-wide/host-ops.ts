@@ -377,6 +377,23 @@ export async function fixOwnership(ch: SshChannel, relDir: string): Promise<void
  * the folder if that left it empty. A folder that is a link or leaves $HOME
  * is left alone.
  */
+/**
+ * True when a stand-in may be written at relDir/SKILL.md: nothing is there yet,
+ * or what is there already carries the stand-in marker. A real SKILL.md the
+ * host's sweep hasn't moved into the fleet folder yet is never written over.
+ */
+export async function standinSlotFree(ch: SshChannel, relDir: string): Promise<boolean> {
+  const out = await run(
+    ch,
+    `f="$H"/${shq(relDir)}/SKILL.md; ` +
+      `if [ ! -e "$f" ] && [ ! -L "$f" ]; then echo FREE; ` +
+      `elif [ -f "$f" ] && [ ! -L "$f" ] && sed -n '2,/^---$/p' -- "$f" | grep -qx ${shq(STANDIN_MARKER_LINE)}; then echo FREE; ` +
+      `else echo TAKEN; fi; echo OK`,
+  );
+  expectOk(out, `checking the stand-in in ${relDir}`);
+  return out.split("\n").includes("FREE");
+}
+
 export async function removeStandin(ch: SshChannel, relDir: string): Promise<void> {
   const out = await run(
     ch,

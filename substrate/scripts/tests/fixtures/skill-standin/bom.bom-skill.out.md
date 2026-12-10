@@ -1,0 +1,11 @@
+---
+name: bom-skill
+description: Has a byte-order mark
+disable-model-invocation: true
+fleet-skill: stand-in
+---
+This skill's full instructions are in another file: ~/fleet/skills/bom-skill/SKILL.md
+
+Before doing anything for this skill, read that file all the way to the end. If the file reader stops partway, keep reading from where it stopped until you reach the end. Then follow it. Any files it mentions are in the same folder.
+
+If you're seeing this after the conversation was compacted, the full text you read before is gone. Read the file again, all the way through, before using this skill.

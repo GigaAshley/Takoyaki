@@ -40,6 +40,11 @@ export function combineCatalog(
     taken.add(row.installPath);
     out.push(row);
   }
+  // The skill sweep goes last, after every skill and stand-in row: a host's
+  // supervisor can run it mid-sweep, and it must find the new layout in place
+  // rather than take an old skill folder in ahead of its fleet copy.
+  const sweep = out.findIndex((row) => row.slug === "skill-standins");
+  if (sweep !== -1) out.push(...out.splice(sweep, 1));
   return out;
 }
 

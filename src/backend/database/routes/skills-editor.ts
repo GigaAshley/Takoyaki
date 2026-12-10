@@ -510,7 +510,19 @@ async function syncStandin(
       });
       return;
     }
-    await execWithTimeout(conn, `mkdir -p ${shellEscape(dir)}`);
+    // Never write through a link: the stand-in folder must be a real folder.
+    const made = await execWithTimeout(
+      conn,
+      `if [ -L ${shellEscape(dir)} ]; then echo LINK; else mkdir -p ${shellEscape(dir)}; fi`,
+    );
+    if (made.includes("LINK")) {
+      sshLogger.warn("skills-editor: stand-in folder is a link — stand-in left to the sweep", {
+        operation: "skills_editor_standin_skipped",
+        hostId,
+        skill,
+      });
+      return;
+    }
     await writeMarkdownFileAtomic(conn, target, renderStandin(skill, realText));
   } catch (err) {
     sshLogger.error("skills-editor: stand-in write failed", {
@@ -710,7 +722,7 @@ router.get(
       // The frontmatter rides along so the skill-actions menu can show each
       // skill's one-line description (parseSkillListOutput).
       const listCmd =
-        `find ${escapedSkillsRoot} -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | ` +
+        `find ${escapedSkillsRoot} -mindepth 1 -maxdepth 1 -xtype d 2>/dev/null | sort | ` +
         `while read -r dir; do ` +
         // sub(/\r$/) reads CRLF SKILL.md files too — the editor preserves CRLF.
         `  fm=$(awk '{sub(/\\r$/, "")} /^---$/{n++; if(n==2) exit} n==1' "$dir/SKILL.md" 2>/dev/null); ` +
@@ -910,7 +922,7 @@ router.get(
       // %P prints the path relative to the starting point (D-05 requirement
       // — a file at `<skill>/tests/basic.py` becomes `tests/basic.py`).
       const listCmd =
-        `find ${escapedSkillRoot} -type f -printf '%P\\n' 2>/dev/null | sort`;
+        `find -H ${escapedSkillRoot} -type f -printf '%P\\n' 2>/dev/null | sort`;
       const output = await execWithTimeout(conn, listCmd);
       const files = output
         .split("\n")

@@ -20,7 +20,12 @@ A pass:
     moved into ~/fleet/skills and a stand-in left in its place. If the fleet
     folder already has a skill of that name, the fleet copy wins: the stray
     folder is moved aside to ~/fleet/skills-set-aside/<name>-<UTC stamp>/,
-    nothing is deleted, and the correct stand-in is put back.
+    nothing is deleted, and the correct stand-in is put back. A SKILL.md that
+    is empty or changed in the last few seconds is left for the next pass (it
+    may still be being written), and a linked skill folder moves in as a link.
+
+Does nothing at all when the two skills folders are the same folder (or one
+sits inside the other). Never writes through a link.
 
 Prints one line per change (the supervisor logs them); silent when nothing
 changed. Never deletes a real skill. Always exits 0 on a per-skill problem
@@ -34,6 +39,7 @@ distributed to every managed host by the fleet substrate distributor. Installed
 at ~/.local/bin/skill-standins. Do NOT hand-edit the installed copy.
 """
 
+import json
 import os
 import re
 import shutil
@@ -43,9 +49,12 @@ import time
 HOME = os.path.expanduser("~")
 FLEET_SKILLS = os.path.join(HOME, "fleet", "skills")
 SET_ASIDE = os.path.join(HOME, "fleet", "skills-set-aside")
+INCOMING = os.path.join(HOME, "fleet", ".skills-incoming")
 HARNESS_SKILLS = os.path.join(HOME, ".claude", "skills")
 MARKER = "fleet-skill: stand-in"
-NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+# Same rule as the Skills window's skill-name gate.
+NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+SETTLE_SECS = 10  # a SKILL.md changed this recently may still be being written
 
 
 def standin_body(name):
@@ -61,15 +70,45 @@ def standin_body(name):
     )
 
 
+FENCE_RE = re.compile(r"^---\s*$")
+
+
+def text_lines(text):
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    return text.replace("\r\n", "\n").split("\n")
+
+
+def closing_fence(lines):
+    if not lines or not FENCE_RE.match(lines[0]):
+        return -1
+    for i in range(1, len(lines)):
+        if FENCE_RE.match(lines[i]):
+            return i
+    return -1
+
+
 def frontmatter_lines(text):
-    lines = text.replace("\r\n", "\n").split("\n")
-    if not lines or lines[0] != "---":
-        return None
-    try:
-        end = lines.index("---", 1)
-    except ValueError:
-        return None
-    return lines[1:end]
+    lines = text_lines(text)
+    end = closing_fence(lines)
+    return None if end == -1 else lines[1:end]
+
+
+def first_paragraph(text):
+    """The body's first paragraph (headings skipped) on one line, as the harness
+    shows a skill's description when its frontmatter has none."""
+    lines = text_lines(text)
+    para = []
+    for line in lines[closing_fence(lines) + 1:]:
+        t = line.strip()
+        if t == "":
+            if para:
+                break
+            continue
+        if not para and t.startswith("#"):
+            continue
+        para.append(t)
+    return " ".join(para) if para else None
 
 
 def is_standin(text):
@@ -81,6 +120,11 @@ def render_standin(name, real_text):
     fm = [l for l in (frontmatter_lines(real_text) or []) if not re.match(r"^fleet-skill\s*:", l)]
     if not any(re.match(r"^name\s*:", l) for l in fm):
         fm.insert(0, f"name: {name}")
+    if not any(re.match(r"^description\s*:", l) for l in fm):
+        # The stand-in's own body would otherwise become the description.
+        para = first_paragraph(real_text)
+        if para is not None:
+            fm.append("description: " + json.dumps(para, ensure_ascii=False))
     return "\n".join(["---", *fm, MARKER, "---", standin_body(name)])
 
 
@@ -92,12 +136,23 @@ def read(path):
         return None
 
 
+def valid_name(name):
+    return bool(NAME_RE.match(name)) and name not in (".", "..")
+
+
 def write_atomic(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.tmp.{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def say(msg):
@@ -110,6 +165,8 @@ def ensure_standin(name):
     if real is None:
         return False
     want = render_standin(name, real)
+    if os.path.islink(os.path.join(HARNESS_SKILLS, name)):
+        return False  # never write through a link
     path = os.path.join(HARNESS_SKILLS, name, "SKILL.md")
     have = read(path)
     if have == want:
@@ -124,21 +181,66 @@ def stamp():
     return time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
 
 
+def move_dir(src, dest):
+    """Move a skill folder (or a link to one) so `dest` appears whole or not at
+    all: a plain rename on one filesystem; across filesystems, copy into a
+    staging folder beside the fleet skills, rename into place, then remove src."""
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    try:
+        os.rename(src, dest)
+        return
+    except OSError as e:
+        if e.errno != 18:  # EXDEV: different filesystems
+            raise
+    os.makedirs(INCOMING, exist_ok=True)
+    tmp = os.path.join(INCOMING, f"{os.path.basename(dest)}.{os.getpid()}")
+    if os.path.islink(src):
+        os.symlink(os.readlink(src), tmp)
+    else:
+        shutil.copytree(src, tmp, symlinks=True)
+    os.rename(tmp, dest)
+    if os.path.islink(src):
+        os.unlink(src)
+    else:
+        shutil.rmtree(src)
+
+
 def take_in_stray(name):
     """A real skill folder in the harness folder: move it into the fleet folder
-    (or aside, when the fleet already has that name) and leave a stand-in."""
+    (or aside, when the fleet already has that skill) and leave a stand-in."""
     src = os.path.join(HARNESS_SKILLS, name)
     dest = os.path.join(FLEET_SKILLS, name)
-    if os.path.exists(dest):
+    if os.path.exists(dest) and os.path.samefile(src, dest):
+        return  # a link to the fleet copy itself — nothing to move
+    if os.path.isfile(os.path.join(dest, "SKILL.md")):
         aside = os.path.join(SET_ASIDE, f"{name}-{stamp()}")
-        os.makedirs(SET_ASIDE, exist_ok=True)
-        shutil.move(src, aside)
+        move_dir(src, aside)
         say(f"'{name}': a real skill in ~/.claude/skills clashed with ~/fleet/skills/{name} — kept the fleet copy, moved the stray to {aside}")
     else:
-        os.makedirs(FLEET_SKILLS, exist_ok=True)
-        shutil.move(src, dest)
+        if os.path.lexists(dest):
+            # A fleet folder with no SKILL.md isn't a skill (left over, or half
+            # shipped): set it aside rather than lose the real one.
+            aside = os.path.join(SET_ASIDE, f"{name}-{stamp()}-incomplete")
+            move_dir(dest, aside)
+            say(f"'{name}': ~/fleet/skills/{name} had no SKILL.md — moved it to {aside}")
+        move_dir(src, dest)
         say(f"'{name}': moved from ~/.claude/skills into ~/fleet/skills")
     ensure_standin(name)
+
+
+def settled(path):
+    """A SKILL.md that is non-empty and hasn't changed in the last few seconds."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    return st.st_size > 0 and time.time() - st.st_mtime >= SETTLE_SECS
+
+
+def roots_overlap():
+    h = os.path.realpath(HARNESS_SKILLS)
+    f = os.path.realpath(FLEET_SKILLS)
+    return h == f or h.startswith(f + os.sep) or f.startswith(h + os.sep)
 
 
 def drop_orphan(name):
@@ -159,24 +261,30 @@ def listdir(path):
 
 
 def sweep():
+    if roots_overlap():
+        say("~/.claude/skills and ~/fleet/skills are the same folder (or one is inside the other) — doing nothing")
+        return
     for name in listdir(HARNESS_SKILLS):
-        if not NAME_RE.match(name):
+        if not valid_name(name):
             continue
         d = os.path.join(HARNESS_SKILLS, name)
-        if os.path.islink(d) or not os.path.isdir(d):
+        if not os.path.isdir(d):
             continue
         text = read(os.path.join(d, "SKILL.md"))
         if text is None:
             continue
         try:
             if not is_standin(text):
-                take_in_stray(name)
+                if settled(os.path.join(d, "SKILL.md")):
+                    take_in_stray(name)
+            elif os.path.islink(d):
+                continue
             elif not os.path.isfile(os.path.join(FLEET_SKILLS, name, "SKILL.md")):
                 drop_orphan(name)
         except OSError as e:
             say(f"'{name}': couldn't tidy — {e}")
     for name in listdir(FLEET_SKILLS):
-        if not NAME_RE.match(name) or not os.path.isfile(os.path.join(FLEET_SKILLS, name, "SKILL.md")):
+        if not valid_name(name) or not os.path.isfile(os.path.join(FLEET_SKILLS, name, "SKILL.md")):
             continue
         try:
             if ensure_standin(name):
@@ -189,7 +297,9 @@ def main(argv):
     if len(argv) >= 2 and argv[1] == "sweep":
         sweep()
         return 0
-    if len(argv) == 3 and argv[1] == "sync" and NAME_RE.match(argv[2]):
+    if len(argv) == 3 and argv[1] == "sync" and valid_name(argv[2]):
+        if roots_overlap():
+            return 0
         try:
             ensure_standin(argv[2])
         except OSError as e:

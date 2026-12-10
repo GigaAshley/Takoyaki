@@ -1,5 +1,6 @@
 ---
 name: plain-notes
+description: "Just a body, no frontmatter."
 fleet-skill: stand-in
 ---
 This skill's full instructions are in another file: ~/fleet/skills/plain-notes/SKILL.md

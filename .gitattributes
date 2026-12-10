@@ -33,3 +33,4 @@
 *.eot binary
 *.icns binary
 substrate/scripts/tests/fixtures/skill-standin/crlf.in.md -text
+substrate/scripts/tests/fixtures/skill-standin/bom.in.md -text

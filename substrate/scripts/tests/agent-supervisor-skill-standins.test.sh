@@ -67,6 +67,7 @@ t02() {
   mkdir -p "$HOME/fleet/skills/demo" "$HOME/.claude/skills/stray"
   printf -- '---\nname: demo\ndescription: A demo.\n---\n\n# demo\n' > "$HOME/fleet/skills/demo/SKILL.md"
   printf -- '---\nname: stray\ndescription: A stray.\n---\n\n# stray\n' > "$HOME/.claude/skills/stray/SKILL.md"
+  touch -d "1 minute ago" "$HOME/.claude/skills/stray/SKILL.md"  # settled, as the sweep requires
   sweep_skill_standins || { fail "returned non-zero"; return; }
   grep -q 'fleet-skill: stand-in' "$HOME/.claude/skills/demo/SKILL.md" 2>/dev/null || { fail "no stand-in written for demo"; return; }
   [ -f "$HOME/fleet/skills/stray/SKILL.md" ] || { fail "stray real skill not moved into the fleet folder"; return; }

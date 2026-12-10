@@ -31,13 +31,42 @@ export function standinBody(name: string): string {
   );
 }
 
+const FENCE_RE = /^---\s*$/;
+
+function textLines(text: string): string[] {
+  return text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").split("\n");
+}
+
+/** Index of the closing frontmatter fence, or -1 when the text has no frontmatter. */
+function closingFence(lines: string[]): number {
+  if (!FENCE_RE.test(lines[0] ?? "")) return -1;
+  return lines.findIndex((l, i) => i > 0 && FENCE_RE.test(l));
+}
+
 /** The frontmatter lines of a SKILL.md (without the `---` fences), or null when it has none. */
 export function frontmatterLines(text: string): string[] | null {
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
-  if (lines[0] !== "---") return null;
-  const end = lines.indexOf("---", 1);
-  if (end === -1) return null;
-  return lines.slice(1, end);
+  const lines = textLines(text);
+  const end = closingFence(lines);
+  return end === -1 ? null : lines.slice(1, end);
+}
+
+/**
+ * The body's first paragraph (headings skipped), joined onto one line — what
+ * the harness shows as a skill's description when its frontmatter has none.
+ */
+export function firstParagraph(text: string): string | null {
+  const lines = textLines(text);
+  const para: string[] = [];
+  for (const line of lines.slice(closingFence(lines) + 1)) {
+    const t = line.trim();
+    if (t === "") {
+      if (para.length) break;
+      continue;
+    }
+    if (!para.length && t.startsWith("#")) continue;
+    para.push(t);
+  }
+  return para.length ? para.join(" ") : null;
 }
 
 /** True when a SKILL.md's frontmatter carries the stand-in marker. */
@@ -50,5 +79,10 @@ export function isStandin(text: string): boolean {
 export function renderStandin(name: string, realText: string): string {
   const fm = (frontmatterLines(realText) ?? []).filter((l) => !/^fleet-skill\s*:/.test(l));
   if (!fm.some((l) => /^name\s*:/.test(l))) fm.unshift(`name: ${name}`);
+  if (!fm.some((l) => /^description\s*:/.test(l))) {
+    // The stand-in's own body would otherwise become the description.
+    const para = firstParagraph(realText);
+    if (para !== null) fm.push(`description: ${JSON.stringify(para)}`);
+  }
   return ["---", ...fm, STANDIN_MARKER_LINE, "---", standinBody(name)].join("\n");
 }

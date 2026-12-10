@@ -144,10 +144,12 @@ describe("adding a service is one folder", () => {
     const full = combineCatalog(FLEET_SUBSTRATE_CATALOG, serviceCatalogRows(all), () => {});
     expect(FLEET_SUBSTRATE_CATALOG.length).toBe(before);
     expect(full.length).toBe(before + serviceCatalogRows(shipped.services).length + 3);
-    expect(full.slice(-3).map((r) => [r.slug, r.installPath])).toEqual([
+    // The skill sweep always installs last, after every skill row.
+    expect(full.slice(-4).map((r) => [r.slug, r.installPath])).toEqual([
       ["sample-skill", "~/fleet/skills/sample/SKILL.md"],
       ["sample-skill-standin", "~/.claude/skills/sample/SKILL.md"],
       ["sample-helper", "~/.local/bin/sample"],
+      ["skill-standins", "~/.local/bin/skill-standins"],
     ]);
   });
 

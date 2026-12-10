@@ -209,6 +209,15 @@ describe("InstanceWideEngine", () => {
     }
   });
 
+  it("never writes a stand-in over a real skill still in the harness folder", async () => {
+    await fs.mkdir(path.dirname(standinPath("b")), { recursive: true });
+    await fs.writeFile(standinPath("b"), "---\nname: demo\n---\nold real copy\n");
+    await share();
+    await engine.syncNow();
+    expect(readStandin("b")).toBe("---\nname: demo\n---\nold real copy\n");
+    expect(readStandin("c")).toBe(renderStandin("demo", "---\nname: demo\n---\nv1\n"));
+  });
+
   it("removing a shared skill removes its stand-in too, never a real skill in its place", async () => {
     await share();
     await engine.syncNow();

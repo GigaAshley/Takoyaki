@@ -558,6 +558,7 @@ export const RETIRED_SUBSTRATE_FILES = [
   // convo-scoped apps: the app unit template moved to templates/units/. Left
   // in place it would be copied into every new app folder with the starter.
   ".claude/skills/app-development/templates/app-starter/app-SLUG.service.template",
+  "fleet/skills/app-development/templates/app-starter/app-SLUG.service.template",
   ".local/bin/interactive-messages-gc",
   "fleet/.create-widget-lock",
 ] as const;

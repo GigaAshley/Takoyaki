@@ -1983,7 +1983,18 @@ describe("stand-ins kept in step with the real skill", () => {
       [`${FLEET}/build/SKILL.md`, content],
       [`${HARNESS}/build/SKILL.md`, renderStandin("build", content)],
     ]);
-    expect(cmds()).toContain(`mkdir -p '${HARNESS}/build'`);
+    expect(cmds().some((c) => c.includes(`mkdir -p '${HARNESS}/build'`))).toBe(true);
+  });
+
+  it("never writes a stand-in through a linked stand-in folder", async () => {
+    (execCommand as Mock).mockImplementation(async (_c: unknown, cmd: string) => {
+      if (cmd.startsWith("if [ -L ")) return "LINK";
+      return defaultExecImpl(cmd);
+    });
+    const content = "---\nname: build\n---\nBody\n";
+    const res = await send("PUT", "/skills-editor/write", { hostId: 1, skill: "build", path: "SKILL.md", content });
+    expect(res.status).toBe(200);
+    expect(writes()).toEqual([[`${FLEET}/build/SKILL.md`, content]]);
   });
 
   it("saving a companion file leaves the stand-in alone", async () => {
