@@ -191,6 +191,10 @@ export async function runSweepForHost(
         // rm is safe here.
         // A withdrawn service row takes the same path.
         if ((entry.sourceKind === "runtime" || withdrawn) && bundledResult === null) {
+          // A withdrawn service file is removed only if it's ours, byte for
+          // byte: a file of the same name that someone else put there (the
+          // user's own skill, say) is never touched.
+          if (withdrawn && entry.sourceKind === "bundled" && !(await isOurs(channel, entry.installPath, () => deps.readBundledBytes(entry.bundledPath)))) continue;
           const rmResult = await removeInstalledFile(channel, entry.installPath, { installMode });
           if (rmResult.ok === false) {
             itemsFailed++;
@@ -387,4 +391,19 @@ export async function runSweepForHost(
   });
 
   return { itemsChecked, itemsChanged, itemsFailed };
+}
+
+/** Whether the file at installPath is exactly what we'd install from bundledPath. */
+async function isOurs(
+  channel: SshChannel,
+  installPath: string,
+  readOurs: () => Promise<{ bytes: Buffer } | null>,
+): Promise<boolean> {
+  const ours = await readOurs().catch(() => null);
+  if (!ours) return false;
+  const installed = await retryOnTransport(
+    () => readInstalledBytes(channel, installPath),
+    (r) => r.readOk === false && r.reason === "transport",
+  );
+  return installed.readOk === true && !!installed.bytes && installed.bytes.equals(ours.bytes);
 }

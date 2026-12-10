@@ -914,6 +914,13 @@ export async function installFleetSubstrateLocally(
         // A runtime row with null bytes → file should be removed if present.
         if ((entry.sourceKind === "runtime" || withdrawn) && bundledResult === null) {
           const finalPath = resolveInstalledPath(entry.installPath);
+          // A withdrawn service file is removed only if it's ours, byte for
+          // byte: a file of the same name someone else put there stays.
+          if (withdrawn && entry.sourceKind === "bundled") {
+            const ours = await deps.readBundledBytes(entry.bundledPath).catch(() => null);
+            const installed = await readInstalledBytesLocal(finalPath);
+            if (!ours || installed.readOk !== true || !installed.bytes || !installed.bytes.equals(ours.bytes)) continue;
+          }
           let statOk = false;
           try {
             await fs.stat(finalPath);

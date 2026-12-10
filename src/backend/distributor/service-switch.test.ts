@@ -67,38 +67,45 @@ const withdrawnRow: CatalogEntry = {
   withdrawn: true,
 };
 
+const OURS = Buffer.from("#!/bin/sh\nours\n");
+const ourBytes = async () => ({ bytes: OURS, mode: 0o755 });
+
+/** A host whose file at the install path holds `content` (null: no file). */
+function hostWith(content: string | Buffer | null) {
+  const commands: string[] = [];
+  const channel = {
+    exec: vi.fn(async (cmd: string) => {
+      commands.push(cmd);
+      if (cmd.startsWith("base64")) return content === null ? "__READ_ENOENT__\n" : `${Buffer.from(content).toString("base64")}\n__READ_OK__\n`;
+      return "__REMOVE_DID__\n";
+    }),
+  } as unknown as SshChannel;
+  return { channel, commands };
+}
+
 describe("the SSH sweep", () => {
-  it("removes a withdrawn file from the user's home, without sudo, and never reads its bytes", async () => {
-    const commands: string[] = [];
-    const channel = {
-      exec: vi.fn(async (cmd: string) => {
-        commands.push(cmd);
-        return "__REMOVE_DID__\n";
-      }),
-    } as unknown as SshChannel;
-    const readBundledBytes = vi.fn(async () => null);
-    const result = await runSweepForHost(
-      channel,
-      { id: "2", name: "thenasty", username: "ubuntu" },
-      [withdrawnRow],
-      { readBundledBytes },
-    );
+  it("removes a withdrawn file that is ours, from the user's home, without sudo", async () => {
+    const h = hostWith(OURS);
+    const result = await runSweepForHost(h.channel, { id: "2", name: "thenasty", username: "ubuntu" }, [withdrawnRow], { readBundledBytes: ourBytes });
     expect(result).toMatchObject({ itemsChecked: 1, itemsChanged: 1, itemsFailed: 0 });
-    expect(readBundledBytes).not.toHaveBeenCalled();
-    expect(commands).toHaveLength(1);
-    expect(commands[0]).toContain("~/'.local/bin/image-gen'");
-    expect(commands[0]).not.toContain("sudo");
+    const rm = h.commands.filter((c) => !c.startsWith("base64"));
+    expect(rm).toHaveLength(1);
+    expect(rm[0]).toContain("~/'.local/bin/image-gen'");
+    expect(rm[0]).not.toContain("sudo");
+  });
+
+  it("never removes a file of the same name that someone else put there", async () => {
+    const h = hostWith("the user's own skill\n");
+    const result = await runSweepForHost(h.channel, { id: "2", name: "workstation", username: "ubuntu" }, [withdrawnRow], { readBundledBytes: ourBytes });
+    expect(result).toMatchObject({ itemsChanged: 0, itemsFailed: 0 });
+    expect(h.commands.every((c) => c.startsWith("base64"))).toBe(true);
   });
 
   it("is quiet when the file was never there", async () => {
-    const channel = { exec: vi.fn(async () => "__REMOVE_ALREADY__\n") } as unknown as SshChannel;
-    const result = await runSweepForHost(
-      channel,
-      { id: "2", name: "thenasty", username: "ubuntu" },
-      [withdrawnRow],
-      { readBundledBytes: async () => null },
-    );
+    const h = hostWith(null);
+    const result = await runSweepForHost(h.channel, { id: "2", name: "thenasty", username: "ubuntu" }, [withdrawnRow], { readBundledBytes: ourBytes });
     expect(result).toMatchObject({ itemsChanged: 0, itemsFailed: 0 });
+    expect(h.commands.every((c) => c.startsWith("base64"))).toBe(true);
   });
 });
 
@@ -117,11 +124,20 @@ describe("the local sweep", () => {
     process.env.HOME_HOST_DIR = home;
     const installed = path.join(home, ".local/bin/image-gen");
     fs.mkdirSync(path.dirname(installed), { recursive: true });
-    fs.writeFileSync(installed, "#!/bin/sh\n");
-    const result = await installFleetSubstrateLocally({ id: "1", name: "t1000" }, [withdrawnRow], {
-      readBundledBytes: async () => null,
-    });
+    fs.writeFileSync(installed, OURS);
+    const result = await installFleetSubstrateLocally({ id: "1", name: "t1000" }, [withdrawnRow], { readBundledBytes: ourBytes });
     expect(result).toMatchObject({ itemsChanged: 1, itemsFailed: 0 });
     expect(fs.existsSync(installed)).toBe(false);
+  });
+
+  it("keeps a file of the same name that isn't ours", async () => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), "service-switch-"));
+    process.env.HOME_HOST_DIR = home;
+    const installed = path.join(home, ".local/bin/image-gen");
+    fs.mkdirSync(path.dirname(installed), { recursive: true });
+    fs.writeFileSync(installed, "someone else's\n");
+    const result = await installFleetSubstrateLocally({ id: "1", name: "t1000" }, [withdrawnRow], { readBundledBytes: ourBytes });
+    expect(result).toMatchObject({ itemsChanged: 0, itemsFailed: 0 });
+    expect(fs.readFileSync(installed, "utf8")).toBe("someone else's\n");
   });
 });
