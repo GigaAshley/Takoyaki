@@ -45,10 +45,10 @@ describe("isAwsModelGoneError", () => {
   const awsError = (name: string, message: string) => Object.assign(new Error(message), { name });
   it("recognises Bedrock and Polly saying the model or engine isn't offered", () => {
     expect(isAwsModelGoneError(awsError("ValidationException", "The provided model identifier is invalid."))).toBe(true);
-    expect(isAwsModelGoneError(awsError("EngineNotSupportedException", "This voice does not support the selected engine"))).toBe(true);
     expect(isAwsModelGoneError(awsError("ResourceNotFoundException", "Model not found"))).toBe(true);
   });
-  it("leaves access and throttling errors alone", () => {
+  it("leaves a voice that lacks the engine, access and throttling errors alone", () => {
+    expect(isAwsModelGoneError(awsError("EngineNotSupportedException", "This voice does not support the selected engine"))).toBe(false);
     expect(isAwsModelGoneError(awsError("AccessDeniedException", "not authorized"))).toBe(false);
     expect(isAwsModelGoneError(awsError("ThrottlingException", "slow down"))).toBe(false);
     expect(isAwsModelGoneError(awsError("ValidationException", "Value at 'promptId' failed"))).toBe(false);

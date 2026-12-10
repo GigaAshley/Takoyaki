@@ -22,10 +22,13 @@ export function isModelGoneResponse(model: string, status: number, body: string)
   return GONE_WORDS.test(body);
 }
 
-/** An AWS SDK error meaning the model (Bedrock) or engine (Polly) isn't offered. */
+/**
+ * An AWS SDK error meaning the model (Bedrock) or engine (Polly) isn't
+ * offered. Not EngineNotSupportedException: that's one voice lacking an
+ * engine, a voice problem rather than a retired engine.
+ */
 export function isAwsModelGoneError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
-  if (err.name === "EngineNotSupportedException") return true;
   if (err.name === "ResourceNotFoundException") return /model/i.test(err.message);
   if (err.name === "ValidationException") return /model identifier|engine/i.test(err.message);
   return false;

@@ -831,7 +831,7 @@ describe("handleSpeak (AWS Polly SynthesizeSpeech, non-streaming)", () => {
     const req = makeSpeakReq({ text: "hello", voice: "Joanna" });
     const res = makeRes();
     pollySendMock.mockRejectedValueOnce(
-      Object.assign(new Error("This voice does not support the selected engine"), { name: "EngineNotSupportedException" }),
+      Object.assign(new Error("1 validation error detected: Value 'retired' at 'engine' failed to satisfy constraint"), { name: "ValidationException" }),
     );
 
     await handleSpeak(
