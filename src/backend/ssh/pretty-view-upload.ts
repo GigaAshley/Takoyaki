@@ -868,7 +868,11 @@ export type StreamedUploadFailure =
   | "size_mismatch"
   | "collision_max_retries"
   | "client_gone"
+  | "idle_timeout"
   | "sftp_error";
+
+/** An upload that sends nothing for this long fails (the browser stalled). */
+export const STREAMED_UPLOAD_IDLE_MS = 60_000;
 
 export class StreamedUploadError extends Error {
   constructor(readonly reason: StreamedUploadFailure, message: string) {
@@ -897,7 +901,9 @@ export async function landStreamedUpload(
   sshConn: SSHClientType,
   meta: { filename: string; size: number; mimetype: string },
   source: StreamedUploadSource,
+  opts: { idleMs?: number } = {},
 ): Promise<{ landingPath: string; uploadTimestamp: string }> {
+  const idleMs = opts.idleMs ?? STREAMED_UPLOAD_IDLE_MS;
   const classification = classifyFilenameRejection(meta.filename);
   if (classification !== "ok") {
     throw new StreamedUploadError(classification, `filename rejected: ${classification}`);
@@ -939,7 +945,22 @@ export async function landStreamedUpload(
       let received = 0;
       let settled = false;
       let ended = false;
+      // Counts only while we're waiting on the browser, not while the
+      // machine catches up (a backpressure pause).
+      let idleTimer: ReturnType<typeof setTimeout> | null = null;
+      const stopIdle = () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = null;
+      };
+      const armIdle = () => {
+        stopIdle();
+        idleTimer = setTimeout(
+          () => fail(new StreamedUploadError("idle_timeout", `nothing arrived for ${Math.round(idleMs / 1000)}s`)),
+          idleMs,
+        );
+      };
       const fail = (err: StreamedUploadError) => {
+        stopIdle();
         if (settled) return;
         settled = true;
         reject(err);
@@ -956,12 +977,20 @@ export async function landStreamedUpload(
           return;
         }
         if (!ws.write(chunk)) {
+          stopIdle();
           source.pause();
-          ws.once("drain", () => source.resume());
+          ws.once("drain", () => {
+            if (settled) return;
+            armIdle();
+            source.resume();
+          });
+        } else {
+          armIdle();
         }
       });
       source.on("end", () => {
         ended = true;
+        stopIdle();
         if (settled) return;
         if (received !== meta.size) {
           fail(new StreamedUploadError("size_mismatch", `got ${received} bytes, expected ${meta.size}`));
@@ -980,6 +1009,7 @@ export async function landStreamedUpload(
       source.on("aborted", gone);
       source.on("close", gone);
       source.on("error", (err: Error) => fail(new StreamedUploadError("client_gone", err.message)));
+      armIdle();
       source.resume();
     });
 

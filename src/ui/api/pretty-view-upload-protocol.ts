@@ -43,6 +43,11 @@ export const INJECTED_DELIMITER = "--- attached files ---";
 
 /* -------------------------- Failure reasons ---------------------------- */
 
+/** Body type of a new conversation's attachment upload (POST
+ *  /identities/birth/attachment): our own, so no app-wide body parser
+ *  buffers it. */
+export const BIRTH_ATTACHMENT_CONTENT_TYPE = "application/vnd.takoyaki.attachment";
+
 export type UploadFailureReason =
   | "invalid_filename"
   | "delimiter_collision"

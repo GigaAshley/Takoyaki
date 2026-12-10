@@ -83,7 +83,7 @@ import conversationSearchRoutes from "./routes/conversation-search.js";
 // /:key/archive sub-route BEFORE the generic /identities router.
 import sessionProjectWriteRoutes from "./routes/session-project-write.js";
 import identityBirthRoutes from "./routes/identity-birth.js";
-import identityBirthAttachmentRoutes from "./routes/identity-birth-attachment.js";
+import identityBirthAttachmentRoutes, { BIRTH_ATTACHMENT_REQUEST_TIMEOUT_MS } from "./routes/identity-birth-attachment.js";
 import matrixAdminRoutes from "../matrix/matrix-admin-routes.js";
 // /push-subscriptions router — Telegram notification setup.
 // Backing route file: ./routes/push-subscriptions.ts.
@@ -2561,6 +2561,11 @@ app.get(
 );
 
 const httpServer = http.createServer(app);
+// Whole-request limit: Node's 300s default would cut a new conversation's
+// big attachment off mid-upload (identity-birth-attachment.ts) before nginx's
+// 600s allowance for it. nginx, the only thing that reaches this port, still
+// guards every request's own timeouts.
+httpServer.requestTimeout = BIRTH_ATTACHMENT_REQUEST_TIMEOUT_MS;
 
 // Phase 137 Plan 03 (RESEARCH Pitfall 6): combined upgrade dispatcher.
 // The dispatcher path-tests /apps/*/pane/* BEFORE routing so a

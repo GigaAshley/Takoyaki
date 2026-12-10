@@ -1115,7 +1115,7 @@ const EMPTY_ATTACHMENTS: StagedAttachment[] = [];
 // Helpers
 // ---------------------------------------------------------------------------
 
-function makeId(): string {
+export function makeId(): string {
   // crypto.randomUUID is universally available in modern browsers and Node
   // 18+; guard defensively in case a test env is missing it.
   if (

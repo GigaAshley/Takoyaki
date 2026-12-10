@@ -14,6 +14,7 @@
  */
 import express from "express";
 import type { Request, Response } from "express";
+import type { Client as SSHClientType } from "ssh2";
 import { AuthManager } from "../../utils/auth-manager.js";
 import { sshLogger } from "../../utils/logger.js";
 import { connectOneShot } from "../../ssh/ssh-one-shot.js";
@@ -24,23 +25,50 @@ import {
   StreamedUploadError,
   type StreamedUploadSource,
 } from "../../ssh/pretty-view-upload.js";
+import { BIRTH_ATTACHMENT_CONTENT_TYPE } from "../../../ui/api/pretty-view-upload-protocol.js";
 import type { AuthenticatedRequest } from "../../../types/index.js";
 
-/** The body's content type; anything else is refused. */
-export const BIRTH_ATTACHMENT_CONTENT_TYPE = "application/vnd.takoyaki.attachment";
+export { BIRTH_ATTACHMENT_CONTENT_TYPE };
 
 const SSH_CONNECT_TIMEOUT_MS = 5_000;
 
+/** How long one upload may take end to end — nginx's 600s for this route,
+ *  plus headroom. The server's whole-request limit is raised to this. */
+export const BIRTH_ATTACHMENT_REQUEST_TIMEOUT_MS = 610_000;
+
+/** The pane sends one file at a time, so a user never needs many at once;
+ *  a machine's cap keeps these from crowding its shared SSH slots. */
+export const MAX_UPLOADS_PER_USER = 2;
+export const MAX_UPLOADS_PER_HOST = 4;
+
+const inFlightByUser = new Map<string, number>();
+const inFlightByHost = new Map<number, number>();
+
+function take<K>(m: Map<K, number>, k: K): void {
+  m.set(k, (m.get(k) ?? 0) + 1);
+}
+function give<K>(m: Map<K, number>, k: K): void {
+  const n = (m.get(k) ?? 1) - 1;
+  if (n <= 0) m.delete(k);
+  else m.set(k, n);
+}
+
+/** Test-only: forget every upload in flight. */
+export function __resetInFlightForTest(): void {
+  inFlightByUser.clear();
+  inFlightByHost.clear();
+}
+
 export interface BirthAttachmentDeps {
   resolveHostById: typeof resolveHostById;
-  connectOneShot: (host: unknown, timeoutMs: number) => Promise<unknown>;
+  connectOneShot: (host: unknown, timeoutMs: number) => Promise<SSHClientType>;
   landStreamedUpload: typeof landStreamedUpload;
 }
 
 const defaultDeps: BirthAttachmentDeps = {
   resolveHostById,
-  connectOneShot: (host, timeoutMs) =>
-    connectOneShot(host as Parameters<typeof connectOneShot>[0], timeoutMs),
+  connectOneShot: async (host, timeoutMs) =>
+    (await connectOneShot(host as Parameters<typeof connectOneShot>[0], timeoutMs)) as SSHClientType,
   landStreamedUpload,
 };
 
@@ -48,6 +76,7 @@ const defaultDeps: BirthAttachmentDeps = {
 function statusFor(err: StreamedUploadError): number {
   if (err.reason === "sftp_error") return 502;
   if (err.reason === "per_file_size_overflow") return 413;
+  if (err.reason === "idle_timeout") return 408;
   return 400;
 }
 
@@ -61,18 +90,29 @@ export function makeBirthAttachmentHandler(deps: BirthAttachmentDeps = defaultDe
     const mimetype = typeof q.mimetype === "string" && q.mimetype !== "" ? q.mimetype : "application/octet-stream";
 
     if (!req.is(BIRTH_ATTACHMENT_CONTENT_TYPE)) {
-      res.status(415).json({ error: "unsupported_content_type" });
+      refuse(req, res, 415, { error: "unsupported_content_type" });
       return;
     }
     if (!Number.isInteger(hostId) || hostId <= 0 || filename === "" || !Number.isFinite(size)) {
-      res.status(400).json({ error: "invalid_query" });
+      refuse(req, res, 400, { error: "invalid_query" });
       return;
     }
     const host = await deps.resolveHostById(hostId, userId);
     if (!host) {
-      res.status(404).json({ error: "unknown_host" });
+      refuse(req, res, 404, { error: "unknown_host" });
       return;
     }
+
+    if ((inFlightByUser.get(userId) ?? 0) >= MAX_UPLOADS_PER_USER || (inFlightByHost.get(hostId) ?? 0) >= MAX_UPLOADS_PER_HOST) {
+      sshLogger.warn(
+        `[birth-attachment] refused hostId=${hostId} reason=too_many_uploads userInFlight=${inFlightByUser.get(userId) ?? 0} hostInFlight=${inFlightByHost.get(hostId) ?? 0}`,
+        { operation: "birth_attachment_refused", hostId, reason: "too_many_uploads" },
+      );
+      refuse(req, res, 429, { error: "too_many_uploads" });
+      return;
+    }
+    take(inFlightByUser, userId);
+    take(inFlightByHost, hostId);
 
     const startedAt = Date.now();
     sshLogger.info(
@@ -81,9 +121,9 @@ export function makeBirthAttachmentHandler(deps: BirthAttachmentDeps = defaultDe
     );
     try {
       const landed = await getHostSemaphore(hostId).run(async () => {
-        let conn: { end?: () => void } | null = null;
+        let conn: SSHClientType;
         try {
-          conn = (await deps.connectOneShot(host, SSH_CONNECT_TIMEOUT_MS)) as { end?: () => void };
+          conn = await deps.connectOneShot(host, SSH_CONNECT_TIMEOUT_MS);
         } catch (err) {
           throw new StreamedUploadError(
             "sftp_error",
@@ -92,13 +132,13 @@ export function makeBirthAttachmentHandler(deps: BirthAttachmentDeps = defaultDe
         }
         try {
           return await deps.landStreamedUpload(
-            conn as Parameters<typeof landStreamedUpload>[0],
+            conn,
             { filename, size, mimetype },
             req as unknown as StreamedUploadSource,
           );
         } finally {
           try {
-            conn.end?.();
+            conn.end();
           } catch {
             /* ignore */
           }
@@ -120,9 +160,23 @@ export function makeBirthAttachmentHandler(deps: BirthAttachmentDeps = defaultDe
       );
       // The browser is gone; nobody to answer.
       if (e.reason === "client_gone" || res.headersSent) return;
-      res.status(statusFor(e)).json({ error: e.reason, message: e.message });
+      refuse(req, res, statusFor(e), { error: e.reason, message: e.message });
+    } finally {
+      give(inFlightByUser, userId);
+      give(inFlightByHost, hostId);
     }
   };
+}
+
+/**
+ * Answer without reading the rest of the body: the connection closes once
+ * the answer is out, so the browser stops sending (and learns why) instead
+ * of pushing the remaining bytes into a stalled socket.
+ */
+function refuse(req: Request, res: Response, status: number, body: Record<string, unknown>): void {
+  res.setHeader("Connection", "close");
+  res.once("finish", () => req.destroy());
+  res.status(status).json(body);
 }
 
 const router = express.Router();

@@ -141,4 +141,31 @@ describe("landStreamedUpload", () => {
     await expect(p).rejects.toMatchObject({ reason: "client_gone" });
     expect(sftp.unlink).toHaveBeenCalled();
   });
+
+  it("fails when the browser stops sending for the idle limit", async () => {
+    const sftp = makeSftp();
+    const src = new PassThrough();
+    const p = landStreamedUpload(connFor(sftp), { filename: "a.txt", size: 10, mimetype: "text/plain" }, src, { idleMs: 30 });
+    src.write(Buffer.from("abc"));
+    await expect(p).rejects.toMatchObject({ reason: "idle_timeout" });
+    expect(sftp.unlink).toHaveBeenCalled();
+    expect(sftp.rename).not.toHaveBeenCalled();
+  });
+
+  it("a slow machine (backpressure) doesn't count as the browser going quiet", async () => {
+    const sftp = makeSftp();
+    const src = new PassThrough();
+    const p = landStreamedUpload(connFor(sftp), { filename: "a.txt", size: 6, mimetype: "text/plain" }, src, { idleMs: 30 });
+    await new Promise((r) => setTimeout(r, 5));
+    const stream = sftp.streams[0].stream;
+    stream.write.mockImplementationOnce((buf: Buffer) => {
+      stream.written.push(Buffer.from(buf));
+      return false;
+    });
+    src.write(Buffer.from("abc"));
+    await new Promise((r) => setTimeout(r, 80));
+    stream.emit("drain");
+    src.end(Buffer.from("def"));
+    await expect(p).resolves.toMatchObject({ uploadTimestamp: "2026-12-10T09:05:07" });
+  });
 });

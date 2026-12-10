@@ -3,6 +3,8 @@ import { authApi, handleApiError } from "@/main-axios";
 import { inMachineOrder, MachineChangeError, newRequestId } from "@/api/machine-changes-api";
 import { stampedFetch } from "@/lib/stamped-fetch";
 import { CLIENT_BUILD_ID } from "@/lib/client-build-id";
+import { BIRTH_ATTACHMENT_CONTENT_TYPE } from "@/api/pretty-view-upload-protocol";
+import { getSkewLockedSnapshot, lockSkewedSession } from "@/state/skew-lock-store";
 
 export interface Identity {
   identityKey: string;
@@ -742,8 +744,6 @@ export async function* openBirthStream(
 // progress. Resolves with where the file landed; rejects with
 // BirthAttachmentError (reason "aborted" when the signal fired).
 
-export const BIRTH_ATTACHMENT_CONTENT_TYPE = "application/vnd.takoyaki.attachment";
-
 export interface LandedBirthAttachment {
   filename: string;
   size: number;
@@ -806,6 +806,14 @@ export function uploadBirthAttachment(
         return;
       }
       const reason = typeof body.error === "string" ? body.error : `http_${xhr.status}`;
+      // A deploy happened under this tab: the usual reload prompt, as axios does.
+      if (xhr.status === 409 && reason === "stale_client" && !getSkewLockedSnapshot().locked) {
+        lockSkewedSession({
+          reason: "server_refused_stale_client",
+          clientBuild: CLIENT_BUILD_ID,
+          serverBuild: xhr.getResponseHeader("x-skynet-server-build") || "unknown",
+        });
+      }
       reject(new BirthAttachmentError(reason, typeof body.message === "string" ? body.message : reason));
     };
     xhr.onerror = () => {

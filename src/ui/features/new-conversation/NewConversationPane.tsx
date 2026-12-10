@@ -73,9 +73,14 @@ import { DEFAULT_IDENTITY_HUE, MULTI_ROLE_GOLD_HUE, NEUTRAL_HUE } from "@/lib/id
 import { PillFrame } from "@/features/pretty-view/PillFrame";
 import { DropOverlay } from "@/features/pretty-view/DropOverlay";
 import { isOsFileDrag } from "@/features/pretty-view/os-file-drag";
-import { normalizeToFiles, type StagedAttachment } from "@/features/pretty-view/use-pretty-view-uploads";
+import { makeId, normalizeToFiles, type StagedAttachment } from "@/features/pretty-view/use-pretty-view-uploads";
 import type { LandedBirthAttachment } from "@/api/identities-api";
-import { AttachmentUploadFailed, firstMessageWithFiles, uploadAttachments } from "./new-conversation-attachments";
+import {
+  AttachmentUploadFailed,
+  attachmentsRefusal,
+  firstMessageWithFiles,
+  uploadAttachments,
+} from "./new-conversation-attachments";
 import { RolesWindow } from "@/features/pretty-view/roles-window/RolesWindow";
 import type { RowKebabMenuItem } from "@/features/pretty-conversations/RowKebabMenu";
 import { isCoarsePointer } from "@/features/pretty-conversations/row-touch-gestures";
@@ -660,13 +665,23 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
   // ── Starting it ──────────────────────────────────────────────────────
   async function handleBirth(firstMessage: string) {
     if (!selectedHost) return;
+    const files = attachmentsRef.current;
+    // Files that can't go are caught before the pane changes at all.
+    const refused = attachmentsRefusal(files);
+    if (refused) {
+      console.info(`[new-conversation] start refused tabId=${tabId} reason=${refused.reason} tempId=${refused.tempId ?? "-"}`);
+      setAttachments((prev) =>
+        prev.map((a) => (a.tempId === refused.tempId ? { ...a, status: "error", error: refused.userText } : a)),
+      );
+      setFailure(refused.userText);
+      return;
+    }
     birthStartedRef.current = true;
     if (collisionTimerRef.current) {
       clearTimeout(collisionTimerRef.current);
       collisionTimerRef.current = null;
     }
     setFailure(null);
-    const files = attachmentsRef.current;
     setSentMessage(firstMessage);
     setSentFiles(files.map((a) => ({ filename: a.file.name, size: a.file.size, mimetype: a.file.type || "application/octet-stream" })));
     setBirthing(true);
@@ -689,13 +704,14 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
       }
       const setStatus = (tempId: string, patch: Partial<StagedAttachment>) =>
         setAttachments((prev) => prev.map((a) => (a.tempId === tempId ? { ...a, ...patch } : a)));
-      setAttachments((prev) => prev.map((a) => ({ ...a, status: "uploading", bytesUploaded: 0, error: null })));
+      setAttachments((prev) => prev.map((a) => ({ ...a, status: "staged", bytesUploaded: 0, error: null })));
       const uploadStartedAt = Date.now();
       try {
         const landed = await uploadAttachments({
           hostId: hostIdNum,
           attachments: files,
           landed: landedRef.current,
+          onStart: (tempId) => setStatus(tempId, { status: "uploading", bytesUploaded: 0 }),
           onProgress: (tempId, n) => setStatus(tempId, { bytesUploaded: n }),
           onLanded: (tempId) => {
             const f = files.find((a) => a.tempId === tempId);
@@ -864,7 +880,7 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
     setAttachments((prev) => [
       ...prev,
       ...files.map((f) => ({
-        tempId: crypto.randomUUID(),
+        tempId: makeId(),
         file: f,
         status: "staged" as const,
         bytesUploaded: 0,
@@ -1010,15 +1026,20 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
       onMouseDown={() => onSelectPane?.(tabId)}
       // Files dropped anywhere on the pane attach to the message, as on a
       // conversation. Other drags (rows, pills) pass through to split view.
+      // An OS file drop is always taken here (never left to the browser,
+      // which would open the file in place of the app), even when it can't
+      // attach.
       onDragEnter={(e) => {
-        if (!canAttach || !isOsFileDrag(e.dataTransfer)) return;
+        if (!isOsFileDrag(e.dataTransfer)) return;
         e.preventDefault();
+        if (!canAttach) return;
         dragCounterRef.current += 1;
         setIsDragOver(true);
       }}
       onDragOver={(e) => {
-        if (!canAttach || !isOsFileDrag(e.dataTransfer)) return;
+        if (!isOsFileDrag(e.dataTransfer)) return;
         e.preventDefault();
+        if (!canAttach) e.dataTransfer.dropEffect = "none";
       }}
       onDragLeave={(e) => {
         if (!isOsFileDrag(e.dataTransfer)) return;
@@ -1027,10 +1048,10 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
       }}
       onDrop={(e) => {
         if (!isOsFileDrag(e.dataTransfer)) return;
+        e.preventDefault();
         dragCounterRef.current = 0;
         setIsDragOver(false);
         if (!canAttach) return;
-        e.preventDefault();
         const dt = e.dataTransfer;
         if (dt.items && dt.items.length > 0) stageFiles(dt.items, "drop");
         else if (dt.files.length > 0) stageFiles(dt.files, "drop");

@@ -142,7 +142,7 @@ function pasteFiles(...files: File[]) {
 }
 
 function chips(): string[] {
-  return Array.from(document.querySelectorAll("[data-status]")).map((el) => el.getAttribute("data-status") ?? "");
+  return Array.from(document.querySelectorAll('[data-testid="compose-primary-wrapper"] [data-status]')).map((el) => el.getAttribute("data-status") ?? "");
 }
 
 function paperclip(): HTMLButtonElement | null {
@@ -274,6 +274,38 @@ describe("NewConversationPane: starting with files", () => {
     birth.release();
   });
 
+  it("a file dropped while it's being made isn't attached, and the browser doesn't open it", async () => {
+    const birth = hangingStream();
+    mockOpenBirthStream.mockReturnValueOnce(birth.stream);
+    await ready("Look");
+    fireEvent.click(startButton());
+    await waitFor(() => expect(mockOpenBirthStream).toHaveBeenCalledTimes(1));
+    const notPrevented = fireEvent.drop(screen.getByTestId("new-conversation-pane"), {
+      dataTransfer: { types: ["Files"], items: [], files: [png("late.png")] },
+    });
+    expect(notPrevented).toBe(false);
+    expect(chips()).toHaveLength(0);
+    birth.release();
+  });
+
+  it("files wait their turn: only the one being sent shows as uploading", async () => {
+    let finishFirst!: () => void;
+    mockUploadBirthAttachment.mockImplementationOnce(
+      (_h: number, file: File) =>
+        new Promise((res) => {
+          finishFirst = () => res(landedFor(file));
+        }),
+    );
+    mockOpenBirthStream.mockReturnValueOnce(createMockStream([{ type: "ended", ok: true, sessionName: "alicia" }]));
+    const pane = await ready("Look");
+    pasteFiles(png("a.png"), png("b.png"));
+    await waitFor(() => expect(chips()).toHaveLength(2));
+    fireEvent.click(startButton());
+    await waitFor(() => expect(chips()).toEqual(["uploading", "staged"]));
+    finishFirst();
+    await waitFor(() => expect(pane.started).toHaveBeenCalledTimes(1));
+  });
+
   it("words only: no upload, and the first message is the words as before", async () => {
     await ready("just words");
     fireEvent.click(startButton());
@@ -335,6 +367,10 @@ describe("NewConversationPane: a failed start with files", () => {
     await waitFor(() => expect(chips()).toHaveLength(1));
     fireEvent.click(startButton());
     await waitFor(() => expect(screen.getByTestId("new-conversation-failure").textContent).toContain("500 MB"));
+    // Refused before the pane changed: no bubble, the words still in the box.
+    expect(screen.queryByTestId("new-conversation-sent")).toBeNull();
+    expect(composeText().value).toBe("Look");
+    expect(chips()).toEqual(["error"]);
     expect(mockUploadBirthAttachment).not.toHaveBeenCalled();
     expect(mockOpenBirthStream).not.toHaveBeenCalled();
   });
