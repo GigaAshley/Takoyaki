@@ -4047,6 +4047,7 @@ export function PrettyConversationsPanel({
                             key={`${app.hostId}:${app.slug}`}
                             app={app}
                             onOpenApp={onOpenApp}
+                            onArchiveApp={onArchiveApp}
                             variant={variant}
                           />
                         ))}

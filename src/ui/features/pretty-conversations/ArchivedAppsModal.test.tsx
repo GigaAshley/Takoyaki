@@ -157,7 +157,7 @@ describe("Phase 143 Plan 143-06 Task 1 — ArchivedAppsModal", () => {
     render(<ArchivedAppsModal open={true} onOpenChange={() => {}} />);
     expect(screen.getByText("Archived apps")).toBeTruthy();
     expect(
-      screen.getByText("Apps you've archived. Un-archive one to put it back in the sidebar."),
+      screen.getByText("Apps you've archived. Un-archive one to put it back where it was."),
     ).toBeTruthy();
   });
 

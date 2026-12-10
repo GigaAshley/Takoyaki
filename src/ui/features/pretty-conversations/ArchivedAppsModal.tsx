@@ -162,7 +162,7 @@ export function ArchivedAppsModal({
     >
       <ModalHead
         title="Archived apps"
-        subtitle="Apps you've archived. Un-archive one to put it back in the sidebar."
+        subtitle="Apps you've archived. Un-archive one to put it back where it was."
       />
       <ModalBody className="flex flex-col">
         {state.status === "loading" ? (

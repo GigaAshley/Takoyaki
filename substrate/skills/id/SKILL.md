@@ -911,7 +911,7 @@ not something agents drive.
 
   The Apps section header itself carries a **kebab menu** with:
   - **Archived apps** — opens the **Archived apps** window ("Apps you've
-    archived. Un-archive one to put it back in the sidebar."): each app
+    archived. Un-archive one to put it back where it was."): each app
     with its picture or initial, its name and an **Un-archive** button
     (right-clicking or holding a row offers the same); un-archiving triggers the
     supervisor's reconciler on the app's home host and the app returns to
@@ -1015,8 +1015,9 @@ not something agents drive.
   that sub-project.
   **Project apps.** A project can hold apps of its own: rows (icon and
   title) below its sub-projects and above its conversations. Click opens
-  the app; the row's menu has Open in new tab, Open standalone, Rename… and
-  **Move to** — no Archive (they're archived with the project).
+  the app; the row's menu has Open in new tab, Open standalone, Rename…,
+  **Move to** and **Archive** (un-archived, it goes back into its project,
+  or the sidebar if the project is gone).
   **Sub-projects.** A project can sit inside another project, to any depth.
   A sub-project shows as an indented, collapsible section inside its
   parent, above the parent's own conversations; collapsing a parent hides
@@ -1136,8 +1137,8 @@ not something agents drive.
   and closes this pane), **Open standalone**, **Rename…**,
   **Close** (desktop only), **Archive** (the same double-confirm as the
   sidebar app tile's; closes every open pane of that app), with **Move to**
-  (the sidebar or a project) before Close. A **project app's** menu has no
-  Archive; a **conversation app's** has no Rename… or Archive. The **whole bar is the drag handle**, same as a
+  (the sidebar or a project) before Close. A **conversation app's** menu has
+  no Rename… or Archive. The **whole bar is the drag handle**, same as a
   conversation's task pill: drag it to the drop lane's Close to close the app,
   onto another pane to rearrange, or into another browser window of the client. On a touch
   screen the bar isn't draggable; holding it opens the menu.
@@ -2287,7 +2288,8 @@ back to `~/fleet/roles/<name>/`.
 ### App
 
 `fleet-change submit app-unarchive '{"slug":"<slug>"}'` — the app goes back
-into the sidebar on its old port, running.
+where it was (a project app into its project, or the sidebar if the project
+is gone) on its old port, running.
 
 ### Identity
 

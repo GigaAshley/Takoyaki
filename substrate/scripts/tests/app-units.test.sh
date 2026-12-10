@@ -236,6 +236,22 @@ EOF
   teardown
 }
 
+test_archive_app_takes_project_apps_not_conversation_apps() {
+  setup
+  local AA="$REPO_ROOT/substrate/skills/app-development/archive-app.sh" out rc
+  mkdir -p "$S/fleet/projects/garden/apps/beds" "$S/fleet/identities/alpha/apps/notes"
+  u write beds "$S/fleet/projects/garden/apps/beds" 9561
+  out=$(HOME="$S" FLEET_CHANGE_RUNNING=1 bash "$AA" beds 2>&1); rc=$?
+  assert_eq "0" "$rc" "project app archived: $out"
+  assert_exists "$S/fleet/apps-archive/beds/app-beds.socket.archived" "units kept with it"
+  assert_absent "$S/fleet/projects/garden/apps/beds" "gone from the project"
+  assert_absent "$S/units/app-beds.socket" "units removed"
+  out=$(HOME="$S" FLEET_CHANGE_RUNNING=1 bash "$AA" notes 2>&1); rc=$?
+  assert_eq "1" "$rc" "conversation app refused"
+  assert_exists "$S/fleet/identities/alpha/apps/notes" "left where it was"
+  teardown
+}
+
 make_app() { # make_app <dir> <slug> <port> [app.json]
   mkdir -p "$1"
   local meta='{"title": "T", "description": "d"}'
@@ -328,6 +344,7 @@ run_test test_restore_old_style_rewrites_folder
 run_test test_invalid_slug_rejected
 run_test test_find_and_project_for_project_apps
 run_test test_project_apps_reserve_slugs_and_ports
+run_test test_archive_app_takes_project_apps_not_conversation_apps
 run_test test_move_conversation_app_to_sidebar_with_users
 run_test test_move_into_project_drops_list
 run_test test_move_project_to_project_and_back_to_sidebar

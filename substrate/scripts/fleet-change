@@ -78,8 +78,11 @@ Request kinds:
                     A role shared instance-wide to this machine is refused
                     (instance_wide): the app's sync would put it back.
   role-unarchive    {"name"}
-  app-archive       {"slug"}  a sidebar app (archive-app.sh)
-  app-unarchive     {"slug"}  back into the sidebar on its old port
+  app-archive       {"slug"}  a sidebar or project app (archive-app.sh); a project app's
+                    project and who could see it are kept with it
+  app-unarchive     {"slug"}  back on its old port: into its project while that project
+                    is live, else the sidebar (a former project app seen by who could
+                    see its project)
   project-create    {"baseSlug", "displayName", "parent"?, "asker"?, "multiUser"?}  a new project;
                     the short name gets -2, -3... when it's in use, archived, named as a
                     parent, or still named by an agent. On a machine with several people
@@ -1145,24 +1148,76 @@ def do_role_unarchive(args, entry, save_plan):
     return {"role": name}
 
 
+# Kept in an archived project app's folder: the project it came from, and who could see that
+# project when it was archived (None = everyone), so un-archiving can put it back.
+FROM_PROJECT = ".from-project"
+
+
+def read_from_project(d):
+    """An archived app's FROM_PROJECT note as {"project", "users"}, or None (a sidebar app's).
+    A note that can't be read names no project and nobody, so it never comes back to everyone."""
+    path = os.path.join(d, FROM_PROJECT)
+    if not os.path.lexists(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            note = json.load(f)
+    except (OSError, ValueError):
+        note = None
+    if not isinstance(note, dict) or not isinstance(note.get("project"), str):
+        return {"project": "", "users": []}
+    users = note.get("users")
+    if users is not None and not (isinstance(users, list) and all(isinstance(u, str) and USERNAME_RE.match(u)
+                                                                  for u in users)):
+        users = []  # unreadable: nobody, never everyone
+    return {"project": note["project"], "users": users}
+
+
+def within(now, then):
+    """Whether audience `now` is no wider than `then` (None = everyone)."""
+    if then is None:
+        return True
+    return now is not None and set(now) <= set(then)
+
+
 def do_app_archive(args, entry, save_plan):
     slug = check_name(args, "slug", APP_SLUG_RE, "slug")
     d = os.path.join(APPS, slug)
+    project = None
     if not os.path.isdir(d):
         if os.path.isdir(os.path.join(APPS_ARCHIVE, slug)):
             return {"slug": slug, "alreadyArchived": True}
         where = find_app(slug)
         if where and os.path.realpath(where).startswith(os.path.realpath(PROJECTS) + os.sep):
-            raise Refused("project_app", "a project's apps are archived with the project")
-        if where:
+            project = os.path.relpath(os.path.realpath(where), os.path.realpath(PROJECTS)).split(os.sep)[0]
+            d = where
+        elif where:
             raise Refused("conversation_app", "a conversation's apps are archived with the conversation")
-        raise Refused("not_found", "there's no app '%s' on this host" % slug)
+        else:
+            raise Refused("not_found", "there's no app '%s' on this host" % slug)
     if os.path.exists(os.path.join(APPS_ARCHIVE, slug)):
         raise Refused("archive_slot_taken", "an archived app named '%s' is already in the archive" % slug)
     if not os.path.isfile(ARCHIVE_APP):
         raise Failed("archive_app_missing", "this host needs an update first")
+    note = os.path.join(d, FROM_PROJECT)
     with Lock(CREATE_LOCK, "the app create lock"):
+        if project is not None:
+            # Written before the archive, so an archive cut off midway still knows where it goes back.
+            # A project the machine can't read is recorded as seen by nobody.
+            projects = projects_with_users()
+            users = audience(projects, project) if project in projects else []
+            write_text_atomic(note, json.dumps({"project": project, "users": users}) + "\n")
+        else:
+            try:
+                os.unlink(note)  # left over from a project archive that failed: this is a sidebar app now
+            except OSError:
+                pass
         rc, out = run(["bash", ARCHIVE_APP, slug], timeout=90)
+        if rc != 0 and project is not None and os.path.isdir(d):
+            try:
+                os.unlink(note)
+            except OSError:
+                pass
     for line in out.splitlines():
         if line.strip():
             log("  archive-app.sh[%s]: %s" % (slug, line))
@@ -1173,6 +1228,9 @@ def do_app_archive(args, entry, save_plan):
         os.unlink(os.path.join(APPS_ARCHIVE, slug, ".archive-requested"))
     except OSError:
         pass
+    if project is not None:
+        log("project app '%s' archived from project '%s'" % (slug, project))
+        return {"slug": slug, "project": project}
     return {"slug": slug}
 
 
@@ -1214,11 +1272,28 @@ def start_unarchived_app(slug, live):
         os.unlink(svc)
 
 
+def set_app_users(d, users):
+    """Rewrite app.json's `users` list (None = no list: everyone who sees where it is)."""
+    path = os.path.join(d, "app.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            card = json.load(f)
+    except (OSError, ValueError):
+        return
+    if not isinstance(card, dict):
+        return
+    card.pop("users", None)
+    if users:
+        card["users"] = users
+    write_text_atomic(path, json.dumps(card, indent=2) + "\n")
+
+
 def do_app_unarchive(args, entry, save_plan):
     slug = check_name(args, "slug", APP_SLUG_RE, "slug")
-    live, arch = os.path.join(APPS, slug), os.path.join(APPS_ARCHIVE, slug)
+    arch = os.path.join(APPS_ARCHIVE, slug)
     if not os.path.isdir(arch):
-        if os.path.isdir(live):
+        live = find_app(slug)
+        if live:
             # Back already — an earlier try whose start failed is finished now.
             if os.path.isfile(os.path.join(live, "app-%s.socket.archived" % slug)) or \
                     os.path.isfile(os.path.join(live, "app-%s.service.archived" % slug)):
@@ -1226,7 +1301,23 @@ def do_app_unarchive(args, entry, save_plan):
                 log("app '%s' un-archive: started it on a later try" % slug)
             return {"slug": slug, "already": True}
         raise Refused("archive_not_found", "'%s' isn't in the archive" % slug)
-    if os.path.exists(live):
+    # A project app goes back into its project while that project is live; otherwise to the
+    # sidebar, seen by the people who could see the project when it was archived.
+    origin = read_from_project(arch)
+    project, users = None, None
+    live = os.path.join(APPS, slug)
+    if origin is not None:
+        p = origin["project"]
+        if SLUG_RE.match(p) and p != "archive" and os.path.isfile(os.path.join(PROJECTS, p, "project.md")) \
+                and within(audience(projects_with_users(), p), origin["users"]):
+            project, live = p, os.path.join(PROJECTS, p, "apps", slug)
+        else:
+            # Gone, or a project of that name now seen by more people (a new one): the sidebar.
+            users = origin["users"]
+            if users == []:
+                raise Refused("no_audience", "its project is gone and nobody could see it there, "
+                                             "so there's no one to show it to in the sidebar")
+    if os.path.exists(live) or find_app(slug):
         raise Refused("name_collision", "a live app named '%s' already exists on this host" % slug)
     sock = os.path.join(arch, "app-%s.socket.archived" % slug)
     svc = os.path.join(arch, "app-%s.service.archived" % slug)
@@ -1257,11 +1348,20 @@ def do_app_unarchive(args, entry, save_plan):
                 os.unlink(os.path.join(arch, n))
             except OSError:
                 pass
-        os.makedirs(APPS, exist_ok=True)
+        if origin is not None:
+            set_app_users(arch, users)
+        os.makedirs(os.path.dirname(live), exist_ok=True)
         os.rename(arch, live)
+        try:
+            os.unlink(os.path.join(live, FROM_PROJECT))
+        except OSError:
+            pass
     start_unarchived_app(slug, live)
-    log("app '%s' un-archived on port %s" % (slug, port))
-    return {"slug": slug, "port": int(port)}
+    if project is not None:
+        log("app '%s' un-archived into project '%s' on port %s" % (slug, project, port))
+    else:
+        log("app '%s' un-archived on port %s%s" % (slug, port, " (its project is gone)" if origin else ""))
+    return {"slug": slug, "port": int(port), "project": project}
 
 
 # ---------------------------------------------------------------------------

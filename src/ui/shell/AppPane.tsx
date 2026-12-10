@@ -258,7 +258,7 @@ export function AppPane({
   // no owning conversation or project) on a machine more than one person uses.
   const shareable = useMultiUserMachine(hostId) && !!tile && !tile.owner && !tile.project;
   const menuItems = useMemo<RowKebabMenuItem[]>(() => {
-    const app = buildAppMenuItems({ hostId: String(hostId), slug, title }, onArchiveApp);
+    const app = buildAppMenuItems({ hostId: String(hostId), slug, title, project: tile?.project ?? null }, onArchiveApp);
     const items: RowKebabMenuItem[] = [];
     // Desktop-only — mobile has no multi-window story.
     if (!isMobile) {
@@ -279,11 +279,10 @@ export function AppPane({
         },
       });
     }
-    // A conversation app lives and dies with its conversation, a project app
-    // with its project — no archive of their own; a conversation app has no
-    // rename either. Every app can be moved to the sidebar or a project
+    // A conversation app lives and dies with its conversation — no archive or
+    // rename of its own. Every app can be moved to the sidebar or a project
     // (project-scoped apps).
-    const isScopedApp = !!tile?.owner || !!tile?.project;
+    const isConversationApp = !!tile?.owner;
     items.push(app.openStandalone);
     if (shareable) items.push(app.share);
     if (!tile?.owner) items.push(app.rename);
@@ -303,7 +302,7 @@ export function AppPane({
         onClick: () => onCloseTab(tabId),
       });
     }
-    if (!isScopedApp) items.push(app.archive);
+    if (!isConversationApp) items.push(app.archive);
     return items;
   }, [hostId, slug, title, tabId, isMobile, onCloseTab, onArchiveApp, tile, moveProjects, shareable]);
 

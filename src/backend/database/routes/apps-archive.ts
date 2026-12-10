@@ -1,15 +1,16 @@
 /**
  * POST /apps/:hostId/:slug/archive  body: { requestId?: string }
  *
- * Archive a sidebar app: a request to the machine's front door
+ * Archive a sidebar or project app: a request to the machine's front door
  * (fleet-change app-archive), carried out in arrival order with the machine's
  * other changes — the app's units are stopped and kept in its folder, and the
- * folder moves to ~/fleet/apps-archive/. A project's apps go with their
- * project and a conversation's with their conversation (both refused here).
+ * folder moves to ~/fleet/apps-archive/. A project app's project (and who
+ * could see it) is kept with it, so un-archiving puts it back there. A
+ * conversation's apps go with their conversation (refused here).
  *
  *   → 200 { ok: true, requestId, result }  archived (alreadyArchived on a repeat)
  *   → 202 { pending: true, requestId }  still waiting its turn after the wait
- *   → 409 { error, code }  refused (project_app, conversation_app, archive_slot_taken, not_found)
+ *   → 409 { error, code }  refused (conversation_app, archive_slot_taken, not_found)
  *   → 500 { error, code }  the archive failed on the machine
  *   → 503 { code: "updating" }  the machine's update hasn't finished
  *   → 400 bad hostId / slug; 404 not the caller's host; 504 unreachable

@@ -8,8 +8,10 @@
 //     opens the app in a split, onto another project or the Apps section it
 //     moves the app there.
 //   - Its menu (⋮, right-click, press-and-hold) is the app's menu: Open in new
-//     tab (desktop), Open standalone, Rename…, Move to. A project app has no
-//     share or archive of its own — it goes with its project.
+//     tab (desktop), Open standalone, Rename…, Move to, Archive. A project app
+//     has no share of its own — whoever sees the project sees it. Archived on
+//     its own, it goes back into its project when un-archived (the sidebar if
+//     the project is gone).
 
 import { useCallback, useEffect, useState, type DragEvent as ReactDragEvent } from "react";
 import { AppWindow } from "lucide-react";
@@ -28,10 +30,12 @@ import { MachineChangeMark } from "@/features/machine-changes/MachineChangeMark"
 export interface ProjectAppRowProps {
   app: AppState;
   onOpenApp?: (hostId: number, slug: string, title: string) => void;
+  /** Fired once Archive is confirmed, so every open pane of the app closes. */
+  onArchiveApp?: (hostId: number, slug: string, title: string) => void;
   variant: "mobile" | "desktop";
 }
 
-export function ProjectAppRow({ app, onOpenApp, variant }: ProjectAppRowProps): React.ReactElement {
+export function ProjectAppRow({ app, onOpenApp, onArchiveApp, variant }: ProjectAppRowProps): React.ReactElement {
   const isMobile = variant === "mobile";
   const [imgFailed, setImgFailed] = useState(false);
   const iconUrl = appIconUrl(app.hostId, app.slug, app.iconVersion);
@@ -57,12 +61,13 @@ export function ProjectAppRow({ app, onOpenApp, variant }: ProjectAppRowProps): 
     [app.hostId, app.slug, app.title, app.owner, app.project],
   );
 
-  const menu = buildAppMenuItems(app);
+  const menu = buildAppMenuItems(app, onArchiveApp);
   const items: RowKebabMenuItem[] = [
     ...(isMobile ? [] : [{ ...menu.openInNewWindow, testId: "pv-project-app-kebab-item-open-new-window" }]),
     { ...menu.openStandalone, testId: "pv-project-app-kebab-item-open-standalone" },
     { ...menu.rename, testId: "pv-project-app-kebab-item-rename" },
     { ...buildAppMoveToItem(app, moveProjects), testId: "pv-project-app-kebab-item-move-to" },
+    { ...menu.archive, testId: "pv-project-app-kebab-item-archive" },
   ];
   const kebabContextMenu = useRowKebabContextMenu(items);
   const touch = useRowTouchGestures({ onHold: kebabContextMenu.openAt });

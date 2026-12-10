@@ -36,6 +36,8 @@ export interface AppMenuTarget {
   hostId: string;
   slug: string;
   title: string;
+  /** Set for a project app — Archive's confirm says it leaves its project. */
+  project?: string | null;
 }
 
 /** Opens the app as the only pane of a new Skynet window. null = popup
@@ -246,7 +248,9 @@ export function buildAppMenuItems(
         if (
           !(await kitConfirm({
             title: `Archive "${app.title}"?`,
-            body: "It leaves the sidebar and stops being served. You can't undo this here.",
+            body: app.project
+              ? "It leaves its project and stops being served. You can't undo this here."
+              : "It leaves the sidebar and stops being served. You can't undo this here.",
             confirmLabel: "Archive",
             destructive: true,
           }))

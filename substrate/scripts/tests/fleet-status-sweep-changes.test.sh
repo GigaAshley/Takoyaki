@@ -177,6 +177,15 @@ test_nothing_named_to_people_who_cant_see_it() {
   assert_eq '["ann"]' "$(q "$c" "($of)('c2', 'audience')")" "a new sub-project: whoever sees its parent"
   assert_eq '["ann"]' "$(q "$c" "($of)('r1', 'audience')")" "an archived role, read in the archive"
   assert_eq '["ann"]' "$(q "$c" "($of)('a1', 'audience')")" "an archived app, read in the archive"
+  mkdir -p "$h/fleet/apps-archive/rows"; printf '{"title":"Rows"}' > "$h/fleet/apps-archive/rows/app.json"
+  printf '{"project": "secret", "users": ["ann"]}' > "$h/fleet/apps-archive/rows/.from-project"
+  fc "$h" submit app-unarchive '{"slug":"rows"}' --id a2 --wait 0 >/dev/null
+  mkdir -p "$h/fleet/apps-archive/odd"; printf '{"title":"Odd"}' > "$h/fleet/apps-archive/odd/app.json"
+  printf 'not json' > "$h/fleet/apps-archive/odd/.from-project"
+  fc "$h" submit app-unarchive '{"slug":"odd"}' --id a3 --wait 0 >/dev/null
+  c=$(changes "$h")
+  assert_eq '["ann"]' "$(q "$c" "($of)('a2', 'audience')")" "an archived project app: who could see its project"
+  assert_eq 'false' "$(q "$c" "'bob' in ($of)('a3', 'audience')")" "an unreadable note: nobody"
   assert_eq '["ann"]' "$(q "$c" "($of)('u1', 'card_audience')")" "where it lands, gated"
   rm -rf "$h"
 }

@@ -203,9 +203,9 @@ describe("AppPane bar menu", () => {
 });
 
 
-// A conversation app (goes with its conversation) and a project app (goes with
-// its project) have no Rename… / Archive of their own; every app known to the
-// store has Move to (project-scoped apps).
+// A conversation app (goes with its conversation) has no Rename… / Archive of
+// its own; a project app has both; every app known to the store has Move to
+// (project-scoped apps).
 describe("AppPane bar menu — Move to", () => {
   const convoApp: AppState = {
     hostId: "1",
@@ -242,7 +242,7 @@ describe("AppPane bar menu — Move to", () => {
     ]);
   });
 
-  it("project app: Rename… but no Share or Archive", async () => {
+  it("project app: Rename… and Archive but no Share", async () => {
     const { container } = render(
       <AppPane hostId={1} slug="beds" tabId="t1" isVisible onCloseTab={vi.fn()} />,
     );
@@ -252,7 +252,20 @@ describe("AppPane bar menu — Move to", () => {
       "Rename…",
       "Move to",
       "Close",
+      "Archive",
     ]);
+  });
+
+  it("project app: Archive says it leaves its project, then closes its panes and archives it", async () => {
+    const dialogs = autoAnswerKitDialogs({ confirm: true });
+    const onArchiveApp = vi.fn();
+    const { container } = render(
+      <AppPane hostId={1} slug="beds" tabId="t1" isVisible onArchiveApp={onArchiveApp} />,
+    );
+    clickItem(await openKebab(container), "Archive");
+    await vi.waitFor(() => expect(archiveApp).toHaveBeenCalledWith(1, "beds", expect.any(Function)));
+    expect(onArchiveApp).toHaveBeenCalledWith(1, "beds", "Beds");
+    expect(JSON.stringify(dialogs.calls[0])).toContain("It leaves its project and stops being served.");
   });
 
   it("sidebar app: Move to sits between Rename… and Close", async () => {

@@ -2084,9 +2084,19 @@ def _enumerate_changes(home, projects, app_records):
         if t == "app":
             a = apps.get(n)
             if a is None:
-                # Not in the sidebar now (archived): its own card still says who can see it.
-                card = _read_json_file(os.path.join(home, "fleet", "apps-archive", n, "app.json"))
-                return _finish_audience(_intersect(None, card.get("users") if isinstance(card, dict) else None))
+                # Not in the sidebar now (archived): its own card still says who can see it,
+                # and a former project app's note who could see its project (unreadable = nobody).
+                arch = os.path.join(home, "fleet", "apps-archive", n)
+                card = _read_json_file(os.path.join(arch, "app.json"))
+                audience = _intersect(None, card.get("users") if isinstance(card, dict) else None)
+                if os.path.exists(os.path.join(arch, ".from-project")):
+                    note = _read_json_file(os.path.join(arch, ".from-project"))
+                    users = note.get("users", []) if isinstance(note, dict) else []
+                    if users is not None:
+                        if not (isinstance(users, list) and users):
+                            return [PROJECT_APP_NOBODY]
+                        audience = _intersect(audience, users)
+                return _finish_audience(audience)
             audience = _intersect(None, a.get("users"))
             if a.get("owner"):
                 owner = audience_of({"type": "agent", "name": a["owner"]})

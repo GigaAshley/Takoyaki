@@ -77,7 +77,8 @@ STUB
   cat > "$s/archive-app.sh" <<STUB
 #!/usr/bin/env bash
 printf 'archive-app %s\n' "\$*" >> "$s/calls"
-mkdir -p "$s/fleet/apps-archive"; mv "$s/fleet/apps/\$1" "$s/fleet/apps-archive/\$1"
+[ "\${STUB_ARCHIVE_RC:-0}" = 0 ] || { echo "[archive-app] ERROR: stub refused"; exit 1; }
+mkdir -p "$s/fleet/apps-archive"; mv "\$(bash "$s/app-units.sh" find "\$1")" "$s/fleet/apps-archive/\$1"
 STUB
   cat > "$s/systemctl" <<STUB
 #!/usr/bin/env bash
@@ -577,8 +578,130 @@ test_app_archive() {
   assert_eq done "$(field "$(fc "$s" status p1)" state)" "archived"
   assert_exists "$s/fleet/apps-archive/tally/app.json" "in the archive"
   assert_absent "$s/fleet/apps-archive/tally/.archive-requested" "note dropped"
-  assert_eq project_app "$(field "$(fc "$s" status p2)" code)" "a project's app goes with its project"
+  assert_eq done "$(field "$(fc "$s" status p2)" state)" "a project app archived on its own"
+  assert_eq garden "$(field "$(fc "$s" status p2)" result.project)" "names its project"
+  assert_exists "$s/fleet/apps-archive/beds/app.json" "project app in the archive"
+  assert_absent "$s/fleet/projects/garden/apps/beds" "gone from the project"
+  assert_eq '{"project": "garden", "users": null}' "$(cat "$s/fleet/apps-archive/beds/.from-project")" "its project kept with it"
+  assert_absent "$s/fleet/apps-archive/tally/.from-project" "a sidebar app has no project note"
   assert_eq True "$(field "$(fc "$s" status p3)" result.alreadyArchived)" "second click: already archived"
+  rm -rf "$s"
+}
+
+test_app_archive_refuses_conversation_apps_and_cleans_up_a_failed_try() {
+  local s; s=$(setup)
+  agent "$s" ann ""; app "$s/fleet/identities/ann/apps/notes"
+  project "$s" garden "Garden"; app "$s/fleet/projects/garden/apps/beds"
+  submit "$s" app-archive '{"slug":"notes"}' c1
+  serve_once "$s"
+  assert_eq conversation_app "$(field "$(fc "$s" status c1)" code)" "a conversation app goes with its conversation"
+  submit "$s" app-archive '{"slug":"beds"}' p1
+  STUB_ARCHIVE_RC=1 serve_once "$s"
+  assert_eq archive_failed "$(field "$(fc "$s" status p1)" code)" "archive failed"
+  assert_exists "$s/fleet/projects/garden/apps/beds/app.json" "still in its project"
+  assert_absent "$s/fleet/projects/garden/apps/beds/.from-project" "note taken back"
+  rm -rf "$s"
+}
+
+test_project_app_archive_keeps_who_could_see_the_project() {
+  local s; s=$(setup)
+  project "$s" garden "Garden"; printf -- '---\ndisplayName: Garden\nusers: [ann, bob]\n---\n' > "$s/fleet/projects/garden/project.md"
+  project "$s" beds "Beds" garden; printf -- '---\ndisplayName: Beds\nparent: garden\nusers: [bob, cy]\n---\n' > "$s/fleet/projects/beds/project.md"
+  app "$s/fleet/projects/beds/apps/rows"
+  submit "$s" app-archive '{"slug":"rows"}' p1
+  serve_once "$s"
+  assert_eq '{"project": "beds", "users": ["bob"]}' "$(cat "$s/fleet/apps-archive/rows/.from-project")" "narrowed by every project above"
+  rm -rf "$s"
+}
+
+test_project_app_unarchive_goes_back_to_its_project() {
+  local s; s=$(setup)
+  project "$s" garden "Garden"
+  app "$s/fleet/apps-archive/beds"; printf 'ListenStream=127.0.0.1:9200\n' > "$s/fleet/apps-archive/beds/app-beds.socket.archived"
+  printf '{"project": "garden", "users": null}\n' > "$s/fleet/apps-archive/beds/.from-project"
+  submit "$s" app-unarchive '{"slug":"beds"}' u1
+  serve_once "$s"
+  local u; u=$(fc "$s" status u1)
+  assert_eq done "$(field "$u" state)" "un-archived"
+  assert_eq garden "$(field "$u" result.project)" "back in its project"
+  assert_eq 9200 "$(field "$u" result.port)" "on its old port"
+  assert_exists "$s/fleet/projects/garden/apps/beds/app.json" "folder in the project"
+  assert_absent "$s/fleet/projects/garden/apps/beds/.from-project" "note dropped"
+  assert_absent "$s/fleet/apps/beds" "not in the sidebar"
+  assert_eq None "$(field "$(cat "$s/fleet/projects/garden/apps/beds/app.json")" users)" "no list of its own in a project"
+  grep -q "units restore beds $s/fleet/projects/garden/apps/beds" "$s/calls" || fail "units restored there: $(cat "$s/calls")"
+  rm -rf "$s"
+}
+
+test_project_app_unarchive_without_its_project_goes_to_the_sidebar() {
+  local s; s=$(setup)
+  mkdir -p "$s/fleet/projects/archive/garden"; printf -- '---\ndisplayName: Garden\n---\n' > "$s/fleet/projects/archive/garden/project.md"
+  app "$s/fleet/apps-archive/beds"; printf 'ListenStream=127.0.0.1:9200\n' > "$s/fleet/apps-archive/beds/app-beds.socket.archived"
+  printf '{"project": "garden", "users": ["ann", "bob"]}\n' > "$s/fleet/apps-archive/beds/.from-project"
+  app "$s/fleet/apps-archive/open"; printf 'ListenStream=127.0.0.1:9300\n' > "$s/fleet/apps-archive/open/app-open.socket.archived"
+  printf '{"project": "shed", "users": null}\n' > "$s/fleet/apps-archive/open/.from-project"
+  app "$s/fleet/apps-archive/nobody"; printf 'ListenStream=127.0.0.1:9400\n' > "$s/fleet/apps-archive/nobody/app-nobody.socket.archived"
+  printf '{"project": "shed", "users": []}\n' > "$s/fleet/apps-archive/nobody/.from-project"
+  submit "$s" app-unarchive '{"slug":"beds"}' u1
+  submit "$s" app-unarchive '{"slug":"open"}' u2
+  submit "$s" app-unarchive '{"slug":"nobody"}' u3
+  serve_once "$s"
+  assert_eq done "$(field "$(fc "$s" status u1)" state)" "un-archived"
+  assert_eq None "$(field "$(fc "$s" status u1)" result.project)" "to the sidebar"
+  assert_eq '["ann", "bob"]' "$(field "$(cat "$s/fleet/apps/beds/app.json")" users)" "seen by who could see its project"
+  assert_absent "$s/fleet/apps/beds/.from-project" "note dropped"
+  assert_eq None "$(field "$(cat "$s/fleet/apps/open/app.json")" users)" "an everyone project: no list"
+  assert_eq no_audience "$(field "$(fc "$s" status u3)" code)" "nobody could see it: refused"
+  assert_exists "$s/fleet/apps-archive/nobody/.from-project" "stays archived as it was"
+  rm -rf "$s"
+}
+
+test_project_app_unarchive_never_widens_who_sees_it() {
+  local s; s=$(setup)
+  # A new "garden" seen by more people than the one the app left: the sidebar instead.
+  project "$s" garden "Garden"; printf -- '---\ndisplayName: Garden\nusers: [ann, bob]\n---\n' > "$s/fleet/projects/garden/project.md"
+  app "$s/fleet/apps-archive/beds"; printf 'ListenStream=127.0.0.1:9200\n' > "$s/fleet/apps-archive/beds/app-beds.socket.archived"
+  printf '{"project": "garden", "users": ["ann"]}\n' > "$s/fleet/apps-archive/beds/.from-project"
+  # Its project now seen by fewer people: back in.
+  project "$s" shed "Shed"; printf -- '---\ndisplayName: Shed\nusers: [ann]\n---\n' > "$s/fleet/projects/shed/project.md"
+  app "$s/fleet/apps-archive/pots"; printf 'ListenStream=127.0.0.1:9300\n' > "$s/fleet/apps-archive/pots/app-pots.socket.archived"
+  printf '{"project": "shed", "users": ["ann", "bob"]}\n' > "$s/fleet/apps-archive/pots/.from-project"
+  # A note that can't be read: nobody, so refused.
+  app "$s/fleet/apps-archive/odd"; printf 'ListenStream=127.0.0.1:9400\n' > "$s/fleet/apps-archive/odd/app-odd.socket.archived"
+  printf 'not json\n' > "$s/fleet/apps-archive/odd/.from-project"
+  submit "$s" app-unarchive '{"slug":"beds"}' u1
+  submit "$s" app-unarchive '{"slug":"pots"}' u2
+  submit "$s" app-unarchive '{"slug":"odd"}' u3
+  serve_once "$s"
+  assert_eq None "$(field "$(fc "$s" status u1)" result.project)" "not into the wider project"
+  assert_eq '["ann"]' "$(field "$(cat "$s/fleet/apps/beds/app.json")" users)" "seen by who saw it before"
+  assert_eq shed "$(field "$(fc "$s" status u2)" result.project)" "a narrower project takes it back"
+  assert_eq no_audience "$(field "$(fc "$s" status u3)" code)" "unreadable note refused"
+  assert_exists "$s/fleet/apps-archive/odd" "stays archived"
+  rm -rf "$s"
+}
+
+test_project_app_archive_from_a_project_without_its_file_records_nobody() {
+  local s; s=$(setup)
+  # Its project file gone (hand-deleted): the machine can't tell who saw it.
+  mkdir -p "$s/fleet/projects/garden"
+  app "$s/fleet/projects/garden/apps/beds"
+  submit "$s" app-archive '{"slug":"beds"}' p1
+  serve_once "$s"
+  assert_eq done "$(field "$(fc "$s" status p1)" state)" "archived"
+  assert_eq '{"project": "garden", "users": []}' "$(cat "$s/fleet/apps-archive/beds/.from-project")" "recorded as seen by nobody"
+  rm -rf "$s"
+}
+
+test_project_app_unarchive_refuses_a_live_app_of_the_same_name() {
+  local s; s=$(setup)
+  project "$s" garden "Garden"; project "$s" shed "Shed"; app "$s/fleet/projects/shed/apps/beds"
+  app "$s/fleet/apps-archive/beds"; printf 'ListenStream=127.0.0.1:9200\n' > "$s/fleet/apps-archive/beds/app-beds.socket.archived"
+  printf '{"project": "garden", "users": null}\n' > "$s/fleet/apps-archive/beds/.from-project"
+  submit "$s" app-unarchive '{"slug":"beds"}' u1
+  serve_once "$s"
+  assert_eq name_collision "$(field "$(fc "$s" status u1)" code)" "a live app of that name elsewhere"
+  assert_exists "$s/fleet/apps-archive/beds" "stays archived"
   rm -rf "$s"
 }
 
@@ -1118,6 +1241,13 @@ run_test test_agent_unarchive_is_finished_in_the_background
 run_test test_agent_unarchive_waits_for_an_unfinished_archive
 run_test test_role_and_app_unarchive
 run_test test_app_archive
+run_test test_app_archive_refuses_conversation_apps_and_cleans_up_a_failed_try
+run_test test_project_app_archive_keeps_who_could_see_the_project
+run_test test_project_app_unarchive_goes_back_to_its_project
+run_test test_project_app_unarchive_without_its_project_goes_to_the_sidebar
+run_test test_project_app_unarchive_refuses_a_live_app_of_the_same_name
+run_test test_project_app_unarchive_never_widens_who_sees_it
+run_test test_project_app_archive_from_a_project_without_its_file_records_nobody
 run_test test_group_archives_refused_when_an_agents_slot_is_taken
 run_test test_sleep_sweep_refused_when_the_agent_woke
 run_test test_app_unarchive_start_is_tried_again

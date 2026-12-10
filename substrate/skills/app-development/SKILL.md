@@ -21,7 +21,8 @@ Apps live on your box, on disk. There are three kinds:
   project in the sidebar (below its sub-projects, above its conversations)
   and in the project window's **Apps** tab. Whoever can see the project can
   use them. They outlive every agent in the project and are archived
-  together with the project.
+  together with the project, or on their own; one archived on its own comes
+  back into its project (the sidebar if the project is gone).
 - **Conversation apps** — belong to one conversation (you). They never get a
   sidebar tile. You hand one to the user by linking it in a message, which
   the chat renders as an **app chip**; the conversation's apps are also
@@ -229,15 +230,16 @@ everything else.
   prints an app's folder; `app-units.sh port <slug>` its public port.
 
 - **Archiving an app** — `fleet-change submit app-archive '{"slug":"<slug>"}' --wait 120`.
-  Sidebar apps only. In its turn the front door stashes the app's units
-  inside its folder, stops and removes them, moves `~/fleet/apps/<slug>/` to
-  `~/fleet/apps-archive/<slug>/`, and prints the outcome. This is the
-  default remove path. Users who ask to delete something sometimes change
-  their minds. Conversation and project apps are never archived on their
-  own — they go with the conversation or the project.
+  Sidebar and project apps. In its turn the front door stashes the app's
+  units inside its folder, stops and removes them, moves its folder to
+  `~/fleet/apps-archive/<slug>/` (noting a project app's project), and
+  prints the outcome. This is the default remove path. Users who ask to
+  delete something sometimes change their minds. Conversation apps are
+  never archived on their own — they go with the conversation.
 
 - **Un-archiving an app** — `fleet-change submit app-unarchive '{"slug":"<slug>"}' --wait 120`:
-  the folder goes back from `apps-archive/` to `apps/`, its units are
+  the folder goes back from `apps-archive/` — into its project for a project
+  app whose project still exists, otherwise to `apps/` — its units are
   reinstalled from the stashed copies on its old port, and it starts.
 
 - **`make-icon.sh`** — makes an icon in the house style (see step 8 of
@@ -770,9 +772,10 @@ usable on both.
 their minds. The archive path costs nothing and preserves the option.
 
 Conversation apps are not archived on their own — they are archived with
-the conversation (and come back if it is un-archived). Project apps are
-archived with their project. The front door refuses both; to archive one
-sooner, move it to the sidebar first.
+the conversation (and come back if it is un-archived). The front door
+refuses them; to archive one sooner, move it to the sidebar or a project
+first. Project apps can be archived on their own and come back into their
+project.
 
     fleet-change submit app-archive '{"slug":"<slug>"}' --wait 120
 
@@ -848,9 +851,9 @@ what you're doing — surprises here are worse than a moment of confirmation.
 - About to keep `.may-sleep` on an app with a timer, schedule, poller or
   background job → **stop.** Delete the marker — the work stops while the
   app sleeps.
-- About to archive a conversation or project app on its own, or move an app
-  between folders by hand → **stop.** It goes with its conversation or
-  project; moving it is `fleet-change submit app-move`, when the user asks.
+- About to archive a conversation app on its own, or move an app between
+  folders by hand → **stop.** It goes with its conversation; moving it is
+  `fleet-change submit app-move`, when the user asks.
 - About to `mv app.json.pending app.json` for a new sidebar app before it
   actually works end-to-end → **stop.** Publishing early flashes a
   broken app onto their sidebar. Verify step 7 first.

@@ -21,7 +21,13 @@ vi.mock("@/state/conversation-store", () => ({
   ],
 }));
 
+vi.mock("@/api/apps-archive-api", () => ({
+  archiveApp: vi.fn().mockResolvedValue({ ok: true }),
+}));
+
 import { ProjectAppRow } from "./ProjectAppRow";
+import { archiveApp } from "@/api/apps-archive-api";
+import { autoAnswerKitDialogs, __resetKitDialogsForTests } from "@/components/kit";
 import { PrettyProjectSectionHeader } from "./PrettyProjectSectionHeader";
 import { endAppDrag, getDraggedApp, startAppDrag } from "./app-drag";
 
@@ -53,7 +59,11 @@ function dtStub() {
 }
 
 beforeEach(() => endAppDrag());
-afterEach(() => cleanup());
+afterEach(() => {
+  __resetKitDialogsForTests();
+  cleanup();
+  vi.mocked(archiveApp).mockClear();
+});
 
 describe("ProjectAppRow", () => {
   it("shows the title (and the description as its second line) and opens on click", () => {
@@ -65,13 +75,37 @@ describe("ProjectAppRow", () => {
     expect(onOpenApp).toHaveBeenCalledWith(6, "beds", "Beds");
   });
 
-  it("menu: Open in new tab, Open standalone, Rename…, Move to — no Share or Archive", async () => {
+  it("menu: Open in new tab, Open standalone, Rename…, Move to, Archive — no Share", async () => {
     render(<ProjectAppRow app={app} variant="desktop" />);
     await userEvent.setup().click(screen.getByTestId("pv-project-app-kebab-trigger"));
     const labels = within(screen.getByRole("menu"))
       .getAllByRole("menuitem")
       .map((el) => el.textContent?.trim());
-    expect(labels).toEqual(["Open in new tab", "Open standalone", "Rename…", "Move to"]);
+    expect(labels).toEqual(["Open in new tab", "Open standalone", "Rename…", "Move to", "Archive"]);
+  });
+
+  it("Archive, both confirms accepted: says it leaves its project, closes its panes, archives it", async () => {
+    const dialogs = autoAnswerKitDialogs({ confirm: true });
+    const onArchiveApp = vi.fn();
+    render(<ProjectAppRow app={app} onArchiveApp={onArchiveApp} variant="desktop" />);
+    await userEvent.setup().click(screen.getByTestId("pv-project-app-kebab-trigger"));
+    fireEvent.click(screen.getByTestId("pv-project-app-kebab-item-archive"));
+    await vi.waitFor(() => expect(archiveApp).toHaveBeenCalledWith(6, "beds", expect.any(Function)));
+    expect(onArchiveApp).toHaveBeenCalledWith(6, "beds", "Beds");
+    const confirms = dialogs.calls.filter((c) => c.kind === "confirm");
+    expect(confirms).toHaveLength(2);
+    expect(JSON.stringify(confirms[0])).toContain("It leaves its project and stops being served.");
+  });
+
+  it("Archive declined does nothing", async () => {
+    autoAnswerKitDialogs({ confirm: false });
+    const onArchiveApp = vi.fn();
+    render(<ProjectAppRow app={app} onArchiveApp={onArchiveApp} variant="desktop" />);
+    await userEvent.setup().click(screen.getByTestId("pv-project-app-kebab-trigger"));
+    fireEvent.click(screen.getByTestId("pv-project-app-kebab-item-archive"));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(onArchiveApp).not.toHaveBeenCalled();
+    expect(archiveApp).not.toHaveBeenCalled();
   });
 
   it("drag carries the app-tile payload and holds the app for drop targets", () => {

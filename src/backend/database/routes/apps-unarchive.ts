@@ -1,11 +1,13 @@
 /**
  * POST /apps/:hostId/:slug/unarchive  body: { requestId?: string }
  *
- * Un-archive a sidebar app: a request to the machine's front door
+ * Un-archive an app: a request to the machine's front door
  * (fleet-change app-unarchive), carried out in arrival order with the
  * machine's other changes — the folder moves back and its units are put back
- * on the port it had. Refused when another app now holds that port, or its
- * saved units are missing.
+ * on the port it had. A former project app goes back into its project, or to
+ * the sidebar (seen by who could see the project) when that project is gone.
+ * Refused when another app now holds that port, or its saved units are
+ * missing.
  *
  *   → 200 { ok: true, outcome: "restored" | "pending", requestId }
  *   → 409 { reason: "archive_not_found" | "name_collision" | "refused", message, code }

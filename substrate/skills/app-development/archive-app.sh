@@ -8,13 +8,16 @@
 #      the same port. This is what makes restore stable across archive/restore
 #      cycles.
 #   2. Stop, disable and remove the units (app-units.sh uninstall).
-#   3. Move ~/fleet/apps/<slug>/ to ~/fleet/apps-archive/<slug>/.
+#   3. Move ~/fleet/apps/<slug>/ (or a project app's
+#      ~/fleet/projects/<project>/apps/<slug>/) to ~/fleet/apps-archive/<slug>/.
 #
-# Sidebar apps only. Conversation apps are archived together with their
-# conversation (the agent-supervisor's identity retire path). Run by the
-# machine's front door (fleet-change app-archive), under the create lock. Run
-# any other way (an agent typing it), it hands the archive to the front door
-# and prints the outcome: the same as `fleet-change submit app-archive …`.
+# Sidebar and project apps. The front door notes a project app's project in
+# its folder first, so un-archiving puts it back there. Conversation apps are
+# archived together with their conversation (the agent-supervisor's identity
+# retire path). Run by the machine's front door (fleet-change app-archive),
+# under the create lock. Run any other way (an agent typing it), it hands the
+# archive to the front door and prints the outcome: the same as
+# `fleet-change submit app-archive …`.
 #
 # Refuses if there's already an archived copy at the same slug — that would
 # either indicate a name collision or a botched previous archive. In either
@@ -57,7 +60,7 @@ UNITS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/app-units.sh"
 
 if [ ! -d "$APP_DIR" ] && OWNED_DIR=$(bash "$UNITS" find "$SLUG" 2>/dev/null); then
     case "$OWNED_DIR" in
-        */projects/*) die "'$SLUG' is a project app ($OWNED_DIR). Project apps are archived together with their project — to archive it sooner, move it to the sidebar (fleet-change submit app-move) and archive it there." ;;
+        "$HOME"/fleet/projects/*/apps/"$SLUG") APP_DIR="$OWNED_DIR" ;;
         *) die "'$SLUG' is a conversation app ($OWNED_DIR). Conversation apps are archived together with their conversation — there is no separate archive for them." ;;
     esac
 fi
