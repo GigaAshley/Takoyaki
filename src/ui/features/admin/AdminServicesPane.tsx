@@ -70,21 +70,36 @@ const CODE_WORDS: Record<string, string> = {
   provider_unavailable: "the provider was down or busy",
   provider_rejected: "the provider rejected the key",
   rate_limited: "the provider's rate limit",
+  model_gone: "the provider no longer offers the model (change it under Models)",
   placement_error: "the call couldn't be placed",
   queue_error: "the call couldn't be connected",
   timeout: "took too long",
 };
 const codeWords = (code: string | null) => (code ? (CODE_WORDS[code] ?? code) : "unknown");
 
+/** The Admin → Models entry for a service's model, when it has one. */
+function serviceModelSlot(s: ServiceDetail): string | null | undefined {
+  if (s.name === "image-gen") return "image-service";
+  if (s.name === "agent-phone") return "phone-speech";
+  if (s.name === "stt") {
+    const provider = s.settings.find((x) => x.name === "provider")?.value;
+    return provider ? `stt-${provider}` : null;
+  }
+  return undefined;
+}
+
 export function AdminServicesPane({
   selected,
   onSelect,
+  onOpenModel,
 }: {
   selected: string | null;
   onSelect: (name: string | null) => void;
+  /** Go to Admin → Models (on one model, or its list for null). Absent: no link. */
+  onOpenModel?: (slot: string | null) => void;
 }) {
   return selected ? (
-    <AdminServiceView key={selected} name={selected} onBack={() => onSelect(null)} />
+    <AdminServiceView key={selected} name={selected} onBack={() => onSelect(null)} onOpenModel={onOpenModel} />
   ) : (
     <AdminServicesList onOpen={onSelect} />
   );
@@ -252,7 +267,15 @@ function MachineCredentials({ machines, onChanged }: { machines: MachineCredenti
   );
 }
 
-function AdminServiceView({ name, onBack }: { name: string; onBack: () => void }) {
+function AdminServiceView({
+  name,
+  onBack,
+  onOpenModel,
+}: {
+  name: string;
+  onBack: () => void;
+  onOpenModel?: (slot: string | null) => void;
+}) {
   const [data, setData] = useState<{ keyStore: KeyStoreInfo; service: ServiceDetail } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -303,6 +326,7 @@ function AdminServiceView({ name, onBack }: { name: string; onBack: () => void }
   const now = Date.now();
   // Keys this setup uses, plus any others still set (so they can be removed).
   const keys = s.keys.filter((k) => k.needed || k.isSet);
+  const modelSlot = serviceModelSlot(s);
 
   return (
     <div className="flex flex-col gap-5" data-testid={`admin-service-view-${s.name}`}>
@@ -359,6 +383,20 @@ function AdminServiceView({ name, onBack }: { name: string; onBack: () => void }
               }
             />
           ))}
+        </KitSettingsGroup>
+      )}
+
+      {modelSlot !== undefined && onOpenModel && (
+        <KitSettingsGroup title="Model" data-testid="admin-service-model">
+          <KitSettingsRow
+            label="Which model it uses"
+            description="Set under Models, where it can be changed when the provider retires one."
+            control={
+              <KitButton size="sm" variant="secondary" onClick={() => onOpenModel(modelSlot)} data-testid="admin-service-open-model">
+                Open Models
+              </KitButton>
+            }
+          />
         </KitSettingsGroup>
       )}
 

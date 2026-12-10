@@ -372,6 +372,11 @@ if (process.env.VITEST !== "true") {
       operation: "backend_init_db",
     });
 
+    // Admin → Models: which model each feature uses. Loaded before any
+    // route can call a provider; never throws (defaults on failure).
+    const { loadModelChoices } = await import("./models/choices.js");
+    await loadModelChoices();
+
     // Phase 98 — one-shot voice-value migration.
     // Walks ~/.claude/identities/*/*.md and ~/.claude/roles/*/*.md and
     // clears any voice: frontmatter value matching the old Chatterbox

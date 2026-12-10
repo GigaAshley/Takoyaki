@@ -23,6 +23,7 @@ vi.mock("@/api/voice-api", () => ({
     return new Response(stream, { status: 200 });
   }),
   postSpeak: vi.fn(async () => new Blob([], { type: "audio/wav" })),
+  speakResponseError: async (res: Response) => new Error(`postSpeakStream returned ${res.status}`),
   SAMPLE_PHRASE: "Hi, this is your voice.",
 }));
 

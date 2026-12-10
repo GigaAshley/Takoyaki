@@ -1,4 +1,5 @@
 import { toast } from "sonner";
+import { ModelGoneError, notifyModelGone } from "@/lib/model-gone";
 
 /**
  * Visible notice when a speak button can't speak — the provider is
@@ -7,7 +8,11 @@ import { toast } from "sonner";
  * falls back to another provider, so this notice is how a failing provider
  * shows up.
  */
-export function notifySpeakFailed(status?: number): void {
+export function notifySpeakFailed(status?: number, err?: unknown): void {
+  if (err instanceof ModelGoneError) {
+    notifyModelGone("Couldn't speak this message", { slot: err.slot, message: err.message });
+    return;
+  }
   toast.error("Couldn't speak this message", {
     description:
       status === 503

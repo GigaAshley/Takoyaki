@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { postSpeakStream } from "@/api/voice-api";
+import { postSpeakStream, speakResponseError } from "@/api/voice-api";
 import { noteAppSound } from "@/audio/app-sound-log";
 import { notifySpeakFailed, speakErrorStatus } from "./speak-errors";
 import { createWebAudioStreamPlayer } from "./webAudioStreamPlayer";
@@ -205,7 +205,7 @@ export function useSpeakPlayback(opts: {
           console.error(
             `[tts] fetch-error owner=${tag} status=${response.status} statusText="${response.statusText}"`,
           );
-          throw new Error(`postSpeakStream returned ${response.status}`);
+          throw await speakResponseError(response);
         }
         const start = () => {
           console.info(`[tts] play-attempt owner=${tag} src=stream`);
@@ -260,7 +260,7 @@ export function useSpeakPlayback(opts: {
         if (getCurrentOwner() === owner) {
           clearCurrentPlayer();
           setSpeakState("idle");
-          notifySpeakFailed(speakErrorStatus(err));
+          notifySpeakFailed(speakErrorStatus(err), err);
         }
       }
     },

@@ -110,6 +110,30 @@ vi.mock("@/api/instance-file-api", () => ({
   saveInstanceFile: vi.fn(),
 }));
 
+vi.mock("@/api/admin-models-api", () => ({
+  listAdminModels: vi.fn(async () => [
+    {
+      id: "avatar-image",
+      group: "pictures",
+      groupLabel: "Pictures",
+      label: "Role and agent pictures",
+      provider: "openai",
+      providerLabel: "OpenAI",
+      model: "gpt-image-2.6-flare",
+      source: "default",
+      defaultModel: "gpt-image-2.6-flare",
+      inUse: true,
+      tryUnavailable: null,
+      fixedOptions: null,
+      changedAt: null,
+    },
+  ]),
+  getAdminModelOptions: vi.fn(async () => ({ ok: true, models: ["gpt-image-2.6-flare"], live: true })),
+  setAdminModel: vi.fn(),
+  resetAdminModel: vi.fn(),
+  tryAdminModel: vi.fn(),
+}));
+
 vi.mock("@/features/pretty-view/WorkspaceTab", () => ({
   default: (props: { target: { kind: string }; hostId: number; introCopy?: string }) => (
     <div data-testid="workspace-tab-stub">
@@ -185,10 +209,18 @@ describe("AdminModal — window", () => {
     renderModal();
     await screen.findByTestId("admin-users-pane");
     const nav = screen.getAllByTestId(/^admin-tab-/).map((b) => b.textContent);
-    expect(nav).toEqual(["Users", "Hosts", "Services", "Sign-in", "Instance file", "System"]);
+    expect(nav).toEqual(["Users", "Hosts", "Services", "Models", "Sign-in", "Instance file", "System"]);
     expect(screen.getByTestId("admin-section-hero").textContent).toContain("Users");
     expect(screen.queryByText("Close")).toBeNull();
     expect(screen.queryByText(/Machines/)).toBeNull();
+  });
+
+  it("opened from a 'no longer offered' notice, it lands on that model under Models", async () => {
+    render(<AdminModal open onOpenChange={vi.fn()} currentUserId="me" initialModel="avatar-image" />);
+    expect(await screen.findByTestId("admin-model-view-avatar-image")).toBeTruthy();
+    await userEvent.setup().click(screen.getByTestId("admin-model-back"));
+    expect(await screen.findByTestId("admin-models-list")).toBeTruthy();
+    expect(screen.getByTestId("admin-section-hero").textContent).toContain("Models");
   });
 
   it("a host's Files opens its home folder one level below the host; back and Esc return to the host", async () => {

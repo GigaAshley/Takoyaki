@@ -298,6 +298,7 @@ import {
   takeNewConversationRequest,
 } from "@/lib/new-conversation-request";
 import { RequestedSkillsEditor } from "@/features/pretty-view/RequestedSkillsEditor";
+import { setViewerIsAdmin } from "@/lib/model-gone";
 import type { SignOutReason } from "@/auth/reload-to-sign-in";
 // Phase 11 Plan 03 (user "no settings" lock): SettingsRow import RETIRED
 // alongside AppRail — the entire settings-surface tree dies here.
@@ -481,6 +482,8 @@ export function AppShell({
   // shift when the admin one arrives. adminKnown still waits for the answer.
   const [cachedMe] = useState(() => readMeCache());
   const [isAdmin, setIsAdmin] = useState(() => cachedMe?.isAdmin ?? false);
+  // Notices about a retired model offer admins a way to Admin → Models.
+  useEffect(() => setViewerIsAdmin(isAdmin), [isAdmin]);
   // Whether isAdmin has been answered yet — a restored shell pane waits for it.
   const [adminKnown, setAdminKnown] = useState(false);
   // Sidebar-footer "you" anchor: current username from /users/me. Held here

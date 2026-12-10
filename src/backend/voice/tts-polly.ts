@@ -12,6 +12,8 @@ import { CHUNK_MAX_CHARS } from "./chunk-and-stitch.js";
 import { isAwsAccessDenied } from "./aws-errors.js";
 import { TtsNotConfiguredError } from "./tts-errors.js";
 import type { TtsProvider } from "./tts-provider.js";
+import { modelFor } from "../models/choices.js";
+import { ModelGoneError, isAwsModelGoneError } from "../models/gone.js";
 
 /** AWS exception names that mean "try again shortly". */
 const RETRIABLE_AWS_NAMES = new Set([
@@ -36,11 +38,20 @@ export const pollyTtsProvider: TtsProvider = {
   sampleRate: 16000,
   maxCharsPerRequest: CHUNK_MAX_CHARS,
   defaultVoiceId: "Joanna",
-  model: () => "generative",
+  model: () => modelFor("tts-polly"),
   staticVoices: POLLY_TTS_VOICES,
   listVoices: async () => [...POLLY_TTS_VOICES],
   isOwnVoiceId: (id) => POLLY_VOICE_IDS.has(id),
-  synthesize: (text, voiceId) => synthesizeToPcm(text, voiceId),
+  synthesize: async (text, voiceId) => {
+    const engine = modelFor("tts-polly");
+    try {
+      return await synthesizeToPcm(text, voiceId, engine);
+    } catch (err) {
+      // An engine Amazon no longer offers: say so, and where to change it.
+      if (isAwsModelGoneError(err)) throw new ModelGoneError("tts-polly", engine, err);
+      throw err;
+    }
+  },
   isRetriable: isRetriablePollyError,
   isUnavailable: (err) => err instanceof TtsNotConfiguredError || isAwsAccessDenied(err),
 };

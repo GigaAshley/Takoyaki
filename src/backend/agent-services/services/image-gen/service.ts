@@ -1,6 +1,7 @@
 /**
  * image-gen — generate images from a prompt (optionally editing a reference
- * image) with OpenAI gpt-image-2.6-flare, and hand the PNGs back to the agent.
+ * image) with OpenAI's image model chosen under Admin → Models, and hand
+ * the PNGs back to the agent.
  *
  * Agent side: bin/image-gen (wrapper over fleet-service) and
  * skill/SKILL.md, both in this folder.
@@ -12,7 +13,7 @@
 
 import { z } from "zod";
 import { defineService, fail, ok } from "../../engine/types.js";
-import { callOpenAiImageGen, IMAGE_GEN_MODEL } from "./adapter.js";
+import { callOpenAiImageGen, imageGenModel } from "./adapter.js";
 
 /** OpenAI's own prompt cap for the gpt-image models. */
 export const PROMPT_MAX_LENGTH = 4000;
@@ -20,8 +21,6 @@ export const PROMPT_MAX_LENGTH = 4000;
 /** OpenAI's per-image limit on /images/edits. */
 export const MAX_REF_BYTES = 20 * 1024 * 1024;
 
-// The model lives with the HTTP adapter (single source); re-exported here.
-export { IMAGE_GEN_MODEL } from "./adapter.js";
 const DEFAULT_SIZE = "1024x1024";
 
 export const imageGenInput = z.strictObject({
@@ -48,7 +47,7 @@ export function createImageGenService(
   return defineService({
     name: "image-gen",
     title: "Image generation",
-    description: "Generate images from a prompt with OpenAI gpt-image-2.6-flare",
+    description: "Generate images from a prompt with OpenAI (model set under Admin → Models)",
     input: imageGenInput,
     attachments: {
       ref: {
@@ -63,7 +62,8 @@ export function createImageGenService(
       },
     },
     // A rejected key comes back from the adapter as "unknown" (401).
-    faultCodes: ["provider_unavailable", "rate_limited", "unknown"],
+    // A retired model is the instance's fault too: an admin fixes it in Models.
+    faultCodes: ["provider_unavailable", "rate_limited", "model_gone", "unknown"],
     ttlMs: 5 * 60 * 1000,
     concurrency: 5,
     rateLimitPerMinute: () => imageGenRpmFromEnv(),
@@ -80,7 +80,7 @@ export function createImageGenService(
       return ok(
         {
           size: input.size ?? DEFAULT_SIZE,
-          model: IMAGE_GEN_MODEL,
+          model: imageGenModel(),
           n: result.images.length,
           generation_time_ms: result.generation_time_ms,
         },

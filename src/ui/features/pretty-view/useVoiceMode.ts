@@ -80,7 +80,8 @@
 import { askSpeech, lastAskBody, parseAskBlock } from "./ask/ask-format";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { stampedFetch } from "@/lib/stamped-fetch";
-import { postSpeakStream } from "../../api/voice-api";
+import { postSpeakStream, speakResponseError } from "../../api/voice-api";
+import { ModelGoneError, modelGoneFrom, notifyModelGone, offerAdminModelFix } from "@/lib/model-gone";
 import { playAutoSpeakOff, playAutoSpeakOn } from "../../audio/auto-speak-cue";
 import { createWebAudioStreamPlayer } from "./webAudioStreamPlayer";
 import {
@@ -896,6 +897,10 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
    * server apply its "slash …" command rewrite — only for the first piece of
    * a draft, since that rewrite is anchored at the start of a message.
    */
+  // One "model no longer offered" notice per voice-mode session; the
+  // message itself goes in the "voice mode stopped" line.
+  const goneNotifiedRef = useRef(false);
+  const goneMessageRef = useRef<string | null>(null);
   const transcribeOnce = useCallback(
     async (blob: Blob, withHost: boolean, durationMs: number, timeoutMs: number): Promise<TranscribeAttempt> => {
       const ext = blob.type.includes("webm") ? "webm" : blob.type.includes("mp4") ? "mp4" : blob.type.includes("wav") ? "wav" : "bin";
@@ -924,6 +929,13 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
             // from in front of it (proxy page while it restarts).
             const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
             const fromServer = body !== null && typeof body === "object" && typeof body.error === "string";
+            // The model is gone: retrying can't help; admins are offered the fix once.
+            const gone = modelGoneFrom(body);
+            if (gone) goneMessageRef.current = gone.message;
+            if (gone && !goneNotifiedRef.current) {
+              goneNotifiedRef.current = true;
+              offerAdminModelFix("Couldn't turn your speech into text", gone);
+            }
             console.warn(`[voice-mode] transcribe-not-ok status=${res.status} fromServer=${fromServer} ${tagRef.current}`);
             return fromServer ? { kind: "failed" } : { kind: "unreached" };
           }
@@ -1278,7 +1290,13 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
     // Session over (stopped, or stopped and restarted) — ignore stale pieces.
     if (text === undefined || !activeRef.current || sessionRef.current !== session) return;
     if (text === null) {
-      failDraft(`piece-transcribe-failed pieceId=${piece.id}`, "couldn't transcribe what you said", "couldn't transcribe part of what you said", piece);
+      const why = goneMessageRef.current ? ` (${goneMessageRef.current.replace(/\.$/, "")})` : "";
+      failDraft(
+        `piece-transcribe-failed pieceId=${piece.id}`,
+        `couldn't transcribe what you said${why}`,
+        `couldn't transcribe part of what you said${why}`,
+        piece,
+      );
       return;
     }
     if (failingRef.current) {
@@ -1421,10 +1439,15 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
     // the server never falls back to another one. Reported once per reply
     // whether the failure hits before audio starts or mid-stream.
     let reported = false;
-    const reportFailure = () => {
+    const reportFailure = (err?: unknown) => {
       if (reported || !activeRef.current) return;
       reported = true;
       playCue("error");
+      if (err instanceof ModelGoneError) {
+        setErrorMessage(`Voice mode: ${err.message}`);
+        notifyModelGone("Couldn't speak that reply", { slot: err.slot, message: err.message });
+        return;
+      }
       setErrorMessage("Voice mode: couldn't speak that reply");
     };
     const player = createWebAudioStreamPlayer({
@@ -1458,7 +1481,7 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
           void res.body?.cancel().catch(() => {});
           return finish();
         }
-        if (!res.ok) throw new Error(`postSpeakStream returned ${res.status}`);
+        if (!res.ok) throw await speakResponseError(res);
         await player.play(res);
       } catch (err) {
         // Cancelled by a pause (back in the queue) or ended already (Skip):
@@ -1466,7 +1489,7 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
         if (requeued || finished) return;
         console.error(`[voice-mode] speak-failed errMessage="${err instanceof Error ? err.message : String(err)}" ${tagRef.current}`);
         if (getCurrentOwner() === owner) player.stop();
-        reportFailure();
+        reportFailure(err);
         finish();
       }
     })();
@@ -1732,6 +1755,8 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
     });
     activeRef.current = true;
     sessionRef.current += 1;
+    goneNotifiedRef.current = false;
+    goneMessageRef.current = null;
     piecesRef.current = [];
     failingRef.current = null;
     pieceSpeechRef.current = false;

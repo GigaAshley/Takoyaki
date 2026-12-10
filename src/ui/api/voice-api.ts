@@ -1,5 +1,6 @@
 import { authApi, handleApiError } from "@/main-axios";
 import { stampedFetch } from "@/lib/stamped-fetch";
+import { ModelGoneError, modelGoneFrom } from "@/lib/model-gone";
 
 export const SAMPLE_PHRASE = "Hi, this is your voice.";
 
@@ -22,8 +23,25 @@ export async function postSpeak(text: string, voices?: readonly string[]): Promi
     });
     return response.data as Blob;
   } catch (error) {
+    // A retired model: keep the server's plain message (blob body → JSON).
+    const data = (error as { response?: { data?: unknown } })?.response?.data;
+    if (data instanceof Blob) {
+      const gone = modelGoneFrom(await data.text().then((t) => JSON.parse(t) as unknown).catch(() => null));
+      if (gone) throw new ModelGoneError(gone);
+    }
     handleApiError(error, "speak message");
   }
+}
+
+/**
+ * The error for a failed speak-stream response: a ModelGoneError carrying the
+ * server's plain message when the provider no longer offers the model, else
+ * "postSpeakStream returned <status>" (speakErrorStatus reads it back).
+ */
+export async function speakResponseError(res: Response): Promise<Error> {
+  const body = await res.json().catch(() => null);
+  const gone = modelGoneFrom(body);
+  return gone ? new ModelGoneError(gone) : new Error(`postSpeakStream returned ${res.status}`);
 }
 
 /**

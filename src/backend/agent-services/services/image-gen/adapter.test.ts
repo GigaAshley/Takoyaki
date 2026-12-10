@@ -88,6 +88,7 @@ function makeResponse(opts: {
       return opts.json;
     },
     async text() {
+      if (opts.jsonThrows) return "";
       return typeof opts.json === "string" ? opts.json : JSON.stringify(opts.json);
     },
   } as unknown as Response;

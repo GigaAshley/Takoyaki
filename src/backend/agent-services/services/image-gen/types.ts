@@ -20,5 +20,6 @@ export type FailureReason =
   | "rate_limited"
   | "provider_unavailable"
   | "not_configured"
+  | "model_gone"
   | "malformed"
   | "unknown";

@@ -30,6 +30,7 @@ import { ColorPicker } from "../pickers/ColorPicker";
 import { previewSlugFromPrettyName } from "@/lib/pretty-name-slug-preview";
 import { BORROWABLE_HINT, roleAvatarColor, type LeaveGuard } from "./RolesWindow";
 import { isTouchDeviceNow } from "@/hooks/use-is-touch-device";
+import { ModelGoneError, offerAdminModelFix } from "@/lib/model-gone";
 
 // Every new role gets this voice. Set explicitly rather than by leaving
 // `voice` unset — the omitted-voice fallback is the TTS provider's default,
@@ -160,6 +161,7 @@ export function NewRoleView({
       setPickedId(null);
     } catch (e) {
       setGenError(e instanceof Error ? e.message : "generation failed");
+      if (e instanceof ModelGoneError) offerAdminModelFix("Couldn't make a picture", { slot: e.slot, message: e.message });
     } finally {
       setGenLoading(false);
     }

@@ -14,6 +14,8 @@ import { webmToPcm16k, padPcmToMinDuration, MIN_PCM_DURATION_MS } from "./audio-
 import { isAwsAccessDenied } from "./aws-errors.js";
 import { SttNotConfiguredError } from "./stt-errors.js";
 import type { SttInput, SttProvider } from "./stt-provider.js";
+import { modelFor } from "../models/choices.js";
+import { ModelGoneError, isAwsModelGoneError } from "../models/gone.js";
 
 // --- Retriable Nova Sonic error classification ---
 // Bedrock occasionally returns transient stream errors whose own message
@@ -76,7 +78,14 @@ export const bedrockSttProvider: SttProvider = {
   async transcribe(input: SttInput): Promise<string> {
     const pcm = await transcodeForNovaSonic(input.audio);
     input.signal?.throwIfAborted();
-    return transcribeNovaSonic(pcm, input.signal);
+    const model = modelFor("stt-bedrock");
+    try {
+      return await transcribeNovaSonic(pcm, input.signal, model);
+    } catch (err) {
+      // A model Amazon no longer offers: say so, and where to change it.
+      if (isAwsModelGoneError(err)) throw new ModelGoneError("stt-bedrock", model, err);
+      throw err;
+    }
   },
 
   isRetriable(err: unknown): boolean {

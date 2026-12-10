@@ -41,6 +41,7 @@ import { registerUserPhoneRoutes } from "./user-phone-routes.js";
 import { registerUserTimeZoneRoutes } from "./user-time-zone-routes.js";
 import { getSessionTimeoutHours } from "../../utils/session-timeout.js";
 import { registerServicesAdminRoutes } from "../../agent-services/admin/routes.js";
+import { registerModelsAdminRoutes } from "../../models/routes.js";
 import { registerUserDataAccessRoutes } from "./user-data-access-routes.js";
 import {
   userAvatarUpload,
@@ -2666,6 +2667,7 @@ router.post("/change-username", authenticateJWT, async (req, res) => {
 registerUserAdminRoutes(router, authenticateJWT);
 registerAdminHostsRoutes(router, requireAdmin);
 registerServicesAdminRoutes(router, requireAdmin);
+registerModelsAdminRoutes(router, requireAdmin);
 
 registerUserTotpRoutes(router, {
   authenticateJWT,

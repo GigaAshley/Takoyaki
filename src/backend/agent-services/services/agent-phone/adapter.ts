@@ -41,6 +41,7 @@ import { SttNotConfiguredError } from "../../../voice/stt-errors.js";
 import { loadSttEnv } from "../stt/setup.js";
 import { CALL_LANGUAGE, buildCallTwiml } from "./call-script.js";
 import type { PhoneCallOutcome } from "./types.js";
+import { ModelGoneError } from "../../../models/gone.js";
 
 const TWILIO_API_BASE = "https://api.twilio.com/2010-04-01";
 
@@ -369,6 +370,8 @@ export async function placeCallAndAwait(
   const recording = await waitForReplyRecording(callSid);
   let reply = "";
   let transcribeFailed = false;
+  // Set when the speech-to-text model is gone: the agent is told why.
+  let transcribeGone: string | null = null;
   if (recording?.sid) {
     try {
       const media = await twilio(
@@ -389,6 +392,7 @@ export async function placeCallAndAwait(
       // The provider error can carry a response body; it goes to the log,
       // not to the agent.
       transcribeFailed = true;
+      if (err instanceof ModelGoneError) transcribeGone = err.message;
       systemLogger.warn("phone adapter: reply transcription failed", {
         operation: "phone_twilio_reply_transcribe_failed",
         callSid,
@@ -413,7 +417,9 @@ export async function placeCallAndAwait(
       outcome: "completed",
       transcript: [
         `voice: ${call.openingLine}`,
-        "user: [the reply was recorded but could not be transcribed]",
+        transcribeGone
+          ? `user: [the reply was recorded but could not be transcribed: ${transcribeGone}]`
+          : "user: [the reply was recorded but could not be transcribed]",
         `voice: ${call.receiptLine}`,
       ].join("\n"),
     });

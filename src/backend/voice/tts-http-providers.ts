@@ -11,8 +11,9 @@
  * wrap in the same RIFF header the browser player already parses (the player
  * reads the sample rate from that header, so 24 kHz needs no client change).
  *
- * Uses Node's global fetch (Node ≥ 18); no SDK dependencies. API keys and
- * TTS_MODEL are read at call time so rotating skynet.env + restart is enough.
+ * Uses Node's global fetch (Node ≥ 18); no SDK dependencies. API keys are
+ * read at call time so rotating skynet.env + restart is enough; the model is
+ * read per call from Admin → Models (models/choices.ts).
  *
  * NOTE: unlike Polly, these send message text to a third party. Do not enable
  * them on an instance whose content must stay under an AWS BAA.
@@ -23,6 +24,8 @@ import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { TtsHttpError, TtsNetworkError, TtsNotConfiguredError } from "./tts-errors.js";
 import type { TtsProvider, TtsProviderId, TtsVoice } from "./tts-provider.js";
 import { setStreamTail } from "./tts-stream-tail.js";
+import { modelFor } from "../models/choices.js";
+import { ModelGoneError, isModelGoneResponse } from "../models/gone.js";
 
 /**
  * Time allowed for the provider to START answering (response headers). Not a
@@ -52,10 +55,14 @@ function readApiKey(provider: TtsProviderId, envName: string): string {
   return key;
 }
 
-/** TTS_MODEL applies to the selected provider only; as a backup, a provider uses its default. */
-function modelOr(provider: TtsProviderId, defaultModel: string): string {
+/**
+ * The provider's model: the admin's choice in Admin → Models, else TTS_MODEL
+ * when this is the selected provider (a backup never takes TTS_MODEL), else
+ * the default.
+ */
+export function ttsModel(provider: TtsProviderId): string {
   const selected = (process.env.TTS_PROVIDER ?? "").trim().toLowerCase() === provider;
-  return (selected && process.env.TTS_MODEL?.trim()) || defaultModel;
+  return modelFor(`tts-${provider}`, selected ? process.env.TTS_MODEL : undefined);
 }
 
 /**
@@ -128,11 +135,26 @@ function isUnavailableHttpError(err: unknown): boolean {
   return err.status === 401 || err.status === 402 || err.status === 403 || isQuotaExhausted(err);
 }
 
+/**
+ * A provider's answer that the model itself is gone becomes a ModelGoneError
+ * (plain message + the Admin → Models slot); everything else passes through.
+ */
+async function goneAware<T>(provider: TtsProviderId, run: (model: string) => Promise<T>): Promise<T> {
+  const model = ttsModel(provider);
+  try {
+    return await run(model);
+  } catch (err) {
+    if (err instanceof TtsHttpError && isModelGoneResponse(model, err.status, err.body)) {
+      throw new ModelGoneError(`tts-${provider}`, model, err);
+    }
+    throw err;
+  }
+}
+
 // --- ElevenLabs ---------------------------------------------------------------
 
 /** ElevenLabs voice ids are 20-character alphanumeric codes. */
 const ELEVENLABS_VOICE_ID_RE = /^[A-Za-z0-9]{20}$/;
-const ELEVENLABS_DEFAULT_MODEL = "eleven_multilingual_v2";
 
 /**
  * ElevenLabs names read "Sarah - Mature, Reassuring, Confident"; split the
@@ -170,6 +192,15 @@ async function listElevenLabsVoices(): Promise<TtsVoice[]> {
   return voices;
 }
 
+function synthesizeElevenLabs(text: string, voiceId: string, model: string): Promise<Readable> {
+  return postForAudio(
+    "elevenlabs",
+    `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}/stream?output_format=pcm_24000`,
+    { "xi-api-key": readApiKey("elevenlabs", "ELEVENLABS_API_KEY") },
+    { text, model_id: model },
+  );
+}
+
 export const elevenLabsTtsProvider: TtsProvider = {
   id: "elevenlabs",
   sampleRate: 24000,
@@ -178,16 +209,10 @@ export const elevenLabsTtsProvider: TtsProvider = {
   // "River – Relaxed, Neutral, Informative" — a standard voice, so present
   // on every ElevenLabs account.
   defaultVoiceId: "SAz9YHcvj6GT2YYXdXww",
-  model: () => modelOr("elevenlabs", ELEVENLABS_DEFAULT_MODEL),
+  model: () => ttsModel("elevenlabs"),
   listVoices: listElevenLabsVoices,
   isOwnVoiceId: (id) => ELEVENLABS_VOICE_ID_RE.test(id),
-  synthesize: async (text, voiceId) =>
-    postForAudio(
-      "elevenlabs",
-      `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}/stream?output_format=pcm_24000`,
-      { "xi-api-key": readApiKey("elevenlabs", "ELEVENLABS_API_KEY") },
-      { text, model_id: modelOr("elevenlabs", ELEVENLABS_DEFAULT_MODEL) },
-    ),
+  synthesize: async (text, voiceId) => goneAware("elevenlabs", (model) => synthesizeElevenLabs(text, voiceId, model)),
   isRetriable: isRetriableHttpError,
   isUnavailable: isUnavailableHttpError,
 };
@@ -209,7 +234,6 @@ const GEMINI_VOICES: readonly TtsVoice[] = (
 ).map(([id, description]) => ({ id, name: id, description }));
 
 const GEMINI_VOICE_IDS = new Set(GEMINI_VOICES.map((v) => v.id));
-const GEMINI_DEFAULT_MODEL = "gemini-3.8-flash-tts";
 const GEMINI_SAMPLE_RATE = 24000;
 
 /** Gemini error codes (SSE `error` events) → the HTTP status they'd carry. */
@@ -315,7 +339,7 @@ async function* geminiPcm(body: ReadableStream<Uint8Array>, tail?: GeminiTail): 
  * surfacing those here lets them be retried / handed to the backup before any
  * audio has gone out.
  */
-async function synthesizeGemini(text: string, voiceId: string): Promise<Readable> {
+async function synthesizeGemini(text: string, voiceId: string, model: string): Promise<Readable> {
   // Aborting this ends the whole request, body included: on a first-audio
   // timeout, and when the returned stream is closed early (listener hung up,
   // stall watchdog) so a pending body read never holds the connection open.
@@ -326,7 +350,7 @@ async function synthesizeGemini(text: string, voiceId: string): Promise<Readable
     "https://generativelanguage.googleapis.com/v1beta/interactions",
     { "x-goog-api-key": readApiKey("gemini", "GEMINI_API_KEY") },
     {
-      model: modelOr("gemini", GEMINI_DEFAULT_MODEL),
+      model,
       input: [{ type: "user_input", content: [{ type: "text", text }] }],
       response_format: { type: "audio" },
       generation_config: { speech_config: [{ voice: voiceId }] },
@@ -405,13 +429,25 @@ export const geminiTtsProvider: TtsProvider = {
   // message is split into similar-sized requests.
   maxCharsPerRequest: 4000,
   defaultVoiceId: "Kore",
-  model: () => modelOr("gemini", GEMINI_DEFAULT_MODEL),
+  model: () => ttsModel("gemini"),
   staticVoices: GEMINI_VOICES,
   listVoices: async () => [...GEMINI_VOICES],
   isOwnVoiceId: (id) => GEMINI_VOICE_IDS.has(id),
-  synthesize: synthesizeGemini,
+  synthesize: (text, voiceId) => goneAware("gemini", (model) => synthesizeGemini(text, voiceId, model)),
   isRetriable: isRetriableHttpError,
   // Google rejects a malformed / unknown AIza… key with 400 API_KEY_INVALID.
   isUnavailable: (err) =>
     isUnavailableHttpError(err) || (err instanceof TtsHttpError && err.status === 400 && /API_KEY_INVALID/.test(err.body)),
 };
+
+/**
+ * Speak a few words with a named model and stop at the first audio — Admin →
+ * Models' Try. Throws what a real speak would (TtsHttpError and friends).
+ */
+export async function speakOnceWithModel(provider: "elevenlabs" | "gemini", model: string, text: string): Promise<void> {
+  const stream =
+    provider === "elevenlabs"
+      ? await synthesizeElevenLabs(text, elevenLabsTtsProvider.defaultVoiceId, model)
+      : await synthesizeGemini(text, geminiTtsProvider.defaultVoiceId, model);
+  stream.destroy();
+}

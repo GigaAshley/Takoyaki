@@ -294,6 +294,7 @@ import { searchConversations } from "@/api/conversation-search-api";
 // Phase 115 Plan 115-06 (Task 2): archive API client — invoked by row context
 // menu; archived identities are searchable via the Phase 122 modal.
 import { archiveIdentity } from "@/api/identity-archive-api";
+import { OPEN_ADMIN_MODELS_EVENT } from "@/lib/model-gone";
 // Phase 119 Plan 04 (D-01/D-02/D-03/D-04/D-05): sidebar Apps section. Consumes
 // the useAppTiles() hook (Plan 119-02, backed by the fleet-status app-frame
 // channel) and renders one <AppTile app={...}/> per entry (Plan 119-03) inside
@@ -1143,6 +1144,18 @@ export function PrettyConversationsPanel({
   const [preferencesModalOpen, setPreferencesModalOpen] = useState(false);
   // AdminModal open/closed toggle (sidebar footer shield button, admins only).
   const [adminModalOpen, setAdminModalOpen] = useState(false);
+  // Opened from a "model no longer offered" notice: Admin → Models on that model.
+  const [adminModelSlot, setAdminModelSlot] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isAdmin) return;
+    const onOpenModels = (e: Event) => {
+      const slot = (e as CustomEvent<{ slot?: unknown }>).detail?.slot;
+      setAdminModelSlot(typeof slot === "string" ? slot : null);
+      setAdminModalOpen(true);
+    };
+    window.addEventListener(OPEN_ADMIN_MODELS_EVENT, onOpenModels);
+    return () => window.removeEventListener(OPEN_ADMIN_MODELS_EVENT, onOpenModels);
+  }, [isAdmin]);
 
   // Phase 143 D-09: ArchivedAppsModal open/closed toggle. Opened by the
   // archived-box icon-button on the Apps section header (see header edit below).
@@ -4431,8 +4444,12 @@ export function PrettyConversationsPanel({
       {isAdmin && (
         <AdminModal
           open={adminModalOpen}
-          onOpenChange={setAdminModalOpen}
+          onOpenChange={(next) => {
+            setAdminModalOpen(next);
+            if (!next) setAdminModelSlot(null);
+          }}
           currentUserId={userId}
+          initialModel={adminModelSlot}
         />
       )}
       {/* Phase 122 Plan 03 Task 3 — ConversationSearchModal: portal-mounted

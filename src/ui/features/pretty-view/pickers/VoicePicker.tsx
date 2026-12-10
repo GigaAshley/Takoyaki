@@ -102,7 +102,7 @@ export function VoicePicker({
       // handleApiError already logged; never fail silently (provider down,
       // key revoked, out of credits).
       const status = (err as { status?: unknown })?.status;
-      notifySpeakFailed(typeof status === "number" ? status : 502);
+      notifySpeakFailed(typeof status === "number" ? status : 502, err);
     }
   }
 

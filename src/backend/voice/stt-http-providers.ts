@@ -18,6 +18,8 @@
 
 import { SttHttpError, SttNetworkError, SttNotConfiguredError } from "./stt-errors.js";
 import type { SttInput, SttProvider, SttProviderId } from "./stt-provider.js";
+import { modelFor } from "../models/choices.js";
+import { ModelGoneError, isModelGoneResponse } from "../models/gone.js";
 
 /**
  * Default per-request timeout. The longest dictated clip is ~2 min and batch
@@ -31,7 +33,8 @@ interface HttpProviderSpec {
   id: SttProviderId;
   url: string;
   apiKeyEnv: string;
-  defaultModel: string;
+  /** Admin → Models slot holding this provider's model. */
+  modelSlot: string;
   /** Auth header(s) for the given key. */
   authHeaders(apiKey: string): Record<string, string>;
   /** Provider-specific form fields besides the file. */
@@ -46,15 +49,16 @@ function readApiKey(spec: HttpProviderSpec, env: NodeJS.ProcessEnv): string {
   return key;
 }
 
-async function transcribeOverHttp(spec: HttpProviderSpec, input: SttInput): Promise<string> {
+async function transcribeOverHttp(spec: HttpProviderSpec, input: SttInput, modelOverride?: string): Promise<string> {
   // The caller's setup (the stt agent service passes its own), else the
   // server's settings, which voice uses.
   const env = input.env ?? process.env;
   const apiKey = readApiKey(spec, env);
-  // STT_MODEL names a model of the SELECTED provider; a backup
-  // (STT_FALLBACK_PROVIDER) always uses its own default.
+  // The admin's choice in Admin → Models wins. Else STT_MODEL, which names
+  // a model of the SELECTED provider only; a backup (STT_FALLBACK_PROVIDER)
+  // never takes it.
   const selected = (env.STT_PROVIDER ?? "").trim().toLowerCase() === spec.id;
-  const model = (selected && env.STT_MODEL?.trim()) || spec.defaultModel;
+  const model = modelOverride ?? modelFor(spec.modelSlot, selected ? env.STT_MODEL : undefined);
   const language =
     input.language?.trim() || env.STT_LANGUAGE?.trim() || undefined;
 
@@ -87,7 +91,10 @@ async function transcribeOverHttp(spec: HttpProviderSpec, input: SttInput): Prom
 
   if (!res.ok) {
     const body = (await res.text().catch(() => "")).slice(0, ERROR_BODY_MAX);
-    throw new SttHttpError(spec.id, res.status, body);
+    const httpErr = new SttHttpError(spec.id, res.status, body);
+    // The provider no longer offers this model: say so, and where to change it.
+    if (isModelGoneResponse(model, res.status, body)) throw new ModelGoneError(spec.modelSlot, model, httpErr);
+    throw httpErr;
   }
 
   const json = (await res.json()) as { text?: unknown };
@@ -129,11 +136,11 @@ function makeHttpProvider(spec: HttpProviderSpec): SttProvider {
   };
 }
 
-export const elevenLabsSttProvider = makeHttpProvider({
+const elevenLabsSpec: HttpProviderSpec = {
   id: "elevenlabs",
   url: "https://api.elevenlabs.io/v1/speech-to-text",
   apiKeyEnv: "ELEVENLABS_API_KEY",
-  defaultModel: "scribe_v2",
+  modelSlot: "stt-elevenlabs",
   authHeaders: (apiKey) => ({ "xi-api-key": apiKey }),
   formFields: (model, language) => ({
     model_id: model,
@@ -141,25 +148,27 @@ export const elevenLabsSttProvider = makeHttpProvider({
     tag_audio_events: "false",
     ...(language ? { language_code: language } : {}),
   }),
-});
+};
+export const elevenLabsSttProvider = makeHttpProvider(elevenLabsSpec);
 
-export const mistralSttProvider = makeHttpProvider({
+const mistralSpec: HttpProviderSpec = {
   id: "mistral",
   url: "https://api.mistral.ai/v1/audio/transcriptions",
   apiKeyEnv: "MISTRAL_API_KEY",
-  defaultModel: "voxtral-mini-latest",
+  modelSlot: "stt-mistral",
   authHeaders: (apiKey) => ({ Authorization: `Bearer ${apiKey}` }),
   formFields: (model, language) => ({
     model,
     ...(language ? { language } : {}),
   }),
-});
+};
+export const mistralSttProvider = makeHttpProvider(mistralSpec);
 
-export const groqSttProvider = makeHttpProvider({
+const groqSpec: HttpProviderSpec = {
   id: "groq",
   url: "https://api.groq.com/openai/v1/audio/transcriptions",
   apiKeyEnv: "GROQ_API_KEY",
-  defaultModel: "whisper-large-v3-turbo",
+  modelSlot: "stt-groq",
   authHeaders: (apiKey) => ({ Authorization: `Bearer ${apiKey}` }),
   formFields: (model, language) => ({
     model,
@@ -167,4 +176,16 @@ export const groqSttProvider = makeHttpProvider({
     temperature: "0",
     ...(language ? { language } : {}),
   }),
-});
+};
+export const groqSttProvider = makeHttpProvider(groqSpec);
+
+const HTTP_SPECS = { elevenlabs: elevenLabsSpec, mistral: mistralSpec, groq: groqSpec } as const;
+
+/** One transcription with a named model, for Admin → Models' Try. */
+export function transcribeWithModel(
+  provider: keyof typeof HTTP_SPECS,
+  model: string,
+  input: SttInput,
+): Promise<string> {
+  return transcribeOverHttp(HTTP_SPECS[provider], input, model);
+}

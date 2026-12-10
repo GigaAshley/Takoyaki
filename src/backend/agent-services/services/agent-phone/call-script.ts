@@ -28,6 +28,8 @@
  * dead air, one in the last minute none. A webhook would avoid that.
  */
 
+import { modelFor } from "../../../models/choices.js";
+
 /** Twilio <Say> voice: a Google Chirp3-HD generative voice. */
 export const CALL_VOICE = "Google.en-US-Chirp3-HD-Aoede";
 
@@ -75,6 +77,11 @@ export function escapeXml(text: string): string {
     .replace(/>/g, "&gt;");
 }
 
+/** escapeXml plus quotes, for a value inside an attribute. */
+function escapeXmlAttr(text: string): string {
+  return escapeXml(text).replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+}
+
 /** "Hi, this is <caller>. <message>" — spoken on pickup. */
 export function buildOpeningLine(callerName: string, message: string): string {
   return `Hi, this is ${flatten(callerName)}. ${flatten(message)}`;
@@ -87,7 +94,7 @@ export function buildReceiptLine(): string {
 
 /** One reply window: ends after a pause in speech or any keypad press. */
 function replyGather(startTimeoutSec: number): string {
-  return `<Gather input="speech dtmf" numDigits="1" speechTimeout="${REPLY_PAUSE_SEC}" timeout="${startTimeoutSec}" speechModel="googlev2_telephony" language="${CALL_LANGUAGE}"/>`;
+  return `<Gather input="speech dtmf" numDigits="1" speechTimeout="${REPLY_PAUSE_SEC}" timeout="${startTimeoutSec}" speechModel="${escapeXmlAttr(modelFor("phone-speech"))}" language="${CALL_LANGUAGE}"/>`;
 }
 
 /** The whole call as TwiML. */

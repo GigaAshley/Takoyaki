@@ -39,7 +39,9 @@ const UPDATE_STATUS_TEXT: Record<string, string> = {
   update_check_disabled: "Not checked",
 };
 
-export function AdminSystemPane() {
+export function AdminSystemPane({
+  onOpenModels,
+}: { onOpenModels?: () => void } = {}) {
   const [version, setVersion] = useState<VersionState | null>(null);
   const [checking, setChecking] = useState(false);
   const [versionError, setVersionError] = useState<string | null>(null);
@@ -281,6 +283,24 @@ export function AdminSystemPane() {
             />
           </KitSettingsGroup>
         </div>
+        {onOpenModels && (
+          <KitSettingsGroup data-testid="admin-system-voice-models">
+            <KitSettingsRow
+              label="Models"
+              description="Which model each voice service uses is set under Models."
+              control={
+                <KitButton
+                  size="sm"
+                  variant="secondary"
+                  onClick={onOpenModels}
+                  data-testid="admin-system-open-models"
+                >
+                  Open Models
+                </KitButton>
+              }
+            />
+          </KitSettingsGroup>
+        )}
         {ttsError && (
           <KitBanner tone="danger" data-testid="admin-system-tts-error">
             {ttsError}

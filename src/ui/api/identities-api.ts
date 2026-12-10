@@ -5,6 +5,7 @@ import { stampedFetch } from "@/lib/stamped-fetch";
 import { CLIENT_BUILD_ID } from "@/lib/client-build-id";
 import { BIRTH_ATTACHMENT_CONTENT_TYPE } from "@/api/pretty-view-upload-protocol";
 import { getSkewLockedSnapshot, lockSkewedSession } from "@/state/skew-lock-store";
+import { ModelGoneError, modelGoneFrom } from "@/lib/model-gone";
 
 export interface Identity {
   identityKey: string;
@@ -269,7 +270,7 @@ export async function postGenerateAvatarBatch(input: {
   try {
     // Patch #314: per-call timeout override. Default authApi timeout is
     // 30s but this endpoint runs an LLM archetype draft (up to 30s) THEN
-    // 3 parallel gpt-image-2.6-flare renders (up to 60s each). Wall time can
+    // 3 parallel picture renders (up to 60s each). Wall time can
     // legitimately reach ~90s; matching the nginx location's
     // proxy_read_timeout 120s gives headroom without changing the
     // global default. Do NOT bump the global timeout — every other
@@ -279,6 +280,10 @@ export async function postGenerateAvatarBatch(input: {
     });
     return (response.data as { candidates: AvatarCandidate[] }).candidates;
   } catch (error) {
+    // A retired model: keep the server's plain message (the shared handler
+    // would turn the 502 into a generic server error).
+    const gone = modelGoneFrom((error as { response?: { data?: unknown } })?.response?.data);
+    if (gone) throw new ModelGoneError(gone);
     handleApiError(error, "generate avatars");
   }
 }

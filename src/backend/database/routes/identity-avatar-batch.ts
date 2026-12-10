@@ -39,7 +39,8 @@ import { systemLogger } from "../../utils/logger.js";
 import { multipartOriginGuard } from "../../utils/multipart-origin-guard.js";
 import { loadBrandingConfig } from "../../branding/branding-config-loader.js";
 import type { AuthenticatedRequest } from "../../../types/index.js";
-import { IMAGE_GEN_MODEL } from "../../agent-services/services/image-gen/adapter.js";
+import { modelFor } from "../../models/choices.js";
+import { isModelGoneResponse, modelGoneMessage } from "../../models/gone.js";
 
 const router = express.Router();
 
@@ -312,7 +313,8 @@ export interface AvatarSeed {
 
 export type GenerateAvatarImagesResult =
   | { ok: true; images: Array<{ bytes: Buffer; mime: string }> }
-  | { ok: false; status: 502 | 503; error: string };
+  /** `goneSlot`: the provider no longer offers that Admin → Models slot's model. */
+  | { ok: false; status: 502 | 503; error: string; goneSlot?: string };
 
 const GENERATION_FAILED: GenerateAvatarImagesResult = {
   ok: false,
@@ -320,16 +322,29 @@ const GENERATION_FAILED: GenerateAvatarImagesResult = {
   error: "avatar generation failed",
 };
 
-/** Logs why a step failed (callers only see GENERATION_FAILED), then returns it. */
-function generationFailed(step: "draft" | "render" | "gamma", detail: string): GenerateAvatarImagesResult {
+/**
+ * Logs why a step failed, then returns the generic failure — or, when the
+ * provider said the step's model doesn't exist, the plain "no longer
+ * offered" message naming the Admin → Models slot to change.
+ */
+function generationFailed(
+  step: "draft" | "render" | "gamma",
+  detail: string,
+  model?: string,
+  goneSlot?: string,
+): GenerateAvatarImagesResult {
   systemLogger.warn("avatar generation: step failed", {
-    operation: "avatar_generation_step_failed",
+    operation: goneSlot ? "avatar_generation_model_gone" : "avatar_generation_step_failed",
     step,
-    model: step === "render" ? IMAGE_GEN_MODEL : step === "draft" ? "gpt-5.4-mini" : undefined,
+    model,
     detail: detail.slice(0, 500),
   });
+  if (goneSlot) return { ok: false, status: 502, error: modelGoneMessage(goneSlot), goneSlot };
   return GENERATION_FAILED;
 }
+
+/** A render the provider refused because the model doesn't exist. */
+class AvatarModelGone extends Error {}
 
 const errMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
@@ -361,6 +376,9 @@ export async function generateAvatarImages(
     return { ok: false, status: 503, error: "avatar generation misconfigured" };
   }
   const gammaValue = branding.avatarGammaDefault;
+  // Read once per request, so every image in a batch uses the same models.
+  const drafterModel = modelFor("avatar-drafter");
+  const imageModel = modelFor("avatar-image");
 
   // ------------------------------------------------------------------
   // Step 1: LLM archetype draft (called ONCE per request)
@@ -380,7 +398,7 @@ export async function generateAvatarImages(
           Authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify({
-          model: "gpt-5.4-mini",
+          model: drafterModel,
           messages: [
             { role: "system", content: directorSpec },
             {
@@ -394,7 +412,8 @@ export async function generateAvatarImages(
 
       if (!archRes.ok) {
         const body = await archRes.text().catch(() => "");
-        return generationFailed("draft", `HTTP ${archRes.status}: ${body}`);
+        const gone = isModelGoneResponse(drafterModel, archRes.status, body);
+        return generationFailed("draft", `HTTP ${archRes.status}: ${body}`, drafterModel, gone ? "avatar-drafter" : undefined);
       }
 
       const archData = (await archRes.json()) as {
@@ -408,7 +427,7 @@ export async function generateAvatarImages(
       clearTimeout(archTimeout);
     }
   } catch (err) {
-    return generationFailed("draft", errMessage(err));
+    return generationFailed("draft", errMessage(err), drafterModel);
   }
 
   // ------------------------------------------------------------------
@@ -428,7 +447,7 @@ export async function generateAvatarImages(
             Authorization: `Bearer ${apiKey}`,
           },
           body: JSON.stringify({
-            model: IMAGE_GEN_MODEL,
+            model: imageModel,
             prompt: draftedPrompt,
             n: 1,
             size: "1024x1024",
@@ -443,7 +462,8 @@ export async function generateAvatarImages(
         try {
           if (!imgRes.ok) {
             const body = await imgRes.text().catch(() => "");
-            throw new Error(`image-gen non-2xx: ${imgRes.status}: ${body}`);
+            const detail = `image-gen non-2xx: ${imgRes.status}: ${body}`;
+            throw isModelGoneResponse(imageModel, imgRes.status, body) ? new AvatarModelGone(detail) : new Error(detail);
           }
           const imgData = (await imgRes.json()) as { data: Array<{ b64_json: string }> };
           return imgData.data[0].b64_json;
@@ -454,7 +474,7 @@ export async function generateAvatarImages(
     );
     b64Results = imageGenResults;
   } catch (err) {
-    return generationFailed("render", errMessage(err));
+    return generationFailed("render", errMessage(err), imageModel, err instanceof AvatarModelGone ? "avatar-image" : undefined);
   }
 
   // ------------------------------------------------------------------
@@ -528,7 +548,10 @@ router.post(
       colorHue: paletteHue,
     });
     if (generated.ok === false) {
-      res.status(generated.status).json({ error: generated.error });
+      res.status(generated.status).json({
+        error: generated.error,
+        ...(generated.goneSlot ? { reason: "model_gone", slot: generated.goneSlot, message: generated.error } : {}),
+      });
       return;
     }
     const gammaCorrected = generated.images;

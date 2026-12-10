@@ -1,7 +1,7 @@
 /**
  * agent-services/services/image-gen/adapter.ts
  *
- * OpenAI gpt-image HTTP adapter (model: IMAGE_GEN_MODEL) for the image-gen agent service
+ * OpenAI gpt-image HTTP adapter (model: imageGenModel(), Admin → Models) for the image-gen agent service
  * (D-25, D-26). Wraps a raw `fetch` call — no `openai` npm SDK dep, matching
  * the existing avatar-batch route convention
  * (src/backend/database/routes/identity-avatar-batch.ts:378-410).
@@ -32,12 +32,16 @@
  *   - NEVER logs the Authorization header or the OPENAI_API_KEY value in any
  *     code path (T-116-01-01 mitigation, V13).
  *
- * Model: locked to IMAGE_GEN_MODEL per D-26. Not exposed to the caller — the
- * request parser has no `model` key in KNOWN_KEYS so no smuggle path exists.
+ * Model: the admin's choice under Admin → Models (D-26: never the caller's) —
+ * the request parser has no `model` key in KNOWN_KEYS so no smuggle path
+ * exists. A 400/404 saying the model doesn't exist → model_gone, with the
+ * plain message naming where an admin changes it.
  */
 
 import { systemLogger } from "../../../utils/logger.js";
 import type { FailureReason, ImageGenRequestBody } from "./types.js";
+import { modelFor } from "../../../models/choices.js";
+import { isModelGoneResponse, modelGoneMessage } from "../../../models/gone.js";
 
 /**
  * Adapter timeout — matches identity-avatar-batch.ts:56 IMAGE_GEN_TIMEOUT_MS
@@ -53,16 +57,11 @@ const OPENAI_GENERATIONS_URL = "https://api.openai.com/v1/images/generations";
 const OPENAI_EDITS_URL = "https://api.openai.com/v1/images/edits";
 
 /**
- * OpenAI model. Locked to IMAGE_GEN_MODEL per D-26 — do NOT accept a
- * caller-supplied model.
+ * The model in effect: chosen under Admin → Models (slot "image-service"),
+ * read per call so a change applies at once. Never caller-supplied (D-26).
  */
-// gpt-image-1 and gpt-image-1.5 are both retired for image requests by
-// OpenAI (400 "The model '…' does not exist."). gpt-image-2.6-flare takes
-// the same generations + edits parameters and renders a high-quality 1024px
-// image in ~6s. (gpt-image-2 took ~78s at high quality — past the 60s
-// timeout; gpt-image-2.6-sunburst ~30s.)
-export const IMAGE_GEN_MODEL = "gpt-image-2.6-flare";
-const OPENAI_MODEL = IMAGE_GEN_MODEL;
+export const imageGenModel = (): string => modelFor(IMAGE_SERVICE_SLOT);
+const IMAGE_SERVICE_SLOT = "image-service";
 
 /**
  * Parse an RFC 7231 §7.1.3 Retry-After header value. The header may carry
@@ -133,9 +132,9 @@ interface OpenAiErrorResponse {
  * OpenAI's benefit — some providers use the filename to sniff the file
  * type). Other passthrough fields (n, size, quality) are added if present.
  */
-function buildMultipartEditBody(body: ImageGenRequestBody, refImage: Buffer): FormData {
+function buildMultipartEditBody(body: ImageGenRequestBody, refImage: Buffer, model: string): FormData {
   const fd = new FormData();
-  fd.append("model", OPENAI_MODEL);
+  fd.append("model", model);
   fd.append("prompt", body.prompt);
 
   // Extract extension from body.ref (parser guarantees the shape).
@@ -188,6 +187,7 @@ export async function callOpenAiImageGen(
   });
 
   const start = Date.now();
+  const model = imageGenModel();
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), IMAGE_GEN_TIMEOUT_MS);
 
@@ -204,11 +204,11 @@ export async function callOpenAiImageGen(
     // backend's ES2023-only lib set).
     let requestBody: string | FormData;
     if (refImage !== undefined) {
-      requestBody = buildMultipartEditBody(body, refImage);
+      requestBody = buildMultipartEditBody(body, refImage, model);
     } else {
       headers["Content-Type"] = "application/json";
       requestBody = JSON.stringify({
-        model: OPENAI_MODEL,
+        model,
         prompt: body.prompt,
         ...(body.n !== undefined ? { n: body.n } : {}),
         ...(body.size !== undefined ? { size: body.size } : {}),
@@ -271,10 +271,28 @@ export async function callOpenAiImageGen(
       });
       return { ok: false, reason: "provider_unavailable" };
     }
-    if (res.status === 400) {
+    if (res.status === 400 || res.status === 404) {
+      const text = (await res.text().catch(() => "")) ?? "";
+      if (isModelGoneResponse(model, res.status, text)) {
+        systemLogger.warn("image-gen adapter: model no longer offered", {
+          operation: "image_gen_openai_model_gone",
+          status: res.status,
+          model,
+          body: text.replace(/\s+/g, " ").slice(0, 300),
+        });
+        return { ok: false, reason: "model_gone", message: modelGoneMessage(IMAGE_SERVICE_SLOT) };
+      }
+      if (res.status === 404) {
+        systemLogger.warn("image-gen adapter: openai non-2xx", {
+          operation: "image_gen_openai_non_2xx",
+          status: 404,
+          reason: "unknown",
+        });
+        return { ok: false, reason: "unknown", message: "status 404" };
+      }
       let err: OpenAiErrorResponse = {};
       try {
-        err = (await res.json()) as OpenAiErrorResponse;
+        err = JSON.parse(text) as OpenAiErrorResponse;
       } catch {
         // Malformed error-JSON body — fall through to generic bad-request.
       }

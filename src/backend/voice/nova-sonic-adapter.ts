@@ -10,9 +10,9 @@
  *
  * Locked design decisions (from 109-CONTEXT.md — do NOT deviate):
  *
- * - **D-PROV: Default model `amazon.nova-2-sonic-v1:0` (Nova 2 Sonic).** The
- *   v1 fallback `amazon.nova-sonic-v1:0` is documented here as a one-line
- *   change path if v2 becomes unavailable — it is NOT a runtime flag.
+ * - **D-PROV: Default model `amazon.nova-2-sonic-v1:0` (Nova 2 Sonic).** An
+ *   admin can switch it (e.g. to v1, `amazon.nova-sonic-v1:0`) under
+ *   Admin → Models if v2 becomes unavailable.
  *
  * - **D-SDK: `@aws-sdk/client-bedrock-runtime` at ≥ 3.784.0.** Earlier
  *   versions do not expose `InvokeModelWithBidirectionalStreamCommand`.
@@ -88,6 +88,7 @@ import {
 } from "@aws-sdk/client-bedrock-runtime";
 import { NodeHttp2Handler } from "@smithy/node-http-handler";
 import { databaseLogger } from "../utils/logger.js";
+import { modelFor } from "../models/choices.js";
 
 // ---------------------------------------------------------------------------
 // Audio contract constants
@@ -108,10 +109,10 @@ const PACE_MS = 12;
 // ---------------------------------------------------------------------------
 
 /**
- * Default model: Nova 2 Sonic (Dec 2025, Amazon flagship).
- * Fallback (one-line change if v2 unavailable): `'amazon.nova-sonic-v1:0'`
+ * The model: Nova 2 Sonic by default; an admin can switch it (e.g. to
+ * `amazon.nova-sonic-v1:0`) under Admin → Models, slot "stt-bedrock".
  */
-const MODEL_ID = "amazon.nova-2-sonic-v1:0";
+const modelId = (): string => modelFor("stt-bedrock");
 
 // ---------------------------------------------------------------------------
 // System prompt (D-PROMPT — transcription-only nudge)
@@ -175,10 +176,15 @@ function frame(event: object): { chunk: { bytes: Uint8Array } } {
  *   throttling, network). Upstream `voice.ts` classifies via `isAwsAccessDenied`
  *   from `aws-errors.ts`.
  *
- * Fallback model (one-line change if v2 becomes unavailable):
- *   change `MODEL_ID` constant to `'amazon.nova-sonic-v1:0'` (Nova Sonic v1).
+ * Fallback model if v2 becomes unavailable: an admin picks
+ *   `amazon.nova-sonic-v1:0` under Admin → Models.
  */
-export async function transcribeNovaSonic(pcmBuffer: Buffer, signal?: AbortSignal): Promise<string> {
+export async function transcribeNovaSonic(
+  pcmBuffer: Buffer,
+  signal?: AbortSignal,
+  /** The model; Admin → Models' choice unless a caller (Try) names one. */
+  model: string = modelId(),
+): Promise<string> {
   // Per-session identifiers. Nova Sonic requires `promptName` on promptStart /
   // contentStart / contentEnd / textInput / audioInput / promptEnd events,
   // and `contentName` on every content-scoped event. Server maps promptName →
@@ -346,7 +352,7 @@ export async function transcribeNovaSonic(pcmBuffer: Buffer, signal?: AbortSigna
   // or the deadline passed) — the SDK tears the stream down.
   const response = await client.send(
     new InvokeModelWithBidirectionalStreamCommand({
-      modelId: MODEL_ID,
+      modelId: model,
       body: generateEvents(),
     }),
     signal ? { abortSignal: signal } : {},

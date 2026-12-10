@@ -10,11 +10,10 @@
  *
  * Locked design decisions (from 98-CONTEXT.md — do NOT deviate):
  *
- * - **Engine locked to `generative`** (D-Provider-choice). user A/B'd
- *   generative vs neural against her local rig during exploration and
- *   picked generative flat: "yeah, definitely generative, because it
- *   sounded way better." No per-identity engine toggle, no user-facing
- *   engine picker. Callers of this module CANNOT override the engine.
+ * - **Engine defaults to `generative`** (D-Provider-choice): it A/B'd
+ *   clearly better than neural. No per-identity engine toggle and no
+ *   picker for users; an admin can switch the instance's engine under
+ *   Admin → Models (slot "tts-polly") when Amazon retires one.
  *
  * - **Output format locked to `pcm` @ 16000 Hz mono 16-bit LE.** This is
  *   the ONE Polly output format that matches what the shipped client-side
@@ -76,9 +75,11 @@
 import {
   PollyClient,
   SynthesizeSpeechCommand,
+  type Engine,
   type VoiceId,
 } from "@aws-sdk/client-polly";
 import { Readable } from "node:stream";
+import { modelFor } from "../models/choices.js";
 
 /**
  * Module-level PollyClient singleton. Constructed exactly ONCE at module
@@ -90,7 +91,8 @@ const pollyClient = new PollyClient({ region: "us-east-1" });
 
 /**
  * Synthesize `text` as PCM audio (signed 16-bit little-endian, mono, 16 kHz)
- * using Polly's generative engine and the given `voiceId`.
+ * using the engine chosen under Admin → Models (generative by default) and
+ * the given `voiceId`.
  *
  * @param text - Plain text to speak. Caller must ensure length is under the
  *   safe billing ceiling (2900 chars) — see the caller-contract note in the
@@ -111,10 +113,12 @@ const pollyClient = new PollyClient({ region: "us-east-1" });
 export async function synthesizeToPcm(
   text: string,
   voiceId: string,
+  /** The engine; Admin → Models' choice unless a caller (Try) names one. */
+  engine: string = modelFor("tts-polly"),
 ): Promise<Readable> {
   const cmd = new SynthesizeSpeechCommand({
     Text: text,
-    Engine: "generative",
+    Engine: engine as Engine,
     OutputFormat: "pcm",
     SampleRate: "16000",
     VoiceId: voiceId as VoiceId,

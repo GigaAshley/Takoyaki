@@ -278,7 +278,7 @@ describe("handleTranscribe (Amazon Nova Sonic on Bedrock)", () => {
     expect(vi.mocked(transcribeNovaSonic)).toHaveBeenCalledTimes(1);
     // transcribeNovaSonic receives the buffer returned by webmToPcm16k.
     const pcmBuf = await vi.mocked(webmToPcm16k).mock.results[0]?.value;
-    expect(vi.mocked(transcribeNovaSonic)).toHaveBeenCalledWith(pcmBuf, expect.any(AbortSignal));
+    expect(vi.mocked(transcribeNovaSonic)).toHaveBeenCalledWith(pcmBuf, expect.any(AbortSignal), "amazon.nova-2-sonic-v1:0");
   });
 
   it("returns 400 when req.file is missing", async () => {
@@ -344,6 +344,27 @@ describe("handleTranscribe (Amazon Nova Sonic on Bedrock)", () => {
     const body = res._body as { error: string; status: number };
     expect(body.status).toBe(502);
     expect(typeof body.error).toBe("string");
+  });
+
+  it("answers a retired Nova Sonic model with the plain message and the model to change", async () => {
+    const audioBytes = Buffer.from("raw webm");
+    const req = makeReq({ buffer: audioBytes, mimetype: "audio/webm", size: audioBytes.length });
+    const res = makeRes();
+    vi.mocked(transcribeNovaSonic).mockRejectedValueOnce(
+      Object.assign(new Error("The provided model identifier is invalid."), { name: "ValidationException" }),
+    );
+
+    await handleTranscribe(
+      req as unknown as import("express").Request,
+      res as unknown as import("express").Response,
+    );
+
+    expect(res._status).toBe(502);
+    expect(res._body).toMatchObject({
+      reason: "model_gone",
+      slot: "stt-bedrock",
+      message: expect.stringContaining("An admin can change it under Models"),
+    });
   });
 
   it("gives up with a 502 once the overall voice limit passes, never hanging past it", async () => {
@@ -804,6 +825,22 @@ describe("handleSpeak (AWS Polly SynthesizeSpeech, non-streaming)", () => {
     const body = res._body as { error: string; status: number };
     expect(body.error).toBe("voice TTS unavailable");
     expect(body.status).toBe(503);
+  });
+
+  it("answers a Polly engine Amazon no longer offers with the plain message", async () => {
+    const req = makeSpeakReq({ text: "hello", voice: "Joanna" });
+    const res = makeRes();
+    pollySendMock.mockRejectedValueOnce(
+      Object.assign(new Error("This voice does not support the selected engine"), { name: "EngineNotSupportedException" }),
+    );
+
+    await handleSpeak(
+      req as unknown as import("express").Request,
+      res as unknown as import("express").Response,
+    );
+
+    expect(res._status).toBe(502);
+    expect(res._body).toMatchObject({ reason: "model_gone", slot: "tts-polly" });
   });
 
   it("returns 502 when Polly throws a generic (non-AccessDenied) error", async () => {

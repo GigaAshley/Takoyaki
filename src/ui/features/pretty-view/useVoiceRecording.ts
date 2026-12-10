@@ -62,6 +62,7 @@ import {
   type MicLevelMonitor,
   type MicLevelSummary,
 } from "./mic-level-monitor";
+import { modelGoneFrom, offerAdminModelFix } from "@/lib/model-gone";
 
 /** Mic constraints for dictation — see start(). */
 export const DICTATION_AUDIO: MediaStreamConstraints = { audio: { echoCancellation: false } };
@@ -351,6 +352,8 @@ export function useVoiceRecording(
       try {
         const body = (await res.json()) as { message?: unknown };
         if (typeof body.message === "string" && body.message) serverMessage = body.message;
+        const gone = modelGoneFrom(body);
+        if (gone) offerAdminModelFix("Couldn't turn your speech into text", gone);
       } catch {
         // Non-JSON error body — fall back to the status code.
       }
