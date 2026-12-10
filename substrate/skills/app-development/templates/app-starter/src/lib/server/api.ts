@@ -47,11 +47,16 @@ export function endpoint<
             const query = spec.query ? parse(spec.query, Object.fromEntries(event.url.searchParams), 'query') : undefined;
             let body: unknown;
             if (spec.body) {
+                // An empty body reaches the schema as undefined, so a route
+                // whose body is .optional() can be called with no body at all.
+                const text = await event.request.text();
                 let raw: unknown;
-                try {
-                    raw = await event.request.json();
-                } catch {
-                    throw new ApiError(400, 'request body must be JSON');
+                if (text.trim()) {
+                    try {
+                        raw = JSON.parse(text);
+                    } catch {
+                        throw new ApiError(400, 'request body must be JSON');
+                    }
                 }
                 body = parse(spec.body, raw, 'body');
             }

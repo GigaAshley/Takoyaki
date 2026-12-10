@@ -72,7 +72,7 @@ function build() {
                 ...(spec.description && { description: spec.description }),
                 ...(parameters.length && { parameters }),
                 ...(spec.body && {
-                    requestBody: { required: true, content: { 'application/json': { schema: schema(spec.body, 'input') } } }
+                    requestBody: { required: !spec.body.safeParse(undefined).success, content: { 'application/json': { schema: schema(spec.body, 'input') } } }
                 }),
                 responses: {
                     [String(spec.status ?? 200)]: {
