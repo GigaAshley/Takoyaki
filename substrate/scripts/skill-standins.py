@@ -20,7 +20,9 @@ A pass:
     moved into ~/fleet/skills and a stand-in left in its place. If the fleet
     folder already has a skill of that name, the fleet copy wins: the stray
     folder is moved aside to ~/fleet/skills-set-aside/<name>-<UTC stamp>/,
-    nothing is deleted, and the correct stand-in is put back. A SKILL.md that
+    nothing is deleted, and the correct stand-in is put back. The stray's
+    installed packages and caches (folders shared-skill sync never copies)
+    move to the fleet copy first when it has none, so the skill keeps working. A SKILL.md that
     is empty or changed in the last few seconds is left for the next pass (it
     may still be being written), and a linked skill folder moves in as a link.
 
@@ -55,6 +57,9 @@ MARKER = "fleet-skill: stand-in"
 # Same rule as the Skills window's skill-name gate.
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 SETTLE_SECS = 10  # a SKILL.md changed this recently may still be being written
+# Folders that live only on the machine (shared-skill sync never copies them):
+# a skill's installed packages and caches stay with the skill on a clash.
+LOCAL_ONLY = ("node_modules", ".git", "__pycache__", ".cache")
 
 
 def standin_body(name):
@@ -213,6 +218,11 @@ def take_in_stray(name):
     if os.path.exists(dest) and os.path.samefile(src, dest):
         return  # a link to the fleet copy itself — nothing to move
     if os.path.isfile(os.path.join(dest, "SKILL.md")):
+        for local in LOCAL_ONLY:
+            here, there = os.path.join(src, local), os.path.join(dest, local)
+            if os.path.lexists(here) and not os.path.lexists(there):
+                move_dir(here, there)
+                say(f"'{name}': kept its {local} with the fleet copy")
         aside = os.path.join(SET_ASIDE, f"{name}-{stamp()}")
         move_dir(src, aside)
         say(f"'{name}': a real skill in ~/.claude/skills clashed with ~/fleet/skills/{name} — kept the fleet copy, moved the stray to {aside}")

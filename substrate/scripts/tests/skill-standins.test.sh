@@ -100,6 +100,17 @@ check "stray set aside" 'grep -rq "STRAY BODY" "$T/fleet/skills-set-aside/"'
 check "stand-in from fleet copy" 'grep -q "^description: Fleet copy$" "$T/.claude/skills/dup/SKILL.md"'
 check "clash reported" '[[ "$out" == *"clashed"* ]]'
 
+# --- a clash keeps the stray's installed packages with the fleet copy ---
+fresh
+skill "$T/fleet/skills/pkg" pkg "Fleet copy" "FLEET BODY"
+skill "$T/.claude/skills/pkg" pkg "Stray copy" "STRAY BODY"; aged "$T/.claude/skills/pkg"
+mkdir -p "$T/.claude/skills/pkg/node_modules/.bin"; echo tool > "$T/.claude/skills/pkg/node_modules/.bin/tool"
+mkdir -p "$T/.claude/skills/pkg/__pycache__" "$T/fleet/skills/pkg/__pycache__"; echo stray > "$T/.claude/skills/pkg/__pycache__/x.pyc"; echo fleet > "$T/fleet/skills/pkg/__pycache__/x.pyc"
+run sweep >/dev/null
+check "packages moved to the fleet copy" '[ -f "$T/fleet/skills/pkg/node_modules/.bin/tool" ]'
+check "fleet copy's own cache untouched" 'grep -q fleet "$T/fleet/skills/pkg/__pycache__/x.pyc"'
+check "stray still set aside" 'grep -rq "STRAY BODY" "$T/fleet/skills-set-aside/"'
+
 # --- a fleet folder with no SKILL.md isn't a clash: it is set aside, the real skill moves in ---
 fresh
 mkdir -p "$T/fleet/skills/half"; echo leftover > "$T/fleet/skills/half/helper.sh"
