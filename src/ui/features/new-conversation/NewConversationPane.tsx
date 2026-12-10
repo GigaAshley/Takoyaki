@@ -71,6 +71,11 @@ import { ChatMessage } from "@/features/pretty-view/ChatMessage";
 import { WipBubble } from "@/features/pretty-view/WipBubble";
 import { DEFAULT_IDENTITY_HUE, MULTI_ROLE_GOLD_HUE, NEUTRAL_HUE } from "@/lib/identity-roles";
 import { PillFrame } from "@/features/pretty-view/PillFrame";
+import { DropOverlay } from "@/features/pretty-view/DropOverlay";
+import { isOsFileDrag } from "@/features/pretty-view/os-file-drag";
+import { normalizeToFiles, type StagedAttachment } from "@/features/pretty-view/use-pretty-view-uploads";
+import type { LandedBirthAttachment } from "@/api/identities-api";
+import { AttachmentUploadFailed, firstMessageWithFiles, uploadAttachments } from "./new-conversation-attachments";
 import { RolesWindow } from "@/features/pretty-view/roles-window/RolesWindow";
 import type { RowKebabMenuItem } from "@/features/pretty-conversations/RowKebabMenu";
 import { isCoarsePointer } from "@/features/pretty-conversations/row-touch-gestures";
@@ -207,6 +212,22 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
   const [birthing, setBirthing] = useState(false);
   // The first message, shown as the user's bubble while it's being made.
   const [sentMessage, setSentMessage] = useState("");
+  // Files attached in the box, shown and removed as in a conversation's box.
+  // They stay attached through a failed start, so Send can simply be pressed
+  // again; files an earlier try already put on the machine aren't re-sent.
+  const [attachments, setAttachments] = useState<StagedAttachment[]>([]);
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
+  const landedRef = useRef(new Map<string, LandedBirthAttachment>());
+  const landedHostRef = useRef<number | null>(null);
+  const [sentFiles, setSentFiles] = useState<Array<{ filename: string; size: number; mimetype: string }>>([]);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const dragCounterRef = useRef(0);
+  const [folderDropRejected, setFolderDropRejected] = useState(false);
+  const folderTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (folderTimerRef.current) clearTimeout(folderTimerRef.current);
+  }, []);
   const [failure, setFailure] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   useEffect(() => () => abortControllerRef.current?.abort(), []);
@@ -645,14 +666,65 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
       collisionTimerRef.current = null;
     }
     setFailure(null);
+    const files = attachmentsRef.current;
     setSentMessage(firstMessage);
+    setSentFiles(files.map((a) => ({ filename: a.file.name, size: a.file.size, mimetype: a.file.type || "application/octet-stream" })));
     setBirthing(true);
     abortControllerRef.current = new AbortController();
+    const signal = abortControllerRef.current.signal;
     const hostIdNum = parseInt(String(selectedHost.id), 10);
     const isPoolPicked = poolPickedName !== null && name.trim() === poolPickedName;
     console.info(
-      `[new-conversation] start tabId=${tabId} hostId=${hostIdNum} roles=${selectedRoles.join(",") || "-"} project=${project ?? "-"} poolPicked=${isPoolPicked} firstMessageLen=${firstMessage.length}`,
+      `[new-conversation] start tabId=${tabId} hostId=${hostIdNum} roles=${selectedRoles.join(",") || "-"} project=${project ?? "-"} poolPicked=${isPoolPicked} firstMessageLen=${firstMessage.length} attachmentCount=${files.length}`,
     );
+
+    // Attached files go to the machine first; the agent is made only once
+    // they've all landed, so it's never made without its message.
+    let message = firstMessage;
+    if (files.length > 0) {
+      // Landed files belong to one machine: a different one gets them afresh.
+      if (landedHostRef.current !== hostIdNum) {
+        landedRef.current.clear();
+        landedHostRef.current = hostIdNum;
+      }
+      const setStatus = (tempId: string, patch: Partial<StagedAttachment>) =>
+        setAttachments((prev) => prev.map((a) => (a.tempId === tempId ? { ...a, ...patch } : a)));
+      setAttachments((prev) => prev.map((a) => ({ ...a, status: "uploading", bytesUploaded: 0, error: null })));
+      const uploadStartedAt = Date.now();
+      try {
+        const landed = await uploadAttachments({
+          hostId: hostIdNum,
+          attachments: files,
+          landed: landedRef.current,
+          onProgress: (tempId, n) => setStatus(tempId, { bytesUploaded: n }),
+          onLanded: (tempId) => {
+            const f = files.find((a) => a.tempId === tempId);
+            setStatus(tempId, { status: "complete", bytesUploaded: f?.file.size ?? 0 });
+          },
+          signal,
+        });
+        console.info(
+          `[new-conversation] attachments landed tabId=${tabId} hostId=${hostIdNum} count=${landed.length} bytes=${landed.reduce((n, f) => n + f.size, 0)} elapsedMs=${Date.now() - uploadStartedAt}`,
+        );
+        message = firstMessageWithFiles(firstMessage, landed);
+      } catch (err) {
+        const failed = err instanceof AttachmentUploadFailed ? err : null;
+        console.warn(
+          `[new-conversation] attachment upload failed tabId=${tabId} hostId=${hostIdNum} tempId=${failed?.tempId ?? "-"} reason=${failed?.reason ?? (err instanceof Error ? err.message : String(err))} elapsedMs=${Date.now() - uploadStartedAt}`,
+        );
+        // Every file stays attached; the one that failed says why.
+        setAttachments((prev) =>
+          prev.map((a) =>
+            a.tempId === failed?.tempId
+              ? { ...a, status: "error", bytesUploaded: 0, error: failed.userText }
+              : { ...a, status: "staged", bytesUploaded: 0, error: null },
+          ),
+        );
+        startFailed(firstMessage, failed?.userText ?? BIRTH_FAILED, files.length);
+        return;
+      }
+    }
+
     try {
       const stream = openBirthStream(
         {
@@ -667,9 +739,9 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
           task: TASK_PLACEHOLDER,
           poolPicked: isPoolPicked ? true : undefined,
           ...(project ? { project } : {}),
-          ...(firstMessage !== "" ? { firstMessage } : {}),
+          ...(message !== "" ? { firstMessage: message } : {}),
         },
-        abortControllerRef.current.signal,
+        signal,
       );
       let endedEvent: BirthEvent | null = null;
       for await (const evt of stream) {
@@ -709,27 +781,38 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
         `[new-conversation] start failed tabId=${tabId} hostId=${hostIdNum} reason=${err instanceof Error ? err.message : String(err)}`,
       );
     }
-    // Failed: the pane stays with everything as it was; try again. If the
-    // user has clicked away meanwhile, say so where they are — the pane goes
-    // once nothing keeps it.
+    setAttachments((prev) => prev.map((a) => ({ ...a, status: "staged", bytesUploaded: 0, error: null })));
+    startFailed(firstMessage, BIRTH_FAILED, files.length);
+  }
+
+  // Failed: the pane stays with everything as it was — words back in the box,
+  // files still attached — to try again. If the user has clicked away
+  // meanwhile, say so where they are — the pane goes once nothing keeps it.
+  function startFailed(firstMessage: string, why: string, fileCount: number) {
     birthStartedRef.current = false;
     setBirthing(false);
     setSentMessage("");
-    setFailure(BIRTH_FAILED);
+    setSentFiles([]);
+    setFailure(why);
     // The name may have been taken a moment ago (two made at once): check it again, so the
     // field says so before the next try.
     if (name.trim() !== "") runCollisionPrecheck(name);
     if (!isVisibleRef.current) {
       // Out of sight, the pane (and the words back in its box) may go once
       // nothing keeps it: the words come along here so they aren't lost.
+      const whyLine = why === BIRTH_FAILED ? "Something went wrong while setting it up." : why;
+      const filesLine =
+        fileCount === 0 ? null : fileCount === 1 ? "The file you attached didn't go." : "The files you attached didn't go.";
       void kitAlert({
         title: "Couldn't create the agent",
         body:
           firstMessage === "" ? (
-            "Something went wrong while setting it up. Try again in a moment."
+            [whyLine, filesLine, "Try again in a moment."].filter(Boolean).join(" ")
           ) : (
             <>
-              <p>Something went wrong while setting it up. Here's what you wrote, to send again in a moment:</p>
+              <p>
+                {whyLine} {filesLine ? `${filesLine} ` : ""}Here's what you wrote, to send again in a moment:
+              </p>
               <p className="mt-2 whitespace-pre-wrap text-[var(--k-t1)]" data-testid="new-conversation-failed-words">
                 {firstMessage}
               </p>
@@ -756,6 +839,45 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
         !collisionChecking &&
         (noRoles || selectedRoles.length > 0)
       : selectedHost !== null && nameValid);
+
+  // ── Attaching ──────────────────────────────────────────────────────
+  // Paste, the paperclip and a drop all land here. An agent only — a shell
+  // has nowhere to put them — and not once Send has been pressed.
+  const canAttach = !shellOnly && !birthing;
+  function stageFiles(items: File[] | DataTransferItemList | FileList, via: "paste-or-pick" | "drop") {
+    if (!canAttach) return;
+    const { files, sawFolder } = normalizeToFiles(items);
+    if (sawFolder) {
+      // Folders are refused whole, as in a conversation.
+      console.info(`[new-conversation] attach refused tabId=${tabId} reason=folder via=${via}`);
+      setFolderDropRejected(true);
+      if (folderTimerRef.current) clearTimeout(folderTimerRef.current);
+      folderTimerRef.current = setTimeout(() => {
+        setFolderDropRejected(false);
+        folderTimerRef.current = null;
+      }, 3000);
+      return;
+    }
+    if (files.length === 0) return;
+    console.info(`[new-conversation] attach tabId=${tabId} count=${files.length} bytes=${files.reduce((n, f) => n + f.size, 0)} via=${via}`);
+    setFailure(null);
+    setAttachments((prev) => [
+      ...prev,
+      ...files.map((f) => ({
+        tempId: crypto.randomUUID(),
+        file: f,
+        status: "staged" as const,
+        bytesUploaded: 0,
+        error: null,
+      })),
+    ]);
+  }
+  function removeAttachment(tempId: string) {
+    if (birthing) return;
+    console.info(`[new-conversation] attach removed tabId=${tabId} tempId=${tempId}`);
+    landedRef.current.delete(tempId);
+    setAttachments((prev) => prev.filter((a) => a.tempId !== tempId));
+  }
 
   function handleStart(firstMessage: string) {
     if (!canStart || !selectedHost) return;
@@ -886,6 +1008,33 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
     <div
       data-testid="new-conversation-pane"
       onMouseDown={() => onSelectPane?.(tabId)}
+      // Files dropped anywhere on the pane attach to the message, as on a
+      // conversation. Other drags (rows, pills) pass through to split view.
+      onDragEnter={(e) => {
+        if (!canAttach || !isOsFileDrag(e.dataTransfer)) return;
+        e.preventDefault();
+        dragCounterRef.current += 1;
+        setIsDragOver(true);
+      }}
+      onDragOver={(e) => {
+        if (!canAttach || !isOsFileDrag(e.dataTransfer)) return;
+        e.preventDefault();
+      }}
+      onDragLeave={(e) => {
+        if (!isOsFileDrag(e.dataTransfer)) return;
+        dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+        if (dragCounterRef.current === 0) setIsDragOver(false);
+      }}
+      onDrop={(e) => {
+        if (!isOsFileDrag(e.dataTransfer)) return;
+        dragCounterRef.current = 0;
+        setIsDragOver(false);
+        if (!canAttach) return;
+        e.preventDefault();
+        const dt = e.dataTransfer;
+        if (dt.items && dt.items.length > 0) stageFiles(dt.items, "drop");
+        else if (dt.files.length > 0) stageFiles(dt.files, "drop");
+      }}
       className="h-full w-full flex flex-col relative overflow-hidden text-[var(--color-pv-fg)]"
       style={{ backgroundColor: "rgb(11, 12, 15)" }}
     >
@@ -912,7 +1061,9 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
               className={`flex flex-col ${sentLook.className}`}
               style={{ "--pv-id-hue": String(sentLook.hue) } as CSSProperties}
             >
-              {sentMessage !== "" && <ChatMessage role="user" content={sentMessage} askTray={false} />}
+              {(sentMessage !== "" || sentFiles.length > 0) && (
+                <ChatMessage role="user" content={sentMessage} attachments={sentFiles} askTray={false} />
+              )}
               <WipBubble label="Working" />
             </div>
           )}
@@ -1078,7 +1229,11 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
           hostId={composeHostId}
           tmuxSession={null}
           isTouchDevice={isTouchDevice}
-          showPaperclip={false}
+          showPaperclip={canAttach}
+          stagedAttachments={shellOnly ? undefined : attachments}
+          onAttachFiles={(files) => stageFiles(files, "paste-or-pick")}
+          // While it's being made the files are on their way: nothing to remove.
+          onRemoveAttachment={birthing ? undefined : removeAttachment}
           starter={{
             placeholder: composePlaceholder,
             // A shell has nowhere to put words; nothing to type.
@@ -1089,6 +1244,8 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
           }}
         />
       </div>
+
+      <DropOverlay isDragOver={isDragOver} folderDropRejected={folderDropRejected} />
 
       <RolesWindow
         open={hop.open}

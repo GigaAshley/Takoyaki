@@ -2,6 +2,7 @@ import axios from "axios";
 import { authApi, handleApiError } from "@/main-axios";
 import { inMachineOrder, MachineChangeError, newRequestId } from "@/api/machine-changes-api";
 import { stampedFetch } from "@/lib/stamped-fetch";
+import { CLIENT_BUILD_ID } from "@/lib/client-build-id";
 
 export interface Identity {
   identityKey: string;
@@ -732,4 +733,89 @@ export async function* openBirthStream(
       }
     }
   }
+}
+
+// ─── uploadBirthAttachment ───────────────────────────────────────────────────
+// One of a new conversation's attachments, put on the agent's machine before
+// the agent is made (POST /identities/birth/attachment — raw bytes, metadata
+// in the query). XMLHttpRequest rather than fetch: fetch can't report upload
+// progress. Resolves with where the file landed; rejects with
+// BirthAttachmentError (reason "aborted" when the signal fired).
+
+export const BIRTH_ATTACHMENT_CONTENT_TYPE = "application/vnd.takoyaki.attachment";
+
+export interface LandedBirthAttachment {
+  filename: string;
+  size: number;
+  mimetype: string;
+  landingPath: string;
+  uploadTimestamp: string;
+}
+
+export class BirthAttachmentError extends Error {
+  constructor(readonly reason: string, message: string) {
+    super(message);
+  }
+}
+
+export function uploadBirthAttachment(
+  hostId: number,
+  file: File,
+  onProgress: (bytesUploaded: number) => void,
+  signal?: AbortSignal,
+): Promise<LandedBirthAttachment> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new BirthAttachmentError("aborted", "upload cancelled"));
+      return;
+    }
+    const mimetype = file.type || "application/octet-stream";
+    const qs = new URLSearchParams({
+      hostId: String(hostId),
+      filename: file.name,
+      size: String(file.size),
+      mimetype,
+    });
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `/identities/birth/attachment?${qs.toString()}`);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader("Content-Type", BIRTH_ATTACHMENT_CONTENT_TYPE);
+    xhr.setRequestHeader("X-Skynet-Client-Build", CLIENT_BUILD_ID);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress(e.loaded);
+    };
+    const onAbort = () => xhr.abort();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const done = () => signal?.removeEventListener("abort", onAbort);
+    xhr.onload = () => {
+      done();
+      let body: Record<string, unknown> = {};
+      try {
+        body = JSON.parse(xhr.responseText) as Record<string, unknown>;
+      } catch {
+        // not JSON — the status says enough
+      }
+      if (xhr.status === 200 && typeof body.landingPath === "string" && typeof body.uploadTimestamp === "string") {
+        resolve({
+          filename: file.name,
+          size: file.size,
+          mimetype,
+          landingPath: body.landingPath,
+          uploadTimestamp: body.uploadTimestamp,
+        });
+        return;
+      }
+      const reason = typeof body.error === "string" ? body.error : `http_${xhr.status}`;
+      reject(new BirthAttachmentError(reason, typeof body.message === "string" ? body.message : reason));
+    };
+    xhr.onerror = () => {
+      done();
+      reject(new BirthAttachmentError("network", "the upload couldn't reach the server"));
+    };
+    xhr.onabort = () => {
+      done();
+      reject(new BirthAttachmentError("aborted", "upload cancelled"));
+    };
+    xhr.send(file);
+  });
 }

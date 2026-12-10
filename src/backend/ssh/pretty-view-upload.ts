@@ -853,3 +853,149 @@ export function cleanupBatchesForConnection(messageQueueItemIds: string[]): void
     void teardownBatch(batch);
   }
 }
+
+/* ---------------- One file over HTTP, no conversation yet --------------- */
+
+/**
+ * Why a streamed upload was refused or failed. `client_gone` means the
+ * request ended before its declared size arrived (the browser gave up).
+ */
+export type StreamedUploadFailure =
+  | "invalid_filename"
+  | "delimiter_collision"
+  | "per_file_size_overflow"
+  | "size_overflow"
+  | "size_mismatch"
+  | "collision_max_retries"
+  | "client_gone"
+  | "sftp_error";
+
+export class StreamedUploadError extends Error {
+  constructor(readonly reason: StreamedUploadFailure, message: string) {
+    super(message);
+  }
+}
+
+/** The bytes of one file, as they arrive. */
+export interface StreamedUploadSource {
+  on(event: "data", listener: (chunk: Buffer) => void): unknown;
+  on(event: "end", listener: () => void): unknown;
+  on(event: "error", listener: (err: Error) => void): unknown;
+  on(event: "aborted" | "close", listener: () => void): unknown;
+  pause(): unknown;
+  resume(): unknown;
+}
+
+/**
+ * Land one file in the machine's upload folder — the same folder, naming,
+ * collision suffixes and temp-then-rename as a conversation's uploads — from
+ * a byte stream rather than a conversation's socket. Used to put a new
+ * conversation's attachments on its machine before the agent exists.
+ * Rejects with StreamedUploadError; the temp file never outlives a failure.
+ */
+export async function landStreamedUpload(
+  sshConn: SSHClientType,
+  meta: { filename: string; size: number; mimetype: string },
+  source: StreamedUploadSource,
+): Promise<{ landingPath: string; uploadTimestamp: string }> {
+  const classification = classifyFilenameRejection(meta.filename);
+  if (classification !== "ok") {
+    throw new StreamedUploadError(classification, `filename rejected: ${classification}`);
+  }
+  if (!Number.isFinite(meta.size) || meta.size < 0 || !Number.isInteger(meta.size)) {
+    throw new StreamedUploadError("per_file_size_overflow", "invalid size");
+  }
+  if (meta.size > MAX_PER_FILE_BYTES) {
+    throw new StreamedUploadError("per_file_size_overflow", `file exceeds per-file limit (${MAX_PER_FILE_BYTES} bytes)`);
+  }
+
+  // Hold the bytes until there's somewhere to put them.
+  source.pause();
+
+  let sftp: SftpLike;
+  try {
+    sftp = await openSftp(sshConn);
+  } catch (err) {
+    throw new StreamedUploadError("sftp_error", `sftp open failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  let tempPath: string | null = null;
+  let writeStream: WriteStreamLike | null = null;
+  try {
+    const homeDir = await sftpRealpath(sftp, ".");
+    const clock = now();
+    const landingDir = await ensureLandingDir(sftp, homeDir, clock);
+    const hhmmss = boxLocalTime(clock);
+    const finalPath = await resolveNonCollidingFinal(sftp, `${landingDir}/${hhmmss}-${meta.filename}`, new Set());
+    if (!finalPath) {
+      throw new StreamedUploadError("collision_max_retries", "filename collides after 10 suffix retries");
+    }
+    const randSuffix = Math.random().toString(36).slice(2, 10);
+    tempPath = `${landingDir}/.${hhmmss}-${meta.filename}.${randSuffix}.partial`;
+    const ws = sftp.createWriteStream(tempPath, { flags: "wx" });
+    writeStream = ws;
+
+    await new Promise<void>((resolve, reject) => {
+      let received = 0;
+      let settled = false;
+      let ended = false;
+      const fail = (err: StreamedUploadError) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+      ws.on("error", (...args: unknown[]) => {
+        const err = args[0] as Error | undefined;
+        fail(new StreamedUploadError("sftp_error", `stream error: ${err?.message ?? "unknown"}`));
+      });
+      source.on("data", (chunk: Buffer) => {
+        if (settled) return;
+        received += chunk.length;
+        if (received > meta.size) {
+          fail(new StreamedUploadError("size_overflow", `more bytes than the declared ${meta.size}`));
+          return;
+        }
+        if (!ws.write(chunk)) {
+          source.pause();
+          ws.once("drain", () => source.resume());
+        }
+      });
+      source.on("end", () => {
+        ended = true;
+        if (settled) return;
+        if (received !== meta.size) {
+          fail(new StreamedUploadError("size_mismatch", `got ${received} bytes, expected ${meta.size}`));
+          return;
+        }
+        ws.once("close", () => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        });
+        ws.end();
+      });
+      const gone = () => {
+        if (!ended) fail(new StreamedUploadError("client_gone", "the upload ended early"));
+      };
+      source.on("aborted", gone);
+      source.on("close", gone);
+      source.on("error", (err: Error) => fail(new StreamedUploadError("client_gone", err.message)));
+      source.resume();
+    });
+
+    await sftpRename(sftp, tempPath, finalPath);
+    tempPath = null;
+    return { landingPath: finalPath, uploadTimestamp: boxLocalIso(clock) };
+  } catch (err) {
+    try {
+      writeStream?.destroy();
+    } catch {
+      // best-effort
+    }
+    if (tempPath) await sftpUnlink(sftp, tempPath);
+    if (err instanceof StreamedUploadError) throw err;
+    throw new StreamedUploadError("sftp_error", err instanceof Error ? err.message : String(err));
+  } finally {
+    closeSftp(sftp);
+  }
+}

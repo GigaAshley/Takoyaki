@@ -46,7 +46,8 @@ const isPicture = (att: StagedAttachmentLike) =>
 
 export interface AttachmentTileRowProps {
   attachments: StagedAttachmentLike[];
-  onRemove: (tempId: string) => void;
+  /** Absent: the files can't be removed right now (no × on the tiles). */
+  onRemove?: (tempId: string) => void;
 }
 
 export function AttachmentTileRow({ attachments, onRemove }: AttachmentTileRowProps) {
@@ -180,10 +181,14 @@ export function AttachmentTileRow({ attachments, onRemove }: AttachmentTileRowPr
             key={att.tempId}
             attachment={att}
             asPhoto={tileWidth(att) === PHOTO_TILE_PX}
-            onRemove={(id) => {
-              console.info(`[attach-row] remove tempId=${id} status=${att.status}`);
-              onRemove(id);
-            }}
+            onRemove={
+              onRemove
+                ? (id) => {
+                    console.info(`[attach-row] remove tempId=${id} status=${att.status}`);
+                    onRemove(id);
+                  }
+                : undefined
+            }
             onUndrawable={(id) => {
               console.info(`[attach-row] preview-failed tempId=${id} type=${att.file.type}`);
               setUndrawable((s) => new Set(s).add(id));
@@ -229,7 +234,7 @@ function Tile({
 }: {
   attachment: StagedAttachmentLike;
   asPhoto: boolean;
-  onRemove: (tempId: string) => void;
+  onRemove?: (tempId: string) => void;
   onUndrawable: (tempId: string) => void;
   onToggleReason: (tempId: string) => void;
   onHoverReason: (tempId: string, on: boolean) => void;
@@ -338,17 +343,19 @@ function Tile({
           </span>
         </button>
       )}
-      <button
-        type="button"
-        aria-label={`Remove attachment ${file.name}`}
-        title={`Remove ${file.name}`}
-        onClick={() => onRemove(tempId)}
-        className="group absolute right-0 top-0 flex size-8 items-start justify-end p-[3px]"
-      >
-        <span className="grid place-items-center size-5 rounded-full bg-black/60 text-white group-hover:bg-black/80">
-          <X className="size-3" aria-hidden />
-        </span>
-      </button>
+      {onRemove && (
+        <button
+          type="button"
+          aria-label={`Remove attachment ${file.name}`}
+          title={`Remove ${file.name}`}
+          onClick={() => onRemove(tempId)}
+          className="group absolute right-0 top-0 flex size-8 items-start justify-end p-[3px]"
+        >
+          <span className="grid place-items-center size-5 rounded-full bg-black/60 text-white group-hover:bg-black/80">
+            <X className="size-3" aria-hidden />
+          </span>
+        </button>
+      )}
     </div>
   );
 }

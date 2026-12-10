@@ -1151,7 +1151,7 @@ function isUploadEvent(
  * fall back to the File-based `size===0 && type===""` heuristic for
  * environments where items aren't available.
  */
-function normalizeToFiles(
+export function normalizeToFiles(
   input: File[] | DataTransferItemList | FileList,
 ): { files: File[]; sawFolder: boolean } {
   // DataTransferItemList path — has webkitGetAsEntry per item.

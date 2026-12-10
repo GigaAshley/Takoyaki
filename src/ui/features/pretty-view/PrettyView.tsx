@@ -37,7 +37,6 @@ import {
   type InputFrameRecord,
 } from "./unsent-input-frames";
 import { ChatMessage } from "./ChatMessage";
-import { FILE_CHIP_MIME } from "./file-url";
 import { encodeTabSpec } from "@/lib/tab-url";
 import EditableFileModal from "./EditableFileModal";
 import { ImageBubble, stripImagePasteMarkers } from "./ImageBubble";
@@ -94,6 +93,7 @@ import { useAutoScroll } from "./use-auto-scroll";
 import { ComposeBox } from "./ComposeBox";
 import { INTERRUPT_THROTTLE_MS, type InterruptFeedback } from "./interrupt-feedback";
 import { DropOverlay } from "./DropOverlay";
+import { isOsFileDrag } from "./os-file-drag";
 import { HarnessTasksPanel } from "./HarnessTasksPanel";
 import { deriveOpenAsk } from "./ask/open-ask";
 import { usePrettyViewUploads } from "./use-pretty-view-uploads";
@@ -154,11 +154,6 @@ import { QuoteButton } from "./QuoteButton";
 import { COMPOSE_PRIMARY_ATTR, formatQuote } from "./quote-selection";
 import { mxidLocalpart } from "./relay-addressing";
 
-// An OS file drag (upload) — not a FileChip drag, which split view owns even
-// if a browser ever tags it with Files.
-function isOsFileDrag(dt: DataTransfer): boolean {
-  return dt.types.includes("Files") && !dt.types.includes(FILE_CHIP_MIME);
-}
 
 // Patch #148: mirror Terminal.tsx's proven WebSocket auto-reconnect pattern.
 // When the claude-session bridge WS closes unexpectedly (deploy container

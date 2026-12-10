@@ -83,6 +83,7 @@ import conversationSearchRoutes from "./routes/conversation-search.js";
 // /:key/archive sub-route BEFORE the generic /identities router.
 import sessionProjectWriteRoutes from "./routes/session-project-write.js";
 import identityBirthRoutes from "./routes/identity-birth.js";
+import identityBirthAttachmentRoutes from "./routes/identity-birth-attachment.js";
 import matrixAdminRoutes from "../matrix/matrix-admin-routes.js";
 // /push-subscriptions router — Telegram notification setup.
 // Backing route file: ./routes/push-subscriptions.ts.
@@ -2057,6 +2058,9 @@ app.use("/identities/avatar", identityAvatarBatchRoutes);
 // Phase 20 (IDUI-06): compound birth endpoint with SSE progress stream — mount
 // at /identities/birth BEFORE the general /identities mount so Express routes
 // the exact path here without falling through to the generic identities handler.
+// A new conversation's attachments, uploaded before its agent is made —
+// mounted before /identities/birth so the exact path lands here.
+app.use("/identities/birth/attachment", identityBirthAttachmentRoutes);
 app.use("/identities/birth", identityBirthRoutes);
 // Phase 80 Plan 04: pool-name picker — mount BEFORE /identities so
 // /identities/pool/pick resolves here and does not fall through to the

@@ -1573,13 +1573,14 @@ export function ComposeBox({
       }
     }
 
-    // Not started yet: the words start the conversation. Empty only where
-    // nothing can be typed (a shell).
+    // Not started yet: the words (and any attached files) start the
+    // conversation. Empty only with files attached, or where nothing can be
+    // typed (a shell).
     if (starter) {
       if (!starter.canStart || starter.busy) return;
-      if (trimmed === "" && starter.allowText !== false) return;
+      if (trimmed === "" && starter.allowText !== false && !hasAttachments) return;
       setErrorMessage(null);
-      console.info(`[compose] start hostId=${hostId} bodyLen=${trimmed.length} trigger=${trigger}`);
+      console.info(`[compose] start hostId=${hostId} bodyLen=${trimmed.length} attachmentCount=${stagedAttachments?.length ?? 0} trigger=${trigger}`);
       startedTextRef.current = overridePayload ?? text;
       starter.onStart(normalizeNewlinesForSend(trimmed));
       return;
@@ -1861,7 +1862,7 @@ export function ComposeBox({
   // box, the mic and skills wait — anything added now would go nowhere.
   const starting = starter?.busy === true;
   const sendDisabled = starter
-    ? !starter.canStart || starter.busy || (starter.allowText !== false && text.trim() === "")
+    ? !starter.canStart || starter.busy || (starter.allowText !== false && text.trim() === "" && !hasAttachments)
     : relaySendBlocked ||
     reconnectingActive === true ||
     (canSend === false && !hasAttachments) ||
@@ -2075,7 +2076,7 @@ export function ComposeBox({
         >
           <AttachmentTileRow
             attachments={stagedAttachments ?? []}
-            onRemove={onRemoveAttachment ?? (() => {})}
+            onRemove={onRemoveAttachment}
           />
         </div>
         <textarea

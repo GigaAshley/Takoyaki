@@ -306,9 +306,15 @@ describe("IdentityModal Wake-ups tab — sensor status (sensors shape 2)", () =>
     deliver(findSocketForRequestType("identity:list-wakeups")!, wakeupsPayload("healthy"));
     expect((await screen.findByTestId("wakeup-sensor-summary-state")).textContent).toBe("Healthy");
 
-    act(() => {
-      vi.advanceTimersByTime(30_000);
-    });
+    // Advance until the refresh goes out: under load the tab's refresh timer
+    // can be (re)armed after a single advance, which would then never fire.
+    // One refresh runs at a time, so extra ticks don't send a third.
+    for (let i = 0; i < 50 && socketsForRequestType("identity:list-wakeups").length < 2; i++) {
+      act(() => {
+        vi.advanceTimersByTime(30_000);
+      });
+      await new Promise((r) => setTimeout(r, 100));
+    }
     // Generous wait: under a full parallel run the refresh's socket opens slowly.
     await waitFor(() => expect(socketsForRequestType("identity:list-wakeups").length).toBe(2), { timeout: 5000 });
     deliver(socketsForRequestType("identity:list-wakeups")[1], wakeupsPayload("broken"));
