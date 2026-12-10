@@ -80,6 +80,14 @@ export function promptAndRenameRelayRoom(args: { roomId: string; currentTitle: s
         });
         return;
       }
+      if (result === "stranded") {
+        console.info({ operation: "relay_room_rename_stranded", roomId });
+        void kitAlert({
+          title: "You can't rename this room",
+          body: "Nobody can rename this room anymore — everyone who had control of it has left.",
+        });
+        return;
+      }
     } catch (err) {
       console.warn({ operation: "relay_room_rename_failed", roomId, errMessage: errMessage(err) });
       void kitAlert({ title: "Couldn't rename the room", body: errMessage(err) });

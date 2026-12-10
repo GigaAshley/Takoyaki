@@ -59,6 +59,10 @@ const {
   mockPreparedAll,
 } = hoisted;
 
+vi.mock("./room-admin-claim.js", () => ({ startRoomAdminClaimLoop: vi.fn() }));
+vi.mock("../relay-room-stream/participants-classifier.js", () => ({
+  lookupHumansFromUsersTable: vi.fn().mockResolvedValue(new Map()),
+}));
 vi.mock("./registry-rooms.js", () => ({
   ensureRegistryRoomsExist: hoisted.mockEnsureRegistryRoomsExist,
   getAgentsRegistryRoomId: vi.fn(async () => null),

@@ -122,6 +122,10 @@ router.post("/:roomId/rename", authenticateJWT, async (req: Request, res: Respon
       res.status(403).json({ error: "not_allowed" });
       return;
     }
+    if (result.ok === false && result.reason === "stranded") {
+      res.status(403).json({ error: "stranded" });
+      return;
+    }
     res.status(502).json({ error: "rename_failed" });
   } catch (err) {
     databaseLogger.error("relay room rename threw", err, {

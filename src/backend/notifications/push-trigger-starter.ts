@@ -62,6 +62,7 @@ import {
   getRoomJoinedMembers,
 } from "../matrix/matrix-admin-client.js";
 import { fetchRoomHistory } from "../relay-room-stream/matrix-message-fetch.js";
+import { lookupHumansFromUsersTable } from "../relay-room-stream/participants-classifier.js";
 import { sendNotificationToUser } from "./notify-user.js";
 import { derivePreviewText, deriveRoomPreviewText } from "./preview-text.js";
 import { resolveRoomLabel } from "./resolve-room-label.js";
@@ -209,6 +210,7 @@ export async function startPushTriggerLoopOnBoot(): Promise<StartPushTriggerLoop
       // cache across ticks here (unlike observation-loop's
       // AGENTS_REGISTRY_MEMBERS_CACHE_TTL_MS) — registry membership at
       // 2s tick cadence is cheap enough per user + fewer moving parts.
+      listHumanMxids: async () => new Set((await lookupHumansFromUsersTable()).keys()),
       getRegistryMembers: async (agentsRegistryRoomId: string) => {
         const result = await getRoomJoinedMembers(agentsRegistryRoomId);
         if (!result.ok) {

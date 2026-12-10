@@ -295,6 +295,8 @@ export interface PushTriggerLoopDeps {
    * once per tick and reuse the result across all rooms.
    */
   getRegistryMembers(agentsRegistryRoomId: string): Promise<Set<string>>;
+  /** The mxids of this instance's people (its users) — never agents. */
+  listHumanMxids(): Promise<Set<string>>;
   /**
    * Dispatch a push notification for a qualifying event. Never-throws by
    * contract (T-128-09) — see push-sender.ts. This dep's I/O and prune
@@ -476,6 +478,12 @@ export async function runPushTriggerTick(
         );
         agentsInRegistry = new Set();
       }
+    }
+    let humans: Set<string> = new Set();
+    try {
+      humans = await deps.listHumanMxids();
+    } catch {
+      humans = new Set();
     }
 
     if (!agentsKnown) {
@@ -687,6 +695,7 @@ export async function runPushTriggerTick(
                 memberCount: membersResult.total,
                 isRoomInAdminList: adminRoomIds.has(roomId),
                 agentsInRegistry,
+                humans,
               }
             : {
                 userMxid,
@@ -695,6 +704,7 @@ export async function runPushTriggerTick(
                 memberCount: membersResult.total + 1,
                 isRoomInAdminList: adminRoomIds.has(roomId),
                 agentsInRegistry: new Set([...agentsInRegistry, event.sender]),
+                humans,
               },
         );
         // A room that shows in the user's sidebar: the dot for any post,

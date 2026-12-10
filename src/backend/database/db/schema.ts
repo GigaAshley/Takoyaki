@@ -949,6 +949,14 @@ export const adminRooms = sqliteTable("admin_rooms", {
     .default(sql`CURRENT_TIMESTAMP`),
 });
 
+// Rooms the room-admin claim pass has handled (relay-sessions/
+// room-admin-claim.ts): outcome is claimed | already | empty | stranded.
+export const roomAdminClaims = sqliteTable("room_admin_claims", {
+  roomId: text("room_id").primaryKey(),
+  outcome: text("outcome").notNull(),
+  checkedAt: text("checked_at").notNull(),
+});
+
 // Agent services — per-user secrets a service declares in `userSecrets`
 // (e.g. a company-issued Zoho key). `value` is FieldCrypto ciphertext under
 // the system ENCRYPTION_KEY (not the user's session key) so agents can use

@@ -67,6 +67,8 @@ import {
 import { getRegistry } from "../fleet-status/registry-holder.js";
 import { FRAME_SCHEMA_VERSION } from "../fleet-status/wire-protocol.js";
 import { listAdminRooms } from "./admin-rooms-ignore-list.js";
+import { lookupHumansFromUsersTable } from "../relay-room-stream/participants-classifier.js";
+import { startRoomAdminClaimLoop } from "./room-admin-claim.js";
 import {
   getUserJoinedRooms,
   getRoomLatestEventTs,
@@ -162,6 +164,7 @@ export async function startObservationLoopOnBoot(): Promise<StartObservationLoop
     refreshRelayRoomLastActivity,
     listActiveRelayRoomSessions,
     listAdminRooms,
+    listHumanMxids: async () => new Set((await lookupHumansFromUsersTable()).keys()),
     getAgentsRegistryRoomId,
     notifyRelayRoomsChanged: (userId) => {
       getRegistry()?.publishToUser(userId, {
@@ -172,6 +175,10 @@ export async function startObservationLoopOnBoot(): Promise<StartObservationLoop
   });
   loop.start(users);
   loopScheduler = loop;
+
+  // Keep every room on the chat server claimable by the instance's admin
+  // account (room-admin-claim.ts). Same gate as the loop: admin creds exist.
+  startRoomAdminClaimLoop();
 
   databaseLogger.info("[phase-89] observation-loop bootstrap complete", {
     operation: "relay_observation_bootstrap_complete",

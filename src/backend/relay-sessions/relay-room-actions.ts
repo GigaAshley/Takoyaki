@@ -7,25 +7,31 @@
  * waiting for the observation loop's next tick.
  *
  * Rename: sets the room's real name (m.room.name) as the user, so every
- * member sees it. Rooms an agent created give invitees no right to change
- * the name; when the name change is refused, an agent that controls the room
- * — one on a machine the user has access to — grants the user the right to
- * rename (and nothing more, see planRenameGrant), and the rename is tried
- * again. If another PERSON controls the room, or no agent of the user's
- * does, nothing is granted — the user gets "you can't rename this room".
+ * member sees it. When the name change is refused, the instance's admin
+ * account — on every room's control list but never a member (see
+ * room-admin-claim.ts) — is invited in by the user, grants them the right
+ * to rename (and nothing more, see planRenameGrant), and leaves; the rename
+ * is then tried again as the user. If another PERSON in the room controls
+ * it, nothing is granted: that person decides the room's name. If the admin
+ * isn't on the room's list yet, the room is claimed first; if nobody left
+ * in the room can let it on, the room is stranded and can't be renamed.
  *
  * Every Matrix call goes through matrix-room-actions-client; the decision of
- * who may grant is a pure function so it tests without I/O. (The sidebar's
+ * what to grant is a pure function so it tests without I/O. (The sidebar's
  * stacked faces live in relay-room-faces.ts.)
  */
 
 import { databaseLogger } from "../utils/logger.js";
 import { invalidateRoomMembers, joinedMembersInJoinOrder } from "./relay-room-faces.js";
-import { userCanActAsAgent } from "./agent-access.js";
+import { claimRoom, readRoomLevels, type ClaimOutcome } from "./room-admin-claim.js";
 import {
+  adminJoinRoom,
+  adminLeaveRoom,
+  getInstanceAdminMxid,
   getRoomStateAdmin,
+  inviteAsUser,
   leaveRoomAsUser,
-  putPowerLevelsAs,
+  putPowerLevelsAsAdmin,
   setRoomNameAsUser,
   type RoomStateEvent,
 } from "../matrix/matrix-room-actions-client.js";
@@ -41,23 +47,19 @@ export const MAX_ROOM_NAME_LENGTH = 255;
 // Pure decisions
 // ---------------------------------------------------------------------------
 
-function num(v: unknown, fallback: number): number {
-  return typeof v === "number" && Number.isFinite(v) ? v : fallback;
-}
-
 export type RenameGrantPlan =
   | {
       kind: "grant";
-      /** Agents that could make the grant, strongest first. The caller
-       * picks the first one the user is allowed to act through. */
-      granterCandidates: string[];
+      /** The room's new power levels, set by the admin account. */
       content: Record<string, unknown>;
     }
+  /** The admin isn't on the room's control list (yet). */
+  | { kind: "needs_claim" }
   | { kind: "refuse"; reason: string };
 
 /**
- * Decide whether the user can be quietly given the right to rename, and
- * what the room's permission levels become.
+ * Decide whether the admin account can give the user the right to rename,
+ * and what the room's permission levels become.
  *
  * The grant is the right to rename and nothing more: when the level renaming
  * needs would also let the user remove or ban members (as it does in a
@@ -65,65 +67,59 @@ export type RenameGrantPlan =
  * raised just one step above the room's default instead and the room's
  * name-change requirement is lowered to meet them.
  *
- * Refused when the user isn't joined, when another person controls the
- * room, or when no agent present could make the grant. `isHuman` says
+ * Refused when the user isn't joined, or when another person in the room
+ * controls it — the admin never goes around a person. `isHuman` says
  * whether an mxid belongs to a person (a user of this instance).
  */
 export function planRenameGrant(
   events: readonly RoomStateEvent[],
   userMxid: string,
   isHuman: (mxid: string) => boolean,
+  adminMxid: string,
 ): RenameGrantPlan {
-  const joined = joinedMembersInJoinOrder(events);
+  const joined = joinedMembersInJoinOrder(events).filter((m) => m !== adminMxid);
   if (!joined.includes(userMxid)) return { kind: "refuse", reason: "user_not_joined" };
 
-  const plEvent = events.find(
-    (e) => e.type === "m.room.power_levels" && (e.state_key ?? "") === "",
-  );
-  if (!plEvent || !plEvent.content) return { kind: "refuse", reason: "no_power_levels" };
-  const pl = plEvent.content;
-  const usersMap =
-    pl.users !== null && typeof pl.users === "object" && !Array.isArray(pl.users)
-      ? (pl.users as Record<string, unknown>)
-      : {};
-  const eventsMap =
-    pl.events !== null && typeof pl.events === "object" && !Array.isArray(pl.events)
-      ? (pl.events as Record<string, unknown>)
-      : {};
-  const stateDefault = num(pl.state_default, 50);
-  const usersDefault = num(pl.users_default, 0);
-  const needed = num(eventsMap["m.room.name"], stateDefault);
-  const editLevel = num(eventsMap["m.room.power_levels"], stateDefault);
-  const level = (m: string) => num(usersMap[m], usersDefault);
-  const current = level(userMxid);
-
+  const pl = readRoomLevels(events);
+  if (pl === null) return { kind: "refuse", reason: "no_power_levels" };
+  const needed = pl.nameLevel;
+  const current = pl.level(userMxid);
   if (current >= needed) return { kind: "refuse", reason: "already_allowed" };
+
+  const others = joined.filter((m) => m !== userMxid);
+  if (others.some((m) => isHuman(m) && pl.level(m) >= pl.editLevel)) {
+    return { kind: "refuse", reason: "person_controls_room" };
+  }
 
   // The user's new level, and the name-change requirement after the grant.
   // One step above the default only ever adds powers that sit exactly there.
-  const oneStep = usersDefault + 1;
+  const oneStep = pl.usersDefault + 1;
   const target = needed <= oneStep ? needed : Math.max(current, oneStep);
   const nameLevel = Math.min(needed, target);
 
-  const others = joined.filter((m) => m !== userMxid);
-  const controllers = others.filter((m) => level(m) >= editLevel);
-  if (controllers.some(isHuman)) return { kind: "refuse", reason: "person_controls_room" };
-
-  // A granter must be able to edit levels, can't hand out more than it holds,
-  // and must reach the requirement it is changing.
-  const granterCandidates = controllers
-    .filter((m) => level(m) >= Math.max(needed, target))
-    .sort((a, b) => level(b) - level(a));
-  if (granterCandidates.length === 0) return { kind: "refuse", reason: "no_agent_controls_room" };
+  // The admin must be able to edit levels, can't hand out more than it
+  // holds, must reach the requirement it is changing, and must outrank the
+  // user it raises.
+  const adminLevel = pl.level(adminMxid);
+  if (adminLevel < pl.editLevel || adminLevel < Math.max(needed, target) || adminLevel <= current) {
+    return { kind: "needs_claim" };
+  }
 
   const content: Record<string, unknown> = {
-    ...pl,
-    users: { ...usersMap, [userMxid]: target },
+    ...pl.content,
+    users: { ...pl.usersMap, [userMxid]: target },
   };
   if (nameLevel !== needed) {
-    content.events = { ...eventsMap, "m.room.name": nameLevel };
+    content.events = { ...pl.eventsMap, "m.room.name": nameLevel };
   }
-  return { kind: "grant", granterCandidates, content };
+  return { kind: "grant", content };
+}
+
+/** The admin account's membership in a room, from its state. */
+function membershipOf(events: readonly RoomStateEvent[], mxid: string): string | null {
+  const ev = events.find((e) => e.type === "m.room.member" && e.state_key === mxid);
+  const m = ev?.content?.membership;
+  return typeof m === "string" ? m : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -135,23 +131,29 @@ export type LeaveResult = { ok: true } | { ok: false; status: number; error: str
 export interface RoomActionDeps {
   leaveRoomAsUser: typeof leaveRoomAsUser;
   setRoomNameAsUser: typeof setRoomNameAsUser;
-  putPowerLevelsAs: typeof putPowerLevelsAs;
   getRoomStateAdmin: typeof getRoomStateAdmin;
   markRelayRoomSessionInactive: typeof markRelayRoomSessionInactive;
   materializeRelayRoomSession: typeof materializeRelayRoomSession;
-  /** Whether this user may act through this agent: the agent lives on a
-   * machine the user has access to. */
-  userCanActAsAgent: (userId: string, agentMxid: string) => Promise<boolean>;
+  getAdminMxid: typeof getInstanceAdminMxid;
+  inviteAsUser: typeof inviteAsUser;
+  adminJoinRoom: typeof adminJoinRoom;
+  adminLeaveRoom: typeof adminLeaveRoom;
+  putPowerLevelsAsAdmin: typeof putPowerLevelsAsAdmin;
+  claimRoom: (roomId: string) => Promise<ClaimOutcome>;
 }
 
 const defaultDeps: RoomActionDeps = {
   leaveRoomAsUser,
   setRoomNameAsUser,
-  putPowerLevelsAs,
   getRoomStateAdmin,
   markRelayRoomSessionInactive,
   materializeRelayRoomSession,
-  userCanActAsAgent,
+  getAdminMxid: getInstanceAdminMxid,
+  inviteAsUser,
+  adminJoinRoom,
+  adminLeaveRoom,
+  putPowerLevelsAsAdmin,
+  claimRoom: (roomId) => claimRoom(roomId),
 };
 
 export async function leaveRelayRoom(
@@ -179,8 +181,17 @@ export async function leaveRelayRoom(
 
 export type RenameResult =
   | { ok: true; granted: boolean }
+  /** Another person in the room controls it. */
   | { ok: false; reason: "not_allowed" }
+  /** Everyone who had control of the room has left; nobody can rename it. */
+  | { ok: false; reason: "stranded" }
   | { ok: false; reason: "failed"; status: number; error: string };
+
+type Failure = { ok: false; reason: "failed"; status: number; error: string };
+
+function failed(status: number, error: string): Failure {
+  return { ok: false, reason: "failed", status, error };
+}
 
 export async function renameRelayRoom(
   userId: string,
@@ -201,7 +212,7 @@ export async function renameRelayRoom(
     });
     return { ok: true, granted: false };
   }
-  if (first.ok === false && first.status !== 403) {
+  if (first.status !== 403) {
     databaseLogger.warn("relay room rename failed", {
       operation: "relay_room_rename_failed",
       userId,
@@ -209,68 +220,72 @@ export async function renameRelayRoom(
       status: first.status,
       error: first.error,
     });
-    return { ok: false, reason: "failed", status: first.status, error: first.error };
+    return failed(first.status, first.error);
   }
 
-  const state = await deps.getRoomStateAdmin(roomId);
-  if (state.ok === false) {
-    databaseLogger.warn("relay room rename: state read failed", {
-      operation: "relay_room_rename_state_failed",
-      userId,
-      roomId,
-      status: state.status,
-      error: state.error,
-    });
-    return { ok: false, reason: "failed", status: state.status, error: state.error };
-  }
-  const plan = planRenameGrant(state.events, userMxid, isHuman);
-  if (plan.kind === "refuse") {
-    databaseLogger.info("relay room rename refused", {
-      operation: "relay_room_rename_refused",
-      userId,
-      roomId,
-      reason: plan.reason,
-    });
-    return { ok: false, reason: "not_allowed" };
-  }
-  let granterMxid: string | undefined;
-  for (const candidate of plan.granterCandidates) {
-    if (await deps.userCanActAsAgent(userId, candidate)) {
-      granterMxid = candidate;
-      break;
+  const adminMxid = await deps.getAdminMxid();
+  if (adminMxid === null) return failed(500, "matrix_admin_creds_missing");
+
+  // Plan the grant; if the admin isn't on the room's list yet, claim the
+  // room (as a member who has control) and plan again.
+  let events: RoomStateEvent[] = [];
+  let plan: RenameGrantPlan | null = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const state = await deps.getRoomStateAdmin(roomId);
+    if (state.ok === false) {
+      databaseLogger.warn("relay room rename: state read failed", {
+        operation: "relay_room_rename_state_failed",
+        userId,
+        roomId,
+        status: state.status,
+        error: state.error,
+      });
+      return failed(state.status, state.error);
     }
+    events = state.events;
+    plan = planRenameGrant(events, userMxid, isHuman, adminMxid);
+    if (plan.kind !== "needs_claim" || attempt === 1) break;
+    const claimed = await deps.claimRoom(roomId);
+    if (claimed === "failed") return failed(502, "room_claim_failed");
+    if (claimed === "stranded" || claimed === "empty") break;
   }
-  if (granterMxid === undefined) {
+  if (plan === null || plan.kind === "refuse") {
     databaseLogger.info("relay room rename refused", {
       operation: "relay_room_rename_refused",
       userId,
       roomId,
-      reason: "no_agent_of_users",
+      reason: plan?.kind === "refuse" ? plan.reason : "unknown",
     });
     return { ok: false, reason: "not_allowed" };
   }
-  const grant = await deps.putPowerLevelsAs(granterMxid, roomId, plan.content);
+  if (plan.kind === "needs_claim") {
+    databaseLogger.info("relay room rename refused", {
+      operation: "relay_room_rename_refused",
+      userId,
+      roomId,
+      reason: "stranded",
+    });
+    return { ok: false, reason: "stranded" };
+  }
+
+  const grant = await grantThroughAdmin(roomId, userMxid, adminMxid, events, plan.content, deps);
   if (grant.ok === false) {
     databaseLogger.warn("relay room rename: grant failed", {
       operation: "relay_room_rename_grant_failed",
       userId,
       roomId,
-      granterMxid,
+      step: grant.step,
       status: grant.status,
       error: grant.error,
     });
-    // Refused by the homeserver → not allowed; anything else (outage,
-    // timeout) is a failure, not a statement about who controls the room.
-    return grant.status === 403
-      ? { ok: false, reason: "not_allowed" }
-      : { ok: false, reason: "failed", status: grant.status, error: grant.error };
+    return failed(grant.status, grant.error);
   }
   databaseLogger.info("relay room rename right granted", {
     operation: "relay_room_rename_granted",
     userId,
     roomId,
-    granterMxid,
   });
+
   const second = await deps.setRoomNameAsUser(userMxid, roomId, name);
   if (second.ok === false) {
     databaseLogger.warn("relay room rename failed after grant", {
@@ -280,9 +295,7 @@ export async function renameRelayRoom(
       status: second.status,
       error: second.error,
     });
-    return second.status === 403
-      ? { ok: false, reason: "not_allowed" }
-      : { ok: false, reason: "failed", status: second.status, error: second.error };
+    return failed(second.status, second.error);
   }
   await deps.materializeRelayRoomSession(userId, roomId, name);
   databaseLogger.info("relay room renamed", {
@@ -292,4 +305,43 @@ export async function renameRelayRoom(
     granted: true,
   });
   return { ok: true, granted: true };
+}
+
+/**
+ * The user invites the admin in, the admin joins, sets the new levels, and
+ * always leaves again — even when a step fails part-way, so it is never left
+ * behind as a member (or with an invite hanging open).
+ */
+async function grantThroughAdmin(
+  roomId: string,
+  userMxid: string,
+  adminMxid: string,
+  events: readonly RoomStateEvent[],
+  content: Record<string, unknown>,
+  deps: RoomActionDeps,
+): Promise<{ ok: true } | { ok: false; step: string; status: number; error: string }> {
+  const membership = membershipOf(events, adminMxid);
+  if (membership !== "join" && membership !== "invite") {
+    const invited = await deps.inviteAsUser(userMxid, roomId, adminMxid);
+    if (invited.ok === false) return { ...invited, step: "invite" };
+  }
+  try {
+    if (membership !== "join") {
+      const joined = await deps.adminJoinRoom(roomId);
+      if (joined.ok === false) return { ...joined, step: "join" };
+    }
+    const put = await deps.putPowerLevelsAsAdmin(roomId, content);
+    if (put.ok === false) return { ...put, step: "grant" };
+    return { ok: true };
+  } finally {
+    const left = await deps.adminLeaveRoom(roomId);
+    if (left.ok === false) {
+      databaseLogger.warn("relay room rename: admin couldn't leave the room", {
+        operation: "relay_room_rename_admin_leave_failed",
+        roomId,
+        status: left.status,
+        error: left.error,
+      });
+    }
+  }
 }

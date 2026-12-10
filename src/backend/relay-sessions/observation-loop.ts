@@ -187,6 +187,8 @@ export interface ObservationTickDeps {
   listActiveRelayRoomSessions(userId: string): Promise<ActiveRelayRoomSession[]>;
   // admin-rooms-ignore-list + registry-rooms primitives (Plans 01/02)
   listAdminRooms(): Promise<string[]>;
+  /** The mxids of this instance's people (its users). */
+  listHumanMxids(): Promise<Set<string>>;
   getAgentsRegistryRoomId(): Promise<string | null>;
   /**
    * Tell the user's open tabs their room list changed (a room appeared,
@@ -270,6 +272,13 @@ export async function runObservationTick(
       );
     }
 
+    let humans: Set<string> = new Set();
+    try {
+      humans = await deps.listHumanMxids();
+    } catch {
+      humans = new Set();
+    }
+
     // What the sidebar had before this tick — to tell the user's tabs only
     // when something they'd see changed. null = unknown (no notify).
     let priorTitles: Map<string, string | null> | null = null;
@@ -348,6 +357,7 @@ export async function runObservationTick(
           memberCount: membersResult.total,
           isRoomInAdminList: adminRoomIds.has(roomId),
           agentsInRegistry,
+          humans,
         });
         if (decision.decision === "exclude") {
           databaseLogger.debug(

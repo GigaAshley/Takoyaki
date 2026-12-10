@@ -657,6 +657,18 @@ async function initializeCompleteDatabase(): Promise<void> {
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
+    -- room_admin_claims: rooms the claim pass has already handled — the
+    -- instance's admin account put on the room's control list ("claimed" /
+    -- "already"), nobody left in it ("empty"), or nobody present able to do
+    -- it ("stranded", looked at again a day later). See
+    -- relay-sessions/room-admin-claim.ts. Drizzle mirror at schema.ts
+    -- roomAdminClaims.
+    CREATE TABLE IF NOT EXISTS room_admin_claims (
+        room_id TEXT PRIMARY KEY,
+        outcome TEXT NOT NULL,
+        checked_at TEXT NOT NULL
+    );
+
     -- Agent services: per-user secrets a service declares (e.g. a
     -- company-issued Zoho key). value is FieldCrypto ciphertext under the
     -- system ENCRYPTION_KEY so agents can use it while the user is logged

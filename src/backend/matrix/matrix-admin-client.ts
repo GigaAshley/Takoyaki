@@ -688,7 +688,8 @@ export type GetRoomJoinedMembersOk = AdminOk<{
 }>;
 
 /**
- * List the mxids currently joined to a room, plus the reported total.
+ * List the mxids currently joined to a room, plus the reported total —
+ * leaving out the instance's own admin account.
  *
  * GET /_synapse/admin/v1/rooms/{roomId}/members — Bearer admin auth.
  * Response `{ members?: string[], total?: number }`. On missing / wrong
@@ -726,11 +727,16 @@ export async function getRoomJoinedMembers(
       members?: unknown;
       total?: unknown;
     };
-    const memberMxids = Array.isArray(parsed.members)
+    const listed = Array.isArray(parsed.members)
       ? (parsed.members.filter((m) => typeof m === "string") as string[])
       : [];
+    // The instance's admin account is never a member as far as anything
+    // reading this is concerned: it only ever drops into a room for a
+    // moment (to hand someone the right to rename) and back out.
+    const memberMxids = listed.filter((m) => m !== creds.userId);
     const total =
-      typeof parsed.total === "number" ? parsed.total : memberMxids.length;
+      (typeof parsed.total === "number" ? parsed.total : listed.length) -
+      (listed.length - memberMxids.length);
     return { ok: true, memberMxids, total };
   } catch (err: unknown) {
     clearTimeout(timeoutId);

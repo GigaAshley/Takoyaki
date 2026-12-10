@@ -41,6 +41,11 @@ export interface ClassifyRoomInput {
   isRoomInAdminList: boolean;
   /** The set of mxids in the agents-registry room (D-09 authority). */
   agentsInRegistry: ReadonlySet<string>;
+  /**
+   * The mxids of this instance's people (its users). A person is never
+   * treated as an agent, even if they turn up in the agents registry.
+   */
+  humans: ReadonlySet<string>;
 }
 
 /** Decision + a stable reason string suitable for structured logging. */
@@ -57,6 +62,7 @@ export interface ClassifyResult {
  *   2. user not in memberMxids    → exclude / "user_not_member" (defensive)
  *   3. memberCount <= 1           → exclude / "solo_room"       (edge case)
  *   4. memberCount === 2:
+ *      - other mxid ∈ humans           → materialize / "two_party_person"
  *      - other mxid ∈ agentsInRegistry → exclude / "harness_dm"           (D-08)
  *      - otherwise                    → materialize / "two_party_non_agent" (D-09)
  *   5. memberCount >= 3           → materialize / "group_room"  (D-08 corollary)
@@ -88,6 +94,12 @@ export function classifyRoom(input: ClassifyRoomInput): ClassifyResult {
     // `otherMxid` should exist since memberCount === 2 AND user is present
     // (Rule 2 passed). Defensive fallback: if somehow undefined, treat as
     // non-registry (materialize conservatively).
+    // People first: a person who also turns up in the agents registry is
+    // still a person, and a two-person room with them is a real
+    // conversation, not a duplicate of an agent's own.
+    if (otherMxid !== undefined && input.humans.has(otherMxid)) {
+      return { decision: "materialize", reason: "two_party_person" };
+    }
     if (otherMxid !== undefined && input.agentsInRegistry.has(otherMxid)) {
       return { decision: "exclude", reason: "harness_dm" };
     }

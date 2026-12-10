@@ -19,6 +19,7 @@ describe("classifyRoom", () => {
       memberCount: 2,
       isRoomInAdminList: false,
       agentsInRegistry: new Set(["@agent1:s"]),
+      humans: new Set(),
     });
     expect(result.decision).toBe("exclude");
     expect(result.reason).toBe("harness_dm");
@@ -32,6 +33,7 @@ describe("classifyRoom", () => {
       memberCount: 2,
       isRoomInAdminList: false,
       agentsInRegistry: new Set(["@agent1:s"]),
+      humans: new Set(),
     });
     expect(result.decision).toBe("materialize");
     expect(result.reason).toBe("two_party_non_agent");
@@ -45,6 +47,7 @@ describe("classifyRoom", () => {
       memberCount: 2,
       isRoomInAdminList: false,
       agentsInRegistry: new Set(["@agent1:s", "@agent2:s"]),
+      humans: new Set(),
     });
     expect(result.decision).toBe("materialize");
     expect(result.reason).toBe("two_party_non_agent");
@@ -58,6 +61,7 @@ describe("classifyRoom", () => {
       memberCount: 3,
       isRoomInAdminList: false,
       agentsInRegistry: new Set(["@agent1:s", "@agent2:s"]),
+      humans: new Set(),
     });
     expect(result.decision).toBe("materialize");
     expect(result.reason).toBe("group_room");
@@ -71,6 +75,7 @@ describe("classifyRoom", () => {
       memberCount: 4,
       isRoomInAdminList: true,
       agentsInRegistry: new Set(),
+      humans: new Set(),
     });
     expect(result.decision).toBe("exclude");
     expect(result.reason).toBe("admin_room");
@@ -84,6 +89,7 @@ describe("classifyRoom", () => {
       memberCount: 2,
       isRoomInAdminList: false,
       agentsInRegistry: new Set(),
+      humans: new Set(),
     });
     expect(result.decision).toBe("exclude");
     expect(result.reason).toBe("user_not_member");
@@ -97,8 +103,22 @@ describe("classifyRoom", () => {
       memberCount: 1,
       isRoomInAdminList: false,
       agentsInRegistry: new Set(),
+      humans: new Set(),
     });
     expect(result.decision).toBe("exclude");
     expect(result.reason).toBe("solo_room");
+  });
+
+  it("a person stays a person even when they turn up in the agents registry → materialize two_party_person", () => {
+    const result = classifyRoom({
+      userMxid: "@zoey:s",
+      roomId: "!r:s",
+      memberMxids: ["@zoey:s", "@ashley:s"],
+      memberCount: 2,
+      isRoomInAdminList: false,
+      agentsInRegistry: new Set(["@ashley:s", "@agent1:s"]),
+      humans: new Set(["@zoey:s", "@ashley:s"]),
+    });
+    expect(result).toEqual({ decision: "materialize", reason: "two_party_person" });
   });
 });

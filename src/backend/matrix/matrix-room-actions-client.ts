@@ -9,8 +9,10 @@
 // Acting-as rules:
 //   - Leave and the name change are sent with the USER's own token
 //     (ensureUserToken), so the room shows the user leaving / renaming.
-//   - The rights grant is sent with a short-lived token for the AGENT that
-//     controls the room, so the room shows that agent granting the user.
+//   - A rights change made as a room member (claiming the room for the
+//     instance's admin account) uses a short-lived token for that member.
+//   - The instance's admin account joins, grants and leaves with its own
+//     token; the user invites it in with theirs.
 //   - The room-state read uses the admin token against the admin API, which
 //     works whether or not the admin account is in the room.
 
@@ -145,7 +147,8 @@ export async function setRoomNameAsUser(
 
 /**
  * PUT the room's m.room.power_levels as `granterMxid`, using a token minted
- * for this one call (an agent's token is never cached here).
+ * for this one call and signed out right after (a member's token is never
+ * cached here).
  */
 export async function putPowerLevelsAs(
   granterMxid: string,
@@ -156,16 +159,92 @@ export async function putPowerLevelsAs(
   if (!creds) return { ok: false, status: 500, error: ERR_CREDS_MISSING };
   const login = await loginAsUser(granterMxid, Date.now() + ONE_CALL_TOKEN_TTL_MS);
   if (login.ok === false) return login;
+  try {
+    const res = await timedFetch(
+      `${creds.homeserverBase}/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/state/m.room.power_levels`,
+      { method: "PUT", token: login.accessToken, body: content },
+      "matrix_room_put_power_levels_as",
+    );
+    if (res.ok === false) return res;
+    if (!res.response.ok) {
+      return { ok: false, status: res.response.status, error: ERR_NON_2XX };
+    }
+    return { ok: true };
+  } finally {
+    await timedFetch(
+      `${creds.homeserverBase}/_matrix/client/v3/logout`,
+      { method: "POST", token: login.accessToken, body: {} },
+      "matrix_room_one_call_logout",
+    );
+  }
+}
+
+/** The instance's own admin account, or null when no admin is set up. */
+export async function getInstanceAdminMxid(): Promise<string | null> {
+  const creds = await getMatrixAdminCreds();
+  return creds ? creds.userId : null;
+}
+
+/** POST /_matrix/client/v3/rooms/{roomId}/invite as the user. */
+export async function inviteAsUser(
+  mxid: string,
+  roomId: string,
+  inviteeMxid: string,
+): Promise<{ ok: true } | RoomActionErr> {
+  const r = await asUser(
+    mxid,
+    (base) => ({
+      url: `${base}/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/invite`,
+      method: "POST",
+      body: { user_id: inviteeMxid },
+    }),
+    "matrix_room_invite_as_user",
+  );
+  return r.ok ? { ok: true } : r;
+}
+
+/** One client-server call as the instance's admin account. */
+async function asAdmin(
+  path: string,
+  method: string,
+  body: unknown,
+  operation: string,
+): Promise<{ ok: true } | RoomActionErr> {
+  const creds = await getMatrixAdminCreds();
+  if (!creds) return { ok: false, status: 500, error: ERR_CREDS_MISSING };
   const res = await timedFetch(
-    `${creds.homeserverBase}/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/state/m.room.power_levels`,
-    { method: "PUT", token: login.accessToken, body: content },
-    "matrix_room_put_power_levels_as",
+    `${creds.homeserverBase}/_matrix/client/v3${path}`,
+    { method, token: creds.accessToken, body },
+    operation,
   );
   if (res.ok === false) return res;
   if (!res.response.ok) {
     return { ok: false, status: res.response.status, error: ERR_NON_2XX };
   }
   return { ok: true };
+}
+
+/** The admin account joins a room it has been invited to. */
+export function adminJoinRoom(roomId: string): Promise<{ ok: true } | RoomActionErr> {
+  return asAdmin(`/rooms/${encodeURIComponent(roomId)}/join`, "POST", {}, "matrix_room_admin_join");
+}
+
+/** The admin account leaves a room (or turns down an invite to it). */
+export function adminLeaveRoom(roomId: string): Promise<{ ok: true } | RoomActionErr> {
+  return asAdmin(`/rooms/${encodeURIComponent(roomId)}/leave`, "POST", {}, "matrix_room_admin_leave");
+}
+
+/** PUT the room's m.room.power_levels as the admin account (must be joined). */
+export function putPowerLevelsAsAdmin(
+  roomId: string,
+  content: Record<string, unknown>,
+): Promise<{ ok: true } | RoomActionErr> {
+  return asAdmin(
+    `/rooms/${encodeURIComponent(roomId)}/state/m.room.power_levels`,
+    "PUT",
+    content,
+    "matrix_room_put_power_levels_as_admin",
+  );
 }
 
 /** GET /_synapse/admin/v1/rooms/{roomId}/state — the room's current state. */

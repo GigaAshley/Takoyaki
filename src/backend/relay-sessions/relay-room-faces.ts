@@ -13,6 +13,7 @@ import { users } from "../database/db/schema.js";
 import { databaseLogger } from "../utils/logger.js";
 import {
   fetchEventAdmin,
+  getInstanceAdminMxid,
   getRoomStateAdmin,
   type RoomStateEvent,
 } from "../matrix/matrix-room-actions-client.js";
@@ -222,7 +223,12 @@ async function withRefreshSlot<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-type MembersDeps = { getRoomState: typeof getRoomStateAdmin; fetchEvent: typeof fetchEventAdmin };
+type MembersDeps = {
+  getRoomState: typeof getRoomStateAdmin;
+  fetchEvent: typeof fetchEventAdmin;
+  /** The instance's admin account — never shown as a member. */
+  getAdminMxid: typeof getInstanceAdminMxid;
+};
 
 function refreshRoomMembers(roomId: string, deps: MembersDeps): Promise<string[] | null> {
   const pending = membersInFlight.get(roomId);
@@ -239,7 +245,8 @@ function refreshRoomMembers(roomId: string, deps: MembersDeps): Promise<string[]
       return membersCache.get(roomId)?.members ?? null;
     }
     const joinTs = await resolveJoinTimes(state.events, deps.fetchEvent);
-    const members = joinedMembersInJoinOrder(state.events, joinTs);
+    const adminMxid = await deps.getAdminMxid();
+    const members = joinedMembersInJoinOrder(state.events, joinTs).filter((m) => m !== adminMxid);
     membersCache.set(roomId, { members, expiresAt: Date.now() + ROOM_MEMBERS_CACHE_TTL_MS });
     return members;
   }).finally(() => membersInFlight.delete(roomId));
@@ -256,7 +263,11 @@ function refreshRoomMembers(roomId: string, deps: MembersDeps): Promise<string[]
  */
 export async function getRoomMembersInJoinOrder(
   roomId: string,
-  deps: MembersDeps = { getRoomState: getRoomStateAdmin, fetchEvent: fetchEventAdmin },
+  deps: MembersDeps = {
+    getRoomState: getRoomStateAdmin,
+    fetchEvent: fetchEventAdmin,
+    getAdminMxid: getInstanceAdminMxid,
+  },
 ): Promise<string[] | null> {
   const cached = membersCache.get(roomId);
   if (cached) {
