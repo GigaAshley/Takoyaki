@@ -2024,9 +2024,10 @@ a reply in words. Agent conversations only — relay rooms have no tray.
 *Agent-side — asking.* Use the tray for a real decision with a likely set
 of answers ("ship now or tonight?", "which of these go in?", "keep / drop /
 later for each"). Use plain words for chatter, "anything else?", "should I
-continue?" and open-ended questions. Put the context in your prose above
-the block and keep the question short. Write a fenced `ask` block of YAML
-in your reply:
+continue?", open-ended questions, and choices the user hasn't talked
+through with you yet — discuss those in words first. Put the context in
+your prose above the block and keep the question short. Write a fenced
+`ask` block of YAML in your reply:
 
 ````
 ```ask
