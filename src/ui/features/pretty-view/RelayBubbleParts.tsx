@@ -135,8 +135,8 @@ function NotSent({ reason }: { reason: string }) {
 /** An agent by its task line (cut to fit), its name in brackets; a person by name. */
 function PartyName({ party }: { party: RelayParty }) {
   const task = party.task?.trim();
-  const text = partyText(party);
-  return <b title={task && !text.startsWith(`${task} (`) ? task : undefined}>{text}</b>;
+  // The card can cut the line further with an ellipsis, so the hover always has it whole.
+  return <b title={task ? `${task} (${party.name})` : party.name}>{partyText(party)}</b>;
 }
 
 /** "Relay fix (Aster) → Pantheon: setup plan (Tina)" / "… → group with …" / "… sent a DM". */

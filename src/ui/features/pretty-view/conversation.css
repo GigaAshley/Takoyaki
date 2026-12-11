@@ -522,7 +522,11 @@ button.pv-float:focus-visible { outline: 2px solid var(--k-acc); outline-offset:
 .pv-agent-card-head > svg { width: 15px; height: 15px; color: var(--k-t3); transition: transform 0.15s; }
 .pv-agent-card-head[aria-expanded="true"] > svg { transform: rotate(90deg); }
 .pv-agent-card-who { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 13px; color: var(--k-t3); white-space: nowrap; }
+.pv-agent-card-who > * { flex-shrink: 0; }
 .pv-agent-card-who b { color: var(--k-t1); font-weight: 600; }
+/* Long task lines shrink to an ellipsis inside the card rather than spilling past it. */
+.pv-agent-card-who > b,
+.pv-agent-card-who > .truncate { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pv-agent-card-preview { display: block; margin-top: 1px; font-size: 13px; color: var(--k-t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pv-agent-card-body {
   position: relative;
