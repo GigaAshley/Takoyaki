@@ -506,7 +506,7 @@ while :; do
     fi
     # The note printed in this worker's place if a stop kills it before its line is out.
     pending="$PENDING_MEDIA_DIR/$safeev"
-    printf '%s\n' "[room ${mroom}] [${msend}] (event ${mev}): [${klabel}] ${mbody} — NOT DOWNLOADED (the message receiver restarted before it finished) from ${murl}" > "$pending"
+    printf '%s\n' "[room ${mroom}] [${msend}] (event ${mev}): [${klabel}] ${mbody} — NOT DOWNLOADED, fetch it from ${murl}" > "$pending"
     # background worker — captures the loop vars by value at fork time; prints when done.
     {
       dc=000

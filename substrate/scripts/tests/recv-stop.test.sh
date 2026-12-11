@@ -162,7 +162,7 @@ check "T-04 stop during the long-poll: exited in ${took}s rc $rc, cursor $(cat "
 
 # ---- T-05: media notes left behind ----
 mkdir -p "$STATE/media/.pending"
-printf '%s\n' "[room !r:test] [@peer:test] (event \$img): [image 🖼️] cat.png — NOT DOWNLOADED (the message receiver restarted before it finished) from mxc://test/abc" \
+printf '%s\n' "[room !r:test] [@peer:test] (event \$img): [image 🖼️] cat.png — NOT DOWNLOADED, fetch it from mxc://test/abc" \
   > "$STATE/media/.pending/_img"
 printf 's1' > "$STATE/since"
 start_recv "$SCRATCH/out5"
