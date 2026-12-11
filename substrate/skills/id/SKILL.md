@@ -163,15 +163,12 @@ role file's directives (it's who you ARE). See § Holding several roles for
 how they combine. Deeper reference files a role names in its 10k-view
 section load ON DEMAND, when you actually work on that subsystem.
 
-How the app treats a multi-role identity: it lists every role (the
-identity modal's header shows them as comma-separated links, each opening
-that role), and it inherits **no** role's look — the avatar, title and
-voice a single-role agent picks up from its role are left at the app's
-defaults unless the identity file sets its own. Color is the exception: a multi-role identity shows in **gold**
-color. That's deliberate:
-wearing one role's face would misstate what you are. A zero-role identity
-likewise shows plain defaults — its initial on a neutral circle as avatar
-and a neutral color — unless the identity file sets its own.
+In the app, a multi-role identity inherits **no** role's look: the avatar,
+title and voice a single-role agent picks up from its role stay at the
+app's defaults unless the identity file sets its own, and it shows in
+**gold** — wearing one role's face would misstate what you are. A
+zero-role identity likewise shows plain defaults (its initial on a neutral
+circle, a neutral color) unless the identity file sets its own.
 
 Note the frontmatter's `task:` field — the record of what you are working
 on. Its content is shown to the user in TWO places in the app: the top-middle
@@ -205,8 +202,10 @@ The rest of the load context, and what each piece is for:
   the project (each is that agent's relay name), and it's kept current
   automatically — don't edit it. When someone joins or leaves, you get the
   diff at your next turn. The folder listing is names only; files load on
-  demand. **In a sub-project** (§ Sidebar content → Sub-projects) the
-  block holds the whole chain top-down, exactly where the sidebar puts
+  demand. The user can drop files into the folder from the app, so a file
+  can appear there that no agent put; nothing tells you — look in the
+  folder when the work calls for it. **In a sub-project** (§ Projects and
+  pinning) the block holds the whole chain top-down, exactly where the sidebar puts
   your project: you inherit the conventions of every project above you,
   and **when they disagree, the nearer project wins** — your own over its
   parent, a parent over a grandparent.
@@ -344,6 +343,7 @@ External events are automatically fed to you by the agent-supervisor service for
 
 4. **File changes (for your `<role>.md` / `<name>.md` / your project's `project.md` / etc).** Edits to your relevant files do **not** wake you. They are queued and handed to you as extra context (`📝 [<kind>: <label>] …` lines) at your next turn, or after your next tool call if you're mid-turn — so you're never stale while working, and never spend a turn just to note an edit while idle. They may have been edited by the user or other agents sharing the same role(s). Act on whatever bears on your work; no reply is needed. Self-edits are silently suppressed at the source, so you should not see notices for edits you just made yourself.
    Your own scheduled wake-ups are covered too: one added, changed or deleted by the user (the identity modal's Scheduled wake-ups tab) or anyone else arrives as `📝 [wakeup: <slug>] added — <spec>` / `… changed — <diff>` / `… deleted`. A one-time scheduled wake-up retiring itself after it fires is not reported — its ⏰/📡 line already told you.
+   A user's time zone is in the "People on this machine" list your session starts with; a change arrives as a `📝 [time-zone: <user>]` line.
    In a sub-project, every project file above yours is watched too: `📝 [parent-project: <slug>] your parent project <name>'s file changed — …` (or `ancestor project` further up) carries content changes only — member joins and leaves in ancestor projects are never reported (your own project's still are). When the chain itself changes — a `parent:` line changes anywhere in it, or an ancestor goes away — you get one `📝 [project-chain: <your-slug>] …` line giving the new chain top-down, the newly-above project files to **Read now**, and the projects you are **no longer inside** (stop following their conventions). Chain notices arrive even when you made the change yourself. Being moved into a sub-project names every file in its chain to read top-down; being moved out of one names the projects you are no longer inside.
 
 **What these events look like when they reach you.** Each one except file
@@ -535,17 +535,13 @@ Construct one like so — read the app's parent domain from
     [ -n "$ENC" ] || { echo "couldn't encode $FILE" >&2; exit 1; }
     printf '[%s](%s/file/%s%s)\n' "$(basename "$FILE")" "$APP_PARENT" "$HOST" "$ENC"
 
-**What the user sees.** The frontend renders your file URL as a **chip**
-showing the filename. Clicking the chip opens the file in the **file
-window** (§ File window). A small **download button** sits next to the
-filename for direct download. Supported inline media — images, video, and
-other renderable types — auto-display **inline in the message body**,
-with the chip beneath as the downloadable handle. So if you link a
-screenshot, the user sees the screenshot rendered inline, plus the
-download chip. On desktop the user can also **drag the chip** (or an
-inline picture) into the content area to open the file in its own
-**file pane** beside the conversation — see § Drag & drop / split view
-and § File bar. A file pane is view-only; it never changes the file.
+**What the user sees.** The app renders your file URL as a **chip**
+showing the filename, with a download button beside it; clicking the chip
+opens the file in the **file window**, and dragging it out opens a
+view-only **file pane** (§ The app's user interface → Panes and files).
+Images, video and other renderable media also display **inline in the
+message body**, with the chip beneath — link a screenshot and the user
+sees the screenshot.
 
 **Round-trip semantics — the app is READ-ONLY on your files.** When they
 click the link, the app's file window fetches the file's current
@@ -554,7 +550,9 @@ press **Save**, the app does NOT overwrite the original file — the edit lands
 as an attachment on their NEXT message to you; treat it like any
 freshly-uploaded file when you receive it (read it, diff against the
 original, decide what to do). The file on disk at the original path is
-never touched by the app.
+never touched by the app. A markdown file sent back may carry the user's
+review marks in CriticMarkup — `{--cut--}`, `{~~old~>new~~}`,
+`{>>note<<}`. When you hand back a revised version, write it without marks.
 
 **Rules that matter — bake them in every time:**
 
@@ -670,32 +668,22 @@ own web origin under the wildcard cert.
   infrastructure is down and the URL doesn't work, tell them and stop. Do
   NOT stand up a local HTTP server as a fallback — you'd be handing them
   a URL Chrome flags as insecure.
-  **What they actually see when they click a serve URL.** Their browser
-  opens `https://<host-id>-<port>.serve.<app-parent-domain>` under HTTPS
-  cert. Their session + per-user-per-host access are checked, an SSH tunnel
-  opens (or is reused) to the port on your box, and the app reverse-proxies
-  HTTP + WebSocket bytes. Everything their browser needs — absolute-path
-  assets, cookies, service workers — resolves against that same subdomain,
-  so the thing on the other end behaves the way it would if they visited it
-  directly.
 
 ---
 
 ## The app's user interface — what the user sees, how you drive it
 
 The user reaches you through an app whose main surface is a chat client:
-a **conversation list** down the side (a sidebar on desktop, its own
-full screen on a phone), and the **content area** on the right where individual
-conversations open. The app goes by whatever name its instance is
-branded with (shown in the browser tab and under Preferences → About);
-use that name with the user, or none — never any other name.
-Everything below is a mapping so that:
+a **conversation list** down the side (a sidebar on desktop, its own full
+screen on a phone) and the **content area** where conversations open. The
+app goes by whatever name its instance is branded with (shown in the
+browser tab and under Preferences → About); use that name with the user,
+or none — never any other name.
 
-- when the user asks "how do I do X in the app?", you can point them at
-  the right icon, menu, or gesture; and
-- when you need to drive the same thing from your side, the agent-side
-  counterpart is beside each item — or you'll see a note that says
-  there's nothing meaningful to drive (a pure user-navigation gesture).
+What follows maps what the user sees, so that when they ask "how do I do X
+in the app?" you can point them at the right icon or menu, and when you
+need to do the same thing from your side you know the agent-side
+counterpart. An item with no agent-side note has none.
 
 **Anti-clutter rule (recurring):** most controls that create new items
 in the user's sidebar (a project, a role, a scheduled conversation, a spawned
@@ -707,1254 +695,304 @@ Icon language matters — when guiding the user, name the icon SHAPE
 ("click the clock icon", "click the drama-masks icon"), not the internal
 name, so they can find it without knowing the app's terminology.
 
-**Right-click = press and hold.** On a touch screen (phone or tablet),
-anything whose menu opens on right-click — sidebar rows and app icons,
-project and Apps headers, task pills and relay-room badges, pane bars,
-Files-tab rows, scheduled conversation rows, archived-app rows —
-opens that same menu when held for about half a second. Moving the finger
-cancels the hold, so scrolling never opens one. Nothing on a touch screen
-can be dragged; a hold opens the menu instead.
+Anything with a menu opens it from its ⋮ / ⋯ button or a right-click; on a
+touch screen, by pressing and holding it.
 
-**Swipe left to remove (touch).** In list windows, swiping a row left runs
-that row's remove action behind its usual confirm: Files-tab rows and
-scheduled conversations (Delete), roles (Archive — not shared roles), a role's skills
-and the user's own skills in the Skills window (Delete — not shared,
-fleet-distributed or read-only ones), and an agent's scheduled wake-ups (Delete). The
-row slides away over a red strip naming the action; cancelling the confirm
-brings it back. Sidebar conversation rows are different: they archive at
-once, with Undo (§ Sidebar content → Conversation rows).
+### Sidebar
 
-### Header of the conversation list
+- **Pencil-on-paper icon** (top of the sidebar, beside the logo) — new
+  conversation. The user picks roles (or **No roles**; **New role…** at
+  the bottom of the list makes one), keeps or changes the suggested name,
+  and types a first message; Send starts the agent.
+  *Agent-side:* § Spawning another agent — the same mechanism, plus the
+  newborn's own first instructions, which arrive with its load rather than
+  as a user message. **User-gated.**
 
-One control sits at the top of the conversation list, beside the app logo.
-Search is a dedicated input row directly below the header (see § The
-sidebar search input further down). The surfaces for standing things the
-user owns — scheduled conversations, roles, skills — live in the sidebar footer
-beside the gear (§ Sidebar footer); new projects are made from the
-**Projects** super-header (§ Sidebar content). There is no three-dots
-menu in the header and no "new group conversation" control in the app.
+- **Search box** (magnifier, under the logo) — filters the sidebar as the
+  user types. **everywhere ↗** (or Enter) opens the full **Search**
+  window, which searches the messages every conversation shows, archived
+  conversations included — never skill text, compaction summaries or
+  scheduled wake-up instructions. An archived result opens view-only, with
+  an **Un-archive** button where the composer would be.
+  *Agent-side:* § Un-archiving → Identity.
 
-- **✏️ Pencil-on-paper — new conversation.** Opens a **new
-  conversation** in the content area: a conversation that hasn't started
-  yet, taking over the view the way clicking a conversation does (clicking
-  the pencil again while one is showing alone does nothing). It has a
-  conversation's pill and compose box; where the messages would be are the
-  choices. Dragging the pencil into the content area drops a fresh one at
-  that spot instead, like dragging a row. Clicking away closes it, without
-  asking. Admins first see an **Agent / Shell** switch at
-  the top (anyone else never does, and has no way to open a plain shell);
-  Shell shows the machine list with a search box (no list when there's
-  only one machine), an optional name and a path. For an agent:
-  - **Roles** is a list right in the pane: each role's picture, name
-    ("· shared" for a shared role), its one-line
-    description and a check when picked. With more than one machine that
-    can host agents (machines set to run the fleet), it opens on the
-    machines — each with how many roles it has or what's picked there —
-    and tapping one shows that machine's roles, with **‹ Machines** back;
-    a search covers every machine. With one machine the roles show
-    straight away. Each machine's roles start with
-    **No roles** (preselected when there's only one machine). Several
-    roles can be picked; they're written to the identity file as
-    `roles: [a, b, ...]` in the order they were picked. "No roles" and
-    roles are mutually exclusive — picking one clears the other, and
-    unticking the last role falls back to "No roles" on that machine. The
-    agent is born on the machine whose entry was picked; picking from a
-    different machine replaces the earlier picks. A search box appears
-    above the list. **New role…** at the bottom
-    opens the roles window (drama masks) straight on its new-role form
-    (on the machine of the roles already picked, if any) and, once the
-    role is made, comes back with the earlier picks plus the new role;
-    backing out (back or Cancel) comes back as the user left it; closing
-    the roles window with its ✕ drops the picks instead.
-  - **Name** is a field at the top, already filled with a suggested name
-    ("Suggested — change it if you like."); typing replaces it, and a
-    name that's taken on that machine or anywhere in the client says so.
-    A roleless agent is visible only to the user who made it and is
-    suggested just the word as its name (e.g. "duet", "duet-2").
-  - **Send** in the compose box starts it, once roles or **No roles**
-    are picked and something is typed or attached (a shell opens with
-    nothing typed). Files attach as in any conversation (paste, paperclip,
-    drop); the words and files go to the new agent as the user's first
-    message and show as their bubble while it's made. The pane becomes the new
-    conversation in place. If it can't be made, the pane comes back with
-    its picks and words and says so.
-  *Agent-side:* see § Spawning another agent — the same mechanism; the
-  agent-side lets you seed the newborn's own first instructions, which
-  arrive with its load rather than as a user message. User-gated.
+- **Apps** (top section) — a grid of app icons, one per app built with an
+  agent. Its menu opens it standalone (which a phone can add to its Home
+  Screen), renames, moves or archives it. A greyed icon with a red ⚠ is an
+  app that isn't working. The Apps header's three-dots menu → **Archived apps**
+  lists archived apps, each with **Un-archive**. Apps an agent made for
+  one conversation never appear here — they're reached from that
+  conversation (a chip in the chat, the blue app button, the identity
+  modal's **Apps** tab); apps that belong to a project show as rows under it.
+  *Agent-side:* the `app-development` skill. **User-gated.**
 
-### The sidebar search input
+- **Pinned** — conversations pinned for quick access, via the row menu's
+  **Move to → Pinned** or by dragging. Pinned and in-a-project are mutually
+  exclusive: a conversation sits in exactly one place.
+  *Agent-side:* § Projects and pinning. **User-gated.**
 
-Directly below the row of header icons — still in the sidebar's fixed top
-region, so it stays visible when the list is scrolled — is a single search
-input with a magnifier icon inside on the left and `Search` as the
-placeholder.
+- **Projects** — a **Projects** super-header with a **plus** to make a
+  project (a conversation's **Move to → New project…** also does). Each
+  project is a collapsible folder holding its sub-projects, then its
+  project apps, then its conversations; dragging conversations in and out
+  moves them. A project header's three-dots menu has **Edit project** (the
+  project modal, § Conversation view), **New conversation in this
+  project**, **New sub-project**, **Rename project**, **Move to** (top
+  level or into another project) and **Archive project**, which retires
+  every sub-project inside it and every agent in any of them (relay rooms
+  inside move back to Conversations).
+  *Agent-side:* § Projects and pinning. **User-gated.**
 
-**Typing filters the sidebar in place.** As the user types, every section
-(Apps / Pinned / Projects / Conversations) filters to just the rows whose
-text matches. The match is case-insensitive substring against every string
-that COULD render for a row (its title, name, role, machine, project) — not just what's visible.
-That means typing an identity's name still finds it when the row is
-currently showing that identity's task frontmatter on the primary line,
-and typing a role name still finds every agent holding that role even when
-the secondary line is currently showing a project grouping.
+- **Conversations** (bottom) — every conversation not pinned and not in a
+  project.
 
-**Sections with zero matches disappear entirely** — header and rows both.
-Typing a project's display name reveals that project, every sub-project
-beneath it, and all their conversations; any match inside a sub-project also
-shows the projects above it, as the path down to it.
-When EVERY section has zero matches, the sidebar's scroll area shows a
-centered `no matches — search everywhere ↗` message with the everywhere
-link as a large tappable target — always a visible next step, never a
-blank sidebar.
-
-**The `everywhere ↗` escalation.** Once the input has any content, a small
-`everywhere ↗` text link fades in on the right side of the input. Clicking
-it — or pressing Enter from anywhere in the input — opens the full search
-view with the current query already filled in. The full view reaches into
-things the sidebar doesn't hold: archived conversations, message content
-across every conversation.
-
-The full search window is titled **Search**, with one box ("Search every
-conversation"). **Return** searches — typing alone never does, and once
-something new is typed the window says "Press Return to search." Before
-any search it says what it covers (what you and your agents said in their
-conversations — archived conversations too); while searching, that it can
-take a few seconds; with results, a count line ("12 conversations", "20+
-conversations" when there's more to load) over the results, **Load more**
-at the end. No results says "Try fewer or different words."
-
-Search finds only what a conversation itself shows: messages the user sent
-(including ones sent while the agent was busy), the agent's replies, and relay
-messages in and out. Skill text, compaction summaries, scheduled wake-up and sensor
-instructions, background-job notices and other machinery are never matched.
-Each result shows up to three matching messages labelled the way the
-conversation labels them — "You", the agent's name, or a relay message's
-"Finch → Bilbo" — with the words as the bubble shows them.
-
-In the full search window, archived conversations (matching the query but
-whose identity has been archived) show with an "archived" tag and no menu;
-un-archiving happens from the conversation itself.
-
-**Clicking a result opens it, and search closes.** With two or more panes
-showing it joins the split beside the largest one, as the pencil does; one
-already showing is just focused. **An archived row opens as an archived
-conversation tab** (one already open is brought forward instead). It looks like any conversation: the agent's picture, name, colour
-and task line on the pill, and its whole history with **Load older
-messages**. It splits, drags, moves to another window and comes back after
-a reload like any tab, and on a phone opens full screen. It is view-only:
-- no compose box — in its place a strip saying **Archived** with an
-  **Un-archive** button; no memory pie, working indicator, permission bubble
-  or unread dot, and no row in the sidebar;
-- the pill's menu holds **Move to new tab**, **Close** (desktop only) and
-  **Un-archive**;
-- clicking the pill opens the agent window view-only, read from its archived
-  folder: the agent file (no Edit), scheduled wake-ups listed (none fire; no switches,
-  nothing to add or delete), Files (browse, search, download — no upload,
-  create, rename or delete), Git when a repo is still there, and Apps listing
-  its conversation apps (they don't open — they run again after
-  Un-archive); no Desktop tab; the task line and voice can't be changed; a
-  role that is itself archived shows as plain text.
-
-While an un-archive runs the strip says so (still working after two
-minutes, it keeps waiting); once the agent is back the tab turns into the
-live conversation in place, with the agent window live and editable. A
-refusal stays in the strip, saying why (for example, a role that is itself
-still archived, which it names). An agent
-whose history wasn't kept opens with a "No history was kept" notice.
-
-**Escape clears + blurs.** Escape empties the input, the everywhere link
-fades back out, and focus leaves. While there's text, a small ✕ at the
-input's right end clears it too, leaving focus in the input.
-
-**Same behavior on desktop and mobile.** There is no keyboard shortcut;
-the input has to be clicked to focus. Filter query does NOT persist across app reloads — it's a quick-find
-tool, not a saved view.
-
-*Agent-side: none.* The sidebar filter is the user's navigation shortcut,
-not something agents drive.
-
-### Sidebar content (top to bottom)
-
-- **Apps section (top).** Apps the user has built with you or a peer
-  agent live here, shown as a grid of app icons with the name under each,
-  like a phone's home screen; the number of columns grows as the sidebar
-  widens. Click opens the app inside the client; drag an icon into the
-  content area to open it in a pane. An app that isn't working shows a
-  greyed-out icon and a red ⚠ before its name; hovering it (or, on a touch
-  screen, the small red line under its name) says what's wrong, and the
-  tooltip suggests asking an agent to check on it — if the user asks you
-  about a broken app, start from the `app-development` skill.
-  Each app's **menu** opens on right-click with a mouse, or by pressing and
-  holding the icon on a touch screen, with:
-  - **Open in new tab** — the app alone in a new browser tab of the client
-    (desktop only; panes already showing it stay put).
-  - **Open standalone** — the app by itself in a browser tab, without
-    the client around it. Added to a phone's Home Screen from there, it
-    gets the app's own icon and name and opens full-screen.
-  - **Rename…** — change the app's displayed name.
-  - **Move to** — the sidebar or any project on the app's machine, with a
-    check on where it is now (also in an open app's bar menu and the Apps
-    tabs; on desktop, dragging an app onto a project or the Apps section
-    does the same).
-  - **Archive** — removes the app from the sidebar.
-  *Agent-side:* apps are handled by the **`app-development` skill** —
-  that's the source of truth for how to create, edit, or maintain them.
-  If the user talks about "one of my apps," "make me an app for X," or
-  asks to edit an app, reach for that skill rather than re-deriving the
-  mechanics. On-disk apps live under `~/fleet/apps/<slug>/`; archived
-  ones under `~/fleet/apps-archive/`. **User-gated** (via the skill).
-  **Conversation apps** — apps an agent made for one conversation — never
-  appear in this grid; they're reached through their chip in the chat, the
-  blue app button beside the task pill and the identity modal's **Apps** tab,
-  and are archived with their conversation.
-  **Project apps** — apps that belong to a project — show as rows under
-  their project instead (§ Projects section).
-
-  The Apps section header itself carries a **kebab menu** with:
-  - **Archived apps** — opens the **Archived apps** window ("Apps you've
-    archived. Un-archive one to put it back where it was."): each app
-    with its picture or initial, its name and an **Un-archive** button
-    (right-clicking or holding a row offers the same); un-archiving triggers the
-    supervisor's reconciler on the app's home host and the app returns to
-    the sidebar within ~15 seconds. Nothing archived says "No archived
-    apps".
-
-- **Pinned section (under Apps).** Conversations the user has pinned for
-  quick access. To pin: the row's **menu** → **Move to** → **Pinned**,
-  or drag it onto the Pinned section. To unpin: **Move to** → **Unpin**, or
-  move it somewhere else.
-  **Pinned and in-a-project are mutually exclusive** — a conversation sits
-  in exactly one place. Pinning a conversation takes it out of its project;
-  moving a pinned conversation into a project unpins it.
-  *Agent-side:* pin or unpin yourself with the machine's command,
-  `fleet-change submit agent-pin '{"name":"<name>","pinned":true}' --by agent:<name>`
-  (`false` to unpin); pinning takes you out of your project in the same
-  change. Peer-identity pin state isn't yours to touch. **User-gated** —
-  same reason as `.no-dormancy`, this is a UI-organization signal the user
-  owns.
-
-- **Conversation rows.** On desktop each row is one line: the agent's
-  picture and the conversation's title, the open conversation tinted in
-  that agent's colour. On a phone each row is two lines — for an agent with
-  a task line, the title, then the role or machine; otherwise the agent's
-  name with its role in brackets, then the conversation's generated title
-  (if any) — and each run of rows sits on one rounded panel. An
-  **unread** conversation (the agent finished a turn the user hasn't seen)
-  shows a small off-white dot at the row's end and a brighter
-  title; a red-tinted row with a bigger **red envelope** in that dot's
-  place ("Notified you") means the agent notified the user (§ Notifying the
-  user); an **amber disc** on the
-  picture means the agent has local work not pushed anywhere.
-  Only admins ever see a plain terminal row. A conversation whose machine
-  can't be reached stays where it is, greyed out, for everyone; tapping
-  it says the machine isn't reachable.
-  **Swipe to archive (phone).** Swiping a conversation row to the left
-  archives it at once, no confirm: the row slides away and a bar says
-  "Archived … · Undo" for about 5 seconds. The archive only happens once
-  the bar is gone; Undo puts the row back. An agent with scheduled wake-ups that can
-  still fire isn't archived by a swipe: its row comes back and the archive
-  confirm (below) opens instead. Rows that can't be archived
-  (remote desktops, relay rooms) don't swipe.
-
-- **Row menu on any sidebar row (conversation).** On desktop, the ⋮ that
-  appears when hovering the row, or a right-click on it; on a touch screen,
-  press and hold the row (rows there have no ⋮). Contents:
-  - **Open in new tab** — opens that conversation in a new browser tab of the client
-    (a separate client instance; desktop only).
-    *Agent-side: none.*
-  - **Rename…** — asks for a new title and sets it as the conversation's
-    row title and task line. On a relay room it renames the room itself,
-    for everyone in it.
+- **Conversation rows** — the agent's picture and the conversation's
+  title (the identity's `task:`). A small dot at the end = unread; a
+  red-tinted row with a **red envelope** = the agent notified the user
+  (§ Notifying the user); an **amber disc** on the picture = local work
+  not pushed anywhere; greyed out = its machine can't be reached. On a
+  phone, swiping a row left archives it, with Undo. The row's menu:
+  - **Open in new tab**.
+  - **Rename…** — sets the row title and task line; on a relay room it
+    renames the room for everyone in it.
     *Agent-side:* it writes the identity's `task:` frontmatter — the same
     field you keep current yourself, but a user-set title stands
     (§ Loading an existing identity).
-  - **Move to** — drill-in submenu listing **Pinned** first, then every
-    project (sub-projects indented under their parent, as in the sidebar),
-    with a checkmark on wherever the row is now (at most one —
-    see Pinned section above), then **New project…**, which opens the
-    new-project dialog (host fixed to the conversation's own host; relay
-    rooms still pick one) and moves the conversation into the project once
-    it's created. It ends with **Unpin** when the row is pinned, or
-    **Remove from project** when it's in a project.
-    *Agent-side:* the identity's project is the `project: <slug>` line of
-    its own identity file. Move in, between or out with
-    `fleet-change submit agent-project '{"name":"<name>","project":"<slug>"}' --by agent:<name>`
-    (`null` to take it out); moving in unpins, and a project that's gone or
-    being archived is refused. **User-gated.**
-  - **Archive** — retires the identity, after a confirm, and closes every
-    open copy of its conversation (splits, other windows, other devices).
-    The confirm names the agent's scheduled wake-ups that can still fire — they stop
-    for good with it — and points at scheduled conversations for work that should
-    carry on; it opens at once, with its Archive button greyed out for the
-    moment that check takes. See § On `/id archive`.
-
-  Much the same menu appears on the conversation's **task pill** in the
-  open conversation view (top-center) — its own ⋯ button, or right-click —
-  with **Move to new tab** in place of Open in new tab, plus **Close**
-  (desktop only), which closes that pane (§ Conversation view).
-
-- **Projects section (below Pinned).** A **Projects** super-header
-  with a **➕ plus** on its right; every project sits indented beneath it.
-  The super-header shows even when there are no projects, since its plus is
-  the main way to create one (a conversation's **Move to** → **New
-  project…** is the other). Clicking the super-header (anywhere but the
-  plus) collapses or expands the whole Projects section; a chevron on the
-  far right shows which. The choice is remembered in that browser, and a
-  sidebar search always shows matching projects even when it's collapsed.
-  - **➕ Plus — new project.** A short dialog: a name, plus a searchable
-    list of machines when the user has more than one, then Cancel / Create
-    (Enter in the name also creates). Slug is derived from the name
-    (kebab-case, `/^[a-z0-9-]{1,64}$/`); a name whose slug is taken gets
-    `-2`, `-3`, … added.
-    *Agent-side:* a project is a folder at `~/fleet/projects/<slug>/`
-    containing a `project.md` with `displayName:` frontmatter. Make one with
-    `fleet-change submit project-create '{"baseSlug":"<slug>","displayName":"<name>"}'`
-    (add `"parent":"<slug>"` for a sub-project); the answer gives the slug it
-    got. **User-gated.**
-  Each project shows as a folder with an open/close arrow before its name
-  (pointing right when closed, down when open), and is expandable and
-  collapsible. Drag conversations in and out to move them; a conversation dropped inside a sub-project lands in
-  that sub-project.
-  **Project apps.** A project can hold apps of its own: rows (icon and
-  title) below its sub-projects and above its conversations. Click opens
-  the app; the row's menu has Open in new tab, Open standalone, Rename…,
-  **Move to** and **Archive** (un-archived, it goes back into its project,
-  or the sidebar if the project is gone).
-  **Sub-projects.** A project can sit inside another project, to any depth.
-  A sub-project shows as an indented, collapsible section inside its
-  parent, above the parent's own conversations; collapsing a parent hides
-  everything beneath it. A sub-project is an ordinary project in every
-  other way — agents and relay rooms can be in a parent directly or in any
-  sub-project, and each is still in exactly one project. A project can only
-  sit inside a project on the same machine, never inside itself or one of
-  its own sub-projects. If a project's parent is gone (archived, deleted),
-  it shows at top level instead. A sub-project is shown only to users who
-  can see every project above it. Moving a project never widens who can
-  see it: if a move would let in more users, its current audience is
-  kept. Archiving is refused when some
-  sub-project inside is hidden from the person archiving.
-  *Agent-side:* nesting is one optional frontmatter line in the
-  sub-project's `project.md`: `parent: <parent-slug>`. Folders stay side
-  by side under `~/fleet/projects/` — moving a project in or out is
-  `fleet-change submit project-move '{"slug":"<slug>","parent":"<parent-slug>"}'`
-  (`null` for top level), never a folder move. No line = top level. A project's
-  `members:` list holds only the agents directly in it, not those in its
-  sub-projects.
-  Each project header carries a **kebab menu** (on desktop it appears on
-  hover; also opened by right-clicking the header, or holding it on a touch
-  screen) with:
-  - **Edit project** — opens the **project modal** (§ Conversation view).
-  - **New conversation in this project** — a new conversation born into
-    this project, on its machine.
-  - **New sub-project** — the new-project dialog with an "Inside <parent
-    › …>" line and no machine choice, creating the project inside this
-    one (on its machine).
-  - **Rename project** — changes the project's display name (the
-    `displayName:` in `project.md`; the slug and folder stay put).
-  - **Move to** — drill-in submenu: **Top level**, then every project on
-    the same machine it could move into (indented as in the sidebar; itself
-    and its own sub-projects aren't offered), with a checkmark on its
-    current place. Moving a project takes its sub-projects, agents and
-    rooms with it.
-  - **Archive project** — retires the project together with every
-    sub-project beneath it and every agent in any of them; relay rooms
-    anywhere inside move back to Conversations. The confirm names the
-    project and counts the sub-projects, agents and rooms first, and names
-    the agents whose scheduled wake-ups would stop.
-  With a mouse a project header can also be dragged: drop it on another
-  project to move it inside that one, or on the **Projects** super-header
-  to move it back to top level. On a touch screen, **Move to** is the way.
-  *Agent-side:* project membership = the `project:` frontmatter (see
-  above). To spawn a fresh agent already in a project, give the spawn
-  request its `project` (§ Spawning another agent).
-
-- **Conversations header (bottom).** Every conversation not pinned and
-  not in a project shows up here — the default landing zone. When it's
-  empty it says "Start a conversation with the pencil at the top."
-  *Agent-side: none.*
-
-- **Sidebar width (desktop).** Drag the sidebar's right edge to resize it,
-  between 300 and 480 pixels wide; it starts at 300 and remembers the
-  width in that browser.
-  *Agent-side: none.*
-
-- **Drag & drop / split view.** Dragging any sidebar item (conversation
-  or app) into the content area opens it (or, if something is already
-  open, presents a placement UI so the user can split the view —
-  arbitrary depth). Dragging a **file chip** out of a chat bubble does the
-  same for that file: it opens in a new **file pane** (each drag opens
-  another, even for a file already open). Dragging the green **monitor**
-  button beside a conversation's task pill does the same for that agent's
-  virtual desktop: it opens in a new **desktop pane**. Dragging the ✏️
-  pencil opens a fresh **new conversation** there.
-  A file in a Files tab (agent, role or project window) drags out the
-  same way, or opens beside with **Open in split view** in its row menu;
-  the window steps aside while it's dragged. Each open conversation pane has a **task pill** (relay rooms: a **badge** per participant), each
-  open app pane its **app bar**, each remote-desktop pane its
-  **remote-desktop bar**, each file pane its **file bar**, and each desktop
-  pane its **desktop bar** (all below); dragging it to a different spot in
-  the split tree rearranges panes. Moving an app pane keeps the app on the
-  page it was on; moving a remote-desktop pane keeps it connected.
-  While a task pill, badge, pane bar or anything in the sidebar is being
-  dragged, a **drop lane** appears along the left edge of the content area
-  (beside the sidebar, or at the window edge when the sidebar is collapsed):
-  its top two-thirds is **Close** (✕ — closes it in this window; dimmed "Not
-  open" when it isn't open), its bottom third **Archive** (the same archive
-  and confirm as that thing's own menu; shown only when its menu has
-  Archive). Dropping a conversation's task pill
-  on a project, Pinned, or Conversations files it there, exactly like
-  dragging its sidebar row, and the pane stays open. Dropping anywhere
-  else in the sidebar does nothing.
-  **Pane sizes.** Panes side by side (or stacked) in one row or column
-  share it evenly — three in a row are thirds. Drag the line between two
-  panes to resize just those two (a pane can't be squeezed below a usable
-  minimum); double-click the line to even its row or column back out.
-  Where lines meet (one line ending on another, or lines from both sides
-  ending on the same one) the cursor becomes a four-way arrow and every
-  line there lights up: dragging that point moves all of them at once,
-  each along its own direction, and double-clicking it evens them all.
-  Adding, closing or moving a pane evens out only the rows and columns it
-  joined or left. Sizes survive a reload along with the layout. Desktop
-  only — a phone shows one pane.
-  *Agent-side: none.* Pure client-side window management; no persistent
-  state, no disk artifact.
-
-- **App bar (top of every open app).** A plain dark bar across the top of
-  an open app's pane, whether the app fills the screen or sits in a split.
-  Left: **back**, **forward**, and **reload** (circular-arrow) buttons —
-  they act only on the page inside that app, never on the rest of the client or any other
-  pane, and back/forward grey out when there's nowhere to go. Going back
-  or forward loads that page fresh (it isn't restored mid-scroll). On a
-  touch screen the bar is a little taller and starts with a round grey **back to
-  conversations** (‹) button — the same job as the one that floats at the
-  top left of a conversation — which returns to the conversation list without moving
-  the app off its current page. On a phone, pages inside an app don't
-  build up the browser's history: the phone's back gesture (or browser
-  back) in an app goes to the conversation list, and stepping back a page
-  inside the app is the bar's back button.
-  Center: the app's icon and name. Right: a **three-dots (⋯) button** —
-  always visible, phone included — opening the app's menu; right-clicking
-  the bar opens the same menu, in the same look as the sidebar's menus:
-  **Move to new tab** (desktop only — opens it in a new browser tab of the client
-  and closes this pane), **Open standalone**, **Rename…**,
-  **Close** (desktop only), **Archive** (the same double-confirm as the
-  sidebar app tile's; closes every open pane of that app), with **Move to**
-  (the sidebar or a project) before Close. A **conversation app's** menu has
-  no Rename… or Archive. The **whole bar is the drag handle**, same as a
-  conversation's task pill: drag it to the drop lane's Close to close the app,
-  onto another pane to rearrange, or into another browser window of the client. On a touch
-  screen the bar isn't draggable; holding it opens the menu.
-  *Agent-side:* the navigation buttons and window actions: none — the app
-  never knows it's being navigated from the bar. Rename and Archive are the
-  same actions as the sidebar tile's, handled by the `app-development`
-  skill; **user-gated**. Move to is carried out by the box; if one of your
-  conversation apps is moved you get an "App moved — delivered by the app"
-  event — see the `app-development` skill's § When an app is moved.
-
-- **Remote-desktop bar (top of every open RDP / VNC / telnet session).**
-  The same bar as an app's, across the top of a remote-desktop
-  pane. Left: a single **reconnect** (circular-arrow) button that drops
-  and re-opens the connection to that machine. Center: a monitor icon
-  (terminal icon for telnet) and the machine's name. Right: the **⋯**
-  menu — **Move to new tab** (opens the session in a new browser tab of the client and
-  closes this pane) and **Close** — also on right-click; both are desktop
-  only, so on a phone there is no ⋯. On a touch screen the bar is taller
-  and starts with the round **back to conversations** (‹) button, same as
-  an app's, and adds a **touch-mode** switch (trackpad or direct; not for
-  telnet) and a **keyboard** button that raises the phone's keyboard. Touch
-  drives the remote mouse and pinch zooms; on a phone the machine gets a
-  laptop-sized screen. The **whole bar is the drag handle**: drop it on the drop lane's
-  Close, onto another pane to rearrange, or into another browser window of the client
-  (that window connects fresh and this pane closes). Not draggable on a
-  touch screen. While a remote session is open, its machine's row stays in the
-  sidebar's RDP section (highlighted like an open conversation) instead of
-  moving up to Conversations, and clicking that row returns to the open
-  session rather than opening a second one.
-  *Agent-side: none.*
-
-- **File window (click a file chip in a chat, or a file in any Files tab).**
-  One window, the same wherever a file opens. Header: the file type's icon
-  and the name — just the name; where the file lives isn't shown (Copy path
-  in ⋯ has it for chat files). Right: read aloud
-  (prose files), the view switch (e.g. Table / Raw, Rendered / Source, and
-  **Formatted / Plain text / Review** for markdown), the main button, **⋯**
-  (Download; Copy path for chat files), close. How it opens follows the
-  file's type: things you look at, watch or listen to (pictures, video,
-  audio, slides, Excel, fonts, ebooks, emails, …) just show — no Edit;
-  documents (markdown, Word, PDF, notebooks) open for reading with
-  **Edit**, which brings in the editing tools plus **Cancel** and **Save**
-  (Cancel asks first when there are unsaved changes; after saving in a
-  Files tab it goes back to reading); things you work on (code, plain text, CSV tables,
-  subtitles, diagrams written as text, drawings) open ready to type with
-  Save. Save stays dimmed until something changes. Types that show a
-  picture-like view but also have a text view (diff Raw, calendar or
-  contacts Source) can be edited in the text view. In a chat, **Save**
-  attaches the edit to the user's next message (it shows as an attachment
-  in the compose box) and closes the window — the file itself is never
-  written over; in a Files tab **Save** writes the file in place. Closing
-  with unsaved changes asks first. On a
-  phone it fills the screen; the name keeps the top row with ⋯ and close,
-  the view switch and the main buttons sit on a row under it, and read
-  aloud is in ⋯. The Formatted / Plain text switch is one
-  choice for every markdown editor in the browser; in editors inside other
-  windows (agent file, role file, About you, …) it sits at the right end of
-  the formatting toolbar while editing formatted, and in its own row above
-  the text otherwise; when a file has markup the formatted view
-  can't show, Formatted is greyed out and the file opens as plain text.
-  **Review** goes through a markdown file line by line to cut, reword or
-  leave a note (typed or spoken); Save writes the changes into the text as
-  CriticMarkup — `{--cut--}`, `{~~old~>new~~}`, `{>>note<<}` — and a file
-  holding those marks opens in Review.
-  The editors in other windows (agent file, role file, skills, project
-  file, About you) offer Review too while editing; there a cut or rewording
-  goes straight into the text, with no marks and no notes.
-  *Agent-side:* see § Sending files to the user (Round-trip semantics). A
-  markdown file the user sends back may carry these marks: they are the
-  user's review. When you hand back a revised version, write it without marks.
-
-- **File bar (top of every open file pane).** A file dragged out of a
-  conversation or a Files tab, shown **view-only** with the same viewers the file window
-  uses (nothing can be typed, edited or annotated, and there's no Save).
-  The same bar as an app's. Left: **reload** (circular-arrow —
-  re-reads the file from its machine, e.g. after you've changed it) and
-  **download**. Center: the file type's icon and the file name — just the
-  name; where it lives is in **Copy path**. Right: a **read aloud** button
-  for prose files (.md / .txt — same as the file window's), the view
-  switcher for types with more than one view (e.g. Rendered / Source, and
-  Formatted / Plain text for markdown), then the **⋯**
-  menu — **Copy path**, **Download**, **Move to new tab** and
-  **Close** (both desktop only) — also on right-click. The **whole bar is
-  the drag handle**, same as the app bar. If the file can't be shown
-  (deleted, too large, no access) the pane stays with a notice saying why;
-  reload tries again. File panes come back after a page reload. Desktop
-  only — there's no way to open one on a phone.
-  *Agent-side: none.* The pane never writes your file; if the user
-  mentions a file "open beside" the conversation, it's this pane. When
-  you change a file the user has open, they press reload to see it.
-
-- **Desktop bar (top of every open desktop pane).** An agent's virtual
-  desktop in its own pane — the same live view as the identity modal's
-  **Desktop** tab, opened by dragging the green monitor button beside the
-  task pill, or with **Open beside conversation** on that tab. The same
-  bar as an app's. Left: **reconnect** (circular-arrow), then
-  **Take control** (hand) — or, while the user has control, **Hand back to
-  agent** (undo arrow, amber). Center: a monitor icon, the agent's name,
-  and beneath it in faint text whether it's view only, under the user's
-  control (agent paused), or paused because someone else has control.
-  Right: the **⋯** menu — **Move to new tab** and **Close** (both desktop
-  only) — also on right-click. While the user has control on a touch
-  screen, the bar adds the same touch-mode switch and keyboard button as
-  the remote-desktop bar, and the key strip floats over the desktop. The
-  **whole bar is the drag handle**, same
-  as the app bar. The picture scales to fit and never resizes the agent's
-  screen. Control is handed back when the pane closes or its connection
-  drops. If the desktop stops, the pane stays with a "desktop isn't
-  running" notice and a **Start desktop** button. Desktop panes come back
-  after a page reload. On a phone the desktop opens full screen instead
-  (the green button, or **Open full screen** on the Desktop tab), with this
-  bar; its back button returns to the agent's conversation and hands control
-  back.
-  *Agent-side:* see the `desktop` skill (§ If the user takes control) —
-  control taken from a pane pauses you exactly as from the modal.
+  - **Move to** — **Pinned**, any project, **New project…**, and **Unpin**
+    or **Remove from project**.
+    *Agent-side:* § Projects and pinning. **User-gated.**
+  - **Archive** — retires the identity, after a confirm that names its
+    scheduled wake-ups that can still fire (they stop for good with it) and
+    points at scheduled conversations for work that should carry on. See
+    § On `/id archive`.
 
 ### Sidebar footer
 
-The footer holds the user's avatar and name on the left. On the right is a
-row of icons, in this order: clock, drama masks, lightning bolt, then (admins only)
-crown, then gear.
+The user's avatar and name on the left; on the right a row of icons: clock,
+drama masks, lightning bolt, gear. **Send feedback** sits here too where
+feedback is switched on (as does a thumbs-down on an agent's message).
 
-- **🕐 Clock — scheduled conversations.** Opens the scheduled conversations window: every
-  scheduled conversation the user has, grouped by machine, one search box, **New** at the
-  top. Clicking a scheduled conversation opens it one level deeper in the same window, with
-  **‹ back** top-left (Esc also goes back); **New** opens the same view,
-  blank. A role's scheduled conversations line (roles window) opens it on just
-  that role's scheduled conversations on its machine — "With <role> on <machine>", **Show
-  all** to drop that. Details in § Scheduled conversations — User-side counterpart.
+- **Clock icon — scheduled conversations.** The scheduled conversations
+  window: every scheduled conversation, **New**, and each one's settings.
+  Details in § Scheduled conversations — User-side counterpart.
   *Agent-side:* see § Scheduled conversations. **User-gated.**
 
-- **🎭 Drama masks — roles.** Opens the roles window — one window that
-  moves between views, with a **‹ back** control top-left (Esc also steps
-  back one level; the X closes). Leaving a view with unsaved edits asks
-  first.
-  - **Roles** (opens first): a machine picker (only with more than one),
-    **New role**, a search box, then every role as a row — picture, name
-    (with a **Borrowable** tag when it's borrowable), its one-line
-    description, how many agents hold it. Shared roles sit
-    first under **Shared**, then **On <machine>**. A last row,
-    **Archived roles**, shows how many there are and opens them.
-  - **A role** (click a row): its picture (click to upload a new one),
-    name (click it to rename in place — the shown name only; the slug and
-    folder stay) and one-line description — a faded *No description* when
-    it has none; click it (pencil) to edit in place, Enter saves, Esc cancels.
-    Under that a quiet line ("3 agents hold this role · shared")
-    ending in a link to its scheduled conversations ("2 scheduled conversations ›", or
-    "No scheduled conversations ›") — it closes the roles window and opens the
-    scheduled conversations window on just that role's scheduled conversations; then **Colour** and
-    **Voice** buttons and a **Borrowable** switch (saves at once: any agent
-    on the machine may borrow the role for a task on its own, without taking
-    it on). Tabs: **Role file** (formatted; **Edit** at the
-    bottom switches to editing with Cancel / Save), **Skills** (the
-    role's skills — § Role skills — each row its name and one-line
-    description, the same as a row in the Skills window; plus **New
-    skill**, which asks for a name and then a required one-line
-    description, and opens the new skill), **Files** (everything in the role folder
-    `~/fleet/roles/<slug>/` except the role file itself, which has its own
-    tab) and **Git** when the folder holds a repo. The **⋯** menu has
-    **Start a conversation** (opens a new conversation with this role
-    picked), for admins **Make instance-wide…** / **Machines…** / **Delete from every machine…**,
-    and **Archive role…** — one confirm naming the agents that hold it,
-    which are archived with it (and which of them have scheduled wake-ups that would
-    stop); greyed out on a shared role.
-  - **A role skill** (click one under Skills): one level deeper; back
-    reads the role's name; its name heads it with its description under
-    it, as a skill does in the Skills window. It opens on its `SKILL.md`,
-    filling the window;
-    an **N files** button shows the file list (**Add file** at its bottom;
-    on a phone the list swaps in for the editor). Close / Save at the
-    bottom; **⋯** has **Add file…**, **Rename…** and **Delete skill…**.
-    Rename changes the skill's folder and the `name:` in its `SKILL.md`
-    together; saving a `SKILL.md` whose `name:` no longer matches the
-    folder offers the rename instead.
-  - **New role**: picture first (**Generate picture** offers three to pick
-    from, or **Upload…**), then name, description (shown under the role's
-    name; it also starts the role file), colour, a **Borrowable** switch
-    (off to start) and machine. Cancel or
-    back leaves it (asking first if anything is filled in); **Create
-    role** lands on the new role.
-  - **Archived roles**: each row has **Un-archive**; the row then says the
-    role is on its way back — the supervisor's reconciler moves the folder
-    back to `~/fleet/roles/<name>/` within ~15 seconds.
-  A shared role is view-only for anyone who isn't an admin: no editing, no
-  colour, voice, picture, description or borrowable changes, and its
-  skills and files are read-only.
-  *Agent-side:* a role is a folder at `~/fleet/roles/<slug>/` holding a
-  `<slug>.md` role file and its avatar; the one-line description is the
-  role file's `description:` frontmatter key, and the Borrowable switch is
-  its `borrowable: true` key (§ Borrowing a role). Create one with a role
-  request (§ Creating a role) — never by writing the folder yourself, which
-  leaves it without an avatar or color. Editing an existing role file
-  follows § Editing the role file (propose + wait for greenlight).
-  Creating a new role is **user-gated**; on greenlight, offer to
-  immediately spawn a fresh agent of that new role as a follow-up.
+- **Drama-masks icon — roles.** The roles window: every role, **New
+  role**, and **Archived roles** (each with **Un-archive**). A role opens
+  with its **Colour**, **Voice** and **Borrowable** settings, a link to its
+  scheduled conversations, and tabs **Role file**, **Skills** (its role
+  skills), **Files** (the role folder) and **Git**. Its **⋯** menu has
+  **Start a conversation** (with this role picked) and **Archive role…**,
+  which archives every agent holding the role with it. A shared role is
+  view-only.
+  *Agent-side:* § Creating a role; § Un-archiving → Role. **User-gated.**
 
-- **⚡ Lightning bolt — skills.** Lists the user's skills; view/edit any, or create
-  a new one. Skills here are surfaced to every one of the user's agent
-  sessions. Two views in one window:
-  - **The skill list** (opens first): a search box, a filter — **All /
-    You / Agents**, each with a count — and every skill as a row with its
-    one-line description and two switches under **You** and **Agents**
-    column labels. **You** on = it's in the compose box's Skills button and
-    `/<name>` runs it (off = `user-invocable: false`). **Agents** on =
-    agents use it on their own (off = `disable-model-invocation: true`).
-    A flip saves at once; there's no Save here. At least one stays on —
-    turning off a skill's last switch is refused with a short note; a skill
-    already set to neither on disk shows "Nobody can use this". **New
-    skill** (top right) asks for a name and a description, then opens the
-    new skill.
-    The app's own skills meant for people (notify me, call me, cleanup)
-    show here too; their **You** switch only takes them out of that
-    person's own Skills button, on every machine, and never changes the file.
-    **Shared** skills (kept in step by an admin) have their
-    own section at the top: everyone uses them like their own (Skills
-    button, `/<name>`, agents), but only an admin can change them, except
-    on a machine an admin lets write them back — elsewhere they're
-    view-only, with ticks in place of the switches.
-  - **One skill** (click a row's name): **‹ Skills** goes back; the name and
-    description head it, the same two switches sit under that ("In my
-    Skills button", "Agents can use it" — they wait while SKILL.md has
-    unsaved edits), and a **⋯ menu** holds **Rename…** and
-    **Delete skill…**. Rename changes the skill's folder (so `/<name>`
-    changes) and the `name:` in its SKILL.md together. Editing `name:` in
-    SKILL.md by hand doesn't save as is: Save offers to rename the skill to
-    that name, since the name and the folder always match. Shared skills
-    and fleet-distributed ones can't be renamed.
-    The editor opens on SKILL.md; the skill's other files stay behind an
-    **"N files"** button in the file's toolbar, which opens the file list
-    (grouped by folder, a find box past ten files, **Add file** at the
-    bottom). On a phone the list takes the editor's place until a file is
-    picked. Leaving with unsaved edits — back, another file, Esc, the X —
-    asks first.
-  *Agent-side:* skills live at `~/fleet/skills/<skill-name>/SKILL.md`
-  with their companion files beside it. `~/.claude/skills/<skill-name>/`
-  holds only a short stand-in the box keeps in step with it — never edit
-  or create skills there.
-  Reading is fine; **creating or editing follows the same
-  "propose + wait for greenlight" rule as role files, `AGENTS.md`, and
-  the user-wide `CLAUDE.md`** — skills become standing behavior for
-  every session, so they need user sign-off.
-  **When the user asks you to create a skill, ASK who should be able to
-  invoke it** — agents only, the user only, or both — unless they already
-  said. Set the matching frontmatter flag (above) when you write it.
+- **Lightning-bolt icon — skills.** The Skills window: the user's skills,
+  surfaced to every one of their agent sessions, each with two switches —
+  **You** (it's in the composer's Skills menu and `/<name>` runs it) and
+  **Agents** (agents use it on their own) — plus **New skill**, and an
+  editor per skill with **Rename…** and **Delete skill…**. Shared skills
+  sit at the top, view-only.
+  *Agent-side:* § Skills. **User-gated.**
 
-- **⚙️ Gear icon — Preferences.** A side list that opens on the user's own
-  **account card** (picture and name); each section starts with its name
-  and a line saying what it's for, and settings save as they change (no
-  Close button — the ✕ closes).
-  - **Account** (the card) — the picture (click it, or **Choose…** /
-    **Remove**), the user's **time zone** (follows the browser they use
-    the app from, unless they pin one) and **Log out**, which asks first.
-    *Agent-side:* each person's time zone is in the "People on this
-    machine" list your session starts with; a change arrives as a
-    `📝 [time-zone: <user>]` line.
-  - **About you** — content every one of the user's agents automatically
-    sees. Good for shared preferences, info about the user, or anything
-    they'd otherwise have to re-tell each agent. A **Machine** row picks
-    which machine's copy (only machines that can run agents; it's always
-    set to one). The file opens ready to type, with **Cancel** / **Save**
-    (Save lights up once something changes), and leaving with unsaved
-    writing asks first. The
-    window grows wider while this section is open.
-    *Agent-side:* this section is a UI on `~/.claude/CLAUDE.md`. Edits
-    the user makes in **About you** land as edits to that file, and the
-    § User-wide file (`~/.claude/CLAUDE.md`) rules apply to agent-side
-    changes (propose + wait for greenlight).
-  - **Conversations** — one switch, **Show prompt-cache timer** (off by
-    default, follows the account): the ring around an agent's picture in
-    the task pill counts down how long the conversation's prompt cache
-    stays warm — 12 ticks for the 1-hour cache, 5 for the 5-minute one.
-    *Agent-side: none.*
-  - **Voice** — the voice used by the per-bubble speak button on agent
-    messages (with a play button to hear it; a saved voice the current
-    voice service doesn't have says what plays instead), a **speed
-    slider** (0.25×–4×, default 1×, with a Reset) for how fast agents
-    speak, **when voice mode sends**: *After a pause* (default — a
-    seconds box under it sets how long the silence is: whole seconds, 3 by
-    default, 2 at the least, up to an hour; shown only when that's chosen)
-    or *When I say a phrase* (silence never sends; ending with the phrase
-    does — "over" by default, editable, shown only when that's chosen). Follows the user's account across devices.
+- **Gear icon — Preferences.**
+  - **Account** — picture, **time zone** (follows the browser unless the
+    user pins one), Log out.
+  - **About you** — text every one of the user's agents automatically sees,
+    per machine.
+    *Agent-side:* § User-wide file (`~/.claude/CLAUDE.md`).
+  - **Voice** — the voice agents' messages are read aloud in, its speed,
+    and when voice mode sends: after a pause (length settable) or when the
+    user ends with a phrase ("over" by default).
   - **Notifications** — where notifications from agents (§ Notifying the
-    user) arrive outside the app. On a desktop browser it starts with **This
-    computer**: a **Notifications on this computer** switch (asks the
-    browser's permission; on for this browser only) that has the computer
-    show each notification — agent's name and message, click opens the
-    conversation — while a tab of the app is open; quiet for the
-    conversation the user is looking at; says so plainly when the browser
-    blocks it; **Send a test notification**. Hidden on phones. Then
-    **Telegram**, through the user's OWN bot; each user sets
-    theirs up here, nothing server-side. The
-    section walks them through three numbered steps: open @BotFather in
-    Telegram (**Open BotFather**), send `/newbot`, pick a name and a
-    username ending in `bot`, then paste the token BotFather sends and tap
-    **Connect** (the app checks it with Telegram first). Then **Open my
-    bot** → tap **Start** in Telegram links the chat (the section notices
-    within a few seconds); **Use a different bot** starts over. Once linked
-    it shows the Telegram account, an **Only show who messaged** switch,
-    **Send a test notification**, and **Disconnect** (removes the whole
-    setup); sending `/stop` to the bot unlinks the chat but keeps the bot.
-    Each notification is a message from their bot with an **Open in
-    <the instance's own name>** button.
-  - **Phone** (only when the user has a number on file) — the number,
-    editable in place (**Save** appears once it's changed), and **Remove
-    phone number**.
+    user) arrive outside the app: this computer (desktop browsers, while a
+    tab of the app is open) and Telegram, through the user's own bot made
+    with @BotFather (the section walks them through it).
+  - **Phone** (when the user has a number on file) — the number **Call me**
+    uses.
   - **Services** (only once an admin has let the user's agents use one of
-    the user's own outside accounts, e.g. their Zoho mail; services that
-    don't use the user's own account, like phone calls, never appear
-    here) — each such account with the level the admin set; **Connect**
-    (after "confirm it's you") goes to the provider's own approval page and
-    back, then **Reconnect** or **Disconnect**.
-  - **About** — pinned at the bottom: the instance's own name and logo,
-    its version, a **Source code** link, and **Licence** / **Included
-    components**, each one level deeper.
+    the user's own outside accounts, e.g. their mail) — **Connect**,
+    **Reconnect** or **Disconnect** each one.
+  - **About** — the instance's name, version, source code and licences.
 
-- **Feedback dialogs.** Where feedback is switched on, **Send feedback**
-  (sidebar footer) and a thumbs-down on an agent's message open a small
-  dialog with a text box. **Send** waits for some text; after sending, the
-  dialog says "Thanks — sent." and closes itself. The thumbs-down one says
-  the vote is sent either way and offers **Send without a note**; closing
-  it also sends the vote.
-
-- **Side-list modals on a phone.** Preferences and Admin list their
-  sections down the left on desktop. On a phone they drill in instead: the
-  list fills the screen (Preferences shows it as rounded groups — the
-  account card, the sections, About), tapping an item opens it full screen
-  with a back arrow (‹ Preferences) to return.
-
-- **Small modals on a phone are sheets.** Short dialogs — new project,
-  the feedback form,
-  and every confirm / "name it" / notice dialog — slide up from the bottom
-  of a phone, only as tall as their content, with a grab bar on top and the
-  app dimmed above, their buttons stacked full-width with the main one on
-  top. A swipe down closes one that has nothing typed in it; once
-  something's been typed a swipe springs it back instead, so nothing is
-  lost by a slip, and a sheet that's busy (e.g. creating an agent) springs
-  back until it's done. ✕ or Cancel closes as usual. Bigger modals (skills,
-  an agent's modal — new scheduled wake-up included — the roles window — new role
-  included — preferences, search, files) still fill the phone
-  screen. While the on-screen keyboard is up, a sheet sits on top of it.
-
-- **Swipe right in a full-screen window (phone).** In any window that
-  fills a phone's screen, swiping right goes back one level — the same as
-  its ‹ back control (an agent's scheduled wake-up back to its tabs, a role skill
-  back to its role, a Git commit back to its repo, a Preferences section
-  back to the list) — and on a window's first level closes it, the same
-  as ✕. The window follows the finger; letting go short springs it back.
-  Unsaved-changes questions ask first, as with the button. It doesn't
-  start on text fields, selected text, sideways-scrolled content, or
-  things that take their own drags (an agent's desktop, a drawing, a
-  zoomable picture). Sheets don't take it — they close with a swipe down.
-
-- **Confirms are the app's own dialogs.** Every "are you sure?", "type a
-  name" and "something went wrong" moment — archive, delete, discard
-  changes, rename, compact conversation, log out — is an in-app dialog in the
-  app's look, not the browser's grey pop-up: a short question, a line of
-  detail, and named buttons (the destructive one red, e.g. **Archive**,
-  **Delete**, **Discard** — and a destructive question starts with Cancel
-  focused, so Enter alone never deletes). A "type a name" dialog shows
-  what's wrong under the field instead of re-asking. Esc or Cancel backs
-  out.
-- **Confirm it's you.** Connecting a Telegram bot (Notifications) or saving a
-  new phone number (Phone) first asks for the user's password, plus the code
-  from their authenticator app when two-step codes are on, unless they signed
-  in or confirmed in the last 10 minutes. A wrong entry says so under the
-  field; Cancel leaves things as they were; once confirmed, the change goes
-  through by itself. Sign-in lasts 30 days.
+- **Confirm it's you.** Connecting Telegram or saving a new phone number
+  first asks for the user's password (plus their authenticator code when
+  two-step is on), unless they signed in or confirmed in the last 10
+  minutes.
   *Agent-side:* sensitive actions refuse a session that hasn't confirmed in
   the last 10 minutes and always refuse access keys. A fresh sign-in counts;
   `POST /users/confirm-identity` with `password` + `totpCode` confirms again.
 
-- **What's new (pops up after an update).** When the app has been updated
-  and the user hasn't yet seen the notes for what changed, a **What's new**
-  window opens on its own when the app loads: a sparkle tile, "What's new
-  in <the instance's own name>", and the notes as a short grouped list,
-  newest first, covering every update they missed. **Continue** (or the
-  X / Esc) closes it and marks those notes seen on their account — it
-  won't show again on any device until something new ships. Updates with
-  nothing user-facing show nothing, and there is no place to reread old
-  notes. If the user asks what changed recently, this is what they saw.
-  *Agent-side: none.*
+- **What's new** — a window that opens by itself once after an app update,
+  listing what changed. If the user asks what changed recently, this is
+  what they saw; there is no place to reread it.
 
 ### Conversation view
 
-- **Swipe right — back to the list (phones and tablets).** On a touchscreen,
-  swiping right anywhere on an open conversation drags the conversation list
-  in over it, following the finger; letting go past about a third of the
-  screen (or flicking) goes to the list, letting go short slides it back.
-  Same result as the round ← button at the top left. It doesn't start on the
-  compose box or other text fields, on selected text, while a dialog is open,
-  on controls that take their own drags (a split-view divider, a
-  zoomable image), or on wide content (a code block, a table) that's
-  scrolled sideways — there it scrolls the content back first. Over an open app's page the app
-  gets the touch; swipe on its bar instead.
-  *Agent-side: none.*
+- **Task pill** (top centre of an open conversation) — the agent's
+  picture, its task line (the identity's `task:`, or the agent's name when
+  there is none — the same string as the sidebar row's title) and the
+  **agent memory** pie. Click opens the **identity modal**; its **⋯** button
+  (or right-click) has **Move to new tab**, **Rename…**, **Move to**,
+  **Close** and **Archive** — the row menu's actions. Dragging it onto a
+  sidebar section files the conversation there. A relay room shows a badge
+  per participant instead. On a phone, the round **back** arrow at the top
+  left returns to the conversation list.
+  *Agent-side:* keep `task:` current, silently (§ Loading an existing
+  identity).
 
-- **App chip (in a message).** A link an agent writes to an app's pane
-  address shows as a chip with the app's icon and title — for conversation
-  apps and sidebar apps alike. Clicking it opens the app (same as a sidebar
-  tile click); on desktop, dragging it into the content area splits the view,
-  e.g. the app on one side and the conversation it came from on the other.
-  A link to an app the client doesn't know (its conversation was archived)
-  still shows as a chip, with a generic app glyph and the app's name from
-  the link.
-  Right-clicking it (or holding it on a touch screen) offers **Open in new
-  tab** (desktop) and **Open standalone**.
-  *Agent-side:* hand an app over by linking its pane address (§ Sending
-  files to the user); the `app-development` skill has the details.
-
-- **Task pill (top-center of the open conversation).** The conversation's
-  handle, and the only thing at the top of an agent conversation — the same
-  in chat view and terminal view. A solid dark pill floating over the top of
-  the chat (messages scroll under it, fading to dark): the agent's picture
-  with a thin ring in the agent's colour, then the one-line description of
-  what the agent is working on — the identity's `task:` frontmatter
-  (§ Loading an existing identity), or the agent's name when there is none,
-  the same string as the sidebar row's title, then the **agent memory** pie
-  (§ Agent memory below; not on archived conversations). Click = opens the
-  **identity modal** (below). A **⋯ button** at the pill's
-  right end — always visible, and the way in on a phone — opens the
-  conversation menu; right-clicking the pill opens the same menu: **Move to
-  new tab** (desktop only), for admins **Switch to terminal view** / **Switch
-  to chat view**, **Rename…**, **Move to** (Pinned + projects),
-  **Close** (desktop only), **Archive**. Drag = see § Drag & drop (drop
-  lane, filing into sidebar sections); not draggable on a touch screen,
-  where holding the pill opens the menu instead. Hovering
-  shows the full task line, then the agent's name, roles and project. On a phone the round **back to
-  conversations** (←) button floats level with it at the top left, in the
-  same solid dark look. (Relay rooms show a badge per participant instead;
-  each agent's badge has its memory pie under it.)
-  *Agent-side:* keep `task:` current, silently. Rules already covered.
-
-- **Round buttons beside the task pill.** Just to the right of the pill,
-  shown only while their condition is true, each a shortcut: a green
-  **monitor** button while the agent's virtual desktop is running (opens
-  the Desktop tab; on a phone, the desktop full screen), a blue **app**
-  button while the conversation has apps of its own (opens the app when
-  there's one, the Apps tab when there are several), and an amber button
-  while the agent has local work not pushed to any remote (opens the Git
-  tab), in that order. All are the pill's height. They pulse briefly when
-  they appear, then hold a steady color. On desktop the green button can
-  also be dragged into the content area to open the desktop as its own pane
-  (§ Desktop bar), and so can the blue one when there's a single app.
+- **Round buttons beside the task pill**, shown only while true: a green
+  **monitor** (the agent's virtual desktop is running; opens it), a blue
+  **app** button (the conversation has apps of its own; opens them) and an
+  amber button (local work not pushed to any remote; opens the Git tab).
   *Agent-side:* starting your desktop (`desktop` skill) makes the green
   button appear for the user within a few seconds; stopping it removes it.
   Making your first conversation app makes the blue one appear.
 
-- **Identity modal (click the task pill).** One window for the agent. Its
-  top shows who the agent is: picture, name (click it to rename in place —
-  the shown name only), its roles as links (each opens
-  the roles window on that role), the task line with a pencil (edit in
-  place), a quiet line naming the project it sits in — top level down,
-  `In Morpheus 2 › M2 · Runs`, absent when it's in none — and a **Voice**
-  button (the voice's name, or "Role's voice") that opens the voice list.
-  No Close button at the foot; the ✕ and Esc close it. Three tabs, plus
-  three that appear only when there's something to show. A scheduled wake-up, a new
-  scheduled wake-up, a repo, a commit and a diff each open **one level deeper in the
-  same window** with a back control (‹ the agent's name, or the level
-  above); back and Esc go up exactly one level. Leaving the agent file or a
-  scheduled wake-up with unsaved changes by any route asks "Discard your changes?".
-  - **Agent file** — the identity's own `<name>.md`, formatted; **Edit**
-    at the foot switches to the editor with Cancel and Save.
+- **Identity modal** (click the task pill) — the agent's picture, name,
+  roles (each a link into the roles window), task line (editable), the
+  project it sits in, and a **Voice** button. Tabs:
+  - **Agent file** — the identity file, with **Edit**.
   - **Scheduled wake-ups** — the identity's scheduled wake-ups (§ Scheduled
-    wake-ups) as a list, under the line "Each run comes back to <name>, in
-    this conversation." Each row has a small icon for its kind (clock,
-    sensor, one-time), its name, then the schedule and when it last fired
-    (`Daily at 09:00 · Last fired 3h ago`, or `Never fired`), an on/off
-    switch that saves at once, and a chevron. A sensor-fired scheduled wake-up's line
-    reads `📡 Sensor · <status> · Last fired …`, plus why when it has
-    tripped. Status is one of
-    **Healthy**, **Broken** (red), **Running long**, **Off** (switched
-    off), **Tripped** (amber — it fired more than its hourly limit, so the
-    box switched it off and told an agent; the line adds why), **Not live yet** (sensor not published) or **Unknown** (status
-    can't be read — no health record, one more than 5 minutes old, or the
-    machine stopped answering a refresh). A one-time sensor (retires after
-    its first delivered fire) reads `📡 Sensor · once · …`; the mark is
-    shown, not editable. The tab re-reads itself every ~30s while it's
-    showing. **New scheduled wake-up** sits under the list.
-    Opening a scheduled wake-up shows its form: an **On** switch (saves at once),
-    Name, When (Daily / Weekly / Monthly / Yearly / Every… / Once and
-    each kind's options, including "Only on" days), Time zone (blank = the user's own, or the machine's own
-    for a scheduled wake-up saved without one; a one-time scheduled wake-up always uses the
-    user's own),
-    Instruction, and a red **Delete scheduled wake-up…** at the bottom; Cancel and
-    Save at the foot. **New scheduled wake-up** is the same form, blank, with
-    Create. A sensor scheduled wake-up shows "When its sensor fires" and a read-only
-    sensor section instead of schedule fields: status, how it runs, last
-    ran (`Running since` for an always-on sensor), last fired, when and why
-    it tripped, and the sensor's last error lines when broken. The on/off
-    switch is the only sensor control in the app — switching a tripped
-    sensor back on resumes it fresh, and switching any sensor off throws
-    away fires still waiting — sensors are built by agents
-    (`sensor-development` skill).
-  - **Files** — full workspace explorer for the identity's `workspace/`
-    folder: browse, download, upload, create files and folders, and
-    open any file in the file window (§ File window) to read or edit it. Each file/folder row has a **three-dots menu** — Open in
-    split view (files, desktop only), Rename, Download (files only), Delete — also opened by right-clicking the row,
-    or holding it on a touch screen.
-    A **search box** (magnifier, with a ✕ to clear) on its own row under the toolbar
-    finds files and folders by name in the folder being viewed and every
-    folder below it — as the user types, case ignored, every word must
-    appear in the name (any order); names only, not file contents. Results
-    replace the listing, each with the folder it sits in under its name,
-    nearest first, and act like normal rows (open, three-dots menu). A
-    result's menu adds **Show in folder**, which opens the folder it sits
-    in, ends the search and briefly rings the item there. A
-    folder result opens that folder and ends the search; Escape or a
-    breadcrumb jump clears it. Package and environment folders
-    (`node_modules`, `.venv`/`venv`) and `.git` are never searched; it
-    stops at 200 results or about 5 seconds and says so when it does. The
-    role and project Files tabs have the same search box.
-  - **Apps** (only when the conversation has apps of its own) — the
-    agent's conversation apps, each with its icon, title and description.
-    Clicking a row closes the modal and opens the app; each row's ⋮ holds
-    one item, **Move to** (same as in the app's own bar menu).
-  - **Git** (only when the workspace holds a git repo) — read-only. One
-    repo shows straight away; several show as a list first. A repo shows a
-    summary (branch, commits not pushed / behind, **Check remote**,
-    refresh), then **Changes**, **Branches not pushed** (any local branch
-    with commits no remote has — why the amber button can be lit while the
-    current branch is in sync), **History**, stashed work and remotes.
-    A changed file opens its diff; a commit opens its list of files (with
-    lines added/removed), and a file there opens its diff; **View all**
-    shows every change at once. Nothing in it changes a repo.
-  - **Desktop** (only while the agent's virtual desktop is running) — a
-    live view of the agent's own desktop. Picking this tab shapes the
-    modal to the desktop (its height follows the picture) and shrinks the
-    top to a small picture and the name; other tabs put it back. The
-    picture scales to fit and never
-    resizes the agent's screen. It starts **View only**; **Take control**
-    hands the user's mouse and keyboard to the desktop and pauses the
-    agent's own desktop input (Esc then goes to the desktop, not the
-    modal). **Hand back to agent** returns it; leaving the tab or closing
-    the modal hands back too, with a "Handed back to agent" note. On a
-    touch screen, while in control, touch drives the desktop's mouse, the
-    toolbar adds the touch-mode switch and keyboard button, and the key
-    strip floats over the desktop.
-    **Open beside conversation** (desktop only) closes the modal and opens
-    the desktop in its own pane to the right of the conversation
-    (§ Desktop bar). On a phone it's **Open full screen**, which keeps
-    control if the user has it.
+    wake-ups), each with its schedule, when it last fired and an on/off
+    switch; opening one shows its form (with **Delete**), and **New
+    scheduled wake-up** makes one. A sensor-fired one reads
+    `📡 Sensor · <status>`: **Healthy**, **Broken**, **Running long**,
+    **Off**, **Tripped** (it fired more than its hourly limit, so the box
+    switched it off and told an agent), **Not live yet** (sensor not
+    published) or **Unknown** (its status can't be read).
+  - **Files** — the identity's `workspace/` folder, to browse, search,
+    upload, download and edit (as do the role and project Files tabs).
+  - **Apps** (when the conversation has apps of its own) — its
+    conversation apps.
+  - **Git** (when the workspace holds a git repo) — read-only: branch,
+    commits and branches not pushed, changes, history.
+  - **Desktop** (while the agent's virtual desktop is running) — a live
+    view of it. **Take control** hands the user's mouse and keyboard to the
+    desktop and pauses the agent's own desktop input; **Hand back to
+    agent** returns it. **Open beside conversation** opens it in its own
+    pane.
     *Agent-side:* see the `desktop` skill (§ If the user takes control).
 
-- **A role from an agent (click a role name in the identity modal's
-  header).** Opens the roles window (drama masks) straight on that role,
-  scoped to that agent's machine; **‹ Roles** goes to that machine's list,
-  and closing the window returns to the agent's identity modal.
+- **Project modal** (project header's three-dots menu → **Edit project**)
+  — tabs **Project file** (`project.md`, with **Edit**), **Files** (the
+  project folder) and **Apps** (when the project has apps of its own).
 
-- **Project modal (project header kebab → Edit project).** The project's
-  own window, laid out like the identity modal; close X only. On top: a
-  folder tile, a quiet "In <parent> › …" line for a sub-project, the
-  project's name, and a count of what sits directly in it as the sidebar
-  shows it ("2 conversations · 3 sub-projects"). Two tabs, plus **Apps**
-  while the project has apps of its own (the same list as the agent window's
-  Apps tab); opens on the first:
-  - **Project file** — `project.md` formatted for reading (frontmatter
-    hidden), with read aloud and **Edit** at the bottom; editing shows
-    Cancel / Save, and saving goes back to reading. A file with nothing
-    written below its frontmatter shows "Nothing written yet" and a
-    **Write it** button instead. Leaving the editor with unsaved changes
-    (Cancel, Esc, the X, switching tabs) asks first; Esc while reading
-    closes the window.
-  - **Files** — the same explorer as the identity and role Files tabs,
-    over the project folder (`~/fleet/projects/<slug>/`): browse,
-    download, upload, create, edit, rename, delete. `project.md` and the
-    project apps' `apps` folder are hidden from the root listing, and
-    uploading, creating, renaming onto, renaming or deleting `project.md`
-    from here is refused with a pointer to the Project file tab. This is how the user drops reference files into a
-    project without asking an agent — so a file can appear in your
-    project folder that no agent put there. Nothing notifies members when
-    the folder changes; look in the folder when the work calls for it.
-    An empty project folder says "No files yet"; an empty folder inside
-    it says "Empty folder".
+- **Messages.** The agent's messages are bubbles in its own colour (the
+  colour is how the user tells agents apart), each with a faint **speak**
+  button; the agent's task list (its checklist while it works through
+  steps) is a slim card above the composer. A message the agent
+  used to **notify the user** (§ Notifying the user) is a bright red bubble
+  with a small red **envelope** ("Notified you"). Messages **between
+  agents** are folded grey cards ("Finch → Bilbo"). Selecting words in a
+  bubble offers **Quote**. Where the conversation was **compacted**
+  (§ Compacting yourself), a slim divider reads "Conversation compacted ·
+  <time>" and opens to the guidance and the summary.
 
-- **Messages.** The agent speaks in solid bubbles in its own colour (the
-  colour is how the user tells agents apart); the user's own messages are a
-  neutral grey bubble on the right. A faint **speak** button sits just
-  outside each agent bubble's bottom-right corner (inside it on narrow
-  panes). While the agent works, an **orb** in its colour spins beside the
-  word "Working"; it is also the Stop (§ Stop below). **Load older messages** is a small pill at the top
-  of the list; **Jump to latest** (↓) floats centred just above the
-  composer once the user has scrolled up. The agent's **task list** (its
-  checklist while it works through steps) sits as a slim card just above
-  the composer; background sub-agents and shells are not shown.
-  Messages the agent used to **notify the user** (§ Notifying the user)
-  appear as bright red bubbles instead of the agent's colour, always open,
-  with a small red
-  **envelope** on the top-left corner ("Notified you") — the same envelope
-  the sidebar puts on the conversation until the user opens it. One that
-  failed to send shows open too, in the agent's colour, with a "⚠ not
-  sent" mark (tap it for the reason) and no envelope. Coming to a
-  conversation that has one the user hasn't seen lands on the oldest unseen
-  one and briefly rings it, instead of the bottom. Messages **between agents** show as quiet grey cards, folded:
-  the sender's picture, "Finch → Bilbo" and a one-line preview; tap to
-  read. In a **relay room** the user opened, each agent's messages are
-  bubbles in its colour with its name on top.
-  **Quoting:** selecting words in any bubble brings up a small **Quote**
-  button beside them; tapping it adds them to the end of the compose box as
-  quoted lines for the user to reply under.
-  Where the conversation was **compacted** (§ Compacting yourself), a slim
-  divider across the column reads "Conversation compacted · <time>", with
-  the guidance given (if any) in quotes under it, cut to one line. It starts
-  closed; clicking it opens the full guidance and then the summary, and
-  clicking again closes it. Every compaction looks the same, however it was
-  started.
-  *Agent-side:* a message you relay to the user normally shows in your own
-  conversation as one of your bubbles. While the room's members are still
-  loading, or when the recipient can't be worked out, it shows as a folded
-  "<you> sent a DM" card instead — so still say in your reply that you sent
-  it.
+- **Composer** (bottom) — the **paperclip** (attach files), the
+  **lightning bolt** (Skills menu), the **sound-wave** (voice mode), the
+  **mic** (dictation), and one round main button: **Send** while something
+  is typed or attached, a **bell** while the agent is working, otherwise a
+  **thumbs-up** (sends "thumbs up"). The bell offers **Notify me** and
+  **Call me** (Call me only with a phone number on file), which send
+  `/notify-me` or `/call-me` (§ Notifying the user).
 
-- **Composer (bottom of the conversation).** One rounded card floating
-  over the end of the message list: the text on top, every control on one
-  row under it. Left: the **paperclip** (attach files) and the **⚡ Skills**
-  menu. Right: the **sound-wave** (voice mode),
-  the **mic** (dictation), and one round off-white **main button** that does
-  the likely next thing — **Send** while there's something typed or
-  attached, **Resume** while an aside is up, a **bell** while the agent is
-  working, otherwise a **thumbs-up** (sends "thumbs up"). The bell offers
-  **Notify me** and **Call me** (Call me only with a phone number on file);
-  picking one sends `/notify-me` or `/call-me`, which you read when your turn
-  ends — reach the user that way once you're done or need them, saying what
-  happened. Notify me also brings up the browser's Allow prompt when nothing
-  else reaches the user outside the app. There is no Stop in the
-  composer — the working orb is the Stop (§ Stop below). In a relay room
-  only the mic and Send show.
+- **Skills menu** (lightning bolt in the composer, agent conversations) —
+  the skills whose **You** switch is on; tapping one sends `/<skill-name>`
+  at once, with anything typed in the compose box after it. **+ New
+  skill…** at the bottom makes one. Typing `/` at the start of the compose
+  box offers the same skills.
+  *Agent-side:* it arrives as an ordinary slash command (§ Skills).
 
-- **Agent memory (the pie in the task pill, just before the ⋯).** Shows how
-  full the agent's context window by colour alone, no number: grey while
-  there's room; **amber** from 45%; **red** from 78%, with a gentle pulse. Tapping it opens a
-  small pop-over — how full, what that means (agents can only hold so much
-  of a conversation; at 95% the agent compacts on its own), and
-  **Compact conversation** (inward-arrows icon). After a confirm it
-  summarises the conversation to give the agent more room; the agent
-  carries on as the same agent, in the same conversation. While it
-  works the pie reads **Compacting…** (on a phone or narrow pane, the pie
-  just pulses) and the conversation shows the work indicator; the composer
-  stays usable, and
-  anything sent meanwhile reaches the agent afterwards. Works on a sleeping
-  agent too (it's woken for it). The same pie and button sit under each
-  agent's badge in a relay room. Underneath it is the harness's own
-  compaction.
+- **Sound-wave button** (composer, left of the mic) — hands-free voice
+  mode. The app listens, sends when the user stops talking, and reads
+  replies aloud — in the agent's own voice, else its role's, else the
+  user's pick. Settings are under Preferences → Voice.
+
+- **Agent memory** (the pie in the task pill) — how full the agent's
+  context is: grey while there's room, **amber** from 45%, **red** from
+  78%; at 95% the agent compacts on its own. Tapping it offers **Compact
+  conversation** (inward-arrows icon).
   *Agent-side:* the button sends the same compact request you would
   (§ Compacting yourself); you're compacted, then woken with the
   supervisor's `Compaction done` event.
 
-- **Work indicator (in the conversation, below the last message).** The
-  orb in the agent's colour while the agent is working — the same on every
-  installation — and the Stop (below). Beside it, a short line says
-  where the agent is in the job — what's behind it, what it's doing now,
-  what's next — written every minute or so by a small model that reads the
-  agent's recent steps, and only while someone has the conversation open.
-  It shows nothing until the turn's first line is written, uses a shorter
-  version when space is tight, and starts blank again each turn. While the
-  conversation is being compacted (§ Agent memory) the orb shows too, with
-  the line "Compacting the conversation…" and nothing to stop.
-  *Agent-side: none.* You don't write the line and nothing is added to your
-  context; if the user says it described you wrongly, that's the narrator,
-  not something you said.
+- **Work indicator** (below the last message) — an orb in the agent's
+  colour while it works, beside a short line on where it is in the job.
+  *Agent-side:* you don't write that line — a small model writes it from
+  your recent steps — and nothing is added to your context; if the user
+  says it described you wrongly, that's the narrator, not something you
+  said.
 
-- **Permission bubble (in the conversation, below the last message).**
-  When Claude Code stops to ask the user's OK for a tool call (a safety
-  check the fleet's auto-allow can't skip, e.g. a risky `rm`), the
-  conversation shows a bubble in the agent's colour, with a hand icon, saying what the agent wants
-  to do ("<agent> wants to run a command"), the tool's one-line description,
-  the actual command, and why it was flagged, with **Allow** and **Deny**
-  buttons and **Show details** (the full command plus Claude Code's exact
-  reason). Allow lets the call run; Deny refuses it
-  and stops the agent's turn until the user says what to do instead. When
-  Claude Code shows an auto-deny countdown, the bubble shows it too and
-  disappears when it runs out (the call is refused and the agent carries
-  on); if the agent is still waiting on something else a few seconds later,
-  a one-line bubble takes its place. Other waits it can't read (e.g. a folder-trust dialog) show as a
-  one-line bubble to answer in the terminal view.
-  *Agent-side:* a denied or timed-out call comes back to you as a refusal;
-  rewriting it so the check doesn't fire (e.g. `"${VAR:?}"` in `rm` paths)
-  avoids the prompt entirely.
-
-- **Mic (in the composer's row) — dictation.** Tap the mic to dictate: it
-  grows into a red pill holding **✕** (cancel — throws the recording away),
-  a live trace of the mic level, **pause** (play to carry on — still one
-  recording) and **add to text**. Send stops, adds the words to the box and
-  sends everything. Attach, Skills and typing stay usable meanwhile.
-  *Agent-side: none.*
-
-- **Stop — tap the working orb** (agent conversations). While the agent's
-  own turn is running, the work indicator's orb has a small still square in
-  its middle and tapping it (or Tab to it, then Enter) stops the agent. When
-  a tap couldn't stop anything — only background sub-agents running (they
-  run on through a Stop), a compaction running, or the user's message still
-  being delivered — the
-  orb shows an empty ring and does nothing. There is no Stop
-  anywhere else; when the app hasn't noticed the agent working, or the
-  user has scrolled up, the orb isn't in view. One press does whichever of
-  these fits the moment:
-  - **Cancel** (pressed before the agent has done anything with the latest
-    message): the message is withdrawn — its bubble disappears and the
-    user's words (and attachments) come back into the compose box — above
-    anything they had already started typing, with a blank line between.
-  - **Stop** (the agent had started): the agent stops, the user's message
-    stays, and an agent-side bubble reading **Interrupted** confirms it.
-  - Pressed when there turns out to be nothing running, it does nothing.
-  On a press the orb holds still and the working line reads **Stopping**
-  (deciding on a cancel takes about a second and a half), then what
-  happened for two seconds — **Stopped**, **Cancelled** or **Nothing to
-  stop** (**Failed** if the press didn't go through) — and the indicator
-  stays up until then, even though the agent has already stopped.
-  The same conversation open elsewhere drops a cancelled bubble too; only
-  the device that pressed gets the words back.
+- **Stop — tap the working orb** (the only Stop). Pressed before the agent
+  has done anything with the latest message, it withdraws the message back
+  into the compose box; after, it stops the agent and an **Interrupted**
+  bubble confirms. Background sub-agents run on through a Stop.
   *Agent-side:* a cancelled message never reaches you. A stop arrives as
   "[Request interrupted by user]" in your context.
 
-- **Sound-wave button — hands-free voice mode** (agent conversations
-  only). Sits in the composer's row, just left of the mic. Tapping it turns voice mode
-  on: the app listens, sends what the user says when their turn ends, reads
-  each new agent reply aloud, then listens again. It hears speech in pieces
-  split at short pauses and transcribes each in the background; a piece
-  with no words (a sneeze, a cough) is dropped without a sound. The turn
-  ends after a pause of silence (three seconds unless the user set another
-  length under Preferences → **Voice**), or — if the user chose it there —
-  only when they end with their send phrase ("over" by default; the phrase is
-  removed from the message). Replies that arrive
-  while they're mid-message wait until it's sent. Sounds mark the round
-  trip: the mic's send sound the moment their turn ends (a spinner shows
-  in the pill), a soft ticking from then — while it's transcribed and while the
-  agent works — until the agent is done (including while a dormant agent
-  wakes), the mic's start sound when it's the user's turn. If a piece
-  can't be transcribed, voice mode stops and an error sound plays; whatever
-  was transcribed goes into the compose box, unsent, with
-  "[part of this couldn't be transcribed]" where the lost part was. Typing keeps working
-  while it's on. Only one conversation can be in voice mode at a time:
-  while it's on, every mic and every other conversation's voice-mode
-  button is greyed out ("Voice mode is on") until it ends — and while
-  any mic is recording, every voice-mode button is greyed out. Message speak
-  buttons (and a file's read aloud) still work, and voice mode treats one
-  playing exactly like a reply: it shows Speaking and stops listening, newly
-  arriving replies wait for it, and when it ends the "your turn" sound plays
-  and listening resumes; pausing it resumes listening. So tapping speak on
-  the last message and then turning voice mode on hears that message first.
-  Tapping one while a reply is being read cuts that reply off.
-  While on, the button grows into a blue pill holding **✕** (end), a live
-  trace (the user's mic; green with the reply's sound while one is read
-  aloud), **pause** and **skip** (live while a reply is read or frozen by
-  pause: it drops that reply, and the next waiting one still plays); this conversation's mic steps aside
-  meanwhile. Its **pause** puts voice mode on hold
-  (Paused): a reply being read stops mid-sentence, listening stops, what the
-  user had said is kept and never sent by the pause, and replies wait.
-  Tapping it again carries on where it was. A phone call (or anything else
-  that takes the phone's mic or sound) pauses voice mode the same way, with
-  everything kept; tapping play carries on, and if the mic still isn't
-  available it stays paused and the compose box says so. Each voice-mode
-  session starts unpaused. The pill's ✕ — or ending a sentence
-  with "stop voice mode" — ends voice mode and throws away anything not yet
-  sent. Replies are spoken in the agent's voice —
-  its own, else its role's, else the user's Preferences → **Voice** pick, else
-  the box's default. If speaking fails, an error cue plays and the
-  compose box shows that it couldn't speak.
+- **Permission bubble** (below the last message, hand icon) — when Claude
+  Code stops to ask the user's OK for a tool call (a safety check the
+  fleet's auto-allow can't skip, e.g. a risky `rm`), the bubble shows the
+  command and why it was flagged, with **Allow** and **Deny**. Deny stops
+  the agent's turn until the user says what to do instead.
+  *Agent-side:* § Fleet directives → Permission prompts.
 
-- **⚡ Lightning bolt — Skills menu** (agent conversations only). Sits
-  in the composer's row, just right of the paperclip. Tapping it opens a
-  menu listing the skills on the box this agent runs on — the skills whose
-  **You** switch is on in the footer's lightning-bolt Skills editor
-  (of the app's own skills, only those meant for people), alphabetical, each its name over its
-  description (up to two lines). A search field on top
-  (focused on open, except on touch screens) filters by name and
-  description; after typing a search, Enter runs the top match. Tapping a skill sends `/<skill-name>` at once;
-  anything typed in the compose box goes along after it, as if the user had
-  typed that line and pressed Send, and the box empties (with nothing typed
-  the skill goes alone). The last row, **+ New skill…** (there
-  even mid-search), sends nothing: it asks for a new skill's
-  name (starting from whatever was typed in the search) and description,
-  makes it on this agent's box, and opens the Skills window on it;
-  cancelling either question leaves the user in the conversation. The
-  button is hidden until the app knows the box has at least one such
-  skill. To give the user a new one-tap action, write an argument-free
-  skill (via the Skills editor, user-gated as usual) — it appears in this
-  menu. Typing a slash at the start of the compose box also brings up the
-  same skills to pick from as the user types; picking one fills it in
-  rather than sending it.
-  *Agent-side: none* — it arrives as an ordinary slash command.
+- **App chip** (in a message) — a link to an app's pane address shows as a
+  chip with the app's icon and title; clicking it opens the app.
+  *Agent-side:* hand an app over by linking its pane address (§ Sending
+  files to the user); the `app-development` skill has the details.
+
+### Panes and files
+
+- **Split view** (desktop) — dragging a sidebar row or app icon, a file
+  chip, the pencil or the green monitor button into the content area opens
+  it beside what's already open; dragging a pane's task pill or bar
+  rearranges panes. While something is being dragged, a **drop lane**
+  along the content area's left edge offers **Close** and **Archive**.
+
+- **App bar** (top of an open app) — back, forward and reload for the
+  app's own pages, and a **⋯** menu with the sidebar icon's actions.
+  *Agent-side:* the `app-development` skill, including the event you get
+  when one of your conversation apps is moved.
+
+- **File window** (click a file chip in a chat, or a file in any Files
+  tab) — the file in the viewer for its type; documents, code and text
+  can be edited and saved. From a chat, **Save** attaches the edited copy
+  to the user's next message and never writes over the file; in a Files
+  tab, **Save** writes the file in place. Markdown also has a **Review**
+  mode for cutting, rewording or leaving a note line by line.
+  *Agent-side:* § Sending files to the user (Round-trip semantics).
+
+- **File pane** (desktop; a file chip or Files-tab file dragged into the
+  content area) — the file shown view-only beside the conversation, with a
+  **reload** (circular-arrow) button on its bar. If the user mentions a
+  file "open beside" the conversation, it's this pane.
+  *Agent-side:* the pane never writes your file. When you change a file
+  the user has open, they press reload to see it.
+
+- **Desktop pane** (drag the green monitor button, or **Open beside
+  conversation** on the Desktop tab; full screen on a phone) — the agent's
+  virtual desktop, with **Take control** / **Hand back to agent** on its
+  bar.
+  *Agent-side:* see the `desktop` skill (§ If the user takes control) —
+  control taken from a pane pauses you exactly as from the modal.
+
+- **Remote-desktop pane** — an RDP, VNC or telnet session to a machine,
+  with a **reconnect** (circular-arrow) button on its bar.
 
 ### What replies can show and ask
 
 #### Wealthy text (what a reply can show)
 
 Inside an ordinary agent reply, between paragraphs, the app draws more than
-text. None of it ever sends anything. The user can only look, hover, sort,
-open and copy.
-
-- **Charts.** Pie, bar, line, scatter and the rest, on a dark panel in the
-  app's look. Hovering a slice, bar or point shows its label, value and
-  percentage (on a phone, tap it; tap elsewhere to clear). Clicking a legend
-  entry hides or shows that series.
-- **Tables.** Clicking a column heading sorts: low to high, then high to
-  low, then back to the agent's order. The sort arrow shows while hovering
-  a heading, and stays on the sorted one. Every row is always shown. Wide
-  tables scroll sideways. A **copy** button
-  (pastes into a spreadsheet as cells) and a **download** button (a
-  spreadsheet file) sit at the table's corner while hovering it, or always
-  in a row under it on a phone. Both follow the sort on screen and include
-  every row. Nothing is remembered: a reload shows the agent's order.
-- **Diagrams.** Flowcharts, sequences, timelines, schedules and graphs are
-  drawn as pictures. A **Source** button at the corner (shown while
-  hovering) switches to the source and back.
-- **Sections you can open.** A one-line summary with a disclosure arrow;
-  clicking it opens or closes the detail beneath.
-- **Math.** Formulas are typeset as math.
-
-A chart, diagram or formula that can't be drawn shows its source as an
-ordinary code block under a quiet "Couldn't draw this chart." line, so
-nothing is lost. Read-aloud and voice mode speak each one as a short line:
-a chart's kind and title, a table's size and headings, a diagram's kind and
-title, a short formula in words, and only the summary of a closed section.
-This is agent replies in their own conversation only: the user's own messages, the terminal view and relay messages show as they always have.
+text: **charts** (hovering shows values; legend entries hide or show a
+series), **tables** (clicking a heading sorts; copy and download buttons),
+**diagrams** (with a **Source** button), **sections the user can open**
+and typeset **math**. None of it ever sends anything. One that can't be
+drawn shows its source as an ordinary code block under a quiet "Couldn't
+draw this chart." line. This is agent replies in their own conversation
+only: the user's own messages and relay messages aren't drawn this way.
 
 *Agent-side:* these are all things you write in markdown:
 
@@ -1986,51 +1024,13 @@ A block inside another code block stays an example, not drawn.
 #### Interactive responses (what a reply can ask)
 
 When an agent asks a real question with a likely set of answers, it can
-put the question in a **tray attached to the top of the composer** instead
-of leaving the user to type. The tray works the same on desktop and phone,
-and holds:
-
-- the question;
-- its choices: tap one, tick several, put in order with arrows, give each
-  item a label (keep / drop / later…), or fill in text, a number, an
-  amount, a slider, a date, a dropdown pick, or a split that must add up;
-- choices that can be colours, pictures or files, laid out as a list, a
-  grid of tiles, or a week of time slots.
-
-The tray has no Send of its own: a tap only picks (tapping it again takes it
-back), and the composer's Send carries the picks.
-
-**Several questions at once.** An ask can hold up to four questions. They
-show as tabs, each ticking when answered. Send goes with whatever is answered;
-skipped questions go as unanswered. Each tab has a **Something else…** link
-that opens a one-line field for an answer of the user's own. It and every typed-answer
-field have a mic inside: tap to talk, tap again and the words are added to
-the field (nothing is sent).
-
-**Answering.** Every send carries the picks, with anything typed as the
-note — except a skill command, which goes alone and leaves them waiting. Picks
-are kept with the draft until sent. The answer is an ordinary message from the
-user, drawn as an **answer bubble**: the question quoted small on top, the choices as chips, the
-note beneath.
-
-**Where else the question shows.** In the agent's bubble the question is
-just a quiet "Asked you: …" line, never buttons, with a second line saying
-what became of it. A question the app can't read shows there as plain text,
-and no tray appears.
-
-**Collapsing.** The tray's **chevron** collapses it to a one-line "Question
-waiting: …" strip; tapping the strip opens it again. A new question always
-arrives open.
-
-**How long a question stays up.** The tray stays up until the user answers
-or sends any message. Typing a reply instead always works, and the agent is
-told the user answered in words. The agent's own later replies, scheduled wake-ups and
-other agents' messages leave it up. A newer question from the agent replaces
-it.
-
-**Other ways in.** Answering on one device clears the tray everywhere. Voice
-mode reads the question aloud with the reply; what the user says goes out like
-any send. Agent conversations only — relay rooms have no tray.
+put it in a **tray on top of the composer**: the user taps, ticks, orders or
+fills in an answer (several questions show as tabs, each with **Something
+else…** for an answer of their own), and the composer's Send carries it,
+with anything typed as a note. The answer shows as an **answer bubble**; the
+tray's chevron collapses it. In the agent's bubble the question is just a
+quiet "Asked you: …" line. Agent conversations only — relay rooms have no
+tray.
 
 *Agent-side — asking.* Use the tray for a real decision with a likely set
 of answers ("ship now or tonight?", "which of these go in?", "keep / drop /
@@ -2150,6 +1150,13 @@ looking at your conversation. Rules of use:
   preferences.** Some don't want it at all; some only want emergencies.
   Default to conservative: notify when *not* notifying them would be worse
   than notifying.
+- **`/notify-me` and `/call-me`** come from the bell in the user's composer
+  while you work; you read them when your turn ends. Once you're done or
+  need them, reach them that way (a call: the `agent-phone` skill), saying
+  what happened.
+- A DM you send them normally shows in your own conversation as one of your
+  bubbles, but can show as a folded "<you> sent a DM" card instead — so
+  still say in your reply that you sent it.
 
 ---
 
@@ -2364,8 +1371,7 @@ Extra fields are rejected as malformed.
 - `project` (optional) — project slug; the newborn is born already in that
   project (`project:` frontmatter).
 - `requested_by` (optional) — your own identity name. Logged by the
-  backend. A zero-role newborn is visible to whoever can see you when
-  this names you; without it, to everyone on the box.
+  backend.
 
 ### Send it
 
@@ -2413,7 +1419,15 @@ The agent-side counterpart to **New role** in the roles window
 folder the way the button does: role file from your description, a
 random color, and a generated avatar.
 
-⚠️ **USER-INITIATED ONLY** — same rule as spawning.
+⚠️ **USER-INITIATED ONLY** — same rule as spawning. On greenlight, offer
+to spawn a fresh agent of the new role as a follow-up.
+
+A role is a folder at `~/fleet/roles/<slug>/` holding a `<slug>.md` role
+file and its avatar; the one-line description is the role file's
+`description:` frontmatter key, and the Borrowable switch is its
+`borrowable: true` key (§ Borrowing a role). Never create one by writing
+the folder yourself — it would have no avatar or color. Editing an existing
+role file follows § Editing the role file.
 
 ### Schema
 
@@ -2473,6 +1487,9 @@ the same folder. The folder name is the role skill's name (kebab-case).
     ---
     <the steps>
 
+Renaming a role skill changes its folder and the `name:` in its `SKILL.md`
+together.
+
 A good description says, in a sentence or two, what the skill does and
 when to use it — not the tools it runs on, not how it's done, not a list of
 examples. A role skill whose frontmatter is missing or unreadable still
@@ -2494,6 +1511,68 @@ user-initiated changes are implicit approval; agent-proposed changes —
 including creating a new role skill — need explicit greenlight. Role
 skills are role-scope, so an edit affects every identity the way a
 role-file edit does.
+
+---
+
+## Skills
+
+The user's own skills live at `~/fleet/skills/<skill-name>/SKILL.md`, with
+their companion files beside it. `~/.claude/skills/<skill-name>/` holds only
+a short stand-in the box keeps in step with it — never edit or create skills
+there. A skill's name and folder always match: renaming changes both (so
+`/<name>` changes).
+
+- **Who can invoke it** is two frontmatter flags: `user-invocable: false`
+  keeps it out of the user's Skills menu and `/<name>`;
+  `disable-model-invocation: true` stops agents using it on their own. At
+  least one stays on.
+- Reading is fine; **creating or editing follows the same
+  "propose + wait for greenlight" rule as role files, `AGENTS.md`, and
+  the user-wide `CLAUDE.md`** — skills become standing behavior for
+  every session, so they need user sign-off.
+- **When the user asks you to create a skill, ASK who should be able to
+  invoke it** — agents only, the user only, or both — unless they already
+  said. Set the matching flag when you write it.
+- To give the user a new one-tap action, write an argument-free skill — it
+  appears in the Skills menu in their composer and arrives as an ordinary
+  slash command.
+
+---
+
+## Projects and pinning
+
+A **project** is a folder at `~/fleet/projects/<slug>/` holding a
+`project.md` with `displayName:` frontmatter (renaming a project changes
+only that; the slug and folder stay). Its `members:` list is kept for you
+and holds only the agents directly in it, not those in its sub-projects.
+Everything here is **user-gated** — how the sidebar is organised is the
+user's call.
+
+- **Making one:**
+  `fleet-change submit project-create '{"baseSlug":"<slug>","displayName":"<name>"}'`
+  (add `"parent":"<slug>"` for a sub-project). The slug is kebab-case
+  (`/^[a-z0-9-]{1,64}$/`), gets `-2`, `-3`, … added when taken, and the
+  answer gives the slug it got.
+- **Sub-projects:** nesting is one optional frontmatter line in the
+  sub-project's `project.md`, `parent: <parent-slug>` (no line = top level).
+  A project can sit inside another on the same machine, to any depth —
+  never inside itself or one of its own sub-projects; one whose parent is
+  gone shows at top level. Folders stay side by side under
+  `~/fleet/projects/`: moving a project in or out is
+  `fleet-change submit project-move '{"slug":"<slug>","parent":"<parent-slug>"}'`
+  (`null` for top level), never a folder move, and it takes its
+  sub-projects, agents and rooms with it.
+- **Your own project** is the `project: <slug>` line of your identity file.
+  Move yourself with
+  `fleet-change submit agent-project '{"name":"<name>","project":"<slug>"}' --by agent:<name>`
+  (`null` to take yourself out); moving in unpins you, and a project that's
+  gone or being archived is refused. To spawn an agent already in a
+  project, give the spawn request its `project` (§ Spawning another agent).
+- **Pinning yourself:**
+  `fleet-change submit agent-pin '{"name":"<name>","pinned":true}' --by agent:<name>`
+  (`false` to unpin). Pinned and in-a-project are mutually exclusive:
+  pinning takes you out of your project in the same change. Other agents'
+  pin state isn't yours to touch.
 
 ---
 
@@ -2626,60 +1705,21 @@ carries out its prompt did not exist a moment ago.
 
 ### User-side counterpart
 
-The user creates and manages scheduled conversations via the **clock icon** in
-the sidebar footer, beside the gear. It opens the scheduled conversations window, with the line "Each run
-starts a new conversation." under its title:
-
-- **The list.** A search box (matches a scheduled conversation's name, its roles and its
-  instructions), then the scheduled conversations grouped by machine — each group titled
-  with the machine's name and how many scheduled conversations it has (no titles when
-  there's only one machine). In a group, scheduled conversations that are on come first,
-  soonest next run at the top; switched-off ones after. Each row: the
-  role's picture (a clock when the scheduled conversation takes no roles), the scheduled conversation's name,
-  the schedule and next run (`Daily at 11:30 · Next in 14h`, or `Off`),
-  its project when it has one (`SKYNET › later`, or an amber **Project
-  missing: <slug>** when that project is gone), one line of its
-  instructions, and an on/off switch. Right-click a row (or hold it on a
-  touch screen) for **Run now** (not on one-time ones), **Open** and **Delete…**. A sensor-fired scheduled conversation has no
-  Next: its line reads `📡 Sensor · <status> · Last fired 3h ago` (or
-  `Never fired`), plus why when it has tripped — same statuses as the
-  identity modal's Scheduled wake-ups tab
-  (§ Conversation view); a one-time sensor-fired scheduled conversation reads
-  `📡 Sensor · once · …`.
-- **A scheduled conversation** (click a row): one level deeper, **‹ back** top-left, the
-  scheduled conversation's name and machine in the header. An **On** switch (saves at once;
-  its line says the schedule, when it last ran and when it runs next),
-  then a **Run now** button that starts a conversation for it right away
-  (not on one-time ones). Then Name (fixed — to rename, delete and
-  recreate), Roles (or an explicit **No roles**), **Project** (a dropdown:
-  **No project**, the default, then every project on the scheduled conversation's machine,
-  sub-projects indented as in the sidebar — where each conversation it
-  starts is filed; a project that no longer exists stays picked, marked
-  missing, until another is picked), When (Daily / Weekly / Monthly /
-  Yearly / Every… / Once, with several times a day, "Only on" days,
-  every-N weeks/months, an interval window and start, and an end date or
-  run count) with its Time zone (blank = the user's own, or the machine's
-  own for a scheduled conversation saved without one; fire times are in that zone, start
-  and end dates in the user's own), Instructions,
-  and an **Archive if nothing to report** switch. **Delete scheduled
-  conversation…** at the bottom; Cancel and Save at the foot. A sensor-fired scheduled conversation
-  shows "When its sensor fires" and its sensor's details read-only,
-  including the last error lines when broken. Save never changes the On
-  switch, and is refused (with a note to reopen the scheduled conversation) if the scheduled conversation was
-  changed elsewhere since it was opened. If the scheduled conversation goes away while it's
-  being edited (a one-time one that ran, or one deleted elsewhere), the
-  edits stay on screen under a note saying so, to copy; Save is off. The
-  same goes for an agent's scheduled wake-up being edited.
-- **New scheduled conversation**: the same view, blank, with **Create**. It asks
-  which machine when more than one can run agents; roles come from that
-  machine, and Create waits until roles or **No roles** are picked;
-  picking a different machine clears the roles and the project.
-
-Leaving a scheduled conversation with unsaved changes asks first. The window re-reads
-itself every ~30s while open; scheduled conversations on a machine that isn't answering
-drop out of the list, and if a refresh fails outright the sensors still
-on screen turn Unknown. If the user
-asks "how do I make a scheduled conversation?" — point them at the clock icon.
+The user creates and manages scheduled conversations in the scheduled
+conversations window — the **clock icon** in the sidebar footer. It lists
+every scheduled conversation by machine, each with its schedule and next
+run (a sensor-fired one shows `📡 Sensor · <status>` instead, with the same
+statuses as the identity modal's Scheduled wake-ups tab, § Conversation
+view), its project (or **Project missing: <slug>** when that project is
+gone), and an on/off switch; right-click (or hold) offers **Run now**,
+**Open** and **Delete…**. **New**, or opening one, shows its settings:
+Name (fixed once created — to rename, delete and recreate), Roles (or
+**No roles**), **Project**, When and Time zone, Instructions, the **Archive
+if nothing to report** switch, and **Run now**, which starts a
+conversation for it right away (not on one-time ones). A role's
+scheduled-conversations link in the roles window opens the window on just
+that role's. If the user asks "how do I make a scheduled conversation?" —
+point them at the clock icon.
 
 ### On-disk shape
 
@@ -2694,7 +1734,7 @@ names predate the "scheduled conversations" name in the app — same thing):
   "prompt": "Check the work Kanban and triage any unassigned cards.",
   "schedule": { "type": "interval", "every": "2h" },  // same schedule kinds as per-identity scheduled wake-ups
   "archive_if_nothing_to_report": true,  // optional, off when absent
-  "project": "skynet"             // optional project slug; absent = no project
+  "project": "my-project"         // optional project slug; absent = no project
 }
 ```
 
@@ -2903,6 +1943,14 @@ doesn't fill with acknowledgements.
   (`systemctl --user is-active --quiet <unit>` fails). Watch it with
   `systemctl --user status <unit>`; stop it with
   `systemctl --user stop <unit>`.
+
+### Permission prompts
+
+When Claude Code stops to ask the user's OK for a tool call (a safety check
+the fleet's auto-allow can't skip, e.g. a risky `rm`), the user sees a
+permission bubble with **Allow** and **Deny**. A denied or timed-out call
+comes back to you as a refusal; rewriting it so the check doesn't fire
+(e.g. `"${VAR:?}"` in `rm` paths) avoids the prompt entirely.
 
 ### Group-room etiquette — 3+ participant rooms only
 
