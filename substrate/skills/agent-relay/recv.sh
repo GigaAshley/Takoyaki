@@ -248,12 +248,46 @@ emit_body(){  # room sender event_id body -> echo the line to surface (spilling 
 # skips any id in here and then forgets it. Bounded: cleared between syncs past BF_SEEN_MAX.
 declare -A BF_SEEN=()
 BF_SEEN_MAX=500
+# -------------------------------------------------------------------------------------------
+# STOPPING WITHOUT LOSING A MESSAGE. The launcher stops us (and our whole process group) when the
+# agent's helpers are swapped for new code or the harness goes away. Two rules make that safe:
+#  - The cursor is saved only once a sync's messages have been printed: SINCE moves in memory as
+#    soon as a sync returns, but the cursor FILE is written at the top of the next pass (or on a
+#    stop), after the print. A stop or kill part-way through a batch leaves the old cursor on
+#    disk, so the next receiver fetches the batch again — a rare repeat, never a loss.
+#  - A stop is held until the batch in hand is printed: the trap only sets STOP; the loop
+#    finishes the batch (its group-room delay cut short) and exits at the top of the next pass.
+# Media downloads run as background workers, which a stop kills. Each one leaves a note in
+# PENDING_MEDIA_DIR before it starts and removes it once its line is printed; whatever notes are
+# left at a stop, or by a receiver that died, are printed as "not downloaded" lines instead.
+STOP=""
+trap 'STOP=1' TERM INT HUP
+SAVED_SINCE="$SINCE"
+save_cursor(){ [ -n "$SINCE" ] && [ "$SINCE" != "$SAVED_SINCE" ] && printf '%s' "$SINCE" > "$SINCE_FILE" && SAVED_SINCE="$SINCE"; }
+PENDING_MEDIA_DIR="$MEDIA_DIR/.pending"; mkdir -p "$PENDING_MEDIA_DIR" 2>/dev/null
+flush_pending_media(){
+  local f
+  for f in "$PENDING_MEDIA_DIR"/*; do
+    [ -f "$f" ] || continue
+    cat "$f"
+    rm -f "$f"
+  done
+}
+flush_pending_media   # left behind by a receiver that was stopped or killed mid-download
 while :; do
   # Orphan-monitor guard: if Claude Code died, self-exit before touching Matrix state.
   # kill -0 sends no signal; it just tests process existence. Cheap check per iteration.
+  # Exits without saving the cursor: a batch printed as the harness died was never delivered,
+  # so the next receiver fetches it again.
   if [ -n "$HARNESS_PID" ] && ! kill -0 "$HARNESS_PID" 2>/dev/null; then
     exit 0
   fi
+  if [ -n "$STOP" ]; then
+    save_cursor
+    flush_pending_media
+    exit 0
+  fi
+  save_cursor
   # If SINCE is empty (fresh identity's first wake, or corrupted cursor), do an INITIAL SYNC
   # by omitting the `since` param — Matrix returns the full current account state including
   # any pending invites in `.rooms.invite`. Initial sync returns immediately (timeout is
@@ -295,7 +329,7 @@ while :; do
   if jq -e '.errcode=="M_UNKNOWN" and .error=="Invalid stream token"' <<<"$R" >/dev/null 2>&1; then
     echo "recv.sh: stale stream token ($SINCE) — resetting cursor via initial sync" >&2
     FRESH=$(curl -s -H "$H" "$BASE/sync?timeout=0" | jq -r '.next_batch // empty')
-    if [ -n "$FRESH" ]; then SINCE="$FRESH"; printf '%s' "$SINCE" > "$SINCE_FILE"
+    if [ -n "$FRESH" ]; then SINCE="$FRESH"; printf '%s' "$SINCE" > "$SINCE_FILE"; SAVED_SINCE="$SINCE"
     else sleep 5; fi
     continue
   fi
@@ -307,8 +341,8 @@ while :; do
   # OLD messages (a real incident + a token burn). So: on an empty/invalid response, KEEP the
   # existing cursor and retry after a short pause (the server is just coming back up).
   NB=$(jq -r '.next_batch // empty' <<<"$R" 2>/dev/null)
-  if [ -z "$NB" ]; then sleep 3; continue; fi
-  SINCE="$NB"; printf '%s' "$SINCE" > "$SINCE_FILE"
+  if [ -z "$NB" ]; then [ -n "$STOP" ] || sleep 3; continue; fi
+  SINCE="$NB"   # the cursor file follows at the top of the next pass, once this batch is printed
   # Auto-join any room you've been INVITED to — SILENTLY. Joining is exactly what you'd do
   # anyway, so a BARE invite must NOT wake you (waking an agent only for it to say "it's just an
   # invite, I'll wait for a message" is a pointless wake). The wake comes from an actual MESSAGE.
@@ -470,6 +504,9 @@ while :; do
         video/mp4) ext=.mp4;; application/pdf) ext=.pdf;; text/plain) ext=.txt;; esac
       dest="$MEDIA_DIR/${safeev}${ext}"
     fi
+    # The note printed in this worker's place if a stop kills it before its line is out.
+    pending="$PENDING_MEDIA_DIR/$safeev"
+    printf '%s\n' "[room ${mroom}] [${msend}] (event ${mev}): [${klabel}] ${mbody} — NOT DOWNLOADED (the message receiver restarted before it finished) from ${murl}" > "$pending"
     # background worker — captures the loop vars by value at fork time; prints when done.
     {
       dc=000
@@ -486,6 +523,7 @@ while :; do
         rm -f "$dest"   # don't leave a 404-body file masquerading as the media
         printf '%s\n' "[room ${mroom}] [${msend}] (event ${mev}): [${klabel}] ${mbody} — DOWNLOAD FAILED (http ${dc}) from ${murl}"
       fi
+      rm -f "$pending"
     } &
   done < <(jq -c --arg me "$ME" '
       .rooms.join // {} | to_entries[] | .key as $r | .value.timeline.events[]?
@@ -535,7 +573,8 @@ while :; do
       JIT_CAP=$(( JIT_MAX_MEMBERS * 30 ))     # scales linearly with room size
       JIT_S=$(( RANDOM % (JIT_CAP + 1) ))     # uniform 0..cap inclusive
       echo "recv.sh jitter: max room size $JIT_MAX_MEMBERS > 3 → sleeping ${JIT_S}s (cap ${JIT_CAP}s) before wake" >&2
-      sleep "$JIT_S"
+      # In the background + wait, so a stop ends the delay at once and the batch is printed now.
+      [ -n "$STOP" ] || { sleep "$JIT_S" & wait $!; }
     fi
     printf '%s\n' "$OUT"    # print = a Monitor event that wakes you; do NOT exit — keep polling
   fi

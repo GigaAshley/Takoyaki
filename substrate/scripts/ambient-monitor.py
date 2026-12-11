@@ -67,6 +67,7 @@ Vendored into the app's substrate and distributed to every host running agent
 substrate. Stdlib only.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -740,6 +741,49 @@ def start_child(spec):
     return {"spec": spec, "popen": p, "threads": [t_out, t_err], "death_announced": False}
 
 
+# ---------------------------------------------------------------- code record
+# Which helper code this bundle runs. The agent-supervisor swaps a running agent's bundle when
+# the helper code on the machine no longer matches (fresh bundle, same harness), so it needs to
+# know what each running bundle started on. We write "<our pid> <fingerprint>" just before
+# starting the children; the supervisor computes the same fingerprint over the installed files.
+# The fingerprint is sha256 over the files' bytes concatenated in this order, a missing file
+# contributing nothing. ⚠ The file list and order must match HELPER_CODE_FILES in
+# agent-supervisor.sh.
+CODE_RECORD = IDENTITY_DIR / "ambient-monitor.code"
+
+
+def _helper_code_files():
+    return [
+        os.path.abspath(__file__),
+        str(HOME / ".local/bin/wakeup-scheduler"),
+        str(HOME / ".local/bin/file-watch"),
+        str(HOME / ".local/bin/inbox-watcher"),
+        str(HOME / "fleet/skills/agent-relay/recv.sh"),
+    ]
+
+
+def _helper_code_fingerprint():
+    h = hashlib.sha256()
+    for path in _helper_code_files():
+        try:
+            with open(path, "rb") as f:
+                h.update(f.read())
+        except OSError:
+            pass
+    return h.hexdigest()
+
+
+def _write_code_record():
+    tmp = str(CODE_RECORD) + ".tmp"
+    try:
+        with open(tmp, "w") as f:
+            f.write("%d %s\n" % (os.getpid(), _helper_code_fingerprint()))
+        os.replace(tmp, str(CODE_RECORD))
+    except OSError as e:
+        emit_diag("could not write %s (%r) — the supervisor will treat this bundle as "
+                  "out of date and swap it once" % (CODE_RECORD, e))
+
+
 # ---------------------------------------------------------------- shutdown
 shutting_down = threading.Event()
 _exit_code = [0]
@@ -765,14 +809,19 @@ SHUTDOWN_INJECT_WAIT_SECONDS = 15
 
 
 def _do_shutdown():
-    # Take the inject lock first and keep it until exit. A paste already in flight finishes
-    # (with its Enter) instead of being cut off by sys.exit() — the pump threads are daemons —
-    # and no new paste starts while children print their last lines. Matters when we are told
-    # to stop while the harness is still alive (agent-supervisor's retire step 0): an
-    # uncommitted paste left in the compose box would merge with the /exit that follows.
-    if not _inject_lock.acquire(timeout=SHUTDOWN_INJECT_WAIT_SECONDS):
-        emit_diag("a paste was still in flight after %ds; shutting down anyway"
-                  % SHUTDOWN_INJECT_WAIT_SECONDS)
+    # Nothing a child says on its way out is dropped. We may be stopped while the harness is
+    # still alive — the agent-supervisor swapping this agent's helpers for new code, or its
+    # retire step 0 — and the children finish what they hold before exiting (the receiver
+    # prints the batch in hand, the scheduler completes a fire), so we keep delivering until
+    # every child has exited and its output is drained, and only then take the inject lock,
+    # letting the last paste finish with its Enter before sys.exit(). No paste is ever left
+    # uncommitted in the compose box. (When the harness is gone, _inject logs instead.)
+    #
+    # The deaths we are about to cause are not news: mark them announced and let the reap loop
+    # finish its current pass, so no "watcher EXITED" wake reaches a live agent.
+    for entry in running:
+        entry["death_announced"] = True
+    reap_thread.join(timeout=REAP_POLL_SECONDS + 2)
     live = [e for e in running if e["popen"].poll() is None]
     emit_diag("forwarding SIGTERM to %d live child(ren)" % len(live))
     for entry in live:
@@ -795,6 +844,14 @@ def _do_shutdown():
                 os.killpg(os.getpgid(p.pid), signal.SIGKILL)
             except (ProcessLookupError, PermissionError, OSError):
                 pass
+    # Deliver everything the children printed before exiting: each stdout pump ends at EOF.
+    drain_deadline = time.time() + SHUTDOWN_INJECT_WAIT_SECONDS
+    for entry in running:
+        for t in entry["threads"]:
+            t.join(timeout=max(0.1, drain_deadline - time.time()))
+    if not _inject_lock.acquire(timeout=SHUTDOWN_INJECT_WAIT_SECONDS):
+        emit_diag("a paste was still in flight after %ds; shutting down anyway"
+                  % SHUTDOWN_INJECT_WAIT_SECONDS)
 
 
 # ---------------------------------------------------- relay hot-reload
@@ -953,6 +1010,8 @@ emit_diag("starting %d child(ren) for identity %s (roles=%s, coordinator=%s, har
 if INJECT_MODE and HARNESS_PID is None:
     emit_diag("FATAL: inject mode with no harness PID — refusing to start (would orphan)")
     sys.exit(2)
+if INJECT_MODE:
+    _write_code_record()
 for spec in CHILDREN:
     entry = start_child(spec)
     if entry is not None:

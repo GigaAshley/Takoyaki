@@ -407,10 +407,9 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
   // wakeup-scheduler serves TWO fleet concepts from the same Python file
   // (see substrate/scripts/wakeup-scheduler.py docstring):
   //   (1) per-identity wake-up dispatch — one process per live identity,
-  //       spawned as a child of agent-supervisor. Intentionally
-  //       harness-bound; a restart here would kill the child mid-drift.
-  //       These continue to run stale bytes until the identity's harness
-  //       naturally cycles. Accepted trade-off.
+  //       a child of that identity's ambient-monitor. No restart hook: the
+  //       agent-supervisor's helper swap gives a running identity a fresh
+  //       helper bundle once its installed bytes change (harness untouched).
   //   (2) --mode scheduled-agents — one box-level process, owned by
   //       scheduled-agents-scheduler.service (systemd user unit). NOT
   //       tied to any harness. Stale bytes here manifest as newly-spawned
@@ -447,10 +446,9 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
   // inbox-watcher — fifth ambient-watcher child (shape-agent-supervisor-inbox).
   // Watches ~/fleet/identities/<name>/inbox/ for message files dropped by any
   // process on the box, surfaces their paths up to ambient-monitor's parent via
-  // the RAW-PASTE-FILE: stdout protocol. Harness-bound like the other
-  // ambient-watcher children — a bytes change here waits for the next natural
-  // harness relaunch to apply. Accepted trade-off; mirrors the file-watch
-  // distribution shape.
+  // the RAW-PASTE-FILE: stdout protocol. Like the other ambient-watcher
+  // children, new bytes reach a running identity through the agent-supervisor's
+  // helper swap (fresh helper bundle, harness untouched); no restart hook.
   {
     slug: "inbox-watcher",
     sourceKind: "bundled",
@@ -1172,9 +1170,10 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
   // Monitor tool present in harnesses at all, so its identities cannot receive real monitor events.
   //
   // No restart hook, and it deliberately needs none: the supervisor starts a fresh launcher on every
-  // harness launch and each launcher dies with the harness it watches, so new bytes land on an
-  // identity's next relaunch. A restart hook here would be actively WRONG — it would have to kill
-  // live launchers, orphaning their identities mid-session.
+  // harness launch, and when the installed helper bytes change it swaps a running identity's
+  // launcher (and so its watchers) for a fresh one bound to the same harness — the helper swap in
+  // agent-supervisor.sh. A restart hook here would be actively WRONG — it would kill every live
+  // launcher at once, with nothing starting the replacements.
   {
     slug: "ambient-monitor",
     sourceKind: "bundled",

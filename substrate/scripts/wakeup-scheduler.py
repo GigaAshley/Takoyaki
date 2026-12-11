@@ -183,6 +183,7 @@ import math
 import os
 import re
 import shutil
+import signal
 import sys
 import time
 import uuid as _uuid
@@ -2015,7 +2016,31 @@ def _single_instance(state_dir, ident_dir):
     open(pf, "w").write(str(os.getpid()))
 
 
+# Stopping cleanly. A stop (SIGTERM / SIGINT / SIGHUP — the ambient-monitor stopping its children
+# when the agent's helpers are swapped or its harness goes away) never lands between announcing a
+# fire and recording it, which would lose the fire or repeat it. A pass, and an early sensor
+# delivery, run with the stop held; one that arrives then waits for the pass to end. Between
+# passes (asleep) the process stops at once.
+_stop_held = [False]
+_stop_asked = [False]
+
+
+def _on_stop(signum, frame):
+    if _stop_held[0]:
+        _stop_asked[0] = True
+        return
+    sys.exit(0)
+
+
+def _hold_stop(on):
+    _stop_held[0] = on
+    if not on and _stop_asked[0]:
+        sys.exit(0)
+
+
 def main():
+    for _sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(_sig, _on_stop)
     parser = argparse.ArgumentParser(
         prog="wakeup-scheduler.py",
         description="Per-identity wake-ups (default) OR scheduled agents "
@@ -2566,6 +2591,7 @@ def main():
             if not due:
                 continue
             exit_if_orphaned()
+            _hold_stop(True)
             live = {}
             for spec in load_specs():
                 sch = spec.get("schedule")
@@ -2582,9 +2608,11 @@ def main():
                         retry_at[d] = None        # due but not delivered (unreadable?): the pass retries
                 else:
                     del seen[d], retry_at[d]      # gone or switched off: the pass settles it
+            _hold_stop(False)
 
     while True:
         exit_if_orphaned()
+        _hold_stop(True)
         if is_scheduled_agents_mode:
             _send_outbox(state_dir)          # fires still waiting for the server
         now_ts = time.time()
@@ -2739,6 +2767,7 @@ def main():
                     _emit_wake(key, utc, spec["instruction"], spec["_state_dir"])
                 set_last(spec, now_ts)
                 set_runs(spec, get_runs(spec) + 1)
+        _hold_stop(False)
         wait_for_next_pass(time.time() + POLL, sensor_dirs)
 
 
