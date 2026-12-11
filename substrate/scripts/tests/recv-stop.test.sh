@@ -12,6 +12,8 @@
 #   T-03 a hard kill during that delay: the next receiver fetches the message again
 #   T-04 a stop during the long-poll exits promptly, cursor unchanged
 #   T-05 media notes left by a receiver that died are printed at start, then removed
+#   T-06 a stop while the batch is still being worked on (joining an invited room): the cursor
+#        stays on the batch's start, and the next receiver joins and delivers the room's opener
 #
 # Usage: bash substrate/scripts/tests/recv-stop.test.sh   (from the repo root)
 # Requirements: bash, jq, curl, python3, setsid.
@@ -37,7 +39,7 @@ trap cleanup EXIT
 
 PORT_FILE="$SCRATCH/port"
 cat > "$SCRATCH/fake_matrix.py" <<'PY'
-import json, sys, time
+import json, os, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ME = "@me:test"
@@ -46,6 +48,15 @@ MSG = {"type": "m.room.message", "sender": "@peer:test", "event_id": "$groupmsg"
        "content": {"msgtype": "m.text", "body": "hello group"}}
 MEMBERS = {ME: {}}
 MEMBERS.update({"@p%d:test" % i: {} for i in range(20)})   # big room: a long wake delay
+MODE = os.path.join(os.path.dirname(sys.argv[1]), "mode")   # "invite" → the s0 batch is an invite
+DM = "!dm:test"
+OPENER = {"type": "m.room.message", "sender": "@peer:test", "event_id": "$opener",
+          "content": {"msgtype": "m.text", "body": "hi, invited you"}}
+def mode():
+    try:
+        return open(MODE).read().strip()
+    except OSError:
+        return ""
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -61,8 +72,14 @@ class H(BaseHTTPRequestHandler):
         if "/account/whoami" in p:
             return self._send({"user_id": ME})
         if "/joined_members" in p:
+            if DM in p or "%21dm" in p:
+                return self._send({"joined": {ME: {}, "@peer:test": {}}})
             return self._send({"joined": MEMBERS})
+        if "/messages" in p:
+            return self._send({"chunk": [OPENER]})
         if "/sync" in p:
+            if "since=s0" in p and mode() == "invite":
+                return self._send({"next_batch": "s1", "rooms": {"invite": {DM: {}}}})
             if "since=s0" in p:      # the batch holding the group message, every time it's asked for
                 return self._send({"next_batch": "s1", "rooms": {"join": {ROOM: {
                     "timeline": {"events": [MSG]}}}}})
@@ -70,6 +87,10 @@ class H(BaseHTTPRequestHandler):
             return self._send({"next_batch": "s1"})
         self._send({})
     def do_POST(self):
+        if "/join/" in self.path and mode() == "invite":
+            with open(MODE + ".joins", "a") as f:
+                f.write("join\n")
+            time.sleep(3)            # a slow join: the stop lands while the batch is worked on
         self._send({})
 
 srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
@@ -77,7 +98,7 @@ open(sys.argv[1], "w").write(str(srv.server_address[1]))
 srv.serve_forever()
 PY
 
-python3 "$SCRATCH/fake_matrix.py" "$PORT_FILE" &
+python3 "$SCRATCH/fake_matrix.py" "$PORT_FILE" 2>/dev/null &
 SRV_PID=$!
 for _ in $(seq 1 50); do [ -s "$PORT_FILE" ] && break; sleep 0.1; done
 PORT=$(cat "$PORT_FILE")
@@ -170,6 +191,20 @@ wait_for 5 grep -q 'NOT DOWNLOADED' "$SCRATCH/out5"
 kill -TERM -- "-$RECV_PID"; wait_for 5 gone; wait "$RECV_PID" 2>/dev/null
 check "T-05 left-behind media note printed once and removed" \
   '[ "$(grep -c "NOT DOWNLOADED" "$SCRATCH/out5")" -eq 1 ] && [ ! -e "$STATE/media/.pending/_img" ]'
+
+# ---- T-06: a stop while the batch is still being worked on ----
+printf 'invite' > "$SCRATCH/mode"; rm -f "$SCRATCH/mode.joins"
+printf 's0' > "$STATE/since"
+start_recv "$SCRATCH/out6"
+wait_for 10 test -s "$SCRATCH/mode.joins"     # inside the slow join
+kill -TERM -- "-$RECV_PID"; wait_for 10 gone; wait "$RECV_PID" 2>/dev/null
+cut_cursor="$(cat "$STATE/since")"
+start_recv "$SCRATCH/out6b"
+wait_for 15 grep -q '(event \$opener)' "$SCRATCH/out6b"
+kill -TERM -- "-$RECV_PID"; wait_for 10 gone; wait "$RECV_PID" 2>/dev/null
+check "T-06 stop mid-batch: cursor left at s0 (got $cut_cursor), next receiver delivers the opener ($(grep -c '(event \$opener)' "$SCRATCH/out6b"))" \
+  '[ "$cut_cursor" = s0 ] && [ "$(grep -c "(event \$opener)" "$SCRATCH/out6b")" -ge 1 ]'
+rm -f "$SCRATCH/mode"
 RECV_PID=""
 
 echo "==============================="

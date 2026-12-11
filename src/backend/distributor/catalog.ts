@@ -1173,7 +1173,8 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
   // harness launch, and when the installed helper bytes change it swaps a running identity's
   // launcher (and so its watchers) for a fresh one bound to the same harness — the helper swap in
   // agent-supervisor.sh. A restart hook here would be actively WRONG — it would kill every live
-  // launcher at once, with nothing starting the replacements.
+  // launcher on the machine at once, leaving every agent deaf until the alive-check's repair
+  // reached it, instead of the swap's paced, probationary rollout.
   {
     slug: "ambient-monitor",
     sourceKind: "bundled",

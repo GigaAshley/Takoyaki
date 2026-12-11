@@ -12,19 +12,25 @@
 #           and announces none of their exits
 #   T-03  — record matches the installed code: no swap
 #   T-04  — record names other code: old bundle stopped, new one started keeping the log,
-#           cooldown + probation written, logged
+#           swapped-to code + probation written, logged
 #   T-05  — no record (a bundle from before this feature): swapped
 #   T-06  — a bundle younger than HELPER_SWAP_MIN_AGE_SECONDS: left alone
 #   T-07  — at most HELPER_SWAPS_PER_TICK swaps in a pass
 #   T-08  — archive or compaction in progress: left alone
-#   T-09  — swapped within the cooldown and still out of date: not swapped again, said once
+#   T-09  — already swapped to this code and still out of date: not swapped again, said once;
+#           different code lands → swapped
 #   T-10  — swaps paused on this code: none; new code lifts the pause
 #   T-11  — probation: new bundle gone after the settle time → swaps paused on the current code
 #   T-12  — probation: new bundle healthy past the window → settled, no pause
-#   T-13  — probation: harness gone → not judged
+#   T-13  — probation: harness gone, or relaunched since the swap → not judged
 #   T-14  — a pane waiting on a choice: no swap
 #   T-15  — DRY_RUN swaps nothing
 #   T-16  — reconcile fingerprints once per pass and swaps before repairing
+#   T-17  — helper files changed within HELPER_CODE_SETTLE_SECONDS: no swap until they settle
+#   T-18  — a malformed probation file is dropped, never fatal
+#   T-19  — the new bundle could not start: no probation written, logged
+#   T-20  — a bundle started by a swap logs, rather than tells the agent, known state
+#           (no relay accounts); a normally started one still tells the agent
 #
 # Exits 0 on all-pass; 1 on any failure.
 #
@@ -151,6 +157,20 @@ for w in recv wakeup-scheduler file-watch; do grep -q "LAST-WORDS-$w" "$SCRATCH/
 if [ -z "$missing" ] && ! grep -qiE 'EXITED|exited \(rc' "$SCRATCH/am2.out"; then pass
 else fail "missing last words from:${missing:- none}; stdout: $(tr '\n' '|' < "$SCRATCH/am2.out")"; fi
 
+CURRENT_TEST="T-20 a swapped bundle doesn't re-tell the agent known state"
+mkdir -p "$AGENT_IDENTITIES_DIR/norelay"
+for mode in normal swapped; do
+  env_sw=""; [ "$mode" = swapped ] && env_sw=1
+  AMBIENT_MONITOR_SWAPPED="$env_sw" AMBIENT_MONITOR_STARTUP_DELAY_SECONDS=0 setsid python3 "$FAKE_HOME/.local/bin/ambient-monitor" \
+    "$AGENT_IDENTITIES_DIR/norelay" > "$SCRATCH/am-$mode.out" 2> "$SCRATCH/am-$mode.err" < /dev/null &
+  AM=$!; STARTED+=("$AM")
+  wait_for 10 eval '[ "$(pgrep -P "$AM" | wc -l)" -ge 2 ]'
+  kill -TERM "$AM"; wait_for 30 eval '! kill -0 "$AM" 2>/dev/null'
+done
+if grep -q "NO RELAY ACCOUNTS" "$SCRATCH/am-normal.out" && ! grep -q "NO RELAY ACCOUNTS" "$SCRATCH/am-swapped.out" \
+   && grep -q "NO RELAY ACCOUNTS" "$SCRATCH/am-swapped.err"; then pass
+else fail "normal stdout has it: $(grep -c 'NO RELAY' "$SCRATCH/am-normal.out"); swapped stdout: $(grep -c 'NO RELAY' "$SCRATCH/am-swapped.out"), log: $(grep -c 'NO RELAY' "$SCRATCH/am-swapped.err")"; fi
+
 # ---------------------------------------------------------------- maybe_swap_helpers
 # Stand-in bundles: the launch shape the supervisor matches on, with two watcher children.
 cat > "$SCRATCH/bin/ambient-monitor" <<'MON'
@@ -176,7 +196,7 @@ export FAKE_PANE="❯ "
 HARNESS_PID="$HARNESS"
 resolve_harness_pid() { [ -n "$HARNESS_PID" ] && printf '%s' "$HARNESS_PID"; }
 START_CALLS="$SCRATCH/start.calls"
-start_ambient_monitor() { printf '%s %s %s\n' "$1" "$2" "${3:-}" >> "$START_CALLS"; }
+start_ambient_monitor() { printf '%s %s %s\n' "$1" "$2" "${3:-}" >> "$START_CALLS"; [ "${START_FAILS:-0}" = 0 ]; }
 HELPER_SWAP_MIN_AGE_SECONDS=0
 HELPER_SWAPS_PER_TICK=5
 for n in bob carol dave erin; do mkdir -p "$AGENT_IDENTITIES_DIR/$n"; done
@@ -186,6 +206,7 @@ reset() {
   local p; for p in "${STARTED[@]}"; do [ "$p" = "$HARNESS" ] || { kill -KILL -- "-$p" 2>/dev/null; pkill -KILL -P "$p" 2>/dev/null; kill -KILL "$p" 2>/dev/null; }; done
   STARTED=("$HARNESS")
   HARNESS_PID="$HARNESS"; DRY_RUN=0; HELPER_SWAP_MIN_AGE_SECONDS=0; HELPER_SWAPS_PER_TICK=5; FAKE_PANE="❯ "
+  HELPER_CODE_SETTLE_SECONDS=0; START_FAILS=0
   sleep 0.2
   snapshot_helper_code
 }
@@ -198,12 +219,13 @@ reset; start_fake_monitor bob; record bob "$FAKE_PID" "$HELPER_CODE_NOW"
 maybe_swap_helpers bob sess-bob
 if [ -z "$(calls)" ] && kill -0 "$FAKE_PID" 2>/dev/null; then pass; else fail "calls='$(calls)'"; fi
 
-CURRENT_TEST="T-04 record names other code: swapped, log kept, cooldown + probation written"
+CURRENT_TEST="T-04 record names other code: swapped, log kept, swapped-to code + probation written"
 reset; start_fake_monitor bob; old="$FAKE_PID"; record bob "$old" deadbeef
 maybe_swap_helpers bob sess-bob
 pf="$DORMANCY_STATE_DIR/bob.helper-swap-probation"
 if [ "$(calls)" = "bob sess-bob keep-log" ] && ! kill -0 "$old" 2>/dev/null \
-   && [ -f "$DORMANCY_STATE_DIR/bob.helper-swapped" ] && [ "$(awk '{print $2}' "$pf" 2>/dev/null)" = 2 ] \
+   && [ "$(cat "$DORMANCY_STATE_DIR/bob.helper-swapped" 2>/dev/null)" = "$HELPER_CODE_NOW" ] \
+   && [ "$(awk '{print $2, $3}' "$pf" 2>/dev/null)" = "2 $HARNESS" ] \
    && grep -q "helpers SWAPPED" "$SCRATCH/log"; then pass
 else fail "calls='$(calls)' old alive=$(kill -0 "$old" 2>/dev/null && echo yes || echo no) probation='$(cat "$pf" 2>/dev/null)'"; fi
 
@@ -230,11 +252,14 @@ touch "$AGENT_IDENTITIES_DIR/bob/.archiving" "$AGENT_IDENTITIES_DIR/carol/.compa
 maybe_swap_helpers bob sess-bob; maybe_swap_helpers carol sess-carol
 if [ -z "$(calls)" ]; then pass; else fail "calls='$(calls)'"; fi
 
-CURRENT_TEST="T-09 swapped within the cooldown, still out of date: not again, said once"
-reset; start_fake_monitor bob; touch "$DORMANCY_STATE_DIR/bob.helper-swapped"
+CURRENT_TEST="T-09 already swapped to this code, still out of date: not again, said once; new code → swapped"
+reset; start_fake_monitor bob; printf '%s' "$HELPER_CODE_NOW" > "$DORMANCY_STATE_DIR/bob.helper-swapped"
 maybe_swap_helpers bob sess-bob; maybe_swap_helpers bob sess-bob
-if [ -z "$(calls)" ] && [ "$(grep -c 'still out of date after its swap' "$SCRATCH/log")" = 1 ]; then pass
-else fail "calls='$(calls)' warnings=$(grep -c 'still out of date' "$SCRATCH/log" 2>/dev/null)"; fi
+held="$(calls)"; warned="$(grep -c 'still out of date after being swapped' "$SCRATCH/log")"
+printf '\n# newer\n' >> "$FAKE_HOME/.local/bin/inbox-watcher"; snapshot_helper_code
+maybe_swap_helpers bob sess-bob
+if [ -z "$held" ] && [ "$warned" = 1 ] && [ "$(calls)" = "bob sess-bob keep-log" ]; then pass
+else fail "held calls='$held' warnings=$warned after new code='$(calls)'"; fi
 
 CURRENT_TEST="T-10 paused on this code: no swap; new code lifts the pause"
 reset; start_fake_monitor bob; printf '%s' "$HELPER_CODE_NOW" > "$DORMANCY_STATE_DIR/helper-swap-paused"
@@ -248,7 +273,7 @@ if [ -z "$none_while_paused" ] && [ ! -e "$DORMANCY_STATE_DIR/helper-swap-paused
 else fail "while paused='$none_while_paused' after='$(calls)' paused file=$([ -e "$DORMANCY_STATE_DIR/helper-swap-paused" ] && echo yes || echo no)"; fi
 
 CURRENT_TEST="T-11 probation: new bundle gone after settling → swaps paused on the current code"
-reset; printf '%s 2\n' "$(( $(date +%s) - 20 ))" > "$DORMANCY_STATE_DIR/bob.helper-swap-probation"
+reset; printf '%s 2 %s\n' "$(( $(date +%s) - 20 ))" "$HARNESS" > "$DORMANCY_STATE_DIR/bob.helper-swap-probation"
 start_fake_monitor carol
 maybe_swap_helpers bob sess-bob
 maybe_swap_helpers carol sess-carol
@@ -259,18 +284,22 @@ else fail "paused='$(cat "$DORMANCY_STATE_DIR/helper-swap-paused" 2>/dev/null)' 
 
 CURRENT_TEST="T-12 probation: healthy past the window → settled, no pause"
 reset; start_fake_monitor bob; record bob "$FAKE_PID" "$HELPER_CODE_NOW"
-printf '%s 2\n' "$(( $(date +%s) - HELPER_SWAP_PROBATION_SECONDS - 5 ))" > "$DORMANCY_STATE_DIR/bob.helper-swap-probation"
+printf '%s 2 %s\n' "$(( $(date +%s) - HELPER_SWAP_PROBATION_SECONDS - 5 ))" "$HARNESS" > "$DORMANCY_STATE_DIR/bob.helper-swap-probation"
 maybe_swap_helpers bob sess-bob
 if [ ! -e "$DORMANCY_STATE_DIR/bob.helper-swap-probation" ] && [ ! -e "$DORMANCY_STATE_DIR/helper-swap-paused" ] \
    && grep -q "helper swap settled" "$SCRATCH/log"; then pass
 else fail "log: $(tr '\n' '|' < "$SCRATCH/log" 2>/dev/null)"; fi
 
-CURRENT_TEST="T-13 probation: harness gone → not judged"
+CURRENT_TEST="T-13 probation: harness gone, or relaunched since the swap → not judged"
 reset; HARNESS_PID=""
-printf '%s 2\n' "$(( $(date +%s) - 20 ))" > "$DORMANCY_STATE_DIR/bob.helper-swap-probation"
+printf '%s 2 %s\n' "$(( $(date +%s) - 20 ))" "$HARNESS" > "$DORMANCY_STATE_DIR/bob.helper-swap-probation"
 maybe_swap_helpers bob sess-bob
-if [ ! -e "$DORMANCY_STATE_DIR/helper-swap-paused" ] && [ -e "$DORMANCY_STATE_DIR/bob.helper-swap-probation" ]; then pass
-else fail "paused=$([ -e "$DORMANCY_STATE_DIR/helper-swap-paused" ] && echo yes || echo no)"; fi
+gone_ok=$([ ! -e "$DORMANCY_STATE_DIR/helper-swap-paused" ] && [ -e "$DORMANCY_STATE_DIR/bob.helper-swap-probation" ] && echo yes)
+HARNESS_PID="$HARNESS"
+printf '%s 2 999999\n' "$(( $(date +%s) - 20 ))" > "$DORMANCY_STATE_DIR/bob.helper-swap-probation"
+maybe_swap_helpers bob sess-bob
+if [ "$gone_ok" = yes ] && [ ! -e "$DORMANCY_STATE_DIR/helper-swap-paused" ] && [ ! -e "$DORMANCY_STATE_DIR/bob.helper-swap-probation" ]; then pass
+else fail "gone_ok=$gone_ok paused=$([ -e "$DORMANCY_STATE_DIR/helper-swap-paused" ] && echo yes || echo no)"; fi
 
 CURRENT_TEST="T-14 a pane waiting on a choice: no swap"
 reset; FAKE_PANE="Enter to confirm"; start_fake_monitor bob
@@ -289,6 +318,25 @@ body="$(declare -f reconcile)"
 if printf '%s' "$body" | grep -q 'snapshot_helper_code' \
    && printf '%s' "$body" | awk '/maybe_swap_helpers "\$name" "\$actual"/ { s=NR } /repair_ambient_monitor "\$name" "\$actual"/ { r=NR } END { exit !(s && r && s < r) }'; then pass
 else fail "reconcile does not snapshot the code, or does not swap before repair"; fi
+
+CURRENT_TEST="T-17 helper files changed moments ago: no swap until they settle"
+reset; HELPER_CODE_SETTLE_SECONDS=3600; touch "$FAKE_HOME/.local/bin/file-watch"; snapshot_helper_code
+start_fake_monitor bob
+maybe_swap_helpers bob sess-bob
+if [ -z "$(calls)" ] && [ "$HELPER_CODE_SETTLED" = 0 ]; then pass; else fail "calls='$(calls)' settled=$HELPER_CODE_SETTLED"; fi
+
+CURRENT_TEST="T-18 a malformed probation file is dropped, never fatal"
+reset; printf 'abc 2x\n' > "$DORMANCY_STATE_DIR/bob.helper-swap-probation"
+start_fake_monitor bob; record bob "$FAKE_PID" "$HELPER_CODE_NOW"
+( maybe_swap_helpers bob sess-bob; echo survived ) > "$SCRATCH/t18" 2>&1
+if grep -q survived "$SCRATCH/t18" && [ ! -e "$DORMANCY_STATE_DIR/bob.helper-swap-probation" ]; then pass
+else fail "output: $(tr '\n' '|' < "$SCRATCH/t18")"; fi
+
+CURRENT_TEST="T-19 the new bundle could not start: no probation, logged"
+reset; START_FAILS=1; start_fake_monitor bob
+maybe_swap_helpers bob sess-bob
+if [ ! -e "$DORMANCY_STATE_DIR/bob.helper-swap-probation" ] && grep -q "could not start the new one" "$SCRATCH/log"; then pass
+else fail "probation=$(cat "$DORMANCY_STATE_DIR/bob.helper-swap-probation" 2>/dev/null) log=$(tr '\n' '|' < "$SCRATCH/log")"; fi
 
 echo "==============================="
 echo "PASS: $PASS  FAIL: $FAIL"

@@ -773,11 +773,16 @@ def _helper_code_fingerprint():
     return h.hexdigest()
 
 
+# Taken at start-up, while our own code is the code just read: a release landing during the
+# startup delay then leaves the record on the old code, and the bundle gets swapped again.
+_CODE_AT_START = _helper_code_fingerprint()
+
+
 def _write_code_record():
     tmp = str(CODE_RECORD) + ".tmp"
     try:
         with open(tmp, "w") as f:
-            f.write("%d %s\n" % (os.getpid(), _helper_code_fingerprint()))
+            f.write("%d %s\n" % (os.getpid(), _CODE_AT_START))
         os.replace(tmp, str(CODE_RECORD))
     except OSError as e:
         emit_diag("could not write %s (%r) — the supervisor will treat this bundle as "
@@ -806,6 +811,11 @@ except (AttributeError, ValueError):
 # Longest a paste in flight can take: three tmux calls bounded at 10s each is the worst case,
 # but the normal path is the 0.5s settle plus up to three Enter retries 2s apart.
 SHUTDOWN_INJECT_WAIT_SECONDS = 15
+# How long a stop keeps delivering what the children printed on their way out. Worst case for a
+# whole stop: reap pass (~3s) + GRACE_SECONDS + this + SHUTDOWN_INJECT_WAIT_SECONDS ≈ 90s.
+# ⚠ agent-supervisor.sh's stop caps (HELPER_SWAP_STOP_SECONDS, AMBIENT_MONITOR_STOP_SECONDS) must
+# stay above that, or the supervisor's SIGKILL cuts the delivery short.
+SHUTDOWN_DRAIN_SECONDS = 60
 
 
 def _do_shutdown():
@@ -844,11 +854,18 @@ def _do_shutdown():
                 os.killpg(os.getpgid(p.pid), signal.SIGKILL)
             except (ProcessLookupError, PermissionError, OSError):
                 pass
-    # Deliver everything the children printed before exiting: each stdout pump ends at EOF.
-    drain_deadline = time.time() + SHUTDOWN_INJECT_WAIT_SECONDS
+    # Deliver everything the children printed before exiting: each stdout pump ends at EOF,
+    # which comes once a child and its process group are gone (SIGKILLed above at the latest).
+    # A batch of many lines takes a few seconds a line to paste, so the window is generous;
+    # anything still undelivered when it closes is named in the log rather than lost silently.
+    drain_deadline = time.time() + SHUTDOWN_DRAIN_SECONDS
     for entry in running:
         for t in entry["threads"]:
             t.join(timeout=max(0.1, drain_deadline - time.time()))
+    undrained = sorted({e["spec"]["name"] for e in running for t in e["threads"] if t.is_alive()})
+    if undrained:
+        emit_diag("output from %s was still being delivered after %ds — the rest is NOT "
+                  "delivered" % (", ".join(undrained), SHUTDOWN_DRAIN_SECONDS))
     if not _inject_lock.acquire(timeout=SHUTDOWN_INJECT_WAIT_SECONDS):
         emit_diag("a paste was still in flight after %ds; shutting down anyway"
                   % SHUTDOWN_INJECT_WAIT_SECONDS)
@@ -988,8 +1005,11 @@ if STARTUP_DELAY_SECONDS > 0:
                   "children")
         sys.exit(0)
 
+# A bundle started by a helper swap (AMBIENT_MONITOR_SWAPPED=1) replaces one that already told the
+# agent about known state; it logs that instead of telling the agent again.
+_known_state = emit_diag if os.environ.get("AMBIENT_MONITOR_SWAPPED") == "1" else emit_wake
 if not RELAY_ACCOUNTS:
-    emit_wake(
+    _known_state(
         "⚠️ [ambient-monitor: %s] NO RELAY ACCOUNTS DISCOVERED — no *.json file in "
         "%s or its immediate subdirectories has base+user_id+password keys. Identity "
         "is deaf to inbound DMs until creds are provisioned. Other watchers still "

@@ -1511,6 +1511,9 @@ retire_deactivate_account() {
 # monitor was running, and STOPPED_MONITOR_OUTCOME to a short phrase for the caller's log line.
 # Never fails.
 STOPPED_MONITOR_SESSION=""
+# Retire's cap on that stop. ⚠ Above ambient-monitor.py's worst-case stop (~90s), so a paste it is
+# finishing is never cut off half-typed — an uncommitted paste would merge with the /exit after it.
+AMBIENT_MONITOR_STOP_SECONDS="${AMBIENT_MONITOR_STOP_SECONDS:-120}"
 # Why the last retire_identity failed (set by the step that failed; written into the claim).
 RETIRE_ERROR=""
 STOPPED_MONITOR_OUTCOME=""
@@ -1555,7 +1558,7 @@ retire_stop_agent() {
   # first, nothing can inject into the pane during the retire. The archive is claimed, so the
   # monitor is never started again (the alive-check skips claimed identities).
   # =============================================================================================
-  stop_ambient_monitor "$name" 20
+  stop_ambient_monitor "$name" "$AMBIENT_MONITOR_STOP_SECONDS"
   log "'$name' retire step 0 (stop ambient monitor): ${STOPPED_MONITOR_OUTCOME}"
 
   # =============================================================================================
@@ -3193,7 +3196,7 @@ start_ambient_monitor() {
   if [ "${3:-}" = keep-log ]; then
     printf '\n----- %s helpers swapped for new code; new bundle starts here -----\n' \
       "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$logf" 2>/dev/null
-    setsid nohup "$AMBIENT_MONITOR" "$IDENTITIES_DIR/$name" \
+    AMBIENT_MONITOR_SWAPPED=1 setsid nohup "$AMBIENT_MONITOR" "$IDENTITIES_DIR/$name" \
         --inject-to "$sess" --harness-pid "$hpid" \
         >> "$logf" 2>&1 < /dev/null & disown
   else
@@ -3300,23 +3303,28 @@ repair_ambient_monitor() {
 #     files now, or the record is missing or names another process. Fingerprint = sha256 over the
 #     HELPER_CODE_FILES bytes concatenated in order (a missing file contributes nothing).
 #     ⚠ Must match _helper_code_files() in ambient-monitor.py.
+#   - Only once a release has settled: no swaps while any helper file changed in the last
+#     HELPER_CODE_SETTLE_SECONDS (the distributor replaces the files one at a time).
 #   - Paced: at most HELPER_SWAPS_PER_TICK swaps per pass, so a machine's listeners don't all
 #     reconnect to the relay server at once and a broken release shows on the first few.
 #   - Left alone: an archive or compaction in progress, a pane waiting on a choice, a bundle
-#     younger than HELPER_SWAP_MIN_AGE_SECONDS (just started; its record may not be written yet),
-#     an agent swapped in the last HELPER_SWAP_COOLDOWN_MINUTES (a record that never matches must
-#     not churn the agent's helpers — said once in the log instead).
-#   - Probation: for HELPER_SWAP_PROBATION_SECONDS after a swap, the new bundle must be running
-#     with at least as many children as the old one had. If not, swaps pause on this machine
-#     (helper-swap-paused holds the fingerprint they paused on) until different helper code lands;
-#     the agent itself gets repair_ambient_monitor's usual repair.
+#     younger than HELPER_SWAP_MIN_AGE_SECONDS (just started; its record may not be written yet).
+#   - Never twice onto the same code: the agent's .helper-swapped marker holds the fingerprint it
+#     was last swapped to. If its bundle still looks out of date on that same code (a record that
+#     can't match), it is left alone and the log says so once — until different code lands.
+#   - Probation: for HELPER_SWAP_PROBATION_SECONDS after a swap, the new bundle must be running,
+#     bound to the same harness, with at least as many children as the old one had. If not, swaps
+#     pause on this machine (helper-swap-paused holds the fingerprint they paused on) until
+#     different helper code lands; the agent itself gets repair_ambient_monitor's usual repair.
+#     A harness that changed since the swap (relaunched) is not judged.
 HELPER_SWAP="${HELPER_SWAP:-on}"
 HELPER_SWAPS_PER_TICK="${HELPER_SWAPS_PER_TICK:-5}"
 HELPER_SWAP_MIN_AGE_SECONDS="${HELPER_SWAP_MIN_AGE_SECONDS:-60}"
-HELPER_SWAP_COOLDOWN_MINUTES="${HELPER_SWAP_COOLDOWN_MINUTES:-10}"
+HELPER_CODE_SETTLE_SECONDS="${HELPER_CODE_SETTLE_SECONDS:-60}"
 HELPER_SWAP_PROBATION_SECONDS="${HELPER_SWAP_PROBATION_SECONDS:-120}"
 HELPER_SWAP_SETTLE_SECONDS="${HELPER_SWAP_SETTLE_SECONDS:-15}"
-HELPER_SWAP_STOP_SECONDS="${HELPER_SWAP_STOP_SECONDS:-45}"
+# ⚠ Above ambient-monitor.py's worst-case stop (~90s, see SHUTDOWN_DRAIN_SECONDS there).
+HELPER_SWAP_STOP_SECONDS="${HELPER_SWAP_STOP_SECONDS:-120}"
 HELPER_CODE_FILES=(
   "$AMBIENT_MONITOR"
   "$HOME/.local/bin/wakeup-scheduler"
@@ -3325,6 +3333,7 @@ HELPER_CODE_FILES=(
   "$HOME/fleet/skills/agent-relay/recv.sh"
 )
 HELPER_CODE_NOW=""
+HELPER_CODE_SETTLED=0
 HELPER_SWAPS_THIS_TICK=0
 
 # helper_code_fingerprint — the fingerprint of the installed helper files.
@@ -3332,11 +3341,15 @@ helper_code_fingerprint() {
   cat "${HELPER_CODE_FILES[@]}" 2>/dev/null | sha256sum | cut -c1-64
 }
 
-# snapshot_helper_code — once per pass: the current fingerprint, the swap budget, and lifting a
-# pause once the code it paused on has been replaced.
+# snapshot_helper_code — once per pass: the current fingerprint, whether the files have settled,
+# the swap budget, and lifting a pause once the code it paused on has been replaced.
 snapshot_helper_code() {
   HELPER_SWAPS_THIS_TICK=0
   HELPER_CODE_NOW="$(helper_code_fingerprint)"
+  local newest
+  newest="$(stat -c %Z "${HELPER_CODE_FILES[@]}" 2>/dev/null | sort -n | tail -1)"
+  HELPER_CODE_SETTLED=0
+  [ -n "$newest" ] && [ $(( $(date +%s) - newest )) -ge "$HELPER_CODE_SETTLE_SECONDS" ] && HELPER_CODE_SETTLED=1
   local paused="$DORMANCY_STATE_DIR/helper-swap-paused" was
   if [ -f "$paused" ]; then
     was="$(cat "$paused" 2>/dev/null)"
@@ -3363,16 +3376,20 @@ bound_monitor_pid() {
 helper_swap_probation() {
   local name="$1" sess="$2" pf="$DORMANCY_STATE_DIR/$name.helper-swap-probation"
   [ -f "$pf" ] || return 0
-  local at="" old="" age hpid mpid="" now_kids=0
-  read -r at old < "$pf"
-  age=$(( $(date +%s) - ${at:-0} ))
+  local at="" old="" was_hpid="" age hpid mpid="" now_kids=0
+  read -r at old was_hpid < "$pf"
+  if ! [[ "$at" =~ ^[0-9]+$ && "$old" =~ ^[0-9]+$ && "$was_hpid" =~ ^[0-9]+$ ]]; then
+    rm -f "$pf"; return 0                                 # unreadable: nothing to judge
+  fi
+  age=$(( $(date +%s) - at ))
   [ "$age" -lt "$HELPER_SWAP_SETTLE_SECONDS" ] && return 0
   # Past the window (the agent slept through it, say): nothing left to judge.
   if [ "$age" -gt $(( HELPER_SWAP_PROBATION_SECONDS * 2 )) ]; then rm -f "$pf"; return 0; fi
   hpid="$(resolve_harness_pid "$sess")" || return 0     # harness gone or relaunching: not the bundle's doing
+  if [ "$hpid" != "$was_hpid" ]; then rm -f "$pf"; return 0; fi   # relaunched since the swap
   if mpid="$(bound_monitor_pid "$name" "$hpid")"; then
     now_kids=$(pgrep -P "$mpid" 2>/dev/null | wc -l)
-    if [ "$now_kids" -ge "${old:-0}" ]; then
+    if [ "$now_kids" -ge "$old" ]; then
       if [ "$age" -ge "$HELPER_SWAP_PROBATION_SECONDS" ]; then
         rm -f "$pf"
         log "'$name' helper swap settled (new bundle pid=$mpid running $now_kids watcher(s))"
@@ -3382,8 +3399,8 @@ helper_swap_probation() {
   fi
   rm -f "$pf"
   printf '%s' "$HELPER_CODE_NOW" > "$DORMANCY_STATE_DIR/helper-swap-paused"
-  log "ERROR: '$name' new helper bundle FAILED within ${age}s of its swap (monitor=${mpid:-none}, watchers=$now_kids, was ${old:-?}) — helper swaps PAUSED on this machine until different helper code lands. Agents not yet swapped keep their old bundles. See $IDENTITIES_DIR/$name/ambient-monitor.log"
-  metric event=helper-swap-paused identity="$name" watchers="$now_kids" watchers_before="${old:-0}"
+  log "ERROR: '$name' new helper bundle FAILED within ${age}s of its swap (monitor=${mpid:-none}, watchers=$now_kids, was $old) — helper swaps PAUSED on this machine until different helper code lands. Agents not yet swapped keep their old bundles. See $IDENTITIES_DIR/$name/ambient-monitor.log"
+  metric event=helper-swap-paused identity="$name" watchers="$now_kids" watchers_before="$old"
 }
 
 # maybe_swap_helpers <name> <session> — the alive-check's swap (see above). Runs before
@@ -3394,20 +3411,27 @@ maybe_swap_helpers() {
   [ -n "$HELPER_CODE_NOW" ] || return 0
   [ -e "$d/.archiving" ] || [ -e "$d/.compacting" ] || [ -e "$d/.compact-queued" ] && return 0
   helper_swap_probation "$name" "$sess"
+  # Cheap path, every agent every pass: a record on the current code whose monitor is alive.
+  local rpid="" rsha=""
+  [ -f "$d/ambient-monitor.code" ] && read -r rpid rsha < "$d/ambient-monitor.code"
+  if [ "$rsha" = "$HELPER_CODE_NOW" ] && [[ "$rpid" =~ ^[0-9]+$ ]] \
+     && tr '\0' ' ' < "/proc/$rpid/cmdline" 2>/dev/null | grep -qF "ambient-monitor $d --inject-to"; then
+    return 0
+  fi
+  [ "$HELPER_CODE_SETTLED" = 1 ] || return 0
   [ -f "$DORMANCY_STATE_DIR/helper-swap-paused" ] && return 0
   [ "$HELPER_SWAPS_THIS_TICK" -lt "$HELPER_SWAPS_PER_TICK" ] || return 0
-  local hpid mpid rpid="" rsha="" age
+  local hpid mpid age
   hpid="$(resolve_harness_pid "$sess")" || return 0
   mpid="$(bound_monitor_pid "$name" "$hpid")" || return 0     # no bundle: repair's job
-  [ -f "$d/ambient-monitor.code" ] && read -r rpid rsha < "$d/ambient-monitor.code"
   [ "$rpid" = "$mpid" ] && [ "$rsha" = "$HELPER_CODE_NOW" ] && return 0
   age="$(ps -o etimes= -p "$mpid" 2>/dev/null | tr -d ' ')"
   [ -n "$age" ] && [ "$age" -ge "$HELPER_SWAP_MIN_AGE_SECONDS" ] || return 0
-  local cool="$DORMANCY_STATE_DIR/$name.helper-swapped" quiet="$DORMANCY_STATE_DIR/$name.helper-swap-held"
-  if [ -n "$(find "$cool" -mmin "-$HELPER_SWAP_COOLDOWN_MINUTES" 2>/dev/null)" ]; then
-    if [ -z "$(find "$quiet" -mmin "-$HELPER_SWAP_COOLDOWN_MINUTES" 2>/dev/null)" ]; then
-      touch "$quiet" 2>/dev/null
-      log "WARNING: '$name' helper bundle still out of date after its swap — not swapping again for ${HELPER_SWAP_COOLDOWN_MINUTES} min. Its record: ${rpid:-none} ${rsha:0:12}; running pid=$mpid; installed ${HELPER_CODE_NOW:0:12}"
+  local done_f="$DORMANCY_STATE_DIR/$name.helper-swapped" quiet="$DORMANCY_STATE_DIR/$name.helper-swap-held"
+  if [ "$(cat "$done_f" 2>/dev/null)" = "$HELPER_CODE_NOW" ]; then
+    if [ "$(cat "$quiet" 2>/dev/null)" != "$HELPER_CODE_NOW" ]; then
+      printf '%s' "$HELPER_CODE_NOW" > "$quiet" 2>/dev/null
+      log "WARNING: '$name' helper bundle still out of date after being swapped to this code — not swapping it again until different helper code lands. Its record: ${rpid:-none} ${rsha:0:12}; running pid=$mpid; installed ${HELPER_CODE_NOW:0:12}"
     fi
     return 0
   fi
@@ -3421,10 +3445,12 @@ maybe_swap_helpers() {
   stop_ambient_monitor "$name" "$HELPER_SWAP_STOP_SECONDS"
   log "'$name' helpers out of date (bundle pid=$mpid, ${rsha:0:12} → ${HELPER_CODE_NOW:0:12}) — old bundle stopped: ${STOPPED_MONITOR_OUTCOME}"
   mkdir -p "$DORMANCY_STATE_DIR" 2>/dev/null
-  touch "$cool" 2>/dev/null; rm -f "$quiet" 2>/dev/null
-  printf '%s %s\n' "$(date +%s)" "$kids" > "$DORMANCY_STATE_DIR/$name.helper-swap-probation"
+  printf '%s' "$HELPER_CODE_NOW" > "$done_f" 2>/dev/null
   if start_ambient_monitor "$name" "$sess" keep-log; then
+    printf '%s %s %s\n' "$(date +%s)" "$kids" "$hpid" > "$DORMANCY_STATE_DIR/$name.helper-swap-probation"
     log "'$name' helpers SWAPPED for new code (harness untouched, session '$sess')"
+  else
+    log "ERROR: '$name' helper swap stopped the old bundle but could not start the new one — repair will retry"
   fi
   metric event=helper-swap identity="$name" session="$sess" watchers_before="$kids"
 }

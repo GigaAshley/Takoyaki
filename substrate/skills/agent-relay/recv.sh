@@ -100,7 +100,14 @@ auth_alert(){
 # — same per-session behavior as before. Kill only a live recv.sh (so a recycled PID can't hit an
 # unrelated process), then claim. Guarantees one poller per identity across recycles/relaunches.
 RPIDF="$(dirname "$SINCE_FILE")/recv.pid"; OLD=$(cat "$RPIDF" 2>/dev/null)
-if [ -n "$OLD" ] && [ "$OLD" != "$$" ] && ps -p "$OLD" -o args= 2>/dev/null | grep -qF "recv.sh"; then kill "$OLD" 2>/dev/null; fi
+if [ -n "$OLD" ] && [ "$OLD" != "$$" ] && ps -p "$OLD" -o args= 2>/dev/null | grep -qF "recv.sh"; then
+  # A receiver holds a stop until its batch is out (up to a 30s long-poll), so make sure it is
+  # gone before we start: two pollers on one cursor deliver everything twice. A KILLed one never
+  # saved past what it printed, so nothing is lost.
+  kill "$OLD" 2>/dev/null
+  for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$OLD" 2>/dev/null || break; sleep 0.2; done
+  kill -KILL "$OLD" 2>/dev/null
+fi
 printf '%s' "$$" > "$RPIDF"   # no EXIT-trap cleanup on purpose: the file just holds the last
 # receiver's PID. A relaunch overwrites it; if the PID it names is dead (normal after a
 # wake-exit) the check above simply skips the kill. Trapping rm here would race a freshly
@@ -257,11 +264,16 @@ BF_SEEN_MAX=500
 #    disk, so the next receiver fetches the batch again — a rare repeat, never a loss.
 #  - A stop is held until the batch in hand is printed: the trap only sets STOP; the loop
 #    finishes the batch (its group-room delay cut short) and exits at the top of the next pass.
+#    The launcher signals our whole process group, so a stop that lands while the batch is still
+#    being worked on (joins, backfill, reading events — WORK set) has killed whatever step was
+#    running and the batch may be incomplete: then we exit WITHOUT saving the cursor and the next
+#    receiver fetches the batch again. A stop during the group-room delay or the long-poll finds
+#    the batch whole, so the cursor is saved.
 # Media downloads run as background workers, which a stop kills. Each one leaves a note in
 # PENDING_MEDIA_DIR before it starts and removes it once its line is printed; whatever notes are
 # left at a stop, or by a receiver that died, are printed as "not downloaded" lines instead.
-STOP=""
-trap 'STOP=1' TERM INT HUP
+STOP=""; WORK=""; CUT=""
+trap 'STOP=1; [ -n "$WORK" ] && CUT=1' TERM INT HUP
 SAVED_SINCE="$SINCE"
 save_cursor(){ [ -n "$SINCE" ] && [ "$SINCE" != "$SAVED_SINCE" ] && printf '%s' "$SINCE" > "$SINCE_FILE" && SAVED_SINCE="$SINCE"; }
 PENDING_MEDIA_DIR="$MEDIA_DIR/.pending"; mkdir -p "$PENDING_MEDIA_DIR" 2>/dev/null
@@ -283,7 +295,11 @@ while :; do
     exit 0
   fi
   if [ -n "$STOP" ]; then
-    save_cursor
+    if [ -n "$CUT" ]; then
+      echo "recv.sh: stopped while a batch was being worked on — cursor left at its start so the next receiver fetches it again" >&2
+    else
+      save_cursor
+    fi
     flush_pending_media
     exit 0
   fi
@@ -343,6 +359,7 @@ while :; do
   NB=$(jq -r '.next_batch // empty' <<<"$R" 2>/dev/null)
   if [ -z "$NB" ]; then [ -n "$STOP" ] || sleep 3; continue; fi
   SINCE="$NB"   # the cursor file follows at the top of the next pass, once this batch is printed
+  WORK=1
   # Auto-join any room you've been INVITED to — SILENTLY. Joining is exactly what you'd do
   # anyway, so a BARE invite must NOT wake you (waking an agent only for it to say "it's just an
   # invite, I'll wait for a message" is a pointless wake). The wake comes from an actual MESSAGE.
@@ -569,6 +586,7 @@ while :; do
       [ -z "$jn" ] && jn=0
       [ "$jn" -gt "$JIT_MAX_MEMBERS" ] 2>/dev/null && JIT_MAX_MEMBERS=$jn
     done
+    WORK=""     # the batch is whole from here on: only the delay and the print are left
     if [ "$JIT_MAX_MEMBERS" -gt 3 ] 2>/dev/null; then
       JIT_CAP=$(( JIT_MAX_MEMBERS * 30 ))     # scales linearly with room size
       JIT_S=$(( RANDOM % (JIT_CAP + 1) ))     # uniform 0..cap inclusive
@@ -578,4 +596,5 @@ while :; do
     fi
     printf '%s\n' "$OUT"    # print = a Monitor event that wakes you; do NOT exit — keep polling
   fi
+  WORK=""
 done
