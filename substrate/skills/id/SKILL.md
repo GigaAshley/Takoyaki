@@ -1995,26 +1995,28 @@ and holds:
   item a label (keep / drop / later…), or fill in text, a number, an
   amount, a slider, a date, a dropdown pick, or a split that must add up;
 - choices that can be colours, pictures or files, laid out as a list, a
-  grid of tiles, or a week of time slots;
-- **Send** where more than one tap is needed.
+  grid of tiles, or a week of time slots.
 
-A single pick-one question sends on the tap.
+The tray has no Send of its own: a tap only picks (tapping it again takes it
+back), and the composer's Send carries the picks.
 
 **Several questions at once.** An ask can hold up to four questions. They
-show as tabs, each ticking when answered, with one Send at the end that waits
-until all are answered. Each tab has a **Something else…** link that opens a
-one-line field for an answer of the user's own. It and every typed-answer
+show as tabs, each ticking when answered. Send goes with whatever is answered;
+skipped questions go as unanswered. Each tab has a **Something else…** link
+that opens a one-line field for an answer of the user's own. It and every typed-answer
 field have a mic inside: tap to talk, tap again and the words are added to
 the field (nothing is sent).
 
-**Answering.** Anything typed in the composer when the user answers goes
-along as a note. The answer is an ordinary message from the user, drawn as an
-**answer bubble**: the question quoted small on top, the choices as chips, the
+**Answering.** Every send carries the picks, with anything typed as the
+note — except a skill command, which goes alone and leaves them waiting. Picks
+are kept with the draft until sent. The answer is an ordinary message from the
+user, drawn as an **answer bubble**: the question quoted small on top, the choices as chips, the
 note beneath.
 
 **Where else the question shows.** In the agent's bubble the question is
-just a quiet "Asked you: …" line, never buttons. A question the app can't
-read shows there as plain text, and no tray appears.
+just a quiet "Asked you: …" line, never buttons, with a second line saying
+what became of it. A question the app can't read shows there as plain text,
+and no tray appears.
 
 **Collapsing.** The tray's **chevron** collapses it to a one-line "Question
 waiting: …" strip; tapping the strip opens it again. A new question always
@@ -2027,8 +2029,8 @@ other agents' messages leave it up. A newer question from the agent replaces
 it.
 
 **Other ways in.** Answering on one device clears the tray everywhere. Voice
-mode reads the question aloud with the reply; what the user says goes out as
-a reply in words. Agent conversations only — relay rooms have no tray.
+mode reads the question aloud with the reply; what the user says goes out like
+any send. Agent conversations only — relay rooms have no tray.
 
 *Agent-side — asking.* Use the tray for a real decision with a likely set
 of answers ("ship now or tonight?", "which of these go in?", "keep / drop /
@@ -2106,7 +2108,8 @@ after lunch is fine
   to bottom, marked `ranked: true`), or a mapping (decide: item → choice;
   split: item → amount). `value` appears only when it differs: your option
   values, the plain number behind `$1,200.00`, the `YYYY-MM-DD` behind a
-  date. `other: true` marks a **Something else…** answer.
+  date. `other: true` marks a **Something else…** answer; `unanswered: true`
+  (with no `answer`) marks a question the user skipped.
 - Several questions come back as `answers:`, a list of `question` / `answer`
   entries in order. The question is always restated.
 - Lines starting `[tray]` at the top of a user message come from the app:
