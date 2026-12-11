@@ -8,17 +8,13 @@ export type Draft = QuestionAnswer | null;
 
 /**
  * The starting answer: the agent's default, or nothing. An ordering question
- * or a slider the agent gave no starting value isn't answered until moved —
- * the tray never answers for you.
+ * or a slider isn't answered until moved — a slider's default only places the
+ * handle — since neither can be taken back: the tray never answers for you.
  */
 export function initialDraft(q: AskQuestion): Draft {
-  if (q.kind === "order") return null;
+  if (q.kind === "order" || q.kind === "slider") return null;
   const d = q.default;
   if (d === undefined || d === "") return null;
-  if (q.kind === "slider") {
-    const n = typeof d === "number" ? d : Number(d);
-    return Number.isFinite(n) ? { kind: "number", value: n } : null;
-  }
   if (q.kind === "text" || q.kind === "long-text") return { kind: "text", text: String(d) };
   if (q.kind === "date") return /^\d{4}-\d{2}-\d{2}$/.test(String(d)) ? { kind: "date", value: String(d) } : null;
   if (q.kind === "number" || q.kind === "money") {

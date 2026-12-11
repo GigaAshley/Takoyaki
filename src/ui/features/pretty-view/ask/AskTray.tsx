@@ -380,9 +380,10 @@ function KindBody({ q, draft, hostName, onOpenFile, onPickOne, onDraft, onEnter,
     case "slider": {
       const min = q.min ?? 0;
       const max = q.max ?? 100;
-      // Untouched (and no starting value from the agent): not an answer yet.
+      // Untouched: not an answer yet. The agent's starting value only places the handle.
       const unset = draft?.kind !== "number";
-      const value = draft?.kind === "number" ? draft.value : min;
+      const start = Number(q.default);
+      const value = draft?.kind === "number" ? draft.value : q.default !== undefined && Number.isFinite(start) ? start : min;
       return (
         <div className="pv-ask-slider" data-unset={unset ? "true" : undefined}>
           <input
@@ -393,8 +394,8 @@ function KindBody({ q, draft, hostName, onOpenFile, onPickOne, onDraft, onEnter,
             value={value}
             aria-label={q.question}
             onChange={(e) => onDraft({ kind: "number", value: Number(e.target.value) })}
-            // At its lowest point an untouched slider fires no change: a
-            // click or key there still answers with that value.
+            // Where an untouched slider's handle already sits, a click or key
+            // fires no change: it still answers with that value.
             onPointerUp={(e) => { if (unset) onDraft({ kind: "number", value: Number(e.currentTarget.value) }); }}
             onKeyUp={(e) => { if (unset && e.key !== "Tab") onDraft({ kind: "number", value: Number(e.currentTarget.value) }); }}
           />

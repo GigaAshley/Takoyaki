@@ -65,8 +65,13 @@ describe("AskTray — each kind of question", () => {
     expect(m.answers()[0]).toEqual({ kind: "number", value: 4 });
   });
 
-  it("slider starts at its default, which counts as the answer", () => {
+  it("a slider's default places the handle but isn't an answer until touched", () => {
     const s = mount("question: Volume?\nkind: slider\nmin: 0\nmax: 10\ndefault: 7\nunit: dB");
+    expect((s.tray.getByLabelText("Volume?") as HTMLInputElement).value).toBe("7");
+    expect(s.tray.getByText("Not set — drag to answer")).toBeTruthy();
+    expect(s.sendable()).toBe(false);
+    // Clicking where the handle already sits answers with that value.
+    act(() => { fireEvent.pointerUp(s.tray.getByLabelText("Volume?")); });
     expect(s.tray.getByText("7 dB")).toBeTruthy();
     expect(s.answers()[0]).toEqual({ kind: "number", value: 7 });
   });
