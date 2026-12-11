@@ -44,6 +44,21 @@ import { buildSendKeysCommands } from "./send-keys-chunks.js";
 //     input serially, JSONL is written in order, WS preserves order —
 //     SEND ORDER is the match signal.
 //
+// Reserve before typing:
+//   • reservePvSendWatchdog(sessionId, mqid) takes the send's FIFO slot
+//     BEFORE any key is typed. An idle agent can write the user turn (and the
+//     tail can deliver it) before the Enter exec even returns; arming only
+//     after Enter let that echo pop an empty FIFO, so the watchdog never
+//     cleared and its full re-send typed the message a second time. A
+//     reserved slot matched before arm is remembered, and the later arm is a
+//     no-op.
+//
+// Transcript check before re-typing:
+//   • armPvSendWatchdog's optional `landedCheck` runs right before the full
+//     re-send. True (the message is already in the transcript) cancels the
+//     re-send; null (the check couldn't run) also skips it — a missing
+//     message ends as paste_send_failed instead of risking a duplicate.
+//
 // The seam is a pure module — no per-connection or per-session state
 // beyond the module-level `pendingByMqid` + `fifoBySession` maps.
 // `__resetPvSendWatchdogForTests` clears both maps for hermetic unit +
@@ -176,6 +191,13 @@ export interface ArmPvSendWatchdogArgs {
    * — NEVER from a WS payload field (see T-56-02-01).
    */
   dormantSend?: boolean;
+  /**
+   * Run right before the full re-send: does the transcript already hold this
+   * message as a user turn? true → the re-send is cancelled; null → the check
+   * failed, and the re-send is skipped too (never risk a duplicate); false →
+   * the re-send goes ahead.
+   */
+  landedCheck?: () => Promise<boolean | null>;
 }
 
 interface PendingWatchdog {
@@ -190,6 +212,62 @@ interface PendingWatchdog {
   giveUpTimer: NodeJS.Timeout | null;
   retryFired: boolean;
   armedAt: number;
+  /** Reserved before typing, timers not started yet. */
+  reserved: boolean;
+  /** The send's echo arrived while it was still only reserved. */
+  matchedWhileReserved: boolean;
+}
+
+/** A placeholder for a reserved slot; replaced by the real values at arm. */
+const NOOP_EXEC: ExecCommand = async () => "";
+const NOOP_WS: WsSendCallback = () => {};
+
+function removeFromFifo(sessionId: string, mqid: string): void {
+  const list = fifoBySession.get(sessionId);
+  if (!list) return;
+  const idx = list.indexOf(mqid);
+  if (idx !== -1) list.splice(idx, 1);
+  if (list.length === 0) fifoBySession.delete(sessionId);
+}
+
+/**
+ * Take a send's place in the session's FIFO before any key is typed, so its
+ * echo can never arrive while nothing is waiting for it. Follow with
+ * armPvSendWatchdog (same mqid) once the keys are typed, or with
+ * clearPvSendWatchdog if typing failed. No-op if the mqid is already known.
+ */
+export function reservePvSendWatchdog(args: {
+  sessionId: string;
+  mqid: string;
+  logger?: ArmPvSendWatchdogArgs["logger"];
+}): void {
+  const { sessionId, mqid } = args;
+  const logger = args.logger ?? sshLogger;
+  if (pendingByMqid.has(mqid)) return;
+  pendingByMqid.set(mqid, {
+    sessionId,
+    body: "",
+    tmuxTarget: "",
+    execCommand: NOOP_EXEC,
+    wsSend: NOOP_WS,
+    logger,
+    retryTimer: null,
+    fullResendTimer: null,
+    giveUpTimer: null,
+    retryFired: false,
+    armedAt: Date.now(),
+    reserved: true,
+    matchedWhileReserved: false,
+  });
+  const list = fifoBySession.get(sessionId) ?? [];
+  list.push(mqid);
+  fifoBySession.set(sessionId, list);
+  logger.info("[pv-send-watchdog] reserved", {
+    operation: "pv_send_watchdog_reserve",
+    mqid,
+    sessionId,
+    fifoDepth: list.length,
+  });
 }
 
 // Two-map structure for O(1) cancel-by-mqid and FIFO head-pop by sessionId.
@@ -250,7 +328,22 @@ export function armPvSendWatchdog(args: ArmPvSendWatchdogArgs): void {
   const fullResendDelay = args.dormantSend ? FULL_RESEND_MS_DORMANT : FULL_RESEND_MS;
   const giveUpDelay = args.dormantSend ? GIVE_UP_MS_DORMANT : GIVE_UP_MS;
 
-  if (pendingByMqid.has(mqid)) {
+  const existing = pendingByMqid.get(mqid);
+  const wasReserved = existing?.reserved === true;
+  if (existing?.reserved) {
+    if (existing.matchedWhileReserved) {
+      // The echo beat the arm — the message landed; nothing to watch.
+      pendingByMqid.delete(mqid);
+      logger.info("[pv-send-watchdog] arm skipped — echo arrived before arm", {
+        operation: "pv_send_watchdog_arm_after_echo",
+        mqid,
+        sessionId,
+        gapMs: Date.now() - existing.armedAt,
+      });
+      return;
+    }
+    // Still waiting for the echo: keep its FIFO slot, start the timers below.
+  } else if (existing) {
     logger.debug(
       "pv-send-watchdog: arm ignored — mqid already pending",
       {
@@ -274,6 +367,8 @@ export function armPvSendWatchdog(args: ArmPvSendWatchdogArgs): void {
     giveUpTimer: null,
     retryFired: false,
     armedAt: Date.now(),
+    reserved: false,
+    matchedWhileReserved: false,
   };
 
   // Stage 1 — T+2500ms retry Enter. Fires AT MOST ONCE per pending send.
@@ -315,9 +410,11 @@ export function armPvSendWatchdog(args: ArmPvSendWatchdogArgs): void {
   // net (see ArmPvSendWatchdogArgs.retryEnterOnly for rationale).
   if (args.retryEnterOnly) {
     pendingByMqid.set(mqid, entry);
-    const list = fifoBySession.get(sessionId) ?? [];
-    list.push(mqid);
-    fifoBySession.set(sessionId, list);
+    if (!wasReserved) {
+      const list = fifoBySession.get(sessionId) ?? [];
+      list.push(mqid);
+      fifoBySession.set(sessionId, list);
+    }
     logger.debug("pv-send-watchdog: armed (retry-Enter-only)", {
       operation: "pv_send_watchdog_arm_retry_only",
       mqid,
@@ -347,6 +444,37 @@ export function armPvSendWatchdog(args: ArmPvSendWatchdogArgs): void {
     logger.info("[diag-dormant-send] watchdog-fire-full-resend", { operation: "diag_dormant_watchdog_full_resend", mqid, sessionId, elapsedMs: Date.now() - entry.armedAt });
 
     void (async () => {
+      if (args.landedCheck) {
+        let landed: boolean | null;
+        try {
+          landed = await args.landedCheck();
+        } catch {
+          landed = null;
+        }
+        // Cleared or matched while the check ran: nothing left to do.
+        if (!pendingByMqid.has(mqid)) return;
+        if (landed !== false) {
+          logger.info(
+            landed
+              ? "[pv-send-watchdog] full re-send skipped — message already in transcript"
+              : "[pv-send-watchdog] full re-send skipped — transcript check failed",
+            {
+              operation: landed ? "pv_send_watchdog_resend_skipped_landed" : "pv_send_watchdog_resend_skipped_check_failed",
+              mqid,
+              sessionId,
+              gapMs: Date.now() - entry.armedAt,
+            },
+          );
+          if (landed) {
+            // It landed: drop the watch entirely, so it neither gives up with
+            // a false "not sent" nor holds the FIFO head for the next send.
+            cancelTimers(entry);
+            pendingByMqid.delete(mqid);
+            removeFromFifo(sessionId, mqid);
+          }
+          return;
+        }
+      }
       const clearCmd = `tmux send-keys -t ${shellQuote(tmuxTarget)} ${composeClearKeys(body)}`;
       const bodyCmds = buildSendKeysCommands(tmuxTarget, body);
       const enterCmd = `tmux send-keys -t ${shellQuote(tmuxTarget)} Enter`;
@@ -444,9 +572,11 @@ export function armPvSendWatchdog(args: ArmPvSendWatchdogArgs): void {
   }, giveUpDelay);
 
   pendingByMqid.set(mqid, entry);
-  const list = fifoBySession.get(sessionId) ?? [];
-  list.push(mqid);
-  fifoBySession.set(sessionId, list);
+  if (!wasReserved) {
+    const list = fifoBySession.get(sessionId) ?? [];
+    list.push(mqid);
+    fifoBySession.set(sessionId, list);
+  }
 
   logger.debug(
     "pv-send-watchdog: armed",
@@ -485,6 +615,18 @@ export function notifyMatched(sessionId: string): void {
 
   const entry = pendingByMqid.get(matchedMqid);
   if (!entry) return; // defensive — should not happen
+
+  if (entry.reserved) {
+    // Echo arrived before the arm: remember it so the arm does nothing.
+    entry.matchedWhileReserved = true;
+    entry.logger.info("[pv-send-watchdog] matched while reserved", {
+      operation: "pv_send_watchdog_matched_reserved",
+      mqid: matchedMqid,
+      sessionId,
+      gapMs: Date.now() - entry.armedAt,
+    });
+    return;
+  }
 
   entry.logger.debug(
     "pv-send-watchdog: matched signal — clearing pending",

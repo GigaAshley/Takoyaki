@@ -39,6 +39,7 @@ import {
   armPvSendWatchdog,
   clearPvSendWatchdog,
   clearPvSendWatchdogsForSession,
+  reservePvSendWatchdog,
   notifyMatched as notifyPvSendMatched,
 } from "./pv-send-watchdog.js";
 // Phase 47 Plan 03: bounded JSONL slice reader for the load-more button
@@ -136,6 +137,7 @@ import { getHostSemaphore } from "../ssh/host-semaphore-registry.js";
 import { settleWithConcurrency } from "../utils/settle-with-concurrency.js";
 import { blockedCommandIn } from "../../types/blocked-commands.js";
 import { buildSendKeysCommands } from "./send-keys-chunks.js";
+import { checkMessageLanded } from "./transcript-landed-check.js";
 import {
   isCutOffPermissionPrompt,
   parsePermissionPromptScreen,
@@ -3199,6 +3201,13 @@ export async function __applyInputMessageForTests(deps: {
   wsSend?: (frame: object) => void;
   armWatchdog?: typeof armPvSendWatchdog;
   trackMqid?: (mqid: string) => void;
+  // Reserve-before-typing: the watchdog's FIFO slot is taken before any key
+  // is typed (an idle agent's echo can beat the Enter exec's return), and
+  // released if typing fails. sessionFile lets the watchdog check the
+  // transcript before a full re-send.
+  reserveWatchdog?: typeof reservePvSendWatchdog;
+  clearWatchdog?: (mqid: string) => void;
+  sessionFile?: string;
   // Phase 56 Plan 01 — send-while-dormant path (invisible wake trigger).
   // When all four are wired AND dormantLastEmitted() returns true at entry,
   // the send-path drops the .dormant sentinel, records wakeTriggerTs so the
@@ -3372,6 +3381,22 @@ export async function __applyInputMessageForTests(deps: {
   let bodyExecFailed = false;
   let enterExecFailed = false;
   const body = isSplitSend ? data.slice(0, -1) : "";
+  const watchSplitSend =
+    isSplitSend &&
+    body.length > 0 &&
+    mqid.length > 0 &&
+    !!deps.sessionId &&
+    !!deps.wsSend &&
+    !!deps.armWatchdog;
+  // Take the watchdog's place in line before typing, so the echo of a message
+  // the agent takes at once can't arrive while nothing is waiting for it.
+  let reserved = false;
+  if (watchSplitSend && deps.reserveWatchdog && deps.sessionId) {
+    deps.reserveWatchdog({ sessionId: deps.sessionId, mqid, logger: sshLogger });
+    deps.trackMqid?.(mqid);
+    reserved = true;
+  }
+  const sentAt = Date.now();
   try {
     if (isSplitSend) {
       if (body.length > 0) {
@@ -3419,14 +3444,8 @@ export async function __applyInputMessageForTests(deps: {
     // body write already happened in the prior WS input event (queue-drawer
     // step (a) — body without \r without mqid). Gate the arm on
     // body.length > 0 so the bare Enter alone stays silent.
-    if (
-      isSplitSend &&
-      body.length > 0 &&
-      mqid.length > 0 &&
-      deps.sessionId &&
-      deps.wsSend &&
-      deps.armWatchdog
-    ) {
+    if (watchSplitSend && deps.sessionId && deps.wsSend && deps.armWatchdog) {
+      const sessionFile = deps.sessionFile;
       deps.armWatchdog({
         sessionId: deps.sessionId,
         mqid,
@@ -3445,6 +3464,15 @@ export async function __applyInputMessageForTests(deps: {
         // GIVE_UP_MS (20_000ms) so a healthy ~90s wake doesn't trip
         // paste_send_failed.
         dormantSend: wasDormant,
+        landedCheck: sessionFile
+          ? () =>
+              checkMessageLanded({
+                exec: (cmd: string) => exec(sshConn, cmd),
+                sessionFile,
+                body,
+                sinceMs: sentAt,
+              })
+          : undefined,
       });
       deps.trackMqid?.(mqid);
       sshLogger.info("[pv-input] armed split-send watchdog", {
@@ -3509,6 +3537,9 @@ export async function __applyInputMessageForTests(deps: {
       sshLogger.warn(`[diag-dormant-send] backend watchdog-arm-retryonly mqid=${synthMqid} sessionId=${deps.sessionId} bodyBytes=${nonSplitBody.length} dormantSend=${wasDormant} synth=true`);
     }
   } catch (err) {
+    // Nothing (or not all of it) was typed: release the reserved slot so it
+    // can't swallow a later send's echo.
+    if (reserved) deps.clearWatchdog?.(mqid);
     // Phase 50 Plan 02 D-21 — surface execCommand throws as a new
     // send_keys_error WS frame instead of the pre-Phase-50 log-and-swallow.
     // The log stays (extended, not removed) for backend audit continuity.
@@ -6745,6 +6776,7 @@ wss.on("connection", async (ws: WebSocket, req) => {
       const boundTmuxSession = currentTmuxSession;
       const boundHostId = currentHostId;
       const boundSessionId = sessionIdFromFile;
+      const boundSessionFile = currentSessionFile;
       const boundPaneGen = paneGen;
       const samePane = () => !stopped && paneGen === boundPaneGen;
       const releaseLease = boundConn ? leaseSendConn(boundConn) : () => {};
@@ -6756,6 +6788,7 @@ wss.on("connection", async (ws: WebSocket, req) => {
         const runTmuxSession = live ? currentTmuxSession : boundTmuxSession;
         const runHostId = live ? currentHostId : boundHostId;
         const runSessionId = live ? sessionIdFromFile : boundSessionId;
+        const runSessionFile = live ? currentSessionFile : boundSessionFile;
         // Arrived before the pane's connection existed: hold this one instead.
         const releaseRunLease = runConn && runConn !== boundConn ? leaseSendConn(runConn) : () => {};
         if (!live) {
@@ -6788,9 +6821,19 @@ wss.on("connection", async (ws: WebSocket, req) => {
             // The watchdog's retries report to this WS and run on the pane's
             // connection; once the pane is gone neither is there for it.
             armWatchdog: (args: Parameters<typeof armPvSendWatchdog>[0]) => {
-              if (!samePane()) return;
+              if (!samePane()) {
+                // Reserved while this was the pane; nobody will arm it now.
+                clearPvSendWatchdog(args.mqid);
+                return;
+              }
               armPvSendWatchdog(args);
             },
+            reserveWatchdog: (args: Parameters<typeof reservePvSendWatchdog>[0]) => {
+              if (!samePane()) return;
+              reservePvSendWatchdog(args);
+            },
+            clearWatchdog: (mqid: string) => clearPvSendWatchdog(mqid),
+            sessionFile: runSessionFile ?? undefined,
             trackMqid: (mqid: string) => {
               if (!samePane()) return;
               pendingMqidsForThisConnection.add(mqid);
