@@ -3374,7 +3374,7 @@ bound_monitor_pid() {
 
 # helper_swap_probation <name> <session> — judge a recent swap's new bundle (see above).
 helper_swap_probation() {
-  local name="$1" sess="$2" pf="$DORMANCY_STATE_DIR/$name.helper-swap-probation"
+  local name="$1" sess="$2" pf="$DORMANCY_STATE_DIR/$1.helper-swap-probation"
   [ -f "$pf" ] || return 0
   local at="" old="" was_hpid="" age hpid mpid="" now_kids=0
   read -r at old was_hpid < "$pf"
