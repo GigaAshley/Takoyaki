@@ -47,9 +47,10 @@ import {
   __resetPvSendWatchdogForTests,
   FULL_RESEND_MS,
   GIVE_UP_MS,
+  LANDED_PLACEHOLDER_MS,
 } from "./pv-send-watchdog.js";
 import { __applyInputMessageForTests } from "./claude-session-server.js";
-import { transcriptHasMessage, checkMessageLanded } from "./transcript-landed-check.js";
+import { transcriptHasMessage, checkMessageLanded, isCheckableBody, sessionFileSize } from "./transcript-landed-check.js";
 
 const SESSION = "sess-A";
 const TARGET = "agent-pane";
@@ -156,13 +157,13 @@ describe("pv-send-watchdog — transcript check before the full re-send", () => 
     expect(wsSend).not.toHaveBeenCalled();
   });
 
-  it("a landed message stops holding the line: the next send's echo clears the next send", async () => {
+  it("after a landed message, the next send is still covered by its own transcript check", async () => {
     const exec = vi.fn().mockResolvedValue("");
     const wsSend = vi.fn();
     arm("m1", exec, wsSend, vi.fn().mockResolvedValue(true));
     await vi.advanceTimersByTimeAsync(FULL_RESEND_MS + 100);
-    arm("m2", exec, wsSend, vi.fn().mockResolvedValue(false));
-    notifyMatched(SESSION);
+    arm("m2", exec, wsSend, vi.fn().mockResolvedValue(true));
+    notifyMatched(SESSION, "m2-echo"); // taken by m1's waiting slot
     await vi.advanceTimersByTimeAsync(GIVE_UP_MS + 1000);
     expect(typedBody(exec, "body-m2")).toBe(false);
     expect(wsSend).not.toHaveBeenCalled();
@@ -194,31 +195,98 @@ describe("pv-send-watchdog — transcript check before the full re-send", () => 
   });
 });
 
+describe("pv-send-watchdog — echoes counted once, late echoes, repeat reserve", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    __resetPvSendWatchdogForTests();
+  });
+  afterEach(() => {
+    __resetPvSendWatchdogForTests();
+    vi.useRealTimers();
+  });
+
+  it("the same line seen by two tabs takes one slot, not two", async () => {
+    const exec = vi.fn().mockResolvedValue("");
+    const wsSend = vi.fn();
+    reservePvSendWatchdog({ sessionId: SESSION, mqid: "a" });
+    arm("a", exec, wsSend);
+    reservePvSendWatchdog({ sessionId: SESSION, mqid: "b" });
+    notifyMatched(SESSION, "line-1"); // tab 1: a's echo
+    notifyMatched(SESSION, "line-1"); // tab 2: the same line
+    arm("b", exec, wsSend, vi.fn().mockResolvedValue(false));
+    await vi.advanceTimersByTimeAsync(FULL_RESEND_MS + 100);
+    // b is still watched — its echo hasn't come — so it gets its recovery.
+    expect(typedBody(exec, "body-b")).toBe(true);
+  });
+
+  it("a landed message's late echo is taken by its own slot, not the next send's", async () => {
+    const exec = vi.fn().mockResolvedValue("");
+    const wsSend = vi.fn();
+    arm("a", exec, wsSend, vi.fn().mockResolvedValue(true));
+    await vi.advanceTimersByTimeAsync(FULL_RESEND_MS + 100); // check: a landed
+    reservePvSendWatchdog({ sessionId: SESSION, mqid: "b" });
+    notifyMatched(SESSION, "a-late-echo");
+    arm("b", exec, wsSend, vi.fn().mockResolvedValue(false));
+    await vi.advanceTimersByTimeAsync(GIVE_UP_MS + 1000);
+    // b was never matched, so its watch ran: re-sent, then "not sent".
+    expect(typedBody(exec, "body-b")).toBe(true);
+    expect(wsSend).toHaveBeenCalledWith(expect.objectContaining({ type: "paste_send_failed", mqid: "b" }));
+    expect(typedBody(exec, "body-a")).toBe(false);
+  });
+
+  it("a landed message's slot leaves the line after a while", async () => {
+    const exec = vi.fn().mockResolvedValue("");
+    const wsSend = vi.fn();
+    arm("a", exec, wsSend, vi.fn().mockResolvedValue(true));
+    await vi.advanceTimersByTimeAsync(FULL_RESEND_MS + LANDED_PLACEHOLDER_MS + 100);
+    reservePvSendWatchdog({ sessionId: SESSION, mqid: "b" });
+    arm("b", exec, wsSend);
+    notifyMatched(SESSION, "b-echo");
+    await vi.advanceTimersByTimeAsync(GIVE_UP_MS + 1000);
+    // b's echo cleared b: nothing of b was retried or re-sent.
+    expect(typedBody(exec, "body-b")).toBe(false);
+    expect(exec.mock.calls.filter((c) => /Enter$/.test(String(c[0])))).toHaveLength(1); // a's own retry only
+    expect(wsSend).not.toHaveBeenCalled();
+  });
+
+  it("reserving a known mqid reports false", () => {
+    expect(reservePvSendWatchdog({ sessionId: SESSION, mqid: "a" })).toBe(true);
+    expect(reservePvSendWatchdog({ sessionId: SESSION, mqid: "a" })).toBe(false);
+  });
+});
+
 describe("transcriptHasMessage", () => {
-  const SENT_AT = Date.parse("2026-12-10T10:12:46.000Z");
   const BODY =
     "Hey, can you look at the app chip?\n\n📎 image.png (69.6 KB, image/png) → `/home/ubuntu/pretty-view-uploads/2026-12-10/101246-image.png`\n   uploaded 2026-12-10T10:12:46\n";
   const userTurn = (content: unknown, ts = "2026-12-10T10:12:47.476Z") =>
     JSON.stringify({ type: "user", timestamp: ts, message: { role: "user", content } });
 
   it("finds an idle agent's user turn (trailing whitespace differs)", () => {
-    expect(transcriptHasMessage([userTurn(BODY.trimEnd())], BODY, SENT_AT)).toBe(true);
+    expect(transcriptHasMessage([userTurn(BODY.trimEnd())], BODY)).toBe(true);
   });
 
   it("finds a busy agent's queue enqueue and queued_command", () => {
     const enqueue = JSON.stringify({ type: "queue-operation", operation: "enqueue", timestamp: "2026-12-10T10:12:47.5Z", content: BODY });
     const queued = JSON.stringify({ type: "attachment", timestamp: "2026-12-10T10:12:47.5Z", attachment: { type: "queued_command", prompt: BODY } });
-    expect(transcriptHasMessage([enqueue], BODY, SENT_AT)).toBe(true);
-    expect(transcriptHasMessage([queued], BODY, SENT_AT)).toBe(true);
+    expect(transcriptHasMessage([enqueue], BODY)).toBe(true);
+    expect(transcriptHasMessage([queued], BODY)).toBe(true);
   });
 
   it("matches across the compose path's zero-width spaces and an inlined image", () => {
     const sent = "see <​div> here `/home/u/pretty-view-uploads/x/shot.png`";
-    expect(transcriptHasMessage([userTurn([{ type: "text", text: "see <div> here [Image #1]" }])], sent, SENT_AT)).toBe(true);
+    expect(transcriptHasMessage([userTurn([{ type: "text", text: "see <div> here [Image #1]" }])], sent)).toBe(true);
   });
 
-  it("ignores an identical earlier message (thumbs up twice)", () => {
-    expect(transcriptHasMessage([userTurn("thumbs up", "2026-12-10T10:10:00.000Z")], "thumbs up", SENT_AT)).toBe(false);
+  it("matches with punctuation after an image path", () => {
+    expect(transcriptHasMessage([userTurn("see [Image #1].")], "see `/x/shot.png`.")).toBe(true);
+  });
+
+  it("can't check slash commands, shell input, or image-only bodies", () => {
+    expect(isCheckableBody("/notify-me")).toBe(false);
+    expect(isCheckableBody("!ls")).toBe(false);
+    expect(isCheckableBody("`/home/u/pretty-view-uploads/x/shot.png`")).toBe(false);
+    expect(isCheckableBody("/home/u/pretty-view-uploads/x/shot.png and this")).toBe(true);
+    expect(isCheckableBody("yes")).toBe(true);
   });
 
   it("ignores tool results, meta turns, other text, and a cut-off first line", () => {
@@ -228,15 +296,33 @@ describe("transcriptHasMessage", () => {
       JSON.stringify({ type: "user", isMeta: true, timestamp: "2026-12-10T10:12:47Z", message: { content: "thumbs up" } }),
       userTurn("thumbs up please"),
     ];
-    expect(transcriptHasMessage(lines, "thumbs up", SENT_AT)).toBe(false);
+    expect(transcriptHasMessage(lines, "thumbs up")).toBe(false);
   });
 
-  it("checkMessageLanded: reads the file's end; unreadable → null", async () => {
-    const exec = vi.fn().mockResolvedValue(`x"}\n${userTurn(BODY)}\n`);
-    await expect(checkMessageLanded({ exec, sessionFile: "/h/s.jsonl", body: BODY, sinceMs: SENT_AT })).resolves.toBe(true);
-    expect(String(exec.mock.calls[0][0])).toMatch(/^tail -c \d+ '\/h\/s\.jsonl'$/);
-    await expect(checkMessageLanded({ exec: vi.fn().mockResolvedValue(""), sessionFile: "/h/s.jsonl", body: BODY, sinceMs: SENT_AT })).resolves.toBeNull();
-    await expect(checkMessageLanded({ exec: vi.fn().mockRejectedValue(new Error("x")), sessionFile: "/h/s.jsonl", body: BODY, sinceMs: SENT_AT })).resolves.toBeNull();
+  it("checkMessageLanded reads only what came after the send's starting point", async () => {
+    const OK = "__landed_check_ok__";
+    const call = (out: string | Error, fromByte: number | null = 1234, body = BODY) =>
+      checkMessageLanded({
+        exec: out instanceof Error ? vi.fn().mockRejectedValue(out) : vi.fn().mockResolvedValue(out),
+        sessionFile: "/h/s.jsonl",
+        body,
+        fromByte,
+      });
+    await expect(call(`${userTurn(BODY)}\n\n${OK}\n`)).resolves.toBe(true);
+    await expect(call(`\n${OK}\n`)).resolves.toBe(false); // read fine, nothing new
+    await expect(call("")).resolves.toBeNull(); // unreadable
+    await expect(call(new Error("ssh down"))).resolves.toBeNull();
+    await expect(call(`${userTurn(BODY)}\n${OK}\n`, null)).resolves.toBeNull(); // no starting point
+    await expect(call(`\n${OK}\n`, 1234, "/notify-me")).resolves.toBeNull();
+    const exec = vi.fn().mockResolvedValue(`\n${OK}\n`);
+    await checkMessageLanded({ exec, sessionFile: "/h/s.jsonl", body: BODY, fromByte: 1234 });
+    expect(String(exec.mock.calls[0][0])).toContain("tail -c +1235 '/h/s.jsonl'");
+  });
+
+  it("sessionFileSize: the byte count, or null", async () => {
+    await expect(sessionFileSize(vi.fn().mockResolvedValue("4096\n"), "/h/s.jsonl")).resolves.toBe(4096);
+    await expect(sessionFileSize(vi.fn().mockResolvedValue(""), "/h/s.jsonl")).resolves.toBeNull();
+    await expect(sessionFileSize(vi.fn().mockRejectedValue(new Error("x")), "/h/s.jsonl")).resolves.toBeNull();
   });
 });
 
@@ -279,6 +365,44 @@ describe("send path — the echo arrives while the Enter exec is still running",
     expect(typed).toHaveLength(1);
     // No retry Enter either: only the one Enter of the send itself.
     expect(exec.mock.calls.filter((c) => /Enter$/.test(String(c[1])))).toHaveLength(1);
+  });
+
+  it("echo lost entirely: the transcript (read from before the Enter) stops the re-send", async () => {
+    const BODY = "yes, go ahead";
+    const order: string[] = [];
+    const exec = vi.fn(async (_conn: unknown, cmd: string) => {
+      if (cmd.startsWith("wc -c")) {
+        order.push("size");
+        return "500\n";
+      }
+      if (/Enter$/.test(cmd)) order.push("enter");
+      if (cmd.includes("tail -c +501")) {
+        return `${JSON.stringify({ type: "user", timestamp: "2026-12-10T10:12:47Z", message: { content: BODY } })}\n\n__landed_check_ok__\n`;
+      }
+      return "";
+    });
+    const wsSend = vi.fn();
+    const done = __applyInputMessageForTests({
+      sshConn: {},
+      currentTmuxSession: TARGET,
+      currentHostId: 1,
+      execCommand: exec,
+      data: `${BODY}\r`,
+      messageQueueItemId: "pv-optim-3-abcdefgh",
+      sessionId: SESSION,
+      wsSend,
+      armWatchdog: armPvSendWatchdog,
+      reserveWatchdog: reservePvSendWatchdog,
+      clearWatchdog: clearPvSendWatchdog,
+      sessionFile: "/h/s.jsonl",
+    });
+    await vi.advanceTimersByTimeAsync(1500);
+    await done;
+    await vi.advanceTimersByTimeAsync(GIVE_UP_MS + 1000);
+    expect(order.slice(0, 2)).toEqual(["size", "enter"]);
+    const typed = exec.mock.calls.filter((c) => String(c[1]).includes("send-keys -l") && String(c[1]).includes(BODY));
+    expect(typed).toHaveLength(1);
+    expect(wsSend).not.toHaveBeenCalledWith(expect.objectContaining({ type: "paste_send_failed" }));
   });
 
   it("typing fails: the reservation is released", async () => {

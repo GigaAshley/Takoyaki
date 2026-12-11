@@ -216,7 +216,22 @@ interface PendingWatchdog {
   reserved: boolean;
   /** The send's echo arrived while it was still only reserved. */
   matchedWhileReserved: boolean;
+  /**
+   * The transcript check found the message: the watch is over, but the slot
+   * stays in line briefly to take the message's own late echo, so that echo
+   * can't clear the next send's watch.
+   */
+  landedPlaceholder: boolean;
 }
+
+/** How long a landed message's slot waits for its own late echo. */
+export const LANDED_PLACEHOLDER_MS = 10_000;
+
+// Echoes already counted, per session. Every open tab runs its own tail, so
+// the same transcript line reaches notifyMatched once per tab; only the first
+// may take a slot.
+const SEEN_ECHO_CAP = 200;
+const seenEchoesBySession = new Map<string, Set<string>>();
 
 /** A placeholder for a reserved slot; replaced by the real values at arm. */
 const NOOP_EXEC: ExecCommand = async () => "";
@@ -234,16 +249,17 @@ function removeFromFifo(sessionId: string, mqid: string): void {
  * Take a send's place in the session's FIFO before any key is typed, so its
  * echo can never arrive while nothing is waiting for it. Follow with
  * armPvSendWatchdog (same mqid) once the keys are typed, or with
- * clearPvSendWatchdog if typing failed. No-op if the mqid is already known.
+ * clearPvSendWatchdog if typing failed. Returns false (and does nothing) if
+ * the mqid is already known.
  */
 export function reservePvSendWatchdog(args: {
   sessionId: string;
   mqid: string;
   logger?: ArmPvSendWatchdogArgs["logger"];
-}): void {
+}): boolean {
   const { sessionId, mqid } = args;
   const logger = args.logger ?? sshLogger;
-  if (pendingByMqid.has(mqid)) return;
+  if (pendingByMqid.has(mqid)) return false;
   pendingByMqid.set(mqid, {
     sessionId,
     body: "",
@@ -258,6 +274,7 @@ export function reservePvSendWatchdog(args: {
     armedAt: Date.now(),
     reserved: true,
     matchedWhileReserved: false,
+    landedPlaceholder: false,
   });
   const list = fifoBySession.get(sessionId) ?? [];
   list.push(mqid);
@@ -268,6 +285,7 @@ export function reservePvSendWatchdog(args: {
     sessionId,
     fifoDepth: list.length,
   });
+  return true;
 }
 
 // Two-map structure for O(1) cancel-by-mqid and FIFO head-pop by sessionId.
@@ -369,6 +387,7 @@ export function armPvSendWatchdog(args: ArmPvSendWatchdogArgs): void {
     armedAt: Date.now(),
     reserved: false,
     matchedWhileReserved: false,
+    landedPlaceholder: false,
   };
 
   // Stage 1 — T+2500ms retry Enter. Fires AT MOST ONCE per pending send.
@@ -466,11 +485,16 @@ export function armPvSendWatchdog(args: ArmPvSendWatchdogArgs): void {
             },
           );
           if (landed) {
-            // It landed: drop the watch entirely, so it neither gives up with
-            // a false "not sent" nor holds the FIFO head for the next send.
+            // It landed: no re-send and no "not sent". Its slot stays in line
+            // for a while to take its own late echo (see landedPlaceholder).
             cancelTimers(entry);
-            pendingByMqid.delete(mqid);
-            removeFromFifo(sessionId, mqid);
+            entry.landedPlaceholder = true;
+            entry.giveUpTimer = setTimeout(() => {
+              entry.giveUpTimer = null;
+              if (pendingByMqid.get(mqid) !== entry) return;
+              pendingByMqid.delete(mqid);
+              removeFromFifo(sessionId, mqid);
+            }, LANDED_PLACEHOLDER_MS);
           }
           return;
         }
@@ -606,7 +630,20 @@ export function armPvSendWatchdog(args: ArmPvSendWatchdogArgs): void {
  * notifyMatched on a sessionId with no pending arms is a silent no-op. notifyMatched on sess-A does NOT touch pending arms on
  * sess-B.
  */
-export function notifyMatched(sessionId: string): void {
+export function notifyMatched(sessionId: string, eventId?: string): void {
+  if (eventId) {
+    let seen = seenEchoesBySession.get(sessionId);
+    if (!seen) {
+      seen = new Set();
+      seenEchoesBySession.set(sessionId, seen);
+    }
+    if (seen.has(eventId)) return;
+    seen.add(eventId);
+    if (seen.size > SEEN_ECHO_CAP) {
+      const oldest = seen.values().next();
+      if (!oldest.done) seen.delete(oldest.value);
+    }
+  }
   const list = fifoBySession.get(sessionId);
   if (!list || list.length === 0) return;
 
@@ -615,6 +652,13 @@ export function notifyMatched(sessionId: string): void {
 
   const entry = pendingByMqid.get(matchedMqid);
   if (!entry) return; // defensive — should not happen
+
+  if (entry.landedPlaceholder) {
+    // The landed message's own late echo — the slot has done its job.
+    cancelTimers(entry);
+    pendingByMqid.delete(matchedMqid);
+    return;
+  }
 
   if (entry.reserved) {
     // Echo arrived before the arm: remember it so the arm does nothing.
@@ -727,4 +771,5 @@ export function __resetPvSendWatchdogForTests(): void {
   }
   pendingByMqid.clear();
   fifoBySession.clear();
+  seenEchoesBySession.clear();
 }

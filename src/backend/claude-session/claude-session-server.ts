@@ -137,7 +137,7 @@ import { getHostSemaphore } from "../ssh/host-semaphore-registry.js";
 import { settleWithConcurrency } from "../utils/settle-with-concurrency.js";
 import { blockedCommandIn } from "../../types/blocked-commands.js";
 import { buildSendKeysCommands } from "./send-keys-chunks.js";
-import { checkMessageLanded } from "./transcript-landed-check.js";
+import { checkMessageLanded, sessionFileSize } from "./transcript-landed-check.js";
 import {
   isCutOffPermissionPrompt,
   parsePermissionPromptScreen,
@@ -610,9 +610,9 @@ export function reconstructRawSlashCommand(content: string): string | null {
  *      inject a spy to assert the exact call count and sessionId argument.
  */
 export function __applyOnLineNotifyForTests(deps: {
-  frame: { type?: string; role?: string; content?: unknown; text?: unknown };
+  frame: { type?: string; role?: string; content?: unknown; text?: unknown; eventId?: unknown };
   sessionIdFromFile: string | null;
-  notifyMatched: (sessionId: string) => void;
+  notifyMatched: (sessionId: string, eventId?: string) => void;
 }): void {
   const { frame, sessionIdFromFile, notifyMatched } = deps;
 
@@ -634,7 +634,12 @@ export function __applyOnLineNotifyForTests(deps: {
     return;
   }
 
-  notifyMatched(sessionIdFromFile);
+  // The line's id lets the watchdog count each line once across open tabs.
+  if (typeof frame.eventId === "string" && frame.eventId.length > 0) {
+    notifyMatched(sessionIdFromFile, frame.eventId);
+  } else {
+    notifyMatched(sessionIdFromFile);
+  }
 }
 
 // ─── Phase 51 Plan 01: backgrounded-agents correlator (extracted test seam) ──
@@ -3392,11 +3397,18 @@ export async function __applyInputMessageForTests(deps: {
   // the agent takes at once can't arrive while nothing is waiting for it.
   let reserved = false;
   if (watchSplitSend && deps.reserveWatchdog && deps.sessionId) {
-    deps.reserveWatchdog({ sessionId: deps.sessionId, mqid, logger: sshLogger });
-    deps.trackMqid?.(mqid);
-    reserved = true;
+    reserved = deps.reserveWatchdog({ sessionId: deps.sessionId, mqid, logger: sshLogger });
+    if (reserved) deps.trackMqid?.(mqid);
   }
-  const sentAt = Date.now();
+  // Where the transcript ends before this send's Enter: the watchdog's
+  // transcript check reads only what comes after. Measured alongside the body
+  // typing and awaited before Enter, so the message can't be written first.
+  const sessionFile = deps.sessionFile;
+  const sizeBeforeEnter: Promise<number | null> =
+    watchSplitSend && sessionFile
+      ? sessionFileSize((cmd: string) => exec(sshConn, cmd), sessionFile)
+      : Promise.resolve(null);
+  let fromByte: number | null = null;
   try {
     if (isSplitSend) {
       if (body.length > 0) {
@@ -3416,6 +3428,7 @@ export async function __applyInputMessageForTests(deps: {
       // headroom for bracketed-paste-drain / tmux-write-coalesce edges. Cost:
       // every compose send is ~750ms slower.
       await new Promise((resolve) => setTimeout(resolve, 1000));
+      fromByte = await sizeBeforeEnter;
       try {
         await exec(sshConn, `tmux send-keys -t ${shellQuote(currentTmuxSession)} Enter`);
       } catch (enterErr) {
@@ -3445,7 +3458,6 @@ export async function __applyInputMessageForTests(deps: {
     // step (a) — body without \r without mqid). Gate the arm on
     // body.length > 0 so the bare Enter alone stays silent.
     if (watchSplitSend && deps.sessionId && deps.wsSend && deps.armWatchdog) {
-      const sessionFile = deps.sessionFile;
       deps.armWatchdog({
         sessionId: deps.sessionId,
         mqid,
@@ -3470,7 +3482,7 @@ export async function __applyInputMessageForTests(deps: {
                 exec: (cmd: string) => exec(sshConn, cmd),
                 sessionFile,
                 body,
-                sinceMs: sentAt,
+                fromByte,
               })
           : undefined,
       });
@@ -6829,8 +6841,8 @@ wss.on("connection", async (ws: WebSocket, req) => {
               armPvSendWatchdog(args);
             },
             reserveWatchdog: (args: Parameters<typeof reservePvSendWatchdog>[0]) => {
-              if (!samePane()) return;
-              reservePvSendWatchdog(args);
+              if (!samePane()) return false;
+              return reservePvSendWatchdog(args);
             },
             clearWatchdog: (mqid: string) => clearPvSendWatchdog(mqid),
             sessionFile: runSessionFile ?? undefined,

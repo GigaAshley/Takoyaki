@@ -3,15 +3,19 @@
 // the double-send bug, so the answer comes from the session file itself, not
 // from the tail's signal (which is what went missing in the first place).
 //
-// A sent message shows up in the transcript as a user turn (agent idle), a
-// queue-operation enqueue (agent busy), or a queued_command attachment (the
-// queued message handed to the agent). Only lines stamped at or after
-// `sinceMs` minus CLOCK_SLACK_MS count, so an earlier identical message
-// ("thumbs up" twice) is not taken for this one; the slack covers clock skew
-// between this server and the agent's host.
+// The send notes the session file's size before its Enter (sessionFileSize);
+// the check reads only what was written after that, so an earlier identical
+// message ("yes" twice) can never be taken for this one, whatever the clocks.
+//
+// A sent message shows up as a user turn (agent idle), a queue-operation
+// enqueue (agent busy), or a queued_command attachment (the queued message
+// handed to the agent).
+//
+// Answers: true — it's there; false — the file was read and it isn't;
+// null — couldn't tell (file unreadable, or a message Claude Code rewrites
+// before writing it down). The watchdog re-types only on false.
 
-export const LANDED_CHECK_TAIL_BYTES = 1024 * 1024;
-export const CLOCK_SLACK_MS = 30_000;
+export const LANDED_CHECK_MAX_BYTES = 4 * 1024 * 1024;
 
 const shellQuote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 
@@ -24,9 +28,21 @@ export function normalizeSentText(text: string): string {
   return text
     .replace(/​/g, "")
     .replace(/\[Image #\d+\]/g, " ")
-    .replace(/(?:^|\s)[`'"]?\/\S*\.(?:png|jpe?g|gif|webp)[`'"]?(?=\s|$)/gi, " ")
+    .replace(/(?:^|\s)[`'"]?\/\S*\.(?:png|jpe?g|gif|webp)[`'"]?(?=[\s.,;:!?)]|$)/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/**
+ * Slash commands and `!` shell input are written to the transcript in another
+ * form, and a body that is only image paths leaves nothing to compare — the
+ * check can't recognise those, so it answers null rather than "not there".
+ */
+export function isCheckableBody(body: string): boolean {
+  const trimmed = body.replace(/​/g, "").trimStart();
+  if (trimmed.startsWith("/") && !/^\/\S*\.(?:png|jpe?g|gif|webp)\b/i.test(trimmed)) return false;
+  if (trimmed.startsWith("!")) return false;
+  return normalizeSentText(body).length > 0;
 }
 
 function userTextOf(obj: Record<string, unknown>): string | null {
@@ -55,45 +71,60 @@ function userTextOf(obj: Record<string, unknown>): string | null {
   return null;
 }
 
-/** Does any line hold `body` as a user turn stamped at or after sinceMs (less the slack)? */
-export function transcriptHasMessage(lines: string[], body: string, sinceMs: number): boolean {
+/** Does any of these transcript lines hold `body` as a sent message? */
+export function transcriptHasMessage(lines: string[], body: string): boolean {
   const want = normalizeSentText(body);
   if (want.length === 0) return false;
-  const cutoff = sinceMs - CLOCK_SLACK_MS;
   for (const line of lines) {
     if (line.length === 0) continue;
     let obj: Record<string, unknown>;
     try {
       obj = JSON.parse(line) as Record<string, unknown>;
     } catch {
-      continue; // the first line of a byte tail is usually cut mid-way
+      continue;
     }
     if (!obj || typeof obj !== "object") continue;
     const text = userTextOf(obj);
-    if (text === null) continue;
-    const ts = typeof obj.timestamp === "string" ? Date.parse(obj.timestamp) : NaN;
-    if (!Number.isFinite(ts) || ts < cutoff) continue;
-    if (normalizeSentText(text) === want) return true;
+    if (text !== null && normalizeSentText(text) === want) return true;
   }
   return false;
 }
 
-/**
- * Reads the end of the session file on the agent's host and checks it.
- * Returns null when the file can't be read.
- */
+/** The session file's size in bytes on the agent's host, or null. */
+export async function sessionFileSize(
+  exec: (cmd: string) => Promise<string>,
+  sessionFile: string,
+): Promise<number | null> {
+  try {
+    const out = (await exec(`wc -c < ${shellQuote(sessionFile)}`)).trim();
+    if (!/^\d+$/.test(out)) return null;
+    return Number(out);
+  } catch {
+    return null;
+  }
+}
+
+/** Reads what the session file gained since `fromByte` and checks it. */
 export async function checkMessageLanded(deps: {
   exec: (cmd: string) => Promise<string>;
   sessionFile: string;
   body: string;
-  sinceMs: number;
+  fromByte: number | null;
 }): Promise<boolean | null> {
+  if (deps.fromByte === null || !isCheckableBody(deps.body)) return null;
+  const file = shellQuote(deps.sessionFile);
   let out: string;
   try {
-    out = await deps.exec(`tail -c ${LANDED_CHECK_TAIL_BYTES} ${shellQuote(deps.sessionFile)}`);
+    // The trailing marker tells an unreadable file apart from one that
+    // simply gained nothing.
+    out = await deps.exec(
+      `test -r ${file} && { tail -c +${deps.fromByte + 1} ${file} | head -c ${LANDED_CHECK_MAX_BYTES}; echo; echo __landed_check_ok__; }`,
+    );
   } catch {
     return null;
   }
-  if (out.length === 0) return null;
-  return transcriptHasMessage(out.split("\n"), deps.body, deps.sinceMs);
+  const lines = out.split("\n");
+  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  if (lines.pop() !== "__landed_check_ok__") return null;
+  return transcriptHasMessage(lines, deps.body);
 }

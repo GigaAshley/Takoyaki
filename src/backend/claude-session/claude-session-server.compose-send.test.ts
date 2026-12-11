@@ -1405,6 +1405,18 @@ describe("__applyOnLineNotifyForTests — single-notify order-based (quick-26090
     expect(spy).toHaveBeenCalledWith("sess-A");
   });
 
+  it("a frame with a line id passes the id along (one count per line across tabs)", () => {
+    const spy = vi.fn();
+    __applyOnLineNotifyForTests({
+      frame: { type: "message", role: "user", content: "hello", eventId: "line-7" },
+      sessionIdFromFile: "sess-A",
+      notifyMatched: spy,
+    });
+
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith("sess-A", "line-7");
+  });
+
   it("Test 4 (guard — wrong type): frame with type 'assistant' → notifyMatched NOT called", () => {
     const spy = vi.fn();
     __applyOnLineNotifyForTests({
