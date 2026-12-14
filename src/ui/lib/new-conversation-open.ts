@@ -24,8 +24,10 @@ export function decideNewConversationOpen(input: {
   const { shown, splitTree, isMobile } = input;
   if (shown === undefined || shown.type !== "new-conversation") return { kind: "open" };
   if (input.shownIsStarting) return { kind: "open" };
-  // Shown alone: no split, a phone, or laid over a split it isn't part of.
-  const alone = isMobile || splitTree === null || findLeaf(splitTree, shown.id) === null;
+  // Shown alone: no split, a phone, a lone pane left over from closing one,
+  // or laid over a split it isn't part of.
+  const alone =
+    isMobile || splitTree === null || splitTree.kind === "session" || findLeaf(splitTree, shown.id) === null;
   return alone ? { kind: "reuse", tabId: shown.id } : { kind: "open" };
 }
 

@@ -3655,7 +3655,7 @@ export function AppShell({
         openSessionInTree(newTabId, targetPath, "right");
       }
       const lonePane = leftoverLonePane(splitTree, isMobile);
-      if (lonePane !== null) setSplitTree(null);
+      if (lonePane !== null) setSplitTree((prev) => (leftoverLonePane(prev, isMobile) !== null ? null : prev));
       systemLogger.info("app-tile click onOpenApp", {
         operation: "app_shell_on_open_app",
         hostId,
@@ -3959,6 +3959,10 @@ export function AppShell({
 
   openNewConversationRef.current = (start, source) => {
     const shown = tabs.find((t) => t.id === effectiveSelectedTabId);
+    // A lone pane left over from closing a split goes either way — reused
+    // pane or fresh one, the new conversation covers it.
+    const lonePane = leftoverLonePane(splitTree, isMobile);
+    if (lonePane !== null) setSplitTree((prev) => (leftoverLonePane(prev, isMobile) !== null ? null : prev));
     const decision = decideNewConversationOpen({
       shown,
       splitTree,
@@ -3971,6 +3975,7 @@ export function AppShell({
         source,
         tabId: shown.id,
         switched: start !== null,
+        clearedLonePane: lonePane,
       });
       if (start !== null) {
         const seed = ++newConversationSeedRef.current;
@@ -3990,8 +3995,6 @@ export function AppShell({
     // pane — where a new conversation used to land — instead of covering the
     // whole arrangement. No split (or a phone): it takes over the view.
     const splitTarget = isMobile ? null : splitTargetForOpen(splitTree);
-    const lonePane = leftoverLonePane(splitTree, isMobile);
-    if (lonePane !== null) setSplitTree(null);
     systemLogger.info("[new-conversation] open", {
       operation: "new_conversation_open",
       source,

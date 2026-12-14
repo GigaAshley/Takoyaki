@@ -54,6 +54,15 @@ describe("decideNewConversationOpen", () => {
     ).toEqual({ kind: "open" });
   });
 
+  it("reuses one that is a lone pane left over from closing a split", () => {
+    expect(
+      decideNewConversationOpen({ shown: { id: "n", type: "new-conversation" }, splitTree: { kind: "session", tabId: "n" }, isMobile: false }),
+    ).toEqual({ kind: "reuse", tabId: "n" });
+    expect(
+      decideNewConversationOpen({ shown: { id: "n", type: "new-conversation" }, splitTree: { kind: "session", tabId: "x" }, isMobile: false }),
+    ).toEqual({ kind: "reuse", tabId: "n" });
+  });
+
   it("on a phone the shown pane is always alone", () => {
     expect(
       decideNewConversationOpen({

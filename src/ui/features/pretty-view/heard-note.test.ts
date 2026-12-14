@@ -146,6 +146,12 @@ describe("buildHeardNote", () => {
     expect(note).toContain("They heard each of those replies all the way to its end, except where it says cut off.");
   });
 
+  it("doesn't say a reply was heard to the end when every one listed was cut off", () => {
+    const note = buildHeardNote({ run: [heard(a, false)], queued: [], missed: [] }, [a]);
+    expect(note).toContain("(cut off partway, so they may not have heard all of it).");
+    expect(note).not.toContain("all the way to its end");
+  });
+
   it("says when nothing has been heard, still drawing the line, and leaves the user's messages out", () => {
     const note = buildHeardNote({ run: [said("hello")], queued: [], missed: [a] }, [a]);
     expect(note).toBe(

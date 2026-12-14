@@ -199,10 +199,13 @@ export function buildHeardNote(state: HeardState, replies: readonly HeardReply[]
       `What the user had heard when they spoke${said ? ", with their own messages in between" : ""}` +
         `${steps.length > 1 ? ", oldest first" : ""}: ${joined}.`,
     );
-    parts.push(
-      `They heard ${heard.length > 1 ? "each of those replies" : "that reply"} all the way to its end` +
-        `${heard.some((e) => !e.complete) ? ", except where it says cut off" : ""}.`,
-    );
+    const complete = heard.filter((e) => e.complete).length;
+    if (complete > 0) {
+      parts.push(
+        `They heard ${heard.length > 1 ? "each of those replies" : "that reply"} all the way to its end` +
+          `${complete < heard.length ? ", except where it says cut off" : ""}.`,
+      );
+    }
     parts.push(
       `Nothing you sent after ${heardStep(last, replies)} had been heard yet, ` +
         "including anything you send before you read this.",
