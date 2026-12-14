@@ -196,6 +196,18 @@ describe("ZoomCanvas — double-tap", () => {
     expect(level()).toBe("20%");
     expect(img.style.width).toBe("400px");
   });
+
+  it("keeps a zoom made before the picture finished loading", () => {
+    const img = loadedImage(2000, 1000);
+    render(<ZoomCanvas canvas={img} />);
+    expect(level()).toBe("20%");
+    fireEvent.click(screen.getByLabelText("Zoom in"));
+    expect(level()).toBe("25%");
+    act(() => {
+      img.dispatchEvent(new Event("load"));
+    });
+    expect(level()).toBe("25%");
+  });
 });
 
 describe("ImageView", () => {

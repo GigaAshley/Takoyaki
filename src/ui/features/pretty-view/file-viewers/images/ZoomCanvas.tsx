@@ -84,9 +84,11 @@ export function ZoomCanvas({
     canvas.style.display = "block";
     fit();
     if (canvas instanceof HTMLImageElement) {
+      // Its size can be known (and the picture fitted and zoomed) before
+      // "load" fires; don't throw away a zoom the user has already made.
       const onLoad = () => {
         setLoaded((n) => n + 1);
-        fit();
+        if (fitted.current || fitScale.current === 0) fit();
       };
       canvas.addEventListener("load", onLoad);
       return () => canvas.removeEventListener("load", onLoad);
