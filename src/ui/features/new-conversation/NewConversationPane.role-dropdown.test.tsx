@@ -288,7 +288,7 @@ describe("NewConversationPane roles: Test 21 — roles render as rows in the pan
     expect(rowDescription(roleRow("2/tina")!)).toBeNull();
     expect(rowLabel(roleRow("1/ops")!)).toBe("Ops Crew");
     expect(rowLabel(roleRow(`1/${NO_ROLES_VALUE}`)!)).toBe("No roles");
-    expect(rowDescription(roleRow(`1/${NO_ROLES_VALUE}`)!)).toMatch(/a plain agent/i);
+    expect(rowDescription(roleRow(`1/${NO_ROLES_VALUE}`)!)).toMatch(/a general assistant/i);
 
     toggleRole("tina", "2");
     await waitFor(() => expect(pickedRoleValues()).toEqual(["2/tina"]));

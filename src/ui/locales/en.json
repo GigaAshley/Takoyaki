@@ -129,7 +129,7 @@
     "newSessionNameSuggested": "Suggested — change it if you like.",
     "newSessionNamePickRoleFirst": "Pick a role first",
     "newSessionNoRoles": "No roles",
-    "newSessionNoRolesDescription": "A plain agent — give it roles later if you like.",
+    "newSessionNoRolesDescription": "A general assistant — ask it anything.",
     "newSessionSearchRoles": "Search roles",
     "newSessionLoadingRoles": "Loading roles…",
     "newSessionNoMatchingRoles": "No matching roles",

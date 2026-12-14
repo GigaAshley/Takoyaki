@@ -159,7 +159,7 @@ export function RolePickList({
 
   const searchLabel = t("nav.newSessionSearchRoles", { defaultValue: "Search roles" });
   const noRolesDescription = t("nav.newSessionNoRolesDescription", {
-    defaultValue: "A plain agent — give it roles later if you like.",
+    defaultValue: "A general assistant — ask it anything.",
   });
   const pickedLabel = t("nav.newSessionRolePicked", { defaultValue: "Picked" });
 
