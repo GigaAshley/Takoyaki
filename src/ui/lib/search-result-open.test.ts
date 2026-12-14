@@ -22,9 +22,14 @@ describe("decideSearchResultPlacement", () => {
     expect(decideSearchResultPlacement({ tabId: "r", splitTree: null, isMobile: false })).toEqual({ kind: "alone" });
   });
 
-  it("takes over the view when only a lone pane is left", () => {
+  it("replaces a lone pane rather than leaving it hidden underneath", () => {
     const lone = { kind: "session", tabId: "a" } as unknown as SplitNode;
-    expect(decideSearchResultPlacement({ tabId: "r", splitTree: lone, isMobile: false })).toEqual({ kind: "alone" });
+    expect(decideSearchResultPlacement({ tabId: "r", splitTree: lone, isMobile: false })).toEqual({ kind: "replace" });
+  });
+
+  it("just focuses a result that is the lone pane", () => {
+    const lone = { kind: "session", tabId: "a" } as unknown as SplitNode;
+    expect(decideSearchResultPlacement({ tabId: "a", splitTree: lone, isMobile: false })).toEqual({ kind: "focus" });
   });
 
   it("joins a split beside its largest pane, the pencil's spot", () => {

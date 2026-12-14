@@ -3931,7 +3931,15 @@ export function AppShell({
   const placeInOpenSplit = (tabId: string): SearchResultPlacement["kind"] => {
     const placement = decideSearchResultPlacement({ tabId, splitTree, isMobile });
     if (placement.kind === "join") openSessionInTree(tabId, placement.path, "right");
-    if (placement.kind !== "alone") setFocusedTabId(tabId);
+    if (placement.kind === "replace") {
+      systemLogger.info("[split] lone pane replaced by open", {
+        operation: "split_lone_pane_replaced",
+        tabId,
+        replacedTabId: splitTree?.kind === "session" ? splitTree.tabId : null,
+      });
+      setSplitTree(null);
+    }
+    if (placement.kind === "join" || placement.kind === "focus") setFocusedTabId(tabId);
     return placement.kind;
   };
   // A sidebar row click: same rule as a search result, logged per row kind.
