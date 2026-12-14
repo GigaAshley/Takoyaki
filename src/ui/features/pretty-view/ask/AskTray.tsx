@@ -8,7 +8,7 @@ import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronUp, FileText, MessageCircleQuestion } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fileNameOfPath } from "../file-url";
-import { faceUrl, initialDraft, isAnswered, numberProblem, splitLeft, type Draft } from "./tray-helpers";
+import { faceUrl, initialDraft, isAnswered, isUntouchedDefault, numberProblem, splitLeft, type Draft } from "./tray-helpers";
 import { formatSlotTime, type AskOption, type AskQuestion } from "./ask-format";
 import { formatMoney } from "./answer-format";
 import type { OpenAsk } from "./open-ask";
@@ -78,8 +78,9 @@ export function AskTray({ open, drafts, onDrafts, restoredGen = 0, onSubmit, hos
     const next = ask.questions.map((_, j) => (j === q.index ? d : drafts[j] ?? null));
     onDrafts(next);
     if (!d) return;
-    // Move on to the next unanswered question.
-    const after = ask.questions.findIndex((qq, j) => j > q.index && !isAnswered(qq, next[j]));
+    // Move on to the next question still to answer — one holding only the
+    // agent's default counts, so a pre-filled answer is seen, not skipped.
+    const after = ask.questions.findIndex((qq, j) => j > q.index && (!isAnswered(qq, next[j]) || isUntouchedDefault(qq, next[j])));
     if (after >= 0) setTab(after);
   }
 

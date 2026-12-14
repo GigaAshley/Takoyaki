@@ -18,11 +18,11 @@ describe("ChatMessage — asks and answers", () => {
     expect(container.querySelector("pre")).toBeNull();
     expect(container.textContent).toContain("Your call.");
     // The read-aloud copy carries the choices.
-    expect(marker.querySelector(".sr-only")?.textContent).toBe("Asked you: Ship it? Now, Tonight, or Hold.");
+    expect(marker.querySelector(".sr-only")?.textContent).toBe("Ship it? Now, Tonight, or Hold.");
   });
 
   it("voice mode reads the question and choices, not 'code block omitted'", () => {
-    expect(toSpeakableText(ASK)).toBe("Ready.\n\n Asked you: Ship it? Now, Tonight, or Hold. \n\nYour call.");
+    expect(toSpeakableText(ASK)).toBe("Ready.\n\n Ship it? Now, Tonight, or Hold. \n\nYour call.");
   });
 
   it("renders a tray answer as an answer bubble with the question quoted", () => {

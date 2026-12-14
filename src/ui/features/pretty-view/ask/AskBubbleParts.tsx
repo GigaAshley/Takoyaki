@@ -43,7 +43,7 @@ export function AskMarker({ body, trayShown = true, outcome }: { body: string; t
           <b>{askMarkerQuestions(res.ask)}</b>
         </span>
         {/* Read aloud (speak button, voice mode) hears the whole question. */}
-        <span className="sr-only">Asked you: {askSpeech(res.ask)}</span>
+        <span className="sr-only">{askSpeech(res.ask)}</span>
         {outcome && (
           <span className="pv-ask-outcome" data-kind={outcome.kind} data-testid="ask-outcome" {...{ [SPEAK_SKIP_ATTR]: "" }}>
             {outcome.kind === "picked" ? (

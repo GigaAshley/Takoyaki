@@ -331,7 +331,7 @@ export function toSpeakableText(markdown: string): string {
     .replace(/^ {0,3}```[ \t]*ask[ \t]*\r?\n([\s\S]*?)^ {0,3}```[ \t]*$/gm, (block, body: string) => {
       if (body.trimEnd() !== trayBody) return block;
       const res = parseAskBlock(body);
-      return res.ok ? ` Asked you: ${askSpeech(res.ask)} ` : block;
+      return res.ok ? ` ${askSpeech(res.ask)} ` : block;
     });
   // Wealthy text reads as its spoken lines (shape-wealthy-text); runs before
   // the generic code-block drop so charts and diagrams aren't "omitted".

@@ -184,6 +184,19 @@ describe("AskTray — one Send, tap selects", () => {
     expect(t.answers()).toEqual([null, null]);
   });
 
+  it("picking moves on to a pre-filled question rather than skipping past it", () => {
+    const t = mount([
+      "questions:",
+      "  - question: Right login?\n    header: Login\n    yes: Yes\n    no: No",
+      "  - question: Name?\n    header: Name\n    kind: text\n    default: Zack Smith",
+      "  - question: Size?\n    header: Size\n    options: [Small, Medium]",
+    ].join("\n"));
+    act(() => { fireEvent.click(t.tray.getByRole("radio", { name: /Yes/ })); });
+    expect(t.tray.getByRole("tab", { name: /Name/ }).getAttribute("aria-selected")).toBe("true");
+    // The default still goes with the Send.
+    expect(t.answers()[1]).toEqual({ kind: "text", text: "Zack Smith" });
+  });
+
   it("there is no Send in the tray; its bottom line says what Send will do", () => {
     const t = mount("questions:\n  - question: Plan?\n    header: Plan\n    options: [Keep, Change]\n  - question: Scale?\n    header: Scale\n    options: [Yes, No]");
     expect(t.tray.queryByRole("button", { name: "Send" })).toBeNull();

@@ -24,6 +24,12 @@ export function initialDraft(q: AskQuestion): Draft {
   return null;
 }
 
+/** Still just the agent's default, untouched — worth a look, so the tray doesn't skip past it. */
+export function isUntouchedDefault(q: AskQuestion, d: Draft): boolean {
+  const start = initialDraft(q);
+  return start !== null && d !== null && JSON.stringify(start) === JSON.stringify(d);
+}
+
 /** A split adds up when its parts reach the total (to a millionth). */
 export function splitLeft(total: number, amounts: number[]): number {
   return Math.round((total - amounts.reduce((s, a) => s + a, 0)) * 1e6) / 1e6;
