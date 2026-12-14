@@ -550,6 +550,14 @@ export function splitTargetForOpen(root: SplitNode | null): SplitPath | null {
   return findLargestLeafPath(root);
 }
 
+/** A lone leaf left over from closing a split, which an open that replaces
+ *  the view (new conversation, app tile) has to clear: the leaf still counts
+ *  as on screen — lit in the sidebar and refused as a split drop — while the
+ *  new item covers it. A phone keeps it (it never shows a split). */
+export function leftoverLonePane(root: SplitNode | null, isMobile: boolean): string | null {
+  return !isMobile && root !== null && root.kind === "session" ? root.tabId : null;
+}
+
 // ─── swapLeaves (Phase 64 Plan 01) ─────────────────────────────────────────
 
 /** Phase 64 Plan 01: pure immutable tree op backing "drop an already-open

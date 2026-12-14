@@ -207,7 +207,7 @@ import { isSplittableActiveTab, resolveOuterDrop } from "@/shell/outer-drop-reso
 // array state and their localStorage effects). URL is the single source of
 // truth for the split arrangement.
 import type { SplitNode, SplitPath, DropEdge } from "@/lib/split-tree";
-import { insertAtEdge, removeLeaf, findLeaf, findLargestLeafPath, splitTargetForOpen, getNodeAt, collectTabIds, replaceLeaf, swapLeaves, clearRowAt, setRowFractions } from "@/lib/split-tree";
+import { insertAtEdge, removeLeaf, findLeaf, findLargestLeafPath, splitTargetForOpen, leftoverLonePane, getNodeAt, collectTabIds, replaceLeaf, swapLeaves, clearRowAt, setRowFractions } from "@/lib/split-tree";
 import { computeNearestEdge, overlayGeometryForZone } from "@/shell/SplitView";
 import {
   postDragAccept,
@@ -3654,6 +3654,8 @@ export function AppShell({
       if (targetPath !== null) {
         openSessionInTree(newTabId, targetPath, "right");
       }
+      const lonePane = leftoverLonePane(splitTree, isMobile);
+      if (lonePane !== null) setSplitTree(null);
       systemLogger.info("app-tile click onOpenApp", {
         operation: "app_shell_on_open_app",
         hostId,
@@ -3663,6 +3665,7 @@ export function AppShell({
         hadSplitTree: splitTree !== null,
         loneLeaf: splitTree?.kind === "session",
         slottedIntoSplit: targetPath !== null,
+        clearedLonePane: lonePane,
       });
       if (isTouchDevice) navigateToView();
       if (isMobile) setSidebarOpen(false);
@@ -3987,6 +3990,8 @@ export function AppShell({
     // pane — where a new conversation used to land — instead of covering the
     // whole arrangement. No split (or a phone): it takes over the view.
     const splitTarget = isMobile ? null : splitTargetForOpen(splitTree);
+    const lonePane = leftoverLonePane(splitTree, isMobile);
+    if (lonePane !== null) setSplitTree(null);
     systemLogger.info("[new-conversation] open", {
       operation: "new_conversation_open",
       source,
@@ -3995,6 +4000,7 @@ export function AppShell({
       roles: start?.roles?.join(",") ?? null,
       hadSplitTree: splitTree !== null,
       intoSplit: splitTarget !== null,
+      clearedLonePane: lonePane,
     });
     if (splitTarget !== null) {
       openSessionInTree(newTabId, splitTarget, "right");

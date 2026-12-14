@@ -18,6 +18,7 @@ import {
   findLeaf,
   findLargestLeafPath,
   splitTargetForOpen,
+  leftoverLonePane,
   getNodeAt,
   insertAtEdge,
   removeLeaf,
@@ -795,3 +796,30 @@ void _typeCheck;
 // explicitly there — an explicit reference here documents the shape).
 const _dropZoneCheck: DropZone = "center";
 void _dropZoneCheck;
+
+describe("leftoverLonePane — a split closed back down to one pane", () => {
+  const pair: SplitNode = {
+    kind: "split",
+    direction: "horizontal",
+    children: [
+      { kind: "session", tabId: "a" },
+      { kind: "session", tabId: "b" },
+    ],
+  };
+
+  it("names the lone leaf after removing the other pane, so an open that replaces the view clears it", () => {
+    expect(leftoverLonePane(removeLeaf(pair, "b"), false)).toBe("a");
+  });
+
+  it("leaves a real split alone — the open joins it instead", () => {
+    expect(leftoverLonePane(pair, false)).toBeNull();
+  });
+
+  it("nothing to clear when there is no split", () => {
+    expect(leftoverLonePane(null, false)).toBeNull();
+  });
+
+  it("a phone keeps it", () => {
+    expect(leftoverLonePane({ kind: "session", tabId: "a" }, true)).toBeNull();
+  });
+});

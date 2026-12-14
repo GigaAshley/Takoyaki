@@ -78,9 +78,10 @@ describe("buildHeardNote", () => {
     );
     expect(note).toBe(
       "What the user had heard when they spoke, with their own messages in between, oldest first: " +
-        'your reply starting "I\'ve started a new finance thread to check the role\'s avatar. If…"; ' +
+        'your reply "I\'ve started a new finance thread to check the role\'s avatar. If it isn\'t a dollar sign…"; ' +
         'then they said "Okay, then put together some steps for me to check what the…"; ' +
         'then your reply "Okay." (the latest of your replies that start that way, as of when they spoke). ' +
+        "They heard each of those replies all the way to its end. " +
         'Nothing you sent after your reply "Okay." (the latest of your replies that start that way, as of when they spoke) had been heard yet, ' +
         "including anything you send before you read this. " +
         "Not heard yet doesn't mean missed: voice mode reads your replies aloud to them in order, " +
@@ -88,6 +89,27 @@ describe("buildHeardNote", () => {
         'Your reply starting "For the finance avatar, you were right: it\'s currently a white wallet…" hasn\'t been read to them yet; it\'s queued and will be read aloud to them next. ' +
         "Their words answer what they had heard, which may not be your latest message.",
     );
+  });
+
+  it("the Finch incident: a long reply whose opening dozen words end a sentence is quoted start and end", () => {
+    const prev = r("p", "I agree on both, and the same thing is wrong with each of them.");
+    const scout = r(
+      "s",
+      "Watchtower Scout is gone, and the stance sheet is updated without it.\n\n" +
+        "On to **arrival**: what can happen when a creature comes into play. Six cards follow. What do you think?",
+    );
+    const note = buildHeardNote({ run: [heard(prev), said("I think we just ditch Watchtower Scout"), heard(scout)], queued: [], missed: [] }, [prev, scout]);
+    const named =
+      'your reply that starts "Watchtower Scout is gone, and the stance sheet is updated without it.…" ' +
+      'and ends "…play. Six cards follow. What do you think?"';
+    expect(note).toContain(`then ${named}. They heard each of those replies all the way to its end. `);
+    expect(note).toContain(`Nothing you sent after ${named} had been heard yet`);
+  });
+
+  it("quotes a reply only a few words past its opening whole", () => {
+    const a14 = r("x", "one two three four five six seven eight nine ten eleven twelve thirteen fourteen");
+    const note = buildHeardNote({ run: [heard(a14)], queued: [], missed: [] }, [a14]);
+    expect(note).toContain(': your reply "one two three four five six seven eight nine ten eleven twelve thirteen fourteen". They heard that reply all the way to its end.');
   });
 
   it("shows only the last three heard replies, with the user's messages after the first of them", () => {
@@ -121,6 +143,7 @@ describe("buildHeardNote", () => {
   it("marks a reply cut off partway in place", () => {
     const note = buildHeardNote({ run: [heard(a, false), heard(b)], queued: [], missed: [] }, [a, b]);
     expect(note).toContain('your reply "First reply here." (cut off partway, so they may not have heard all of it); then your reply "Second reply here."');
+    expect(note).toContain("They heard each of those replies all the way to its end, except where it says cut off.");
   });
 
   it("says when nothing has been heard, still drawing the line, and leaves the user's messages out", () => {

@@ -8,7 +8,9 @@
 // again before it sees the user's words, and a bare "Okay." says nothing of
 // its topic, so the run carries the context. Plain English, so an agent never
 // taught about it still reads it right; it rides right after the voice label,
-// which bubbles strip.
+// which bubbles strip. A heard reply is quoted by its start and its end, so
+// an agent can't take a quote that stops on a full stop for the whole reply
+// and think the rest of it went unheard.
 
 /** One agent reply, as voice mode tracks it. */
 export interface HeardReply {
@@ -36,6 +38,8 @@ export interface HeardState {
 
 /** Opening words quoted by default — enough to find the reply. */
 export const QUOTE_WORDS = 12;
+/** Closing words quoted for a reply heard to the end — enough to show where it stops. */
+export const END_WORDS = 8;
 /** Extend an ambiguous quote by this many words at a time… */
 const QUOTE_STEP = 6;
 /** …up to this many; past it, position tells identical replies apart. */
@@ -78,7 +82,7 @@ export function quoteReply(reply: HeardReply, replies: readonly HeardReply[]): s
 function quoteParts(
   reply: HeardReply,
   replies: readonly HeardReply[],
-): { quote: string; whole: boolean; position?: string } {
+): { quote: string; whole: boolean; shown: number; position?: string } {
   const own = words(reply.text);
   const others = replies.filter((r) => !sameReply(r, reply)).map((r) => ({ r, w: words(r.text) }));
   let n = Math.min(QUOTE_WORDS, own.length);
@@ -89,20 +93,40 @@ function quoteParts(
   const whole = n >= own.length;
   const quote = `"${sanitize(own.slice(0, n).join(" "))}${whole ? "" : "…"}"`;
   const clashing = clashes();
-  if (clashing.length === 0) return { quote, whole };
+  if (clashing.length === 0) return { quote, whole, shown: n };
   // Identical as far as the quote goes: say which one, counting back.
   const idx = replies.findIndex((r) => sameReply(r, reply));
-  if (idx < 0) return { quote, whole }; // not among the replies — no honest position to give
+  if (idx < 0) return { quote, whole, shown: n }; // not among the replies — no honest position to give
   const newer = clashing.filter((o) => replies.indexOf(o.r) > idx).length;
   const ordinal = ["latest", "second latest", "third latest"][newer] ?? `${newer + 1}th latest`;
   // "As of when they spoke": the agent may send another one before it reads this.
-  return { quote, whole, position: `(the ${ordinal} of your replies that start that way, as of when they spoke)` };
+  return { quote, whole, shown: n, position: `(the ${ordinal} of your replies that start that way, as of when they spoke)` };
 }
 
 /** `your reply "Okay."` / `your reply starting "On the AI costs…"`. */
 function yourReply(reply: HeardReply, replies: readonly HeardReply[]): string {
   const { quote, whole, position } = quoteParts(reply, replies);
   return `your reply ${whole ? "" : "starting "}${quote}${position ? ` ${position}` : ""}`;
+}
+
+/**
+ * A reply heard to the end, by its start and its end:
+ * `your reply that starts "Watchtower Scout is gone…" and ends "…What do you think?"`.
+ * A reply only a few words longer than its opening quote is quoted whole.
+ */
+function yourHeardReply(reply: HeardReply, replies: readonly HeardReply[]): string {
+  const { quote, whole, shown, position } = quoteParts(reply, replies);
+  const pos = position ? ` ${position}` : "";
+  if (whole) return `your reply ${quote}${pos}`;
+  const own = words(reply.text);
+  if (own.length - shown <= END_WORDS) return `your reply "${sanitize(own.join(" "))}"${pos}`;
+  const end = sanitize(own.slice(-END_WORDS).join(" "));
+  return `your reply that starts ${quote} and ends "…${end}"${pos}`;
+}
+
+/** A heard reply as the run names it: start and end when heard to the end, its start when cut off. */
+function heardStep(e: { reply: HeardReply; complete: boolean }, replies: readonly HeardReply[]): string {
+  return e.complete ? yourHeardReply(e.reply, replies) : yourReply(e.reply, replies);
 }
 
 /** The user's own message, by its opening words. */
@@ -167,7 +191,7 @@ export function buildHeardNote(state: HeardState, replies: readonly HeardReply[]
     const steps = run.map((e) =>
       e.kind === "said"
         ? theySaid(e.text)
-        : `${yourReply(e.reply, replies)}${e.complete ? "" : " (cut off partway, so they may not have heard all of it)"}`,
+        : `${heardStep(e, replies)}${e.complete ? "" : " (cut off partway, so they may not have heard all of it)"}`,
     );
     const joined = steps.map((s, i) => (i === 0 ? s : `then ${s}`)).join("; ");
     const said = run.some((e) => e.kind === "said");
@@ -176,7 +200,11 @@ export function buildHeardNote(state: HeardState, replies: readonly HeardReply[]
         `${steps.length > 1 ? ", oldest first" : ""}: ${joined}.`,
     );
     parts.push(
-      `Nothing you sent after ${yourReply(last.reply, replies)} had been heard yet, ` +
+      `They heard ${heard.length > 1 ? "each of those replies" : "that reply"} all the way to its end` +
+        `${heard.some((e) => !e.complete) ? ", except where it says cut off" : ""}.`,
+    );
+    parts.push(
+      `Nothing you sent after ${heardStep(last, replies)} had been heard yet, ` +
         "including anything you send before you read this.",
     );
   }

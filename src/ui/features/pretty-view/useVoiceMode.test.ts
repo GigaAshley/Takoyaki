@@ -2009,7 +2009,7 @@ describe("heard note", () => {
     await sayUtterance();
     const note = noteOf(send);
     expect(note).toContain(
-      'oldest first: your reply "On the compaction work, the summary now keeps the campaign pointer intact." (cut off partway, so they may not have heard all of it); then your reply starting "For the voice mode cleanup',
+      'oldest first: your reply "On the compaction work, the summary now keeps the campaign pointer intact." (cut off partway, so they may not have heard all of it); then your reply "For the voice mode cleanup',
     );
     expect(note).not.toContain("won't be read aloud");
   });
@@ -2035,9 +2035,9 @@ describe("heard note", () => {
     await sayUtterance();
     expect(noteOf(send, 1)).toContain(
       'in between, oldest first: your reply "On the compaction work, the summary now keeps the campaign pointer intact."; ' +
-        'then they said "drop that one for now"; then your reply starting "For the voice mode cleanup',
+        'then they said "drop that one for now"; then your reply "For the voice mode cleanup',
     );
-    expect(noteOf(send, 1)).toContain('Nothing you sent after your reply starting "For the voice mode cleanup');
+    expect(noteOf(send, 1)).toContain('Nothing you sent after your reply "For the voice mode cleanup');
   });
 
   it("replaying a reply after saying something puts it after their words", async () => {
