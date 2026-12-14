@@ -112,7 +112,7 @@ export const MODEL_SLOTS: readonly ModelSlot[] = [
     group: "speech-to-text",
     label: "Speech to text with Mistral",
     provider: "mistral",
-    default: "voxtral-mini-latest",
+    default: "voxtral-mini-transcribe-3",
     goneWhat: "Speech can't be turned into text with Mistral",
   },
   {

@@ -95,7 +95,7 @@ describe("HTTP STT providers", () => {
     expect(Buffer.from(await file.arrayBuffer()).equals(INPUT.audio)).toBe(true);
   });
 
-  it("mistral: posts to /v1/audio/transcriptions with Bearer auth and voxtral-mini-latest", async () => {
+  it("mistral: posts to /v1/audio/transcriptions with Bearer auth and voxtral-mini-transcribe-3", async () => {
     fetchMock.mockResolvedValueOnce(okJson({ text: "voxtral says hi" }));
 
     await expect(mistralSttProvider.transcribe(INPUT)).resolves.toBe("voxtral says hi");
@@ -103,7 +103,7 @@ describe("HTTP STT providers", () => {
     const { url, headers, form } = lastRequest();
     expect(url).toBe("https://api.mistral.ai/v1/audio/transcriptions");
     expect(headers).toEqual({ Authorization: "Bearer mi-key" });
-    expect(form.get("model")).toBe("voxtral-mini-latest");
+    expect(form.get("model")).toBe("voxtral-mini-transcribe-3");
   });
 
   it("groq: posts to the OpenAI-compatible endpoint with whisper-large-v3-turbo, temp 0", async () => {
