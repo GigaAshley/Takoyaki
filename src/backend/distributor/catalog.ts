@@ -519,6 +519,21 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     restartHook: "fleet-changes.service",
   },
 
+  // fleet-activity: the machine's activity log — agents created, archived,
+  // un-archived and moved, messages arriving and agents replying — read with
+  // `fleet-activity read --as <reader>` (a bookmark per reader, kept on disk).
+  // Written by fleet-change, agent-supervisor (a new agent's .created-by note)
+  // and its own `hook` mode on UserPromptSubmit + Stop, wired via the
+  // run-bootstrap.ts settings.json patch. Nothing runs long, so no restart
+  // hook — new bytes picked up on the next call.
+  {
+    slug: "fleet-activity",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/scripts/fleet-activity",
+    installPath: "~/.local/bin/fleet-activity",
+    restartHook: null,
+  },
+
   // agent-desktop: per-identity virtual desktop (Xvnc + openbox) — allocates
   // a stable display number, starts/stops it via the agent-desktop@ unit
   // below. On-demand executable, no restart hook; running desktops keep

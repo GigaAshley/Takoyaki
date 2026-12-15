@@ -25,7 +25,7 @@ import type { Request, Response } from "express";
 import { AuthManager } from "../../utils/auth-manager.js";
 import { IDENTITY_KEY_RE } from "../../claude-session/identity-artifact-reader.js";
 import { requestIdFrom } from "../../fleet-change/front-door.js";
-import { answerFromFrontDoor, parseHostId } from "../../fleet-change/front-door-route.js";
+import { answerFromFrontDoor, askerNameOrNull, parseHostId } from "../../fleet-change/front-door-route.js";
 
 const router = express.Router();
 const authManager = AuthManager.getInstance();
@@ -49,7 +49,8 @@ router.post("/:key/archive", authenticateJWT, async (req: Request, res: Response
     hostId,
     userId,
     kind: "agent-archive",
-    args: { name: key },
+    // asker: who archived it, for the machine's activity log.
+    args: { name: key, asker: await askerNameOrNull(userId) },
     requestId: requestIdFrom(body.requestId),
     operation: "identity_archive_request",
   });

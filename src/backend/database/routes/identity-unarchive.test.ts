@@ -30,6 +30,11 @@ vi.mock("../../fleet-change/front-door.js", async (importOriginal) => ({
   submitFrontDoor: vi.fn(),
   submitAndFollow: vi.fn(),
 }));
+// Who asked, for the machine's activity log.
+vi.mock("../../utils/host-user-counter.js", () => ({
+  getUsernameForUserId: vi.fn(async () => "ashley"),
+  isHostMultiUser: vi.fn(async () => false),
+}));
 vi.mock("../../sharing/host-conn.js", () => {
   class HttpError extends Error {
     constructor(readonly status: number, message: string) {
@@ -92,7 +97,7 @@ describe("POST /identities/:key/unarchive", () => {
     const r = await call(server, "POST", "/identities/alpha/unarchive", { hostId: 5, requestId: "u1" });
     expect(r.status).toBe(200);
     expect(r.body).toEqual({ ok: true, outcome: "restored", requestId: "u1" });
-    expect(submitFrontDoor).toHaveBeenCalledWith(conn, "agent-unarchive", { name: "alpha" }, { id: "u1", hostId: 5, by: "1" });
+    expect(submitFrontDoor).toHaveBeenCalledWith(conn, "agent-unarchive", { name: "alpha", asker: "ashley" }, { id: "u1", hostId: 5, by: "1" });
     expect(submitAndFollow).not.toHaveBeenCalled();
   });
 

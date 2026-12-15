@@ -1063,6 +1063,17 @@ router.post(
       }
     }
 
+    // Who asked, for the machine's activity log (BirthOptions.createdBy). A
+    // failed lookup still logs the new agent, just without the person's name.
+    let createdByUser: string | null = creatorUsername ?? null;
+    if (createdByUser === null) {
+      try {
+        createdByUser = await getUsernameForUserId(userId);
+      } catch {
+        createdByUser = null;
+      }
+    }
+
     // -----------------------------------------------------------------------
     // Invoke orchestrator — catch errors and surface in SSE stream
     // -----------------------------------------------------------------------
@@ -1102,6 +1113,7 @@ router.post(
           // orchestrator's buildIdentityFileBody omits the users: key in
           // either case (absent-⇒-omit fallback).
           creatorUsername,
+          createdBy: { user: createdByUser },
           ...(bornUsers !== undefined ? { users: bornUsers } : {}),
         },
         emit,

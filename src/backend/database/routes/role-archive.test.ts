@@ -31,6 +31,11 @@ vi.mock("../../fleet-change/front-door.js", async (importOriginal) => ({
   submitFrontDoor: vi.fn(),
   submitAndFollow: vi.fn(),
 }));
+// Who asked, for the machine's activity log.
+vi.mock("../../utils/host-user-counter.js", () => ({
+  getUsernameForUserId: vi.fn(async () => "ashley"),
+  isHostMultiUser: vi.fn(async () => false),
+}));
 vi.mock("../../sharing/host-conn.js", () => {
   class HttpError extends Error {
     constructor(readonly status: number, message: string) {
@@ -105,7 +110,7 @@ describe("role archive", () => {
     answer({ state: "done", result: { role: "eng", claimed: ["ann"] }, finishing: { pending: ["ann", "eng"] } });
     const r = await call(server, "POST", "/roles/eng/archive", { hostId: 5, expected: { agents: ["ann"] }, requestId: "r1" });
     expect(r.status).toBe(200);
-    expect(submitFrontDoor).toHaveBeenCalledWith(conn, "role-archive", { name: "eng", expected: { agents: ["ann"] } }, { id: "r1", hostId: 5, by: "1" });
+    expect(submitFrontDoor).toHaveBeenCalledWith(conn, "role-archive", { name: "eng", expected: { agents: ["ann"] }, asker: "ashley" }, { id: "r1", hostId: 5, by: "1" });
   });
 
   it("passes on a changed list with the machine's current one", async () => {

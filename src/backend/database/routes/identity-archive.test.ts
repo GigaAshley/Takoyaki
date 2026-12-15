@@ -30,6 +30,11 @@ vi.mock("../../fleet-change/front-door.js", async (importOriginal) => ({
   submitFrontDoor: vi.fn(),
   submitAndFollow: vi.fn(),
 }));
+// Who asked, for the machine's activity log.
+vi.mock("../../utils/host-user-counter.js", () => ({
+  getUsernameForUserId: vi.fn(async () => "ashley"),
+  isHostMultiUser: vi.fn(async () => false),
+}));
 vi.mock("../../sharing/host-conn.js", () => {
   class HttpError extends Error {
     constructor(readonly status: number, message: string) {
@@ -94,7 +99,7 @@ describe("POST /identities/:key/archive", () => {
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ ok: true, requestId: "click-1", finishing: { pending: ["alpha"] } });
     expect(withHost).toHaveBeenCalledWith(5, "1", expect.any(Function));
-    expect(submitFrontDoor).toHaveBeenCalledWith(conn, "agent-archive", { name: "alpha" }, { id: "click-1", hostId: 5, by: "1" });
+    expect(submitFrontDoor).toHaveBeenCalledWith(conn, "agent-archive", { name: "alpha", asker: "ashley" }, { id: "click-1", hostId: 5, by: "1" });
   });
 
   it("passes a refusal on with the machine's reason", async () => {

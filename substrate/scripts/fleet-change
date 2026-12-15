@@ -556,8 +556,57 @@ def agent_card(name, fm):
 
 
 # Who asked for the request being carried out right now ({"user": id} | {"agent": name}), so a
-# claim can say who to tell if its clean-up gets stuck.
+# claim can say who to tell if its clean-up gets stuck; and its args, for the activity log.
 _asked_by = None
+_asked_args = None
+
+ACTIVITY = os.environ.get("FLEET_CHANGE_ACTIVITY_CMD") or os.path.join(
+    os.path.expanduser("~"), ".local", "bin", "fleet-activity")
+
+
+def activity(kind, agent, details):
+    """One entry in the machine's activity log (fleet-activity). Best-effort: a failure is
+    logged and the change goes ahead without it."""
+    if not os.path.isfile(ACTIVITY):
+        return
+    try:
+        r = subprocess.run(
+            [sys.executable, ACTIVITY, "record", kind, agent, json.dumps(details, separators=(",", ":"))],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10, text=True,
+            env=dict(os.environ, FLEET_ACTIVITY_FLEET_DIR=FLEET))
+        if r.returncode != 0:
+            log("WARN: activity log missed '%s' for %s: %s" % (kind, agent, (r.stderr or "").strip()[:200]))
+    except (OSError, subprocess.SubprocessError) as e:
+        log("WARN: activity log missed '%s' for %s: %s" % (kind, agent, e))
+
+
+def activity_who(by, args):
+    """Who asked, for the activity log: {"agent": name}, or {"user": username-or-null}."""
+    if isinstance(by, dict) and isinstance(by.get("agent"), str):
+        return {"agent": by["agent"]}
+    asker = (args or {}).get("asker")
+    if isinstance(by, dict) and isinstance(by.get("user"), str) or asker is not None:
+        return {"user": asker if isinstance(asker, str) and USERNAME_RE.match(asker) else None}
+    return {}
+
+
+def activity_archived(name, by):
+    """An agent's archive claim, in the activity log: what it was doing, where it went, and why."""
+    md = os.path.join(IDENTITIES, name, name + ".md")
+    who = activity_who(_asked_by, _asked_args)
+    if by == "agent":
+        who = {"agent": (who.get("agent") or name)}
+    elif by == "scheduled":
+        who = {"agent": name, "reason": "nothing to report"}
+    elif by == "dormant":
+        who = {"reason": "sleep sweep"}
+    elif by.startswith("project:"):
+        who["with_project"] = by.split(":", 1)[1]
+    elif by.startswith("role:"):
+        who["with_role"] = by.split(":", 1)[1]
+    activity("archived", name, {
+        "task": raw_task(md), "project": fm_value(read_text(md), "project"),
+        "where": os.path.join(IDENTITIES_ARCHIVE, name), "by": who})
 
 
 def claim(path, rid, by, extra=None):
@@ -573,6 +622,11 @@ def claim(path, rid, by, extra=None):
         os.unlink(os.path.join(path, ".archive-requested"))
     except OSError:
         pass
+    if os.path.dirname(os.path.normpath(path)) == os.path.normpath(IDENTITIES):
+        try:
+            activity_archived(os.path.basename(os.path.normpath(path)), by)
+        except Exception as e:  # noqa: BLE001 — the log never holds up an archive
+            log("WARN: activity log missed an archive of %s: %s" % (path, e))
     return True
 
 
@@ -1707,7 +1761,10 @@ def do_agent_project(args, entry, save_plan):
         if os.path.isfile(os.path.join(PROJECTS, project, "project.md")):
             raise Refused("project_not_found", "that project is gone")
         raise project_gone(project, asker)
+    previous = fm_value(read_text(path), "project")
     edit_agent(path, {"project": ["project: %s" % project] if project is not None else None})
+    if previous != project:
+        activity("moved", name, {"project": project, "was": previous, "by": activity_who(_asked_by, args)})
     unpinned = False
     if project is not None and os.path.exists(os.path.join(IDENTITIES, name, ".pinned")):
         os.unlink(os.path.join(IDENTITIES, name, ".pinned"))
@@ -1729,6 +1786,7 @@ def do_agent_pin(args, entry, save_plan):
         previous = fm_value(read_text(path), "project")
         if previous is not None:
             edit_agent(path, {"project": None})
+            activity("moved", name, {"project": None, "was": previous, "by": activity_who(_asked_by, args)})
         with open(marker, "a"):
             pass
     else:
@@ -2196,7 +2254,7 @@ def carry_out(name):
         entry["plan"] = plan
         write_json_atomic(path, entry)
 
-    global _asked_by
+    global _asked_by, _asked_args
     outcome = {"id": rid, "seq": entry["seq"], "kind": entry["kind"]}
     if entry.get("by"):
         outcome["by"] = entry["by"]
@@ -2208,10 +2266,11 @@ def carry_out(name):
             entry["started_at"] = entry.get("started_at") or time.time()
             write_json_atomic(path, entry)
             _asked_by = entry.get("by")
+            _asked_args = entry.get("args")
             try:
                 result = HANDLERS[entry["kind"]](entry["args"], entry, save_plan)
             finally:
-                _asked_by = None
+                _asked_by = _asked_args = None
         outcome.update(state="done", result=result)
     except HandedOff:
         entry["state"] = "finishing"
@@ -2514,6 +2573,15 @@ def finish(argv):
     write_json_atomic(out_path, outcome)
     write_notice(outcome, bg.get("args"))
     os.unlink(bg_path)
+    if bg.get("kind") == "agent-unarchive" and state == "done":
+        name = (bg.get("args") or {}).get("name")
+        md = os.path.join(IDENTITIES, str(name), "%s.md" % name)
+        if isinstance(name, str) and NAME_RE.match(name) and os.path.isfile(md):
+            # Every request waiting on the same un-archive is finished here; the log keeps
+            # one entry per return (fleet-activity skips a second).
+            activity("unarchived", name, {
+                "task": raw_task(md), "project": fm_value(read_text(md), "project"),
+                "where": os.path.join(IDENTITIES, name), "by": activity_who(bg.get("by"), bg.get("args"))})
     print(json.dumps(where_is(rid), separators=(",", ":")))
 
 

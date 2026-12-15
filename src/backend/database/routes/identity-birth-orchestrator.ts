@@ -184,6 +184,11 @@ export type BirthEvent =
       notFiled?: string;
     };
 
+export type CreatedBy =
+  | { user: string | null }
+  | { agent: string }
+  | { scheduled: string; sensor?: true };
+
 export interface BirthOptions {
   // Patch #316: userId is the JWT subject (`users.id` = text() in schema,
   // nanoid-shaped string like "JqbJ5OmBQhQ-..."). Previous `number` typing
@@ -269,6 +274,14 @@ export interface BirthOptions {
    * a second one. Matches [A-Za-z0-9._-]{1,80}.
    */
   birthRequestId?: string;
+  /**
+   * Who asked for this agent, for the machine's activity log: `{ user }` (the
+   * username, or null when it couldn't be looked up), `{ agent }`, or
+   * `{ scheduled, sensor? }`. Written into the newborn's folder as
+   * `.created-by`; the machine's supervisor turns it into the log's "created"
+   * entry (substrate/scripts/fleet-activity). Absent = who asked isn't known.
+   */
+  createdBy?: CreatedBy;
   /**
    * Phase 80 Plan 80-03b A1 lock: when true, MXID composition follows the
    * DIVERGE shape (`<pool-name>-<role>[-N]` lowercase-hyphenated) — identity
@@ -1349,6 +1362,7 @@ function buildPeerCommitScript(args: {
   relayJsonBody: string;
   fleetRoot: string;
   birthRequestId?: string;
+  createdBy?: CreatedBy;
 }): string {
   // roles + identityFolderName are already regex-gated (ROLE_NAME_PATTERN
   // and IDENTITY_KEY_RE) before we reach this builder, so shell
@@ -1361,6 +1375,9 @@ function buildPeerCommitScript(args: {
     args.birthRequestId !== undefined && /^[A-Za-z0-9._-]{1,80}$/.test(args.birthRequestId)
       ? `printf '%s\\n' '${args.birthRequestId}' > "$STAGING/.birth-request" || { echo "peer_birth_request_write_failed" >&2; exit 93; }\n`
       : "";
+  // Who asked, for the activity log. Never fails the birth: the log is best-effort.
+  const createdByB64 = Buffer.from(JSON.stringify(args.createdBy ?? {}), "utf-8").toString("base64");
+  const createdByLine = `printf '%s' '${createdByB64}' | base64 -d > "$STAGING/.created-by" || true\n`;
 
   return `set -e
 FLEET_ROOT="${fleetRoot}"
@@ -1403,7 +1420,7 @@ touch "$STAGING/handoff.md" || { echo "peer_handoff_touch_failed" >&2; exit 93; 
 # the mv into place.
 printf '%s' '${relayJsonBodyB64}' | base64 -d > "$STAGING/relay.json" || { echo "peer_relay_json_write_failed" >&2; exit 93; }
 chmod 600 "$STAGING/relay.json" || { echo "peer_relay_json_chmod_failed" >&2; exit 93; }
-${birthRequestLine}
+${birthRequestLine}${createdByLine}
 # Atomic commit
 mv "$STAGING" "$FLEET_ROOT/identities/$KEY" || { echo "peer_commit_mv_failed" >&2; exit 94; }
 
@@ -1866,6 +1883,7 @@ export async function birthIdentity(
       relayJsonBody,
       fleetRoot,
       birthRequestId: opts.birthRequestId,
+      createdBy: opts.createdBy,
     });
 
     await runStep(8, async () => {

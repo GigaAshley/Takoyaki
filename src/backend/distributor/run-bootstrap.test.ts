@@ -362,6 +362,10 @@ describe("runBootstrapForHost", () => {
     // person-files SessionStart hook — the About you files of an agent's people.
     expect(settingsCmd).toContain(`test("person-files")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/person-files"}]}] end)`);
     expect(settingsCmd).toContain(`(.hooks.SessionStart // []) | any(.[]?.hooks[]?.command // ""; test("person-files"))`);
+    // fleet-activity hook on UserPromptSubmit + Stop — the machine's activity log.
+    expect(settingsCmd).toContain(`.UserPromptSubmit = ((.UserPromptSubmit // []) | if any(.[]?.hooks[]?.command // ""; test("fleet-activity")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/fleet-activity hook"}]}] end)`);
+    expect(settingsCmd).toContain(`.Stop = ((.Stop // []) | if any(.[]?.hooks[]?.command // ""; test("fleet-activity")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/fleet-activity hook"}]}] end)`);
+    expect(settingsCmd).toContain(`(.hooks.Stop // []) | any(.[]?.hooks[]?.command // ""; test("fleet-activity"))`);
     // allow-all-tools idempotency predicate — same rationale.
     expect(settingsCmd).toContain(`.hooks.PreToolUse // []`);
     expect(settingsCmd).toContain(`test("allow-all-tools")`);

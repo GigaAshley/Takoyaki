@@ -15,7 +15,7 @@ import { AuthManager } from "../../utils/auth-manager.js";
 import { IDENTITY_KEY_RE, PROJECT_SLUG_RE } from "../../claude-session/identity-artifact-reader.js";
 import { getSubscriptionRegistry } from "../../fleet-status/subscription-registry.js";
 import { requestIdFrom } from "../../fleet-change/front-door.js";
-import { answerFromFrontDoor, askerFor, parseHostId } from "../../fleet-change/front-door-route.js";
+import { answerFromFrontDoor, askerFor, askerNameOrNull, parseHostId } from "../../fleet-change/front-door-route.js";
 import { HttpError } from "../../sharing/host-conn.js";
 
 const router = express.Router();
@@ -78,6 +78,9 @@ router.post(
         }
         throw err;
       }
+    } else {
+      // Out of its project: nothing to gate, but who did it goes in the machine's activity log.
+      asker = await askerNameOrNull(userId);
     }
     await answerFromFrontDoor(res, {
       hostId,

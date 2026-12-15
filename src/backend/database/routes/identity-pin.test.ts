@@ -29,6 +29,11 @@ vi.mock("../../fleet-change/front-door.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../fleet-change/front-door.js")>()),
   submitFrontDoor: vi.fn(),
 }));
+// Who asked, for the machine's activity log.
+vi.mock("../../utils/host-user-counter.js", () => ({
+  getUsernameForUserId: vi.fn(async () => "ashley"),
+  isHostMultiUser: vi.fn(async () => false),
+}));
 vi.mock("../../sharing/host-conn.js", () => {
   class HttpError extends Error {
     constructor(readonly status: number, message: string) {
@@ -92,7 +97,7 @@ describe("PUT /identities/:key/pinned", () => {
     const r = await call(server, "/identities/alpha/pinned", { hostId: 5, pinned: true, requestId: "click-1" });
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ ok: true, pinned: true, requestId: "click-1" });
-    expect(submitFrontDoor).toHaveBeenCalledWith(conn, "agent-pin", { name: "alpha", pinned: true }, { id: "click-1", hostId: 5, by: "1" });
+    expect(submitFrontDoor).toHaveBeenCalledWith(conn, "agent-pin", { name: "alpha", pinned: true, asker: "ashley" }, { id: "click-1", hostId: 5, by: "1" });
     expect(publishSessionProjectChanged).not.toHaveBeenCalled();
   });
 

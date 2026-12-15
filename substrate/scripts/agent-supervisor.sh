@@ -70,6 +70,7 @@ log() { printf '%s %s\n' "$(date '+%H:%M:%S')" "$*"; }
 # Bash can't keep a lock out of the processes it starts (a tmux server started while locked
 # would hold it forever), so the lock is held by a small `fleet-change hold-lock` process.
 FLEET_CHANGE_BIN="${AGENT_FLEET_CHANGE_BIN:-$HOME/.local/bin/fleet-change}"
+FLEET_ACTIVITY_BIN="${AGENT_FLEET_ACTIVITY_BIN:-$HOME/.local/bin/fleet-activity}"
 CHANGE_LOCK="${AGENT_CHANGE_LOCK:-$(dirname "$IDENTITIES_DIR")/.change-lock}"
 FLEET_CHANGES_UNIT="fleet-changes.service"
 CHANGE_LOCK_DEPTH=0
@@ -4045,6 +4046,8 @@ resolve_launch_target() {
 launch() {
   local name="$1" mode="$2" sess="$3" created=0
   if [ "${DRY_RUN:-0}" = 1 ]; then log "DRY_RUN would $mode '$name' (tmux session '$sess')"; return 0; fi
+  # A newborn's "created" entry goes in the activity log before anything it does.
+  [ -f "$IDENTITIES_DIR/$name/.created-by" ] && log_created_agents
   resolve_launch_target "$name"
   local cwd="$LAUNCH_CWD" resume="$LAUNCH_RESUME"
   if ! timeout -k 5 10 tmux has-session -t "=$sess" 2>/dev/null; then
@@ -5260,6 +5263,22 @@ new_identity_since_tick() {
   LC_ALL=C comm -13 <(printf '%s\n' "$IDENTITY_LISTING_AT_TICK") <(identity_listing) | grep -v '^$'
 }
 
+# log_created_agents: a new agent's setup step leaves a note of who created it (.created-by) in
+# its folder; this puts the "created" entry in the machine's activity log (fleet-activity), which
+# removes the note. Runs before any newborn is launched, so its first turn is logged after it.
+# Best-effort: a failure leaves the note for the next pass and never holds up a launch.
+log_created_agents() {
+  local note name
+  [ -f "$FLEET_ACTIVITY_BIN" ] || return 0
+  for note in "$IDENTITIES_DIR"/*/.created-by; do
+    [ -f "$note" ] || continue
+    name="$(basename "$(dirname "$note")")"
+    FLEET_ACTIVITY_FLEET_DIR="$FLEET_DIR" timeout -k 5 15 python3 "$FLEET_ACTIVITY_BIN" created "$name" >/dev/null 2>&1 \
+      || log "WARN: activity log: couldn't log '$name' as created — next pass"
+  done
+  return 0
+}
+
 # Names that caused the last early wake; launched by launch_newborns before the next reconcile.
 EARLY_WAKE_NAMES=""
 
@@ -5274,6 +5293,7 @@ launch_newborns() {
   local names="$EARLY_WAKE_NAMES" name sess n=0
   EARLY_WAKE_NAMES=""
   [ "${DRY_RUN:-0}" = 1 ] && return 0
+  log_created_agents
   for name in $names; do
     [ -f "$IDENTITIES_DIR/$name/$name.md" ] || continue
     [ -e "$IDENTITIES_DIR/$name/.dormant" ] && continue

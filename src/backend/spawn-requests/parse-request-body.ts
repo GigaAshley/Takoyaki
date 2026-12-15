@@ -21,7 +21,7 @@ import {
   validateRoleDisplayName,
   validateRoleDescription,
 } from "../utils/role-input-validation.js";
-import type { SpawnRequestBody, RoleRequestBody } from "./types.js";
+import type { SpawnRequestBody, RoleRequestBody, ScheduledBy } from "./types.js";
 
 /**
  * Maximum length for the `task` field (chars). 500 is the cap user picked
@@ -39,13 +39,16 @@ const PROJECT_SLUG_PATTERN = /^[a-z0-9-]{1,64}$/;
 /** Cap on `requested_by` — a log-only free-form tag, not an identifier. */
 export const REQUESTED_BY_MAX_LENGTH = 200;
 
+/** A scheduled conversation's slug (its folder name under ~/fleet/scheduled-agents/). */
+export const SCHEDULED_SLUG_PATTERN = /^[A-Za-z0-9._-]{1,80}$/;
+
 /**
  * Parse and validate a request file's raw JSON body.
  * Returns ok:true + SpawnRequestBody on success, or ok:false + reason + message
  * on any validation failure (D-04, D-05, D-12, T-99-01).
  *
  * Accepted fields: roles[], prompt, task, requested_at, users?[], name?,
- * project?, requested_by?. A legacy `skills` key is tolerated and ignored
+ * project?, requested_by?, scheduled?. A legacy `skills` key is tolerated and ignored
  * (the field never did anything; older scheduler copies still send it).
  * Extra fields (coord_mxid, target-host, priority, retry_count, ordinal) are
  * rejected as malformed (D-05).
@@ -173,6 +176,24 @@ export function parseRequestBody(
     }
   }
 
+  // scheduled — optional { slug, sensor? }: the scheduled conversation whose
+  // fire asked for this agent. Only for the machine's activity log.
+  const scheduled = obj["scheduled"];
+  if (scheduled !== undefined) {
+    const s = scheduled as Record<string, unknown> | null;
+    if (
+      s === null || typeof s !== "object" || Array.isArray(s) ||
+      typeof s["slug"] !== "string" || !SCHEDULED_SLUG_PATTERN.test(s["slug"]) ||
+      (s["sensor"] !== undefined && typeof s["sensor"] !== "boolean")
+    ) {
+      return {
+        ok: false,
+        reason: "malformed",
+        message: `scheduled must be {"slug": <${SCHEDULED_SLUG_PATTERN}>, "sensor"?: boolean}`,
+      };
+    }
+  }
+
   return {
     ok: true,
     body: {
@@ -184,6 +205,7 @@ export function parseRequestBody(
       name: name as string | undefined,
       project: project as string | undefined,
       requested_by: requested_by as string | undefined,
+      ...(scheduled !== undefined ? { scheduled: scheduled as ScheduledBy } : {}),
     },
   };
 }

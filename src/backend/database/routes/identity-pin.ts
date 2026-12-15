@@ -26,7 +26,7 @@ import { databaseLogger } from "../../utils/logger.js";
 import { IDENTITY_KEY_RE } from "../../claude-session/identity-artifact-reader.js";
 import { getSubscriptionRegistry } from "../../fleet-status/subscription-registry.js";
 import { frontDoorHttp, requestIdFrom } from "../../fleet-change/front-door.js";
-import { answerFromFrontDoor, parseHostId } from "../../fleet-change/front-door-route.js";
+import { answerFromFrontDoor, askerNameOrNull, parseHostId } from "../../fleet-change/front-door-route.js";
 
 const router = express.Router();
 const authManager = AuthManager.getInstance();
@@ -60,7 +60,8 @@ router.put(
       hostId,
       userId,
       kind: "agent-pin",
-      args: { name: key, pinned },
+      // asker: pinning takes it out of its project; who did it goes in the activity log.
+      args: { name: key, pinned, ...(pinned ? { asker: await askerNameOrNull(userId) } : {}) },
       requestId: requestIdFrom(body.requestId),
       operation: "identity_pin_set",
       answer: (outcome) => {

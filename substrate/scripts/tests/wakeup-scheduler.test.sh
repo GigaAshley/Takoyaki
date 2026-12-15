@@ -260,6 +260,8 @@ if d.get('task') != '⏰ T1':
     errors.append('task: expected=\"⏰ T1\" (clock-prefixed, de-slugged spec name) got=' + repr(d.get('task')))
 if not isinstance(d.get('requested_at'), str) or not d['requested_at'].endswith('Z'):
     errors.append('requested_at: expected ISO-Z string got=' + repr(d.get('requested_at')))
+if d.get('scheduled') != {'slug': 'test-slug', 'sensor': False}:
+    errors.append('scheduled: expected the clock fire named for the activity log got=' + repr(d.get('scheduled')))
 if errors:
     print('FAIL: ' + '; '.join(errors))
 else:
@@ -875,6 +877,7 @@ else:
         if needle not in p: errs.append("missing %r" % needle)
 for r in reqs:
     if r.get("task") != "📡 Payday": errs.append("task=%r" % r.get("task"))
+    if r.get("scheduled") != {"slug": "payday", "sensor": True}: errs.append("scheduled=%r" % r.get("scheduled"))
 print("; ".join(errs) or "OK")
 PY
 )

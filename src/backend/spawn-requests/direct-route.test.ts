@@ -75,6 +75,14 @@ describe("identity-birth", () => {
     expect(connDetailsFor).not.toHaveBeenCalled();
   });
 
+  it("a scheduled conversation's fire keeps its name for the activity log", async () => {
+    await run(identityBirth, { roles: [], prompt: "check", task: null, scheduled: { slug: "daily-box-check", sensor: false } }, ctx(1), "success", {
+      name: "willow",
+      birthed_at: "x",
+    });
+    expect(queued[0]).toMatchObject({ scheduled: { slug: "daily-box-check", sensor: false } });
+  });
+
   it("a remote machine's connection details ride along for the unattended birth", async () => {
     await run(identityBirth, { roles: [], task: null, prompt: "p" }, ctx(7), "success", { name: "duet" });
     expect(connDetailsFor).toHaveBeenCalledWith("7");

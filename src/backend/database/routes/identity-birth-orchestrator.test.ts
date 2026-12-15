@@ -860,6 +860,23 @@ describe("local branch (isLocalHostId=true)", () => {
     for (const call of execLocalMock.mock.calls.slice(1)) expect(call[0] as string).not.toContain(".birth-request");
   });
 
+  it("leaves a note of who asked in the newborn's folder for the activity log, never failing the birth", async () => {
+    mockIsLocalHostId.mockReturnValue(true);
+    const execLocalMock = vi.fn().mockResolvedValue("birth_committed");
+    const deps = makeDeps({ execLocal: execLocalMock });
+    const p1 = birthIdentity({ ...makeOpts(), createdBy: { scheduled: "daily-box-check", sensor: true } }, collectEvents().emit, deps);
+    await vi.runAllTimersAsync();
+    await p1;
+    const b64 = Buffer.from(JSON.stringify({ scheduled: "daily-box-check", sensor: true }), "utf-8").toString("base64");
+    expect(execLocalMock.mock.calls[0][0] as string).toContain(`printf '%s' '${b64}' | base64 -d > "$STAGING/.created-by" || true`);
+    // Who asked isn't known: still a note (an empty one), so the new agent is still logged.
+    const p2 = birthIdentity(makeOpts(), collectEvents().emit, deps);
+    await vi.runAllTimersAsync();
+    await p2;
+    const empty = Buffer.from("{}", "utf-8").toString("base64");
+    expect(execLocalMock.mock.calls[1][0] as string).toContain(`printf '%s' '${empty}' | base64 -d > "$STAGING/.created-by" || true`);
+  });
+
   it("peer script uses absolute fleet-root path (bind-mount parent), NOT $HOME", async () => {
     const { emit } = collectEvents();
     mockIsLocalHostId.mockReturnValue(true);

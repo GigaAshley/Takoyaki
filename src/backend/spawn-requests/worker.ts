@@ -39,7 +39,7 @@ import {
 } from "../claude-session/list-archived-identity-keys.js";
 import { discoverIdentitySessionFile } from "../claude-session/discover-identity-session-file.js";
 import { resolveHostById } from "../ssh/host-resolver.js";
-import { birthIdentity, ROLE_NAME_PATTERN, SSH_CONNECT_TIMEOUT_MS, type BirthEvent, type BirthDeps, type BirthOptions } from "../database/routes/identity-birth-orchestrator.js";
+import { birthIdentity, ROLE_NAME_PATTERN, SSH_CONNECT_TIMEOUT_MS, type BirthEvent, type BirthDeps, type BirthOptions, type CreatedBy } from "../database/routes/identity-birth-orchestrator.js";
 import { acquireBirthSlot } from "../identity-birth/global-throttle.js";
 import { derivePrettyNameSlug } from "../utils/pretty-name-slug.js";
 import {
@@ -69,6 +69,23 @@ import path from "node:path";
 import { exec as execCb } from "node:child_process";
 import { promisify } from "node:util";
 import type { PendingBirth, SuccessResponse, FailureResponse, FailureReason } from "./types.js";
+
+/**
+ * Who asked for a spawn-request birth, for the machine's activity log: the
+ * scheduled conversation whose fire sent it, else the agent named in
+ * `requested_by` when it is an identity key, else unknown (undefined).
+ */
+export function createdByOf(item: Pick<PendingBirth, "scheduled" | "requested_by">): CreatedBy | undefined {
+  if (item.scheduled !== undefined) {
+    return item.scheduled.sensor === true
+      ? { scheduled: item.scheduled.slug, sensor: true }
+      : { scheduled: item.scheduled.slug };
+  }
+  if (item.requested_by !== undefined && IDENTITY_KEY_RE.test(item.requested_by)) {
+    return { agent: item.requested_by };
+  }
+  return undefined;
+}
 
 // ---------------------------------------------------------------------------
 // Module-level constants
@@ -1043,6 +1060,7 @@ const doBirth = async (item: PendingBirth, deps: WorkerDeps): Promise<void> => {
       poolPicked: typedNameSlug === null,
       project: item.project,
       ...(item.direct ? { birthRequestId: item.uuid } : {}),
+      createdBy: createdByOf(item),
     };
 
     // Reset per-attempt capture state so the previous attempt's residue doesn't

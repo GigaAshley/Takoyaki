@@ -368,6 +368,8 @@ function logRolesKeyMigration(
  *     written by Step 5c).
  *   - person-files on SessionStart (hands an agent the About you files of
  *     the people it is shared with).
+ *   - fleet-activity (its `hook` mode) on UserPromptSubmit and Stop (the
+ *     machine's activity log: a message arriving, the agent replying).
  */
 /**
  * CLAUDE_AUTOCOMPACT_PCT_OVERRIDE value that makes near-limit compaction fire
@@ -456,6 +458,8 @@ export const SETTINGS_MERGE_JQ =
   `      | .PreCompact = ((.PreCompact // []) | if any(.[]?.hooks[]?.command // ""; test("precompact-reground")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/precompact-reground"}]}] end)` +
   `      | .SessionStart = ((.SessionStart // []) | if any(.[]?.hooks[]?.command // ""; test("machine-people")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/machine-people"}]}] end)` +
   `      | .SessionStart = ((.SessionStart // []) | if any(.[]?.hooks[]?.command // ""; test("person-files")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/person-files"}]}] end)` +
+  `      | .UserPromptSubmit = ((.UserPromptSubmit // []) | if any(.[]?.hooks[]?.command // ""; test("fleet-activity")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/fleet-activity hook"}]}] end)` +
+  `      | .Stop = ((.Stop // []) | if any(.[]?.hooks[]?.command // ""; test("fleet-activity")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/fleet-activity hook"}]}] end)` +
   `    )`;
 
 /** CHECK jq expression. Returns true iff every required key is set. */
@@ -488,7 +492,9 @@ export const SETTINGS_CHECK_JQ =
   `  and ((.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context")))` +
   `  and ((.hooks.PreCompact // []) | any(.[]?.hooks[]?.command // ""; test("precompact-reground")))` +
   `  and ((.hooks.SessionStart // []) | any(.[]?.hooks[]?.command // ""; test("machine-people")))` +
-  `  and ((.hooks.SessionStart // []) | any(.[]?.hooks[]?.command // ""; test("person-files")))`;
+  `  and ((.hooks.SessionStart // []) | any(.[]?.hooks[]?.command // ""; test("person-files")))` +
+  `  and ((.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("fleet-activity")))` +
+  `  and ((.hooks.Stop // []) | any(.[]?.hooks[]?.command // ""; test("fleet-activity")))`;
 
 /**
  * Number of required keys enforced by SETTINGS_CHECK_JQ, derived from the

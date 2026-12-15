@@ -37,6 +37,15 @@ export interface SpawnRequestBody {
   // the newborn's identity file. When it names an identity on the same host,
   // a roleless request without `users` inherits that identity's `users:`.
   requested_by?: string;
+  // Set by a scheduled conversation's fire: its slug, and whether a sensor
+  // fired it. Goes into the machine's activity log as who created the agent.
+  scheduled?: ScheduledBy;
+}
+
+/** A scheduled conversation's fire, named in a new-agent request. */
+export interface ScheduledBy {
+  slug: string;
+  sensor?: boolean;
 }
 
 /**
@@ -70,6 +79,7 @@ export interface PendingBirth {
   name?: string;       // typed name (see SpawnRequestBody.name)
   project?: string;    // project slug (see SpawnRequestBody.project)
   requested_by?: string; // log-only (see SpawnRequestBody.requested_by)
+  scheduled?: ScheduledBy; // a scheduled conversation's fire (see SpawnRequestBody.scheduled)
 
   /**
    * Sweep-side decrypted SSH connection bag threaded down from `scanSpawnRequests`

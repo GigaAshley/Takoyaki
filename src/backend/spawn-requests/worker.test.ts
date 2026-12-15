@@ -41,6 +41,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
+  createdByOf,
   parseRequestBody,
   mapEndedEventToReason,
   processBirth,
@@ -211,6 +212,28 @@ describe("spawn-request worker", () => {
   // -------------------------------------------------------------------------
   // Parse-side tests
   // -------------------------------------------------------------------------
+
+  describe("who asked, for the activity log", () => {
+    it("a scheduled conversation's fire names itself, and its sensor", () => {
+      const ok = parseRequestBody("u", JSON.stringify({ roles: [], prompt: "p", task: null, requested_at: "2026-12-15T00:00:00Z", scheduled: { slug: "disk-filling-up", sensor: true } }));
+      expect(ok.ok && ok.body.scheduled).toEqual({ slug: "disk-filling-up", sensor: true });
+      expect(createdByOf({ scheduled: { slug: "disk-filling-up", sensor: true } })).toEqual({ scheduled: "disk-filling-up", sensor: true });
+      expect(createdByOf({ scheduled: { slug: "daily-box-check", sensor: false } })).toEqual({ scheduled: "daily-box-check" });
+    });
+
+    it("a malformed scheduled field is turned away", () => {
+      for (const scheduled of ["x", { slug: "../x" }, { slug: "ok", sensor: "yes" }, null]) {
+        const r = parseRequestBody("u", JSON.stringify({ roles: [], prompt: "p", task: null, requested_at: "2026-12-15T00:00:00Z", scheduled }));
+        expect(r.ok).toBe(false);
+      }
+    });
+
+    it("an agent's request names the agent; anything else is unknown", () => {
+      expect(createdByOf({ requested_by: "aqua" })).toEqual({ agent: "aqua" });
+      expect(createdByOf({ requested_by: "Some Tool v2" })).toBeUndefined();
+      expect(createdByOf({})).toBeUndefined();
+    });
+  });
 
   describe("parseRequestBody", () => {
     it("Test 1: valid extended body {roles, prompt} returns ok:true + SpawnRequestBody", () => {

@@ -107,7 +107,7 @@ describe("POST /identities/:key/project", () => {
   it("clears with null", async () => {
     const r = await call(server, "/identities/alpha/project", { hostId: 5, project: null });
     expect(r.status).toBe(200);
-    expect(submitFrontDoor).toHaveBeenCalledWith(conn, "agent-project", { name: "alpha", project: null, asker: null }, expect.anything());
+    expect(submitFrontDoor).toHaveBeenCalledWith(conn, "agent-project", { name: "alpha", project: null, asker: "riley" }, expect.anything());
     expect(publishSessionProjectChanged).toHaveBeenCalledWith("alpha", 5, null);
   });
 

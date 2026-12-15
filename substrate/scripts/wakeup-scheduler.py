@@ -1804,6 +1804,13 @@ def _spawn_body(spec, sensor_fire=None, sensor_broken_prompt=None, sensor_trippe
                  if spec.get("name") else None),
         "requested_at": fired_at,
     }
+    # Which scheduled conversation fired, and whether a sensor fired it: the machine's activity
+    # log records it as who created the newborn. The fire-time check the sensor-broken and
+    # sensor-tripped agents get counts as the sensor's.
+    # Only a slug the server accepts: a malformed field would turn the whole fire away.
+    if re.match(r"^[A-Za-z0-9._-]{1,80}$", spec.get("_slug") or ""):
+        body["scheduled"] = {"slug": spec["_slug"],
+                             "sensor": sensor_fire is not None or bool(sensor_note)}
     # Spec-provided user tag — carries the spec's `users` field into the
     # spawn-request body so the backend birth path emits it as the newborn's
     # frontmatter `users:` key (news-watcher-riley-email → users:["riley"] →

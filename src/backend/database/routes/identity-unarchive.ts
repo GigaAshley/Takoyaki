@@ -31,7 +31,7 @@ import type { Request, Response } from "express";
 import { AuthManager } from "../../utils/auth-manager.js";
 import { IDENTITY_KEY_RE } from "../../claude-session/identity-artifact-reader.js";
 import { requestIdFrom } from "../../fleet-change/front-door.js";
-import { answerFromFrontDoor, parseHostId, unarchiveAnswer } from "../../fleet-change/front-door-route.js";
+import { answerFromFrontDoor, askerNameOrNull, parseHostId, unarchiveAnswer } from "../../fleet-change/front-door-route.js";
 
 const router = express.Router();
 const authManager = AuthManager.getInstance();
@@ -55,7 +55,8 @@ router.post("/:key/unarchive", authenticateJWT, async (req: Request, res: Respon
     hostId,
     userId,
     kind: "agent-unarchive",
-    args: { name: key },
+    // asker: who brought it back, for the machine's activity log.
+    args: { name: key, asker: await askerNameOrNull(userId) },
     requestId: requestIdFrom(body.requestId),
     operation: "identity_unarchive_request",
     answer: unarchiveAnswer,

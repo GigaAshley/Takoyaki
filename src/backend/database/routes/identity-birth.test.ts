@@ -1767,10 +1767,11 @@ describe("throttle integration", () => {
 
 describe("Phase 129: auto-tag on multi-user hosts", () => {
   // Test A: single-user host → creatorUsername NOT passed to birthIdentity,
-  // no auto-tag. isHostMultiUser returns false; getUsernameForUserId is NOT
-  // called (efficiency invariant — skip the round-trip on single-user hosts).
-  it("Test A: single-user host → creatorUsername undefined, getUsernameForUserId skipped", async () => {
+  // no auto-tag. isHostMultiUser returns false; the username is looked up
+  // only for the machine's activity log (createdBy), never as a users: tag.
+  it("Test A: single-user host → creatorUsername undefined, username only for the activity log", async () => {
     mockIsHostMultiUser.mockResolvedValue(false);
+    mockGetUsernameForUserId.mockResolvedValue("alice");
 
     let capturedOpts: unknown;
     mockBirthIdentity.mockImplementation(
@@ -1783,11 +1784,20 @@ describe("Phase 129: auto-tag on multi-user hosts", () => {
 
     expect(result.status).toBe(200);
     expect(mockIsHostMultiUser).toHaveBeenCalledWith(VALID_BODY.hostId);
-    // Efficiency: no lookup on single-user hosts.
-    expect(mockGetUsernameForUserId).not.toHaveBeenCalled();
+    expect(mockGetUsernameForUserId).toHaveBeenCalledTimes(1);
 
     const o = capturedOpts as Record<string, unknown>;
     expect(o.creatorUsername).toBeUndefined();
+    expect(o.createdBy).toEqual({ user: "alice" });
+  });
+
+  it("a failed username lookup still records the birth for the activity log, unnamed", async () => {
+    mockIsHostMultiUser.mockResolvedValue(false);
+    mockGetUsernameForUserId.mockRejectedValue(new Error("db busy"));
+    const result = await httpPost(port, "/identities/birth", VALID_BODY);
+    expect(result.status).toBe(200);
+    const o = mockBirthIdentity.mock.calls[0][0] as Record<string, unknown>;
+    expect(o.createdBy).toEqual({ user: null });
   });
 
   // Test B: multi-user host + valid getUsernameForUserId → creatorUsername
@@ -2021,13 +2031,14 @@ describe("roleless birth visibility", () => {
     expect(warnCall).toBeDefined();
   });
 
-  it("birth WITH a role on a single-user host is unchanged (no tag, no lookup)", async () => {
+  it("birth WITH a role on a single-user host is unchanged (no tag; the lookup is only for the activity log)", async () => {
     mockIsHostMultiUser.mockResolvedValue(false);
     const result = await httpPost(port, "/identities/birth", VALID_BODY);
     expect(result.status).toBe(200);
-    expect(mockGetUsernameForUserId).not.toHaveBeenCalled();
+    expect(mockGetUsernameForUserId).toHaveBeenCalledTimes(1);
     const o = mockBirthIdentity.mock.calls[0][0] as Record<string, unknown>;
     expect(o.creatorUsername).toBeUndefined();
+    expect(o.createdBy).toEqual({ user: null });
   });
 });
 

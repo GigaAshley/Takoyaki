@@ -114,6 +114,7 @@ export function createDirectBirthServices(deps: DirectRouteDeps) {
           ...(b.name !== undefined ? { name: b.name } : {}),
           ...(b.project !== undefined ? { project: b.project } : {}),
           ...(b.requested_by !== undefined ? { requested_by: b.requested_by } : {}),
+          ...(b.scheduled !== undefined ? { scheduled: b.scheduled } : {}),
           direct: true,
         }),
       );

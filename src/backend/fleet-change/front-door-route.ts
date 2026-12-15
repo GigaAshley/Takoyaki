@@ -20,6 +20,19 @@ import {
 import { untellIfUndelivered } from "./change-notices.js";
 
 /**
+ * The caller's username, or null when it can't be looked up — for changes that only record who
+ * asked (the machine's activity log), so a failed lookup never stops the change.
+ */
+export async function askerNameOrNull(userId: string | undefined): Promise<string | null> {
+  if (!userId) return null;
+  try {
+    return await getUsernameForUserId(userId);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Who a change's visibility checks are for: the caller's username. When it can't be looked
  * up, null (no gate) on a machine only one person uses; on a machine several people share
  * that would let a write past projects hidden from them, so it's refused instead.

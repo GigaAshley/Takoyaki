@@ -31,7 +31,7 @@ import { AuthManager } from "../../utils/auth-manager.js";
 import { resolveHostById } from "../../ssh/host-resolver.js";
 import { ROLE_NAME_PATTERN } from "../../utils/role-name-pattern.js";
 import { requestIdFrom } from "../../fleet-change/front-door.js";
-import { answerFromFrontDoor, parseHostId } from "../../fleet-change/front-door-route.js";
+import { answerFromFrontDoor, askerNameOrNull, parseHostId } from "../../fleet-change/front-door-route.js";
 
 const router = express.Router();
 const authManager = AuthManager.getInstance();
@@ -100,7 +100,8 @@ router.post("/:name/archive", authenticateJWT, async (req: Request, res: Respons
     hostId,
     userId,
     kind: "role-archive",
-    args: { name, expected: { agents } },
+    // asker: who archived it, for the machine's activity log (its agents go with it).
+    args: { name, expected: { agents }, asker: await askerNameOrNull(userId) },
     requestId: requestIdFrom(body.requestId),
     operation: "role_archive_request",
   });
