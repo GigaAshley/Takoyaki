@@ -238,6 +238,12 @@ describe("zoho-calendar: changes keep what's there", () => {
     expect(t.z.calls.find((c) => c.method === "GET" && decodeURIComponent(c.url.pathname).endsWith(EV))!.headers.Accept).toBe("application/json+large");
   });
 
+  it("adds and removes groups on an existing event", async () => {
+    const t = setup({ routes: { [`GET /api/v1/calendars/${CAL}/events/${EV}`]: () => ({ json: { events: [event(EV, { group_attendees: [{ zid: 111 }] })] } }) } });
+    okResult(await t.call({ action: "update_event", calendar: CAL, event: EV, add_groups: ["222"], remove_groups: ["111"] }));
+    expect(sentData(t.z.calls.at(-1)!).group_attendees).toEqual([{ zid: 222 }]);
+  });
+
   it("says when someone changed it meanwhile", async () => {
     const t = setup({ routes: { [`PUT /api/v1/calendars/${CAL}/events/${EV}`]: () => ({ status: 409, json: { error: [{ error_code: "CONFLICT" }] } }) } });
     expect(failed(await t.call({ action: "update_event", calendar: CAL, event: EV, title: "x" })).code).toBe("changed_meanwhile");

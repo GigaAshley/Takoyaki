@@ -386,7 +386,11 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
       if (!when) return fail("zoho_unavailable", "Zoho didn't give this event's times, so it can't be changed safely");
       const existingFiles = arr(current.attachments).map((a) => str(a.fileId)).filter(Boolean) as string[];
       const files = [...existingFiles, ...(fileId ? [fileId] : [])];
-      const groups = arr(current.group_attendees).map((g) => ({ zid: Number(g.zid) })).filter((g) => Number.isFinite(g.zid));
+      const droppedGroups = new Set((input.remove_groups ?? []).map(Number));
+      const groups = [
+        ...arr(current.group_attendees).map((g) => ({ zid: Number(g.zid) })),
+        ...(input.add_groups ?? []).map((g) => ({ zid: Number(g) })),
+      ].filter((g, i, all) => Number.isFinite(g.zid) && !droppedGroups.has(g.zid) && all.findIndex((x) => x.zid === g.zid) === i);
       const eventdata: Raw = {
         title: str(current.title) ?? "",
         ...when,
@@ -407,7 +411,7 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
         etag: Number(current.etag),
         ...(input.occurrence ? { recurrenceid: input.occurrence } : {}),
         ...(input.occurrence || input.apply_to ? { recurrence_edittype: EDIT_TYPE[input.apply_to ?? (input.occurrence ? "this" : "all")] } : {}),
-        notify_attendee: attendees.length ? (input.notify === false ? 0 : 1) : 0,
+        notify_attendee: attendees.length || groups.length ? (input.notify === false ? 0 : 1) : 0,
       };
       try {
         const body = await m.api.call({

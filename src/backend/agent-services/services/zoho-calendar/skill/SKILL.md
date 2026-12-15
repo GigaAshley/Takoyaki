@@ -51,7 +51,7 @@ An event: `id, calendar, title, start, end, all_day, repeat, occurrence, locatio
 | Action | Fields |
 | --- | --- |
 | `create_event` | `title`, `start` + `end` (or `start_date` [+ `end_date`] for all day), `time_zone`, `calendar`, `repeat`, `location`, `description`, `link`, `reminders`, `free`, `private`, `color`, `meeting` (add a Zoho Meeting link), `attendees`, `groups`, `notify` |
-| `update_event` | `calendar`, `event`, any of the above, `add_attendees`, `remove_attendees`; for a repeating event `occurrence` and `apply_to` (`this`, `this_and_following`, `all`) |
+| `update_event` | `calendar`, `event`, any of the above, `add_attendees`, `remove_attendees`, `add_groups`, `remove_groups`; for a repeating event `occurrence` and `apply_to` (`this`, `this_and_following`, `all`) |
 | `move_event` | `calendar`, `event`, `to_calendar` |
 | `delete_event` | `calendar`, `event`, `occurrence`, `apply_to` — only events the person organised, and only when deleting is on |
 | `create_calendar` | `name`, `color`, `description`, `reminders`, `in_free_busy` |

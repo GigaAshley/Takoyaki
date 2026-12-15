@@ -78,6 +78,8 @@ export const zohoCalendarInput = z.discriminatedUnion("action", [
     ...eventFields,
     add_attendees: attendees.optional(),
     remove_attendees: z.array(address).max(100).optional(),
+    add_groups: z.array(z.string().regex(/^\d{1,30}$/)).max(20).optional(),
+    remove_groups: z.array(z.string().regex(/^\d{1,30}$/)).max(20).optional(),
     notify: z.boolean().optional(),
   }),
   z.strictObject({ action: z.literal("move_event"), calendar: calId, event: eventId, to_calendar: calId }),
