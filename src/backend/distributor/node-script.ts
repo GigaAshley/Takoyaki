@@ -340,14 +340,20 @@ rm -f "$TB"
 # else from node's own loader error. Official arm64 builds link libatomic.so.1,
 # which stock Ubuntu cloud images don't ship.
 missing_libs() {
-  m="$(ldd "$1/bin/node" 2>/dev/null | awk '/not found/ {print $1}')"
+  local m
+  # Only "<lib> => not found" lines: a present-but-too-old library is also
+  # "not found" (a version line naming node itself), and no package fixes that.
+  m="$(ldd "$1/bin/node" 2>/dev/null | awk '$2 == "=>" && $3 == "not" {print $1}')"
   [ -n "$m" ] || m="$("$1/bin/node" --version 2>&1 | sed -n 's/.*error while loading shared libraries: \\([^:]*\\):.*/\\1/p')"
   [ -n "$m" ] && printf '%s\\n' "$m" | sort -u | tr '\\n' ' ' | sed 's/ *$//'
 }
 # Install the system packages behind the libraries in $1 when this user is
 # root or a passwordless sudoer (the sweep's SSH user normally is). Sets LIBNOTE
-# on success, LIBWHY on failure.
+# on success, LIBWHY on failure. Worst case ~5 minutes (lock waits of 60s, an
+# update capped at 120s), so it only starts while that still fits the run's
+# ${NODE_INSTALL_TIMEOUT_S}s ceiling — being killed mid-dpkg would be worse than a retry.
 install_libs() {
+  local PM PKGS SUDO TO APT LOCK l p
   if command -v apt-get >/dev/null 2>&1; then PM=apt
   elif command -v dnf >/dev/null 2>&1; then PM=dnf
   else LIBWHY="no apt-get or dnf to install it with"; return 1; fi
@@ -363,13 +369,19 @@ install_libs() {
   if [ "$(id -u)" = 0 ]; then SUDO=""
   elif sudo -n true 2>/dev/null; then SUDO="sudo -n"
   else LIBWHY="no root or passwordless sudo to install$PKGS"; return 1; fi
+  if [ "$SECONDS" -gt $((${NODE_INSTALL_TIMEOUT_S} - 360)) ]; then
+    LIBWHY="not enough time left this run to install$PKGS, next retry will"; return 1
+  fi
+  TO=""; command -v timeout >/dev/null 2>&1 && TO="timeout 240"
   echo "installing$PKGS so node can load $1" >>"$LOG"
   if [ "$PM" = apt ]; then
     APT="$SUDO env DEBIAN_FRONTEND=noninteractive apt-get"
-    $APT install -y -q -o DPkg::Lock::Timeout=300 --no-install-recommends $PKGS >>"$LOG" 2>&1 ||
-      { $APT update -q >>"$LOG" 2>&1; $APT install -y -q -o DPkg::Lock::Timeout=300 --no-install-recommends $PKGS >>"$LOG" 2>&1; }
+    LOCK="-o DPkg::Lock::Timeout=60"
+    $APT install -y -q $LOCK --no-install-recommends $PKGS >>"$LOG" 2>&1 ||
+      { $SUDO \${TO:+timeout 120} env DEBIAN_FRONTEND=noninteractive apt-get update -q $LOCK >>"$LOG" 2>&1
+        $APT install -y -q $LOCK --no-install-recommends $PKGS >>"$LOG" 2>&1; }
   else
-    $SUDO dnf install -y -q $PKGS >>"$LOG" 2>&1
+    $SUDO $TO dnf install -y -q $PKGS >>"$LOG" 2>&1
   fi || { LIBWHY="installing$PKGS failed: $(tail -n 3 "$LOG" 2>/dev/null)"; return 1; }
   LIBNOTE=" (installed$PKGS so it could run)"
 }
@@ -383,7 +395,7 @@ if ! reports_pin "$STAGE"; then
     MISSING="$(missing_libs "$STAGE")"
     rm -rf "$STAGE"
     if [ -n "$MISSING" ]; then
-      emit "action=failed wanted=$PIN found=$FOUND reason=missing-library detail=node needs $(clean "$MISSING" | sed 's/ /, /g'), not installed on this host: $(clean "\${LIBWHY:-still missing after installing its package}")"
+      emit "action=failed wanted=$PIN found=$FOUND reason=missing-library detail=node needs $(clean "$MISSING" | sed 's/ /, /g'), not installed on this host$LIBNOTE: $(clean "\${LIBWHY:-no package tried for it}")"
     fi
     emit "action=failed wanted=$PIN found=$FOUND reason=verify-failed detail=unpacked node does not report v$PIN$LIBNOTE, it printed: $(clean "\${SAYS:-nothing}")"
   fi

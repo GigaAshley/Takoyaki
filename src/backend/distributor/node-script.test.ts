@@ -259,9 +259,9 @@ describe("node reconcile script", () => {
       expect(r).toMatchObject({ action: "installed" });
       expect(r?.detail).toContain("installed libatomic1");
       expect(fs.readFileSync(aptCalls(), "utf-8").trim().split("\n")).toEqual([
-        "install -y -q -o DPkg::Lock::Timeout=300 --no-install-recommends libatomic1",
-        "update -q",
-        "install -y -q -o DPkg::Lock::Timeout=300 --no-install-recommends libatomic1",
+        "install -y -q -o DPkg::Lock::Timeout=60 --no-install-recommends libatomic1",
+        "update -q -o DPkg::Lock::Timeout=60",
+        "install -y -q -o DPkg::Lock::Timeout=60 --no-install-recommends libatomic1",
       ]);
       expect(runNode()).toBe("v2.0.0");
     });
@@ -289,6 +289,29 @@ describe("node reconcile script", () => {
       const r = run(["2.0.0"]).result;
       expect(r).toMatchObject({ action: "failed", reason: "missing-library" });
       expect(r?.detail).toContain("no known package for libfoo.so.9");
+      expect(fs.existsSync(aptCalls())).toBe(false);
+    });
+
+    it("treats a too-old library as a verify failure, not a missing one", () => {
+      const err = "node: /lib/libstdc++.so.6: version 'GLIBCXX_3.4.26' not found (required by node)";
+      publish("2.0.0", { nodeBody: `echo "${err}" >&2; exit 1` });
+      writeExec(
+        path.join(fakeBin, "ldd"),
+        `#!/bin/bash\n[ "$1" = "--version" ] && { echo "ldd (GNU libc) 2.39"; exit 0; }\necho "$1: /lib/libstdc++.so.6: version 'GLIBCXX_3.4.26' not found (required by $1)"\necho "\tlibc.so.6 => /lib/libc.so.6 (0x0)"\n`,
+      );
+      fakeApt();
+      const r = run(["2.0.0"]).result;
+      expect(r).toMatchObject({ action: "failed", reason: "verify-failed" });
+      expect(r?.detail).toContain("GLIBCXX_3.4.26");
+      expect(fs.existsSync(aptCalls())).toBe(false);
+    });
+
+    it("doesn't start a package install too late in the run", () => {
+      arm64Host();
+      fakeApt();
+      const r = run(["2.0.0"], { SECONDS: "800" }).result;
+      expect(r).toMatchObject({ action: "failed", reason: "missing-library" });
+      expect(r?.detail).toContain("not enough time left");
       expect(fs.existsSync(aptCalls())).toBe(false);
     });
 
