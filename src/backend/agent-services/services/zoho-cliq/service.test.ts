@@ -33,6 +33,10 @@ interface Call {
 }
 type Answer = { status?: number; json?: unknown; bytes?: Buffer; headers?: Record<string, string> };
 
+const DIRECTORY = [
+  { id: "100", email_id: "pat@org.example" },
+  { id: "101", email_id: "ann@org.example" },
+];
 const members = (...emails: string[]) => ({ members: emails.map((e, i) => ({ user_id: String(100 + i), email_id: e, name: e.split("@")[0] })) });
 
 function standIn(overrides: Record<string, (c: Call) => Answer> = {}) {
@@ -66,10 +70,15 @@ function standIn(overrides: Record<string, (c: Call) => Answer> = {}) {
     "GET /api/v2/users/ann%40org.example": () => ({ json: { data: { id: "101", email_id: "ann@org.example" } } }),
     "GET /api/v2/users/101": () => ({ json: { data: { id: "101", email_id: "ann@org.example" } } }),
     "GET /api/v2/users/900": () => ({ json: { data: { id: "900", email_id: "sam@client.example" } } }),
-    "GET /api/v2/users": (c) => ({ json: { data: c.url.searchParams.get("user_ids") === "ann@org.example" ? [{ id: "101", email_id: "ann@org.example" }] : [] } }),
+    // The organisation's own people (guests aren't here).
+    "GET /api/v2/users": (c) => {
+      const want = (c.url.searchParams.get("user_ids") ?? "").split(",").filter(Boolean);
+      const hits = DIRECTORY.filter((u) => want.length === 0 || want.includes(u.id) || want.includes(u.email_id));
+      return { json: { data: hits } };
+    },
     "POST /api/v2/buddies/ann%40org.example/message": () => ({ json: { message_id: "m3" } }),
     "POST /api/v3/channels": () => ({ json: { data: { channel_id: "O99", chat_id: "CT_99_1", name: "launch" } } }),
-    [`GET /api/v3/channels/${CHANNEL}`]: () => ({ json: { data: { channel_id: CHANNEL, level: "organization" } } }),
+    [`GET /api/v3/channels/${CHANNEL}`]: () => ({ json: { data: { channel_id: CHANNEL, chat_id: CHAT, level: "organization" } } }),
     [`GET /api/v3/channels/${EXTCHANNEL}`]: () => ({ json: { data: { channel_id: EXTCHANNEL, level: "external" } } }),
     [`POST /api/v3/channels/${CHANNEL}/members`]: () => ({ json: { data: [{ email_id: "ann@org.example" }] } }),
     [`PUT /api/v3/channels/${CHANNEL}/members/me`]: () => ({ json: {} }),
@@ -271,6 +280,29 @@ describe("zoho-cliq: nothing reaches outside the organisation", () => {
     expect(failed(await t.call({ action: "join_channel", channel: EXTCHANNEL })).code).toBe("outside_recipients");
     okResult(await t.call({ action: "add_members", channel: CHANNEL, members: ["ann@org.example"] }));
     expect(bodyOf(t.z.calls.at(-1)!)).toMatchObject({ invite_other_org_user: false, send_invite_mail: false });
+  });
+});
+
+describe("zoho-cliq: guests, external channels, and adding people", () => {
+  it("refuses a chat with a guest, even one with an inside address", async () => {
+    const t = setup({ routes: { [`GET /api/v3/chats/${CHAT}/members`]: () => ({ json: { members: [{ user_id: "100", email_id: "pat@org.example" }, { user_id: "555", email_id: "guest@org.example" }] } }) } });
+    const r = failed(await t.call({ action: "post", chat: CHAT, text: "hi" }));
+    expect(r.code).toBe("outside_recipients");
+    expect(r.details?.outside).toEqual(["guest@org.example"]);
+    expect(failed(await t.call({ action: "post", to: "guest@org.example", text: "hi" })).code).toBe("outside_recipients");
+    expect(writes(t.z.calls)).toEqual([]);
+  });
+
+  it("refuses an external channel even when everyone in it now is inside", async () => {
+    const t = setup({ routes: { [`GET /api/v3/chats/${CHAT}`]: () => ({ json: { data: { chat_id: CHAT, chat_type: "channel", channel_id: EXTCHANNEL } } }) } });
+    expect(failed(await t.call({ action: "post", chat: CHAT, text: "hi" })).code).toBe("outside_recipients");
+    expect(writes(t.z.calls)).toEqual([]);
+  });
+
+  it("won't add anyone to a channel that has outsiders in it", async () => {
+    const t = setup({ routes: { [`GET /api/v3/channels/${CHANNEL}`]: () => ({ json: { data: { channel_id: CHANNEL, chat_id: OUTCHAT, level: "organization" } } }) } });
+    expect(failed(await t.call({ action: "add_members", channel: CHANNEL, members: ["ann@org.example"] })).code).toBe("outside_recipients");
+    expect(writes(t.z.calls)).toEqual([]);
   });
 });
 

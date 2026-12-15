@@ -22,8 +22,8 @@ import { ZohoError, type CliqApi } from "./cliq-api.js";
 
 /** The most a file may be, either way. */
 export const MAX_FILE_BYTES = 250 * 1024 * 1024;
-/** Chats bigger than this can't be checked member by member, so they're refused for posting. */
-const MAX_CHECKED_MEMBERS = 5000;
+/** Chats bigger than this can't be checked member by member (within Cliq's rate limits), so they're refused for posting. */
+const MAX_CHECKED_MEMBERS = 1000;
 
 export interface CliqCtx {
   api: CliqApi;
@@ -288,8 +288,44 @@ async function insideChat(m: CliqCtx, chat: string, seen = new Set<string>()): P
       inside_domains: [...m.insideDomains],
     });
   }
+  // Guests can have any address: everyone must also be one of the
+  // organisation's own people in Cliq's directory.
+  const known = await orgPeople(m, members.list.map((x) => x.id ?? ""));
+  const guests = members.list.filter((x) => !x.id || !known.has(x.id)).map((x) => x.address ?? x.name ?? x.id ?? "someone");
+  if (guests.length > 0) {
+    return fail("outside_recipients", "that chat has guests or people from another organisation; nothing was sent", { chat, outside: guests.slice(0, 20) });
+  }
+  // A channel's own kind: an external channel is outside even with only insiders in it now.
+  const channel = str(info.channel_id);
+  if (kind === "channel" && channel) {
+    const out = await externalChannel(m, channel);
+    if (out) return out;
+  }
   const parent = str(info.parent_chat_id);
   return parent ? insideChat(m, parent, seen) : null;
+}
+
+/** The ids among these that are the organisation's own people (not guests). */
+async function orgPeople(m: CliqCtx, ids: string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  const wanted = [...new Set(ids.filter(Boolean))];
+  for (let i = 0; i < wanted.length; i += 25) {
+    const batch = wanted.slice(i, i + 25);
+    const body = await m.api.call({ v: 2, method: "GET", path: "/users", query: { user_ids: batch.join(","), user_type: "org_user", limit: 100 } });
+    for (const x of list(body, "data", "users")) {
+      for (const k of [str(x.id), str(x.zuid), str(x.user_id)]) if (k && batch.includes(k)) found.add(k);
+    }
+  }
+  return found;
+}
+
+/** Null unless the channel is an external one. */
+async function externalChannel(m: CliqCtx, channel: string): Promise<Outcome | null> {
+  const ch = await m.api.call({ v: 3, method: "GET", path: `/channels/${channel}` });
+  const c = ((ch.data as Raw | undefined) ?? ch) as Raw;
+  return str(c.level) === "external" || channel.startsWith("E")
+    ? fail("outside_recipients", "that's an external channel; agents stay inside the organisation", { channel })
+    : null;
 }
 
 /** A colleague named by address or id: their id and address, if they're inside. */
@@ -314,13 +350,18 @@ async function insidePerson(m: CliqCtx, ref: string): Promise<{ ok: true; id: st
       }),
     };
   }
-  if (!id) {
-    // Their Cliq id, for actions that only take ids.
-    const body = await m.api.call({ v: 2, method: "GET", path: "/users", query: { user_ids: address } }).catch(() => ({}) as Raw);
-    const hit = list(body as Raw, "data", "users")[0];
-    id = hit ? (str(hit.id) ?? str(hit.zuid)) : null;
+  // One of the organisation's own people (a guest can have any address).
+  const body = await m.api.call({ v: 2, method: "GET", path: "/users", query: { user_ids: id ?? address, user_type: "org_user" } });
+  const hit = list(body, "data", "users").find((x) => [str(x.id), str(x.zuid)].includes(id) || plainAddress(str(x.email_id) ?? "") === address);
+  if (!hit) {
+    return {
+      ok: false,
+      out: fail("outside_recipients", "that person isn't one of the organisation's own people in Cliq (a guest, or from elsewhere); nothing was changed", {
+        outside: [address],
+      }),
+    };
   }
-  return { ok: true, id, address };
+  return { ok: true, id: id ?? str(hit.id) ?? str(hit.zuid), address };
 }
 
 // ── the hourly posting limit ────────────────────────────────────────────
@@ -497,9 +538,8 @@ export async function workAction(m: CliqCtx, input: ZohoCliqInput, sentName: str
       return done({ chat: str(c.chat_id), title: str(c.name) ?? input.title });
     }
     case "join_channel": {
-      const ch = await m.api.call({ v: 3, method: "GET", path: `/channels/${input.channel}` });
-      const c = ((ch.data as Raw | undefined) ?? ch) as Raw;
-      if (str(c.level) === "external") return fail("outside_recipients", "that's an external channel; agents stay inside the organisation", { channel: input.channel });
+      const out = await externalChannel(m, input.channel);
+      if (out) return out;
       await m.api.call({ v: 3, method: "PUT", path: `/channels/${input.channel}/members/me` });
       return done({ joined: input.channel });
     }
@@ -514,9 +554,16 @@ export async function workAction(m: CliqCtx, input: ZohoCliqInput, sentName: str
       if (members.ok === false) return members.out;
       if (input.channel) {
         if (adding) {
+          // Bringing someone in shows them the channel: it must be all inside.
           const ch = await m.api.call({ v: 3, method: "GET", path: `/channels/${input.channel}` });
           const c = ((ch.data as Raw | undefined) ?? ch) as Raw;
-          if (str(c.level) === "external") return fail("outside_recipients", "that's an external channel; agents stay inside the organisation", { channel: input.channel });
+          if (str(c.level) === "external" || input.channel.startsWith("E")) {
+            return fail("outside_recipients", "that's an external channel; agents stay inside the organisation", { channel: input.channel });
+          }
+          const chat = str(c.chat_id);
+          if (!chat) return fail("zoho_unavailable", "Zoho didn't say which chat this channel is, so its members couldn't be checked");
+          const out = await insideChat(m, chat);
+          if (out) return out;
         }
         const body = await m.api.call({
           v: 3,
