@@ -22,7 +22,8 @@ Services today: `agent-phone` (Twilio calls), `image-gen` (OpenAI; the model
 is chosen under Admin → Models), `stt` (speech to text, with its own provider),
 `postgres-query` (read-only SQL against one Postgres database), `zoho-mail`
 (the person's own Zoho mailbox, by level), `zoho-workdrive` (the person's own
-Zoho WorkDrive, by level), `zoho-cliq` (the person's own Zoho Cliq, by level). Admins run
+Zoho WorkDrive, by level), `zoho-cliq` (the person's own Zoho Cliq, by level),
+`zoho-calendar` (the person's own Zoho Calendar, by level). Admins run
 them from **Admin → Services**: keys, settings, which machines may use each
 one, usage and errors (`admin/`).
 

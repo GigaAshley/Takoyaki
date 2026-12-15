@@ -1,0 +1,310 @@
+/**
+ * zoho-calendar against a stand-in Zoho Calendar: the three levels and what
+ * each asks Zoho for, outsiders only at Work anywhere, deleting only when
+ * switched on and only the person's own events, never a public calendar,
+ * whole-event changes that keep what's there, times, regions, and that
+ * nothing from a calendar reaches the log.
+ */
+
+import { describe, it, expect, vi } from "vitest";
+
+vi.mock("../../../utils/logger.js", () => {
+  const stub = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), success: vi.fn() };
+  return { systemLogger: stub, sshLogger: stub, databaseLogger: stub, authLogger: stub };
+});
+vi.mock("../../../utils/person-time-zone.js", () => ({ getPersonTimeZone: vi.fn() }));
+
+import { createZohoCalendarService } from "./service.js";
+import { zohoCalendarInput, actionLevel } from "./input.js";
+import { readZohoTime, zohoUtc } from "./calendar.js";
+import { fail, type ServiceContext, type ServiceResult } from "../../engine/types.js";
+import type { RequestInitLike, ResponseLike } from "./calendar-api.js";
+
+const CAL = "1683be4ab6c74d2ab02e6450a0b34d4a";
+const EV = "05bc508fac974ba4b99f56390137bcb4@zoho.com";
+const OUTEV = "0355da9f49884db8bef8c8f22c976dfc@zoho.com";
+const NOTMINE = "aaaa508fac974ba4b99f56390137bcb4@zoho.com";
+const LEVEL_ORDER = ["read", "work_inside", "work_anywhere"];
+
+interface Call {
+  method: string;
+  url: URL;
+  headers: Record<string, string>;
+}
+type Answer = { status?: number; json?: unknown };
+
+const event = (uid: string, extra: Record<string, unknown> = {}) => ({
+  uid,
+  caluid: CAL,
+  title: "Planning",
+  description: "Agenda: budget",
+  location: "Room 4",
+  isallday: false,
+  dateandtime: { timezone: "America/New_York", start: "20261218T150000-0500", end: "20261218T153000-0500" },
+  organizer: "pat@org.example",
+  role: "organizer",
+  attendees: [
+    { email: "pat@org.example", status: "ACCEPTED", attendance: 1 },
+    { email: "ann@org.example", status: "NEEDS-ACTION", attendance: 2 },
+  ],
+  reminders: [{ action: "popup", minutes: "-10" }],
+  etag: 1500358633876,
+  ...extra,
+});
+
+function standIn(overrides: Record<string, (c: Call) => Answer> = {}) {
+  const calls: Call[] = [];
+  const routes: Record<string, (c: Call) => Answer> = {
+    "GET /api/v1/calendars": () => ({ json: { calendars: [{ uid: CAL, name: "Pat", privilege: "owner", isdefault: true }] } }),
+    [`GET /api/v1/calendars/${CAL}/events`]: () => ({ json: { events: [event(EV)] } }),
+    [`GET /api/v1/calendars/${CAL}/events/${EV}`]: () => ({ json: { events: [event(EV)] } }),
+    [`GET /api/v1/calendars/${CAL}/events/${OUTEV}`]: () => ({
+      json: { events: [event(OUTEV, { attendees: [{ email: "pat@org.example" }, { email: "sam@client.example" }] })] },
+    }),
+    [`GET /api/v1/calendars/${CAL}/events/${NOTMINE}`]: () => ({ json: { events: [event(NOTMINE, { organizer: "ann@org.example", role: "participant" })] } }),
+    [`POST /api/v1/calendars/${CAL}/events`]: (c) => ({ json: { events: [{ ...event("new@zoho.com"), ...JSON.parse(c.url.searchParams.get("eventdata")!) }] } }),
+    [`PUT /api/v1/calendars/${CAL}/events/${EV}`]: () => ({ json: { events: [event(EV, { etag: 1500358633999 })] } }),
+    [`PUT /api/v1/calendars/${CAL}/events/${OUTEV}`]: () => ({ json: { events: [event(OUTEV)] } }),
+    [`DELETE /api/v1/calendars/${CAL}/events/${EV}`]: () => ({ json: { events: [{ estatus: "deleted" }] } }),
+    "GET /api/v1/calendars/freebusy": () => ({
+      json: {
+        freebusy: [
+          { startTime: "20261218T200000Z", endTime: "20261218T203000Z", fbtype: "busy" },
+          { startTime: "20261230T200000Z", endTime: "20261230T203000Z", fbtype: "busy" },
+        ],
+      },
+    }),
+    "POST /api/v1/calendars": (c) => ({ json: { calendars: [{ uid: "newcal", name: JSON.parse(c.url.searchParams.get("calendarData")!).name }] } }),
+    [`PUT /api/v1/calendars/${CAL}`]: () => ({ json: { calendars: [{ uid: CAL }] } }),
+    "POST /api/v1/attachment": () => ({ json: { attachments: [{ fileId: "1669355207679000001" }] } }),
+    ...overrides,
+  };
+  const fetch = async (url: string, init: RequestInitLike): Promise<ResponseLike> => {
+    const u = new URL(url);
+    const c: Call = { method: init.method, url: u, headers: init.headers ?? {} };
+    calls.push(c);
+    const route = routes[`${init.method} ${decodeURIComponent(u.pathname)}`];
+    const a = route ? route(c) : { status: 404, json: { error: [{ error_code: "NOT_FOUND", message: "no route" }] } };
+    const status = a.status ?? 200;
+    const text = JSON.stringify(a.json ?? {});
+    return { status, ok: status < 400, text: async () => text };
+  };
+  return { fetch, calls };
+}
+
+function setup(opts: { level?: string; zone?: string | null; region?: string; settings?: Record<string, string>; routes?: Parameters<typeof standIn>[0] } = {}) {
+  const z = standIn(opts.routes);
+  const svc = createZohoCalendarService({ fetch: z.fetch, personTimeZone: async () => (opts.zone === undefined ? "America/New_York" : opts.zone) });
+  const rejected = vi.fn();
+  const level = opts.level ?? "work_inside";
+  const log = { info: vi.fn(), warn: vi.fn() };
+  const now = Date.UTC(2026, 11, 15, 15, 0, 0);
+  const ctx = (attachments: ServiceContext["attachments"] = {}): ServiceContext => ({
+    requestId: "r",
+    host: { id: "1", idNum: 1 },
+    attachments,
+    secrets: {},
+    settings: { allow_delete: "off", inside_domains: "", ...opts.settings },
+    userSecrets: {},
+    user: { id: "u1", username: "pat" },
+    account: {
+      level,
+      allowedLevel: level,
+      accessToken: "tok",
+      region: opts.region ?? "us",
+      accountsServer: "https://accounts.zoho.com",
+      apiDomain: null,
+      address: "pat@org.example",
+      require: (need: string) =>
+        LEVEL_ORDER.indexOf(need) <= LEVEL_ORDER.indexOf(level) ? null : (fail("not_allowed", "above their level") as ServiceResult<never>),
+      rejected,
+    },
+    log,
+    now: () => now,
+  });
+  const call = async (input: unknown, attachments: ServiceContext["attachments"] = {}) => svc.handle(zohoCalendarInput.parse(input), ctx(attachments));
+  return { z, svc, call, log, rejected };
+}
+
+const okResult = (r: ServiceResult) => {
+  if (r.ok !== true) throw new Error(`expected ok, got ${JSON.stringify(r)}`);
+  return r as { ok: true; result: Record<string, any> };
+};
+const failed = (r: ServiceResult) => {
+  if (r.ok !== false) throw new Error(`expected failure, got ${JSON.stringify(r)}`);
+  return r as { ok: false; code: string; message?: string; details?: Record<string, any> };
+};
+const writes = (calls: Call[]) => calls.filter((c) => c.method !== "GET");
+const sentData = (c: Call, key = "eventdata") => JSON.parse(c.url.searchParams.get(key)!);
+
+describe("zoho-calendar: levels and what Zoho is asked for", () => {
+  const svc = createZohoCalendarService({ fetch: standIn().fetch, personTimeZone: async () => null });
+  const [read, inside, anywhere] = svc.account!.levels;
+
+  it("has three levels; Read asks for nothing that changes anything", () => {
+    expect(svc.account!.levels.map((l) => l.value)).toEqual(LEVEL_ORDER);
+    expect(read.scopes.filter((s) => /CREATE|UPDATE|DELETE|ALL/.test(s))).toEqual([]);
+  });
+
+  it("both work levels ask for the same, so moving between them needs no reconnect", () => {
+    expect([...anywhere.scopes].sort()).toEqual([...inside.scopes].sort());
+    expect(inside.scopes).not.toContain("ZohoCalendar.calendar.DELETE");
+    expect(inside.scopes.filter((s) => /^ZohoCalendar\..*\.ALL$/.test(s))).toEqual([]);
+  });
+
+  it("refuses work at Read before asking Zoho, and reading changes nothing", async () => {
+    const t = setup({ level: "read" });
+    expect(failed(await t.call({ action: "create_event", title: "x", start: "2026-12-18T15:00:00Z", end: "2026-12-18T16:00:00Z" })).code).toBe("not_allowed");
+    expect(t.z.calls).toEqual([]);
+    okResult(await t.call({ action: "events", from: "2026-12-15T00:00:00Z", to: "2026-12-22T00:00:00Z" }));
+    okResult(await t.call({ action: "event", calendar: CAL, event: EV }));
+    expect(writes(t.z.calls)).toEqual([]);
+  });
+
+  it("every lookup is Read and everything else Work", () => {
+    const reads = ["me", "calendars", "events", "event", "occurrences", "search", "free_busy", "groups", "settings"];
+    for (const o of zohoCalendarInput.options) expect(actionLevel(o.shape.action.value)).toBe(reads.includes(o.shape.action.value) ? "read" : "work_inside");
+  });
+});
+
+describe("zoho-calendar: reading", () => {
+  it("shows times in the person's zone and pages through long ranges a month at a time", async () => {
+    const t = setup({ zone: "America/Los_Angeles" });
+    const r = okResult(await t.call({ action: "events", from: "2026-12-01T00:00:00Z", to: "2027-02-09T00:00:00Z" }));
+    expect(r.result.events[0]).toMatchObject({ id: EV, start: "2026-12-18T12:00:00-08:00", end: "2026-12-18T12:30:00-08:00", attendees: [{ address: "pat@org.example" }, { address: "ann@org.example", optional: true }] });
+    expect(t.z.calls.filter((c) => c.url.pathname.endsWith("/events")).length).toBe(3);
+    expect(failed(await t.call({ action: "events", from: "2026-01-01T00:00:00Z", to: "2027-06-01T00:00:00Z" })).code).toBe("bad_time");
+  });
+
+  it("keeps free/busy to the range asked", async () => {
+    const t = setup();
+    const r = okResult(await t.call({ action: "free_busy", person: "ann@org.example", from: "2026-12-18T00:00:00Z", to: "2026-12-19T00:00:00Z" }));
+    expect(r.result.busy).toEqual([{ from: "2026-12-18T15:00:00-05:00", to: "2026-12-18T15:30:00-05:00" }]);
+  });
+
+  it("reads Zoho's time forms", () => {
+    expect(readZohoTime("20221130T233000+0530")).toEqual({ ms: Date.parse("2022-11-30T18:00:00Z") });
+    expect(readZohoTime("20221130")).toEqual({ day: "2022-11-30" });
+    expect(zohoUtc(Date.parse("2026-12-18T20:00:00Z"))).toBe("20261218T200000Z");
+  });
+});
+
+describe("zoho-calendar: outsiders only at Work anywhere", () => {
+  it("won't invite outsiders at Work inside, and keeps invitees from forwarding", async () => {
+    const t = setup();
+    const base = { action: "create_event", title: "Review", start: "2026-12-18T15:00:00", end: "2026-12-18T15:30:00", time_zone: "America/New_York" };
+    const r = failed(await t.call({ ...base, attendees: [{ address: "sam@client.example" }] }));
+    expect(r.code).toBe("outside_recipients");
+    expect(writes(t.z.calls)).toEqual([]);
+    okResult(await t.call({ ...base, attendees: [{ address: "ann@org.example", optional: true }] }));
+    expect(sentData(t.z.calls.at(-1)!)).toMatchObject({
+      title: "Review",
+      dateandtime: { start: "20261218T200000Z", end: "20261218T203000Z", timezone: "America/New_York" },
+      attendees: [{ email: "ann@org.example", attendance: 2 }],
+      allowForwarding: false,
+      notify_attendee: 1,
+    });
+  });
+
+  it("leaves events that have outsiders alone at Work inside", async () => {
+    const t = setup();
+    expect(failed(await t.call({ action: "update_event", calendar: CAL, event: OUTEV, title: "x" })).code).toBe("outside_recipients");
+    expect(failed(await t.call({ action: "move_event", calendar: CAL, event: OUTEV, to_calendar: "other" })).code).toBe("outside_recipients");
+    expect(writes(t.z.calls)).toEqual([]);
+  });
+
+  it("allows them at Work anywhere", async () => {
+    const t = setup({ level: "work_anywhere" });
+    okResult(await t.call({ action: "update_event", calendar: CAL, event: OUTEV, title: "x" }));
+    okResult(await t.call({ action: "create_event", title: "Client call", start: "2026-12-18T15:00:00Z", end: "2026-12-18T15:30:00Z", attendees: [{ address: "sam@client.example" }] }));
+    expect(sentData(t.z.calls.at(-1)!).allowForwarding).toBeUndefined();
+  });
+});
+
+describe("zoho-calendar: changes keep what's there", () => {
+  it("sends the whole event back with its version, changing only what was asked", async () => {
+    const t = setup();
+    okResult(await t.call({ action: "update_event", calendar: CAL, event: EV, location: "Room 9", add_attendees: [{ address: "kim@org.example" }], remove_attendees: ["ann@org.example"] }));
+    const sent = sentData(t.z.calls.at(-1)!);
+    expect(sent).toMatchObject({
+      title: "Planning",
+      description: "Agenda: budget",
+      location: "Room 9",
+      dateandtime: { start: "20261218T200000Z", end: "20261218T203000Z", timezone: "America/New_York" },
+      reminders: [{ action: "popup", minutes: 10 }],
+      etag: 1500358633876,
+    });
+    expect(sent.attendees.map((a: { email: string }) => a.email)).toEqual(["pat@org.example", "kim@org.example"]);
+    expect(t.z.calls.find((c) => c.method === "GET" && decodeURIComponent(c.url.pathname).endsWith(EV))!.headers.Accept).toBe("application/json+large");
+  });
+
+  it("says when someone changed it meanwhile", async () => {
+    const t = setup({ routes: { [`PUT /api/v1/calendars/${CAL}/events/${EV}`]: () => ({ status: 409, json: { error: [{ error_code: "CONFLICT" }] } }) } });
+    expect(failed(await t.call({ action: "update_event", calendar: CAL, event: EV, title: "x" })).code).toBe("changed_meanwhile");
+  });
+
+  it("attaches a file sent with the request", async () => {
+    const t = setup();
+    okResult(
+      await t.call(
+        { action: "create_event", title: "Review", start: "2026-12-18T15:00:00Z", end: "2026-12-18T16:00:00Z", file: { slot: "file", name: "agenda.pdf" } },
+        { file: { filename: "file.pdf", ext: "pdf", bytes: Buffer.from("PDF") } },
+      ),
+    );
+    expect(sentData(t.z.calls.at(-1)!).attach).toEqual({ fileId: "1669355207679000001" });
+  });
+});
+
+describe("zoho-calendar: deleting, and never a public calendar", () => {
+  it("is off until an admin switches it on", async () => {
+    const t = setup();
+    expect(failed(await t.call({ action: "delete_event", calendar: CAL, event: EV })).code).toBe("not_allowed");
+    expect(t.z.calls).toEqual([]);
+  });
+
+  it("when on, deletes only events the person organised, with the version", async () => {
+    const t = setup({ settings: { allow_delete: "on" } });
+    expect(failed(await t.call({ action: "delete_event", calendar: CAL, event: NOTMINE })).code).toBe("not_allowed");
+    okResult(await t.call({ action: "delete_event", calendar: CAL, event: EV }));
+    const del = t.z.calls.at(-1)!;
+    expect(del.method).toBe("DELETE");
+    expect(del.headers.etag).toBe("1500358633876");
+    expect(sentData(del)).toMatchObject({ uid: EV, notify_attendee: 1 });
+  });
+
+  it("never sends public or private settings for a calendar, and has no way to delete one", async () => {
+    const t = setup();
+    okResult(await t.call({ action: "create_calendar", name: "Clinic", color: "#112233" }));
+    okResult(await t.call({ action: "update_calendar", calendar: CAL, name: "Clinic 2" }));
+    for (const c of writes(t.z.calls)) {
+      const data = sentData(c, "calendarData");
+      expect(data).not.toHaveProperty("public");
+      expect(data).not.toHaveProperty("private");
+    }
+    expect(() => zohoCalendarInput.parse({ action: "update_calendar", calendar: CAL, public: "view" })).toThrow();
+    expect(zohoCalendarInput.options.map((o) => o.shape.action.value)).not.toContain("delete_calendar");
+  });
+});
+
+describe("zoho-calendar: regions, failures and the log", () => {
+  it("talks only to the account's own region", async () => {
+    const t = setup({ region: "ca" });
+    okResult(await t.call({ action: "calendars" }));
+    expect(new Set(t.z.calls.map((c) => c.url.origin))).toEqual(new Set(["https://calendar.zohocloud.ca"]));
+    expect(failed(await setup({ region: "xx" }).call({ action: "calendars" })).code).toBe("zoho_unavailable");
+  });
+
+  it("drops a refused token", async () => {
+    const t = setup({ routes: { "GET /api/v1/calendars": () => ({ status: 401, json: { error: [{ error_code: "INVALID_OAUTHTOKEN" }] } }) } });
+    expect(failed(await t.call({ action: "calendars" })).code).toBe("zoho_refused");
+    expect(t.rejected).toHaveBeenCalled();
+  });
+
+  it("never logs titles, descriptions or attendees", async () => {
+    const t = setup();
+    await t.call({ action: "events", from: "2026-12-15T00:00:00Z", to: "2026-12-22T00:00:00Z" });
+    await t.call({ action: "create_event", title: "Biopsy results", start: "2026-12-18T15:00:00Z", end: "2026-12-18T16:00:00Z", attendees: [{ address: "sam@client.example" }] });
+    const logged = JSON.stringify([...t.log.info.mock.calls, ...t.log.warn.mock.calls]);
+    for (const s of ["Biopsy", "Planning", "Agenda", "sam@", "ann@"]) expect(logged).not.toContain(s);
+  });
+});
