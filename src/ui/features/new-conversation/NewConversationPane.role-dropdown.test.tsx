@@ -271,7 +271,7 @@ describe("NewConversationPane roles: Test 21 — roles render as rows in the pan
     ]);
   });
 
-  it("Test 21d: a row shows the role's display name, \"· shared\" for an instance-wide role, and its one-line description; the picked row sits under its host", async () => {
+  it("Test 21d: a row shows the role's display name (no shared tag, even for an instance-wide role) and its one-line description; the picked row sits under its host", async () => {
     mockListRolesForHost.mockImplementation(
       rolesByHost({
         1: [
@@ -286,7 +286,7 @@ describe("NewConversationPane roles: Test 21 — roles render as rows in the pan
     expect(rowLabel(roleRow("1/tina")!)).toBe("Tina");
     expect(rowDescription(roleRow("1/tina")!)).toBe("Keeps the books tidy.");
     expect(rowDescription(roleRow("2/tina")!)).toBeNull();
-    expect(rowLabel(roleRow("1/ops")!)).toBe("Ops Crew · shared");
+    expect(rowLabel(roleRow("1/ops")!)).toBe("Ops Crew");
     expect(rowLabel(roleRow(`1/${NO_ROLES_VALUE}`)!)).toBe("No roles");
     expect(rowDescription(roleRow(`1/${NO_ROLES_VALUE}`)!)).toMatch(/a plain agent/i);
 
@@ -294,7 +294,7 @@ describe("NewConversationPane roles: Test 21 — roles render as rows in the pan
     await waitFor(() => expect(pickedRoleValues()).toEqual(["2/tina"]));
     expect(screen.getByTestId("role-pick-group-2").contains(roleRow("2/tina"))).toBe(true);
     toggleRole("ops");
-    await waitFor(() => expect(pickedRoleLabels()).toEqual(["Ops Crew · shared"]));
+    await waitFor(() => expect(pickedRoleLabels()).toEqual(["Ops Crew"]));
   });
 
   it("Test 21e: a role with a picture shows it; one without shows its initial", async () => {
@@ -1062,14 +1062,14 @@ describe("NewConversationPane roles: hosts first (several hosts)", () => {
     expect(document.activeElement).toBe(machineRow("2"));
   });
 
-  it("several roles picked inside a host; its row then names them (without the shared tag)", async () => {
+  it("several roles picked inside a host; its row then names them", async () => {
     mockListRolesForHost.mockImplementation(
       rolesByHost({ 1: [role("box-maintainer"), role("tina", { instanceWide: true })], 2: [role("ops")] }),
     );
     renderDefault();
     await waitFor(() => expect(machineRows()).toHaveLength(2));
     openMachine("1");
-    expect(rowLabel(roleRow("1/tina")!)).toBe("Tina · shared");
+    expect(rowLabel(roleRow("1/tina")!)).toBe("Tina");
     fireEvent.click(roleRow("1/tina")!);
     fireEvent.click(roleRow("1/box-maintainer")!);
     expect(openMachineKey()).toBe("1");

@@ -32,8 +32,6 @@ import {
 export interface RolePickItem {
   value: string;
   label: string;
-  /** Shown after the label (e.g. "· shared"); not part of the role's name. */
-  tag?: string;
   description?: string;
   avatarSrc?: string | null;
   /** The "No roles" entry of its machine. */
@@ -152,7 +150,7 @@ export function RolePickList({
         ...g,
         items: g.items.filter((i) => {
           if (i.noRoles) return false;
-          const hay = `${i.label} ${i.tag ?? ""} ${i.description ?? ""} ${g.title}`.toLowerCase();
+          const hay = `${i.label} ${i.description ?? ""} ${g.title}`.toLowerCase();
           return words.every((w) => hay.includes(w));
         }),
       }))
@@ -187,7 +185,7 @@ export function RolePickList({
                 <KitAvatar src={i.avatarSrc} fallback={i.label.charAt(0).toUpperCase()} size={34} />
               )
             }
-            label={<span className={picked ? "text-[var(--k-acc-text)]" : undefined}>{i.tag ? `${i.label} ${i.tag}` : i.label}</span>}
+            label={<span className={picked ? "text-[var(--k-acc-text)]" : undefined}>{i.label}</span>}
             description={i.noRoles ? noRolesDescription : i.description || undefined}
             truncate
             chevron={false}

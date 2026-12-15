@@ -462,7 +462,6 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
   // one that can't be reached stays there, greyed, with nothing to pick.
   const roleOptionValue = (h: Host, role: string) => (multiHost ? `${h.id}/${role}` : role);
   const noRolesLabel = t("nav.newSessionNoRoles", { defaultValue: "No roles" });
-  const onEveryHost = t("nav.newSessionOnEveryHost", { defaultValue: "· shared" });
   const roleGroups: RolePickGroup[] = !rolesReady
     ? []
     : sortedHosts.flatMap((h): RolePickGroup[] => {
@@ -490,7 +489,6 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
               ...(shownHostRoles[h.id]?.roles ?? []).map((role) => ({
                 value: roleOptionValue(h, role.name),
                 label: roleDisplayName(role.name, role.displayName),
-                tag: role.instanceWide ? onEveryHost : undefined,
                 description: role.description,
                 avatarSrc: role.avatar && Number.isFinite(hostIdNum) ? roleAvatarUrl(hostIdNum, role.name) : null,
                 hue: role.colorHue ?? undefined,
