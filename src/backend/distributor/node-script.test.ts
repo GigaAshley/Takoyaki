@@ -34,10 +34,16 @@ const sha = (p: string) => crypto.createHash("sha256").update(fs.readFileSync(p)
 
 /** Publish fake release <v> in the dist folder: both archive formats plus the
  *  checksum list. `reports` = what its node prints (defaults to v<v>). */
-function publish(v: string, opts: { reports?: string; badSum?: boolean; noSum?: boolean } = {}): void {
+function publish(
+  v: string,
+  opts: { reports?: string; nodeBody?: string; badSum?: boolean; noSum?: boolean } = {},
+): void {
   const name = `node-v${v}-linux-x64`;
   const build = path.join(root, "builds", name);
-  writeExec(path.join(build, "bin", "node"), `#!/bin/bash\necho "${opts.reports ?? `v${v}`}"\n`);
+  writeExec(
+    path.join(build, "bin", "node"),
+    `#!/bin/bash\n${opts.nodeBody ?? `echo "${opts.reports ?? `v${v}`}"`}\n`,
+  );
   writeExec(path.join(build, "bin", "npm"), `#!/bin/bash\necho "npm for ${v}"\n`);
   writeExec(path.join(build, "bin", "npx"), `#!/bin/bash\necho "npx for ${v}"\n`);
   fs.mkdirSync(path.join(build, "lib", "node_modules", "npm"), { recursive: true });
@@ -197,8 +203,104 @@ describe("node reconcile script", () => {
 
   it("rejects an unpacked build that doesn't report the pin", () => {
     publish("2.0.0", { reports: "v2.0.1" });
-    expect(run(["2.0.0"]).result).toMatchObject({ action: "failed", reason: "verify-failed" });
+    const r = run(["2.0.0"]).result;
+    expect(r).toMatchObject({ action: "failed", reason: "verify-failed" });
+    expect(r?.detail).toContain("it printed: v2.0.1");
     expect(fs.readdirSync(vdir())).toEqual([]);
+  });
+
+  describe("missing shared library", () => {
+    const loadErr = (lib: string) =>
+      `node: error while loading shared libraries: ${lib}: cannot open shared object file: No such file or directory`;
+    const marker = () => path.join(root, "libatomic-installed");
+    const aptCalls = () => path.join(root, "apt-calls");
+
+    /** A build whose node only runs once the fake package install has
+     *  happened, an ldd that agrees, a non-root `id`, and a sudo that either
+     *  passes commands through or refuses. */
+    function arm64Host(opts: { sudo?: boolean; lib?: string; ldd?: boolean } = {}): void {
+      const lib = opts.lib ?? "libatomic.so.1";
+      publish("2.0.0", {
+        nodeBody: `[ -f "${marker()}" ] && echo "v2.0.0" || { echo "${loadErr(lib)}" >&2; exit 127; }`,
+      });
+      if (opts.ldd !== false) {
+        writeExec(
+          path.join(fakeBin, "ldd"),
+          `#!/bin/bash\n[ "$1" = "--version" ] && { echo "ldd (GNU libc) 2.39"; exit 0; }\n[ -f "${marker()}" ] && exit 0\necho "\t${lib} => not found"\n`,
+        );
+      }
+      writeExec(path.join(fakeBin, "id"), `#!/bin/bash\n[ "$1" = "-u" ] && { echo 1000; exit 0; }\nexec /usr/bin/id "$@"\n`);
+      writeExec(
+        path.join(fakeBin, "sudo"),
+        opts.sudo === false
+          ? `#!/bin/bash\necho "sudo: a password is required" >&2\nexit 1\n`
+          : `#!/bin/bash\n[ "$1" = "-n" ] && shift\n[ "$1" = "true" ] && exit 0\nexec "$@"\n`,
+      );
+    }
+
+    /** Fake apt-get: records its args; `install` fails until `update` ran
+     *  (a fresh cloud image has no package lists), or always when `broken`. */
+    function fakeApt(broken = false): void {
+      const updated = path.join(root, "apt-updated");
+      writeExec(
+        path.join(fakeBin, "apt-get"),
+        `#!/bin/bash\necho "$*" >> "${aptCalls()}"\n` +
+          `case "$*" in *update*) touch "${updated}"; exit 0 ;; esac\n` +
+          (broken
+            ? `echo "E: Unable to locate package libatomic1"; exit 100\n`
+            : `[ -f "${updated}" ] || { echo "E: Unable to locate package libatomic1"; exit 100; }\ntouch "${marker()}"\n`),
+      );
+    }
+
+    it("installs the library's package and finishes the install", () => {
+      arm64Host();
+      fakeApt();
+      const r = run(["2.0.0"]).result;
+      expect(r).toMatchObject({ action: "installed" });
+      expect(r?.detail).toContain("installed libatomic1");
+      expect(fs.readFileSync(aptCalls(), "utf-8").trim().split("\n")).toEqual([
+        "install -y -q -o DPkg::Lock::Timeout=300 --no-install-recommends libatomic1",
+        "update -q",
+        "install -y -q -o DPkg::Lock::Timeout=300 --no-install-recommends libatomic1",
+      ]);
+      expect(runNode()).toBe("v2.0.0");
+    });
+
+    it("finds the library from node's own error when ldd says nothing", () => {
+      arm64Host({ ldd: false });
+      fakeApt();
+      expect(run(["2.0.0"]).result).toMatchObject({ action: "installed" });
+    });
+
+    it("reports the library when there's no root to install it", () => {
+      arm64Host({ sudo: false });
+      fakeApt();
+      const r = run(["2.0.0"]).result;
+      expect(r).toMatchObject({ action: "failed", reason: "missing-library" });
+      expect(r?.detail).toContain("libatomic.so.1");
+      expect(r?.detail).toContain("no root or passwordless sudo to install libatomic1");
+      expect(fs.existsSync(aptCalls())).toBe(false);
+      expect(fs.readdirSync(vdir())).toEqual([]);
+    });
+
+    it("reports a library it has no package for, without installing anything", () => {
+      arm64Host({ lib: "libfoo.so.9" });
+      fakeApt();
+      const r = run(["2.0.0"]).result;
+      expect(r).toMatchObject({ action: "failed", reason: "missing-library" });
+      expect(r?.detail).toContain("no known package for libfoo.so.9");
+      expect(fs.existsSync(aptCalls())).toBe(false);
+    });
+
+    it("reports a package install that fails", () => {
+      arm64Host();
+      fakeApt(true);
+      const r = run(["2.0.0"]).result;
+      expect(r).toMatchObject({ action: "failed", reason: "missing-library" });
+      expect(r?.detail).toContain("installing libatomic1 failed");
+      expect(r?.detail).toContain("Unable to locate package");
+      expect(fs.readdirSync(vdir())).toEqual([]);
+    });
   });
 
   const noGlibc: [string, string] = ["getconf", `#!/bin/bash\nexit 1\n`];

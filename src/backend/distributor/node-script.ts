@@ -7,7 +7,7 @@
  * through the host's systemd --user manager for the co-located host — and
  * parses what comes back.
  *
- * LAYOUT (all in the box user's home, no root anywhere):
+ * LAYOUT (all in the box user's home; root only for missing system libraries):
  *   ~/.local/share/node/versions/<v>/   one official build per version
  *   ~/.local/bin/{node,npm,npx}         links into the pinned version's bin/
  *   versions/<v>/lib/node_modules/npm/npmrc
@@ -38,6 +38,12 @@
  *      SHASUMS256.txt and the build for this chip, refuse any build whose
  *      hash doesn't match, unpack into a staging folder, check its node
  *      reports the pin, move it into place and link it → `action=installed`.
+ *      If that node can't load a shared library (arm64 builds need
+ *      libatomic.so.1) and the library's package is known, install it with
+ *      apt-get/dnf as root or passwordless sudo and check again; otherwise
+ *      `action=failed reason=missing-library` naming the library and why it
+ *      couldn't be installed. Any other verify failure carries what node
+ *      printed.
  *   5. After a relink/install, prune versions/ down to the pin plus the
  *      version the links pointed at before this run (rollback with no
  *      download), keeping any version a running process is executing.
@@ -330,14 +336,62 @@ if ! tar -x"$TFLAG"f "$TB" -C "$STAGE" --strip-components=1 >>"$LOG" 2>&1; then
   emit "action=failed wanted=$PIN found=$FOUND reason=extract-failed detail=$(clean "$(tail -n 3 "$LOG" 2>/dev/null)")"
 fi
 rm -f "$TB"
+# Shared libraries the unpacked node can't load (space-separated), from ldd,
+# else from node's own loader error. Official arm64 builds link libatomic.so.1,
+# which stock Ubuntu cloud images don't ship.
+missing_libs() {
+  m="$(ldd "$1/bin/node" 2>/dev/null | awk '/not found/ {print $1}')"
+  [ -n "$m" ] || m="$("$1/bin/node" --version 2>&1 | sed -n 's/.*error while loading shared libraries: \\([^:]*\\):.*/\\1/p')"
+  [ -n "$m" ] && printf '%s\\n' "$m" | sort -u | tr '\\n' ' ' | sed 's/ *$//'
+}
+# Install the system packages behind the libraries in $1 when this user is
+# root or a passwordless sudoer (the sweep's SSH user normally is). Sets LIBNOTE
+# on success, LIBWHY on failure.
+install_libs() {
+  if command -v apt-get >/dev/null 2>&1; then PM=apt
+  elif command -v dnf >/dev/null 2>&1; then PM=dnf
+  else LIBWHY="no apt-get or dnf to install it with"; return 1; fi
+  PKGS=""
+  for l in $1; do
+    case "$PM:$l" in
+      apt:libatomic.so.1) p=libatomic1 ;;
+      dnf:libatomic.so.1) p=libatomic ;;
+      *) LIBWHY="no known package for $l"; return 1 ;;
+    esac
+    PKGS="$PKGS $p"
+  done
+  if [ "$(id -u)" = 0 ]; then SUDO=""
+  elif sudo -n true 2>/dev/null; then SUDO="sudo -n"
+  else LIBWHY="no root or passwordless sudo to install$PKGS"; return 1; fi
+  echo "installing$PKGS so node can load $1" >>"$LOG"
+  if [ "$PM" = apt ]; then
+    APT="$SUDO env DEBIAN_FRONTEND=noninteractive apt-get"
+    $APT install -y -q -o DPkg::Lock::Timeout=300 --no-install-recommends $PKGS >>"$LOG" 2>&1 ||
+      { $APT update -q >>"$LOG" 2>&1; $APT install -y -q -o DPkg::Lock::Timeout=300 --no-install-recommends $PKGS >>"$LOG" 2>&1; }
+  else
+    $SUDO dnf install -y -q $PKGS >>"$LOG" 2>&1
+  fi || { LIBWHY="installing$PKGS failed: $(tail -n 3 "$LOG" 2>/dev/null)"; return 1; }
+  LIBNOTE=" (installed$PKGS so it could run)"
+}
+
+LIBNOTE=""
+LIBWHY=""
 if ! reports_pin "$STAGE"; then
-  rm -rf "$STAGE"
-  emit "action=failed wanted=$PIN found=$FOUND reason=verify-failed detail=unpacked node does not report v$PIN"
+  MISSING="$(missing_libs "$STAGE")"
+  if [ -z "$MISSING" ] || ! install_libs "$MISSING" || ! reports_pin "$STAGE"; then
+    SAYS="$("$STAGE/bin/node" --version 2>&1 | head -n 3)"
+    MISSING="$(missing_libs "$STAGE")"
+    rm -rf "$STAGE"
+    if [ -n "$MISSING" ]; then
+      emit "action=failed wanted=$PIN found=$FOUND reason=missing-library detail=node needs $(clean "$MISSING" | sed 's/ /, /g'), not installed on this host: $(clean "\${LIBWHY:-still missing after installing its package}")"
+    fi
+    emit "action=failed wanted=$PIN found=$FOUND reason=verify-failed detail=unpacked node does not report v$PIN$LIBNOTE, it printed: $(clean "\${SAYS:-nothing}")"
+  fi
 fi
 ensure_npm_prefix "$STAGE"
 mv -T "$STAGE" "$TARGET" 2>>"$LOG" || { rm -rf "$STAGE"; emit "action=failed wanted=$PIN found=$FOUND reason=install-failed detail=could not move the build into $TARGET"; }
 
-finish installed "installed official $FILE"
+finish installed "installed official $FILE$LIBNOTE"
 `;
 
 /** The last `NODE_RESULT` line in the output, parsed (null if none). */
