@@ -31,7 +31,7 @@ vi.mock("../../fleet-change/front-door.js", async (importOriginal) => ({
 }));
 // Who asked, for the machine's activity log.
 vi.mock("../../utils/host-user-counter.js", () => ({
-  getUsernameForUserId: vi.fn(async () => "ashley"),
+  getUsernameForUserId: vi.fn(async () => "riley"),
   isHostMultiUser: vi.fn(async () => false),
 }));
 vi.mock("../../sharing/host-conn.js", () => {
@@ -97,7 +97,7 @@ describe("PUT /identities/:key/pinned", () => {
     const r = await call(server, "/identities/alpha/pinned", { hostId: 5, pinned: true, requestId: "click-1" });
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ ok: true, pinned: true, requestId: "click-1" });
-    expect(submitFrontDoor).toHaveBeenCalledWith(conn, "agent-pin", { name: "alpha", pinned: true, asker: "ashley" }, { id: "click-1", hostId: 5, by: "1" });
+    expect(submitFrontDoor).toHaveBeenCalledWith(conn, "agent-pin", { name: "alpha", pinned: true, asker: "riley" }, { id: "click-1", hostId: 5, by: "1" });
     expect(publishSessionProjectChanged).not.toHaveBeenCalled();
   });
 

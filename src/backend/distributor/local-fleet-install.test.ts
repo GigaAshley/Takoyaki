@@ -761,7 +761,7 @@ describe("BR2 — bootstrap patches settings.json + runs gsd-context-monitor cle
     );
     expect(personFiles).toBeDefined();
     expect(personFiles?.matcher).toBeUndefined();
-    for (const event of ["UserPromptSubmit", "Stop"]) {
+    for (const event of ["UserPromptSubmit", "Stop", "StopFailure"]) {
       const activity = ((parsed.hooks[event] ?? []) as Group[]).find((g) =>
         (g.hooks ?? []).some((h) => h.command === "$HOME/.local/bin/fleet-activity hook"),
       );

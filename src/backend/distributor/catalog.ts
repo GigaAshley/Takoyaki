@@ -523,9 +523,10 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
   // un-archived and moved, messages arriving and agents replying — read with
   // `fleet-activity read --as <reader>` (a bookmark per reader, kept on disk).
   // Written by fleet-change, agent-supervisor (a new agent's .created-by note)
-  // and its own `hook` mode on UserPromptSubmit + Stop, wired via the
-  // run-bootstrap.ts settings.json patch. Nothing runs long, so no restart
-  // hook — new bytes picked up on the next call.
+  // and its own `hook` mode on UserPromptSubmit + Stop + StopFailure, wired via
+  // the run-bootstrap.ts settings.json patch; agent-supervisor runs its daily
+  // `prune`. Nothing runs long, so no restart hook — new bytes picked up on the
+  // next call.
   {
     slug: "fleet-activity",
     sourceKind: "bundled",

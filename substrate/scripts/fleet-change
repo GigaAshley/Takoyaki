@@ -564,20 +564,46 @@ ACTIVITY = os.environ.get("FLEET_CHANGE_ACTIVITY_CMD") or os.path.join(
     os.path.expanduser("~"), ".local", "bin", "fleet-activity")
 
 
-def activity(kind, agent, details):
-    """One entry in the machine's activity log (fleet-activity). Best-effort: a failure is
-    logged and the change goes ahead without it."""
-    if not os.path.isfile(ACTIVITY):
-        return
+# Entries for the request being carried out, written in one go once it lets go of the change
+# lock — a big project or role archive never holds the lock for the log's sake.
+_activity_batch = None
+UNARCHIVE_LOGGED = ".unarchive-logged"
+
+
+def write_activity(items):
+    """Entries into the machine's activity log (fleet-activity record-many). Best-effort: a
+    failure is logged here and the change has gone ahead without them. True when written."""
+    if not items or not os.path.isfile(ACTIVITY):
+        return False
     try:
         r = subprocess.run(
-            [sys.executable, ACTIVITY, "record", kind, agent, json.dumps(details, separators=(",", ":"))],
-            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10, text=True,
+            [sys.executable, ACTIVITY, "record-many"],
+            input="".join(json.dumps(i, separators=(",", ":")) + "\n" for i in items),
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=15, text=True,
             env=dict(os.environ, FLEET_ACTIVITY_FLEET_DIR=FLEET))
-        if r.returncode != 0:
-            log("WARN: activity log missed '%s' for %s: %s" % (kind, agent, (r.stderr or "").strip()[:200]))
+        if r.returncode == 0:
+            return True
+        log("WARN: activity log missed %d entr%s: %s" % (
+            len(items), "y" if len(items) == 1 else "ies", (r.stderr or "").strip()[:200]))
     except (OSError, subprocess.SubprocessError) as e:
-        log("WARN: activity log missed '%s' for %s: %s" % (kind, agent, e))
+        log("WARN: activity log missed %d entr%s: %s" % (len(items), "y" if len(items) == 1 else "ies", e))
+    return False
+
+
+def activity(kind, agent, details):
+    """One entry in the activity log: held for the end of the request being carried out, or
+    written now outside one."""
+    item = {"kind": kind, "agent": agent, "details": details}
+    if _activity_batch is not None:
+        _activity_batch.append(item)
+        return True
+    return write_activity([item])
+
+
+def flush_activity():
+    global _activity_batch
+    batch, _activity_batch = _activity_batch, None
+    write_activity(batch or [])
 
 
 def activity_who(by, args):
@@ -591,8 +617,15 @@ def activity_who(by, args):
 
 
 def activity_archived(name, by):
-    """An agent's archive claim, in the activity log: what it was doing, where it went, and why."""
+    """An agent's archive claim, in the activity log: what it was doing, where it went, and why.
+    A newborn archived before the supervisor logged it gets its "created" entry first."""
     md = os.path.join(IDENTITIES, name, name + ".md")
+    if os.path.exists(os.path.join(IDENTITIES, name, ".created-by")):
+        item = {"created": name}
+        if _activity_batch is not None:
+            _activity_batch.append(item)
+        else:
+            write_activity([item])
     who = activity_who(_asked_by, _asked_args)
     if by == "agent":
         who = {"agent": (who.get("agent") or name)}
@@ -623,6 +656,11 @@ def claim(path, rid, by, extra=None):
     except OSError:
         pass
     if os.path.dirname(os.path.normpath(path)) == os.path.normpath(IDENTITIES):
+        try:
+            # A return after this archive is a new return for the log.
+            os.unlink(os.path.join(path, UNARCHIVE_LOGGED))
+        except OSError:
+            pass
         try:
             activity_archived(os.path.basename(os.path.normpath(path)), by)
         except Exception as e:  # noqa: BLE001 — the log never holds up an archive
@@ -2254,7 +2292,8 @@ def carry_out(name):
         entry["plan"] = plan
         write_json_atomic(path, entry)
 
-    global _asked_by, _asked_args
+    global _asked_by, _asked_args, _activity_batch
+    _activity_batch = []
     outcome = {"id": rid, "seq": entry["seq"], "kind": entry["kind"]}
     if entry.get("by"):
         outcome["by"] = entry["by"]
@@ -2273,6 +2312,7 @@ def carry_out(name):
                 _asked_by = _asked_args = None
         outcome.update(state="done", result=result)
     except HandedOff:
+        flush_activity()
         entry["state"] = "finishing"
         entry["handed_off_at"] = time.time()
         write_json_atomic(os.path.join(BACKGROUND, rid + ".json"), entry)
@@ -2287,6 +2327,7 @@ def carry_out(name):
         outcome.update(state="failed", code=e.code, reason=e.reason)
     except Exception as e:  # noqa: BLE001 — every request gets an outcome
         outcome.update(state="failed", code="internal", reason="%s: %s" % (type(e).__name__, e))
+    flush_activity()
     outcome["finished_at"] = time.time()
     write_json_atomic(out_path, outcome)
     write_notice(outcome, entry.get("args"))
@@ -2576,12 +2617,18 @@ def finish(argv):
     if bg.get("kind") == "agent-unarchive" and state == "done":
         name = (bg.get("args") or {}).get("name")
         md = os.path.join(IDENTITIES, str(name), "%s.md" % name)
-        if isinstance(name, str) and NAME_RE.match(name) and os.path.isfile(md):
-            # Every request waiting on the same un-archive is finished here; the log keeps
-            # one entry per return (fleet-activity skips a second).
-            activity("unarchived", name, {
-                "task": raw_task(md), "project": fm_value(read_text(md), "project"),
-                "where": os.path.join(IDENTITIES, name), "by": activity_who(bg.get("by"), bg.get("args"))})
+        marker = os.path.join(IDENTITIES, str(name), UNARCHIVE_LOGGED)
+        if isinstance(name, str) and NAME_RE.fullmatch(name) and os.path.isfile(md) and not os.path.exists(marker):
+            # Every request waiting on the same un-archive is finished here: one entry per
+            # return. The marker goes when the agent is next archived (claim).
+            if activity("unarchived", name, {
+                    "task": raw_task(md), "project": fm_value(read_text(md), "project"),
+                    "where": os.path.join(IDENTITIES, name), "by": activity_who(bg.get("by"), bg.get("args"))}):
+                try:
+                    with open(marker, "w"):
+                        pass
+                except OSError as e:
+                    log("WARN: couldn't mark %s's return as logged: %s" % (name, e))
     print(json.dumps(where_is(rid), separators=(",", ":")))
 
 

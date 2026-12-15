@@ -5279,6 +5279,17 @@ log_created_agents() {
   return 0
 }
 
+# prune_activity_log: the activity log's daily drop of entries past 90 days, run here rather
+# than in an agent's turn. Only starts the command once its last run is a day old.
+prune_activity_log() {
+  local stamp="$FLEET_DIR/activity/.pruned"
+  [ -f "$FLEET_ACTIVITY_BIN" ] || return 0
+  [ -n "$(find "$stamp" -mmin -1440 2>/dev/null)" ] && return 0
+  FLEET_ACTIVITY_FLEET_DIR="$FLEET_DIR" timeout -k 5 120 python3 "$FLEET_ACTIVITY_BIN" prune >/dev/null 2>&1 \
+    || log "WARN: activity log: couldn't drop old entries — next pass"
+  return 0
+}
+
 # Names that caused the last early wake; launched by launch_newborns before the next reconcile.
 EARLY_WAKE_NAMES=""
 
@@ -5420,6 +5431,6 @@ case "${1:-}" in
     # rm — a fresh supervisor process starts with a clean slate. belt-and-suspenders alongside the
     # freshness-timestamp check consumers use to distinguish this-wake from prior-wake.
     for d in "$IDENTITIES_DIR"/*/; do rm -f "$d/.resume-complete" 2>/dev/null; done
-    while :; do PASS_STARTED_AT="$(date +%s)"; IDENTITY_LISTING_AT_TICK="$(identity_listing)"; launch_newborns; reconcile; wait_for_next_tick; done
+    while :; do PASS_STARTED_AT="$(date +%s)"; IDENTITY_LISTING_AT_TICK="$(identity_listing)"; launch_newborns; reconcile; prune_activity_log; wait_for_next_tick; done
     ;;
 esac

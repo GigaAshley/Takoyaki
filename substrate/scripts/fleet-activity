@@ -15,7 +15,7 @@ the kind, the agent's folder name, and the details for that kind:
   unarchived  an agent came back       task, project, where, by
   moved       an agent changed project project, was, by
   message     something arrived in an agent's conversation          from
-  reply       the agent finished a turn normally
+  reply       the agent finished a turn that began with a message, normally
 
 "by" is who caused it: {"user": <username or null>}, {"agent": <name>}, or
 {"scheduled": <slug>[, "sensor": true]}; an archive may add "reason" ("nothing to report",
@@ -25,16 +25,21 @@ the kind, the agent's folder name, and the details for that kind:
 
 No message text is ever stored, nothing is summarised, and nothing here wakes or notifies
 anyone: readers come to it. Writing is best-effort — a failure never holds up what's being
-logged; it goes to the machine's own log (syslog) and the entry is missed. Entries older
-than RETAIN_DAYS are dropped, at most once a day.
+logged; it goes to the machine's own log (syslog) and the entry is missed. The lock is held
+only to append or to move a bookmark; reads and the daily drop of entries older than
+RETAIN_DAYS do their scanning without it.
 
 Usage:
-  fleet-activity read --as <reader>        every entry after <reader>'s bookmark, then move
-                                           the bookmark to the last one printed
+  fleet-activity read --as <reader> [--limit N]   entries after <reader>'s bookmark (at most
+                                           N), then move the bookmark to the last one printed
   fleet-activity read --from <seq>         every entry from <seq> onward; no bookmark moves
   fleet-activity record <kind> <agent> [<details-json>]   append an entry (the writers)
+  fleet-activity record-many               append the entries on stdin, one JSON object per
+                                           line: {"kind", "agent", "details"} or
+                                           {"created": <agent>} (as `created`)
   fleet-activity created <agent>           log a new agent from the note its setup step
                                            left in its folder (.created-by), then remove it
+  fleet-activity prune                     drop entries older than RETAIN_DAYS (daily at most)
   fleet-activity hook                      Claude Code hook (UserPromptSubmit → message,
                                            Stop → reply); reads the payload on stdin
 """
@@ -54,20 +59,21 @@ SEQ = os.path.join(DIR, "seq")
 LOCK = os.path.join(DIR, ".lock")
 PRUNED = os.path.join(DIR, ".pruned")
 READERS = os.path.join(DIR, "readers")
+TURNS = os.path.join(DIR, "turns")      # <agent>: its turn began with a logged message
+CREATED = os.path.join(DIR, "created")  # <agent>: the folder whose "created" entry is in
 IDENTITIES = os.path.join(FLEET, "identities")
-IDENTITIES_ARCHIVE = os.path.join(FLEET, "identities-archive")
 PEOPLE = os.path.join(FLEET, "host", "people.md")
 
 RETAIN_DAYS = 90
 LOCK_WAIT_S = 2.0
 KINDS = ("created", "archived", "unarchived", "moved", "message", "reply")
-NAME_RE = re.compile(r"^[a-z0-9_-]{1,64}$")
-READER_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+NAME_RE = re.compile(r"[a-z0-9_-]{1,64}")
+READER_RE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}")
 CREATED_BY = ".created-by"
 
 
 class Unavailable(Exception):
-    """The log couldn't be written or read right now."""
+    """The log couldn't be written right now."""
 
 
 def warn(msg):
@@ -89,7 +95,8 @@ def now_iso():
 
 
 class Locked:
-    """The log's lock, waited for briefly: an agent's turn never waits long on bookkeeping."""
+    """The log's lock, waited for briefly: an agent's turn never waits long on bookkeeping.
+    Held only for an append or a bookmark move, so a short wait is plenty."""
 
     def __enter__(self):
         os.makedirs(DIR, exist_ok=True)
@@ -110,49 +117,270 @@ class Locked:
         return False
 
 
-def read_int(path):
+def read_text(path):
     try:
-        with open(path) as f:
-            return int(f.read().strip() or 0)
-    except (OSError, ValueError):
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except (OSError, UnicodeDecodeError):
         return None
 
 
-def write_atomic(path, text):
+def read_int(path):
+    try:
+        return int((read_text(path) or "").split()[0])
+    except (ValueError, IndexError):
+        return None
+
+
+def write_atomic(path, text, sync=False):
     tmp = "%s.tmp.%d" % (path, os.getpid())
-    with open(tmp, "w") as f:
-        f.write(text)
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+            if sync:
+                f.flush()
+                os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def entry_seq(line):
+    try:
+        return int(json.loads(line)["seq"])
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 def last_logged_seq():
-    """The seq of the log's last line (0 if none): recovers the count if the seq file is lost."""
+    """The seq of the log's last whole line (0 if none)."""
     try:
         with open(LOG, "rb") as f:
             f.seek(0, os.SEEK_END)
-            size = f.tell()
-            f.seek(max(0, size - 65536))
+            f.seek(max(0, f.tell() - 65536))
             tail = f.read().decode("utf-8", "replace").splitlines()
     except OSError:
         return 0
     for line in reversed(tail):
-        try:
-            return int(json.loads(line)["seq"])
-        except (ValueError, KeyError, TypeError):
-            continue
+        seq = entry_seq(line)
+        if seq is not None:
+            return seq
     return 0
 
 
-def prune_if_due():
-    """Drop entries older than RETAIN_DAYS, at most once a day. Called under the lock."""
+def highest_bookmark():
+    """Readers' bookmarks: numbering never restarts below one, even if the log was lost."""
+    best = 0
+    try:
+        names = os.listdir(READERS)
+    except OSError:
+        return 0
+    for name in names:
+        seq = read_int(os.path.join(READERS, name))
+        if seq is not None:
+            best = max(best, seq)
+    return best
+
+
+def next_seq():
+    counted = read_int(SEQ)
+    seq = max(counted or 0, last_logged_seq())
+    if counted is None:
+        seq = max(seq, highest_bookmark())
+    return seq + 1
+
+
+def append_locked(f, kind, agent, details):
+    """Append one entry to the open log; the caller holds the lock. Returns its seq."""
+    seq = next_seq()
+    entry = {"seq": seq, "at": now_iso(), "kind": kind, "agent": agent}
+    entry.update(details)
+    f.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
+    f.flush()
+    write_atomic(SEQ, "%d\n" % seq)
+    return seq
+
+
+class Appender:
+    """The lock plus the log open for appending. A write cut short (a full disk, a crash)
+    leaves a line without its newline; the next entry starts on a fresh line instead of
+    being glued onto it."""
+
+    def __enter__(self):
+        self.lock = Locked().__enter__()
+        try:
+            self.f = open(LOG, "a+", encoding="utf-8")
+            self.f.seek(0, os.SEEK_END)
+            if self.f.tell() > 0:
+                with open(LOG, "rb") as raw:
+                    raw.seek(-1, os.SEEK_END)
+                    if raw.read(1) != b"\n":
+                        self.f.write("\n")
+        except Exception:
+            self.lock.__exit__(None, None, None)
+            raise
+        return self
+
+    def add(self, kind, agent, details):
+        return append_locked(self.f, kind, agent, details)
+
+    def __exit__(self, *exc):
+        try:
+            self.f.close()
+        finally:
+            self.lock.__exit__(*exc)
+        return False
+
+
+def record(kind, agent, details):
+    """Append one entry; never raises — the thing being logged always goes ahead.
+    Returns the seq, or None when the entry was missed."""
+    try:
+        with Appender() as a:
+            return a.add(kind, agent, details)
+    except Exception as e:  # noqa: BLE001
+        warn("missed a %s entry for %s: %s" % (kind, agent, e))
+        return None
+
+
+# ------------------------------------------------------------------------------- reading
+
+def scan(start_offset, after_seq, limit=None):
+    """Whole lines from start_offset onward with seq > after_seq: [(seq, line, end_offset)].
+    A last line still being written (no newline yet) is left for the next read."""
+    out = []
+    try:
+        f = open(LOG, "rb")
+    except FileNotFoundError:
+        return out, None
+    with f:
+        ino = os.fstat(f.fileno()).st_ino
+        size = os.fstat(f.fileno()).st_size
+        if start_offset > size:
+            start_offset = 0
+        f.seek(start_offset)
+        pos = start_offset
+        for raw in f:
+            if not raw.endswith(b"\n"):
+                break
+            pos += len(raw)
+            seq = entry_seq(raw.decode("utf-8", "replace"))
+            if seq is None or seq <= after_seq:
+                continue
+            out.append((seq, raw.decode("utf-8", "replace").rstrip("\n"), pos))
+            if limit is not None and len(out) >= limit:
+                break
+    return out, ino
+
+
+def read_bookmark(path):
+    """(seq, offset, inode) — the offset only counts while the log is the same file."""
+    parts = (read_text(path) or "").split()
+    try:
+        seq = int(parts[0])
+    except (ValueError, IndexError):
+        return 0, 0, None
+    try:
+        return seq, int(parts[1]), int(parts[2])
+    except (ValueError, IndexError):
+        return seq, 0, None
+
+
+def emit(lines):
+    """Print every line; False if the reader stopped listening (a closed pipe)."""
+    try:
+        for line in lines:
+            sys.stdout.write(line + "\n")
+        sys.stdout.flush()
+        return True
+    except BrokenPipeError:
+        try:
+            sys.stdout = open(os.devnull, "w")
+        except OSError:
+            pass
+        return False
+
+
+def cmd_read(argv):
+    reader = start = limit = None
+    while argv:
+        flag = argv.pop(0)
+        if flag in ("--as", "--from", "--limit") and argv:
+            value = argv.pop(0)
+            if flag == "--as":
+                reader = value
+            else:
+                try:
+                    n = int(value)
+                except ValueError:
+                    usage("%s takes a number" % flag)
+                if flag == "--from":
+                    start = n
+                else:
+                    if n < 1:
+                        usage("--limit takes a number of at least 1")
+                    limit = n
+        else:
+            usage()
+    if (reader is None) == (start is None):
+        usage("read takes either --as <reader> or --from <seq>")
+    if start is not None:
+        if limit is not None:
+            usage("--limit goes with --as")
+        found, _ = scan(0, start - 1)
+        emit(line for _, line, _ in found)
+        return 0
+    if not READER_RE.fullmatch(reader):
+        usage("a reader name is letters, digits, '.', '_' or '-' (at most 64, not starting with '.')")
+    mark = os.path.join(READERS, reader)
+    after, offset, ino = read_bookmark(mark)
+    found, log_ino = scan(offset if ino is not None and ino == log_ino_now() else 0, after, limit)
+    if not found:
+        return 0
+    if not emit(line for _, line, _ in found):
+        return 0  # nothing reached the reader: the bookmark stays where it was
+    last_seq, _, last_end = found[-1]
+    try:
+        with Locked():
+            current, _, _ = read_bookmark(mark)
+            if last_seq > current:
+                os.makedirs(READERS, exist_ok=True)
+                write_atomic(mark, "%d %d %d\n" % (last_seq, last_end, log_ino))
+    except Exception as e:  # noqa: BLE001
+        warn("couldn't move %s's bookmark: %s" % (reader, e))
+        return 1
+    return 0
+
+
+def log_ino_now():
+    try:
+        return os.stat(LOG).st_ino
+    except OSError:
+        return None
+
+
+# ------------------------------------------------------------------------------ pruning
+
+def cmd_prune(argv):
+    """Drop entries older than RETAIN_DAYS, at most once a day. The scan runs without the
+    lock; only swapping the file in (with whatever was appended meanwhile) takes it."""
+    if argv:
+        usage("prune takes nothing")
     last = read_int(PRUNED)
     if last is not None and time.time() - last < 86400:
-        return
+        return 0
     cutoff = datetime.datetime.now().astimezone() - datetime.timedelta(days=RETAIN_DAYS)
     kept, dropped = [], 0
     try:
-        with open(LOG, encoding="utf-8") as f:
-            for line in f:
+        with open(LOG, "rb") as f:
+            ino = os.fstat(f.fileno()).st_ino
+            end = 0
+            for raw in f:
+                if not raw.endswith(b"\n"):
+                    break
+                end += len(raw)
+                line = raw.decode("utf-8", "replace")
                 try:
                     at = datetime.datetime.fromisoformat(json.loads(line)["at"])
                 except (ValueError, KeyError, TypeError):
@@ -161,107 +389,24 @@ def prune_if_due():
                 if at < cutoff:
                     dropped += 1
                 else:
-                    kept.append(line if line.endswith("\n") else line + "\n")
+                    kept.append(line)
     except FileNotFoundError:
-        pass
-    if dropped:
-        write_atomic(LOG, "".join(kept))
-    write_atomic(PRUNED, "%d\n" % int(time.time()))
-
-
-def already_back(agent):
-    """The seq of this agent's un-archive entry when it's the latest of its archive/un-archive
-    entries — every request waiting on one un-archive finishes it, and it's one return."""
-    latest = None
-    for _, line in entries_from(1):
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
-        if e.get("agent") == agent and e.get("kind") in ("archived", "unarchived"):
-            latest = e
-    return latest["seq"] if latest and latest["kind"] == "unarchived" else None
-
-
-def append(kind, agent, details):
-    """Append one entry; returns its seq. Raises Unavailable (or OSError) on failure."""
-    with Locked():
-        if kind == "unarchived":
-            seen = already_back(agent)
-            if seen is not None:
-                return seen
-        seq = max(read_int(SEQ) or 0, last_logged_seq()) + 1
-        entry = {"seq": seq, "at": now_iso(), "kind": kind, "agent": agent}
-        entry.update(details)
-        with open(LOG, "a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
-        write_atomic(SEQ, "%d\n" % seq)
-        try:
-            prune_if_due()
-        except OSError as e:
-            warn("couldn't drop old entries: %s" % e)
-        return seq
-
-
-def record(kind, agent, details):
-    """append() that never raises: the thing being logged always goes ahead."""
-    try:
-        return append(kind, agent, details)
-    except Exception as e:  # noqa: BLE001
-        warn("missed a %s entry for %s: %s" % (kind, agent, e))
-        return None
-
-
-# ------------------------------------------------------------------------------- reading
-
-def entries_from(first_seq):
-    try:
-        with open(LOG, encoding="utf-8") as f:
-            for line in f:
-                try:
-                    seq = int(json.loads(line)["seq"])
-                except (ValueError, KeyError, TypeError):
-                    continue
-                if seq >= first_seq:
-                    yield seq, line.rstrip("\n")
-    except FileNotFoundError:
-        return
-
-
-def cmd_read(argv):
-    reader = start = None
-    while argv:
-        flag = argv.pop(0)
-        if flag == "--as" and argv:
-            reader = argv.pop(0)
-        elif flag == "--from" and argv:
-            try:
-                start = int(argv.pop(0))
-            except ValueError:
-                usage("--from takes an entry number")
-        else:
-            usage()
-    if (reader is None) == (start is None):
-        usage("read takes either --as <reader> or --from <seq>")
-    if start is not None:
-        for _, line in entries_from(start):
-            print(line)
+        os.makedirs(DIR, exist_ok=True)
+        write_atomic(PRUNED, "%d\n" % int(time.time()))
         return 0
-    if not READER_RE.match(reader):
-        usage("a reader name is letters, digits, '.', '_' or '-' (at most 64)")
-    mark = os.path.join(READERS, reader)
-    with Locked():
-        after = read_int(mark) or 0
-        last = after
-        out = []
-        for seq, line in entries_from(after + 1):
-            out.append(line)
-            last = seq
-        if last != after:
-            os.makedirs(READERS, exist_ok=True)
-            write_atomic(mark, "%d\n" % last)
-    for line in out:
-        print(line)
+    try:
+        with Locked():
+            if dropped:
+                if log_ino_now() != ino:
+                    return 0  # swapped by someone else meanwhile
+                with open(LOG, "rb") as f:
+                    f.seek(end)
+                    tail = f.read().decode("utf-8", "replace")
+                write_atomic(LOG, "".join(kept) + tail, sync=True)
+            write_atomic(PRUNED, "%d\n" % int(time.time()))
+    except Exception as e:  # noqa: BLE001
+        warn("couldn't drop old entries: %s" % e)
+        return 1
     return 0
 
 
@@ -269,12 +414,8 @@ def cmd_read(argv):
 
 def frontmatter_value(path, key):
     """One top-level scalar from a markdown file's frontmatter (unquoted), or None."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            text = f.read(65536)
-    except OSError:
-        return None
-    m = re.match(r"^---\n(.*?)\n---", text, re.S)
+    text = read_text(path)
+    m = re.match(r"^---\n(.*?)\n---", text or "", re.S)
     if not m:
         return None
     for line in m.group(1).splitlines():
@@ -288,39 +429,91 @@ def frontmatter_value(path, key):
     return None
 
 
-def agent_details(folder, name):
+def created_details(name):
+    """The "created" entry for a new agent's note, or None when there's nothing to log:
+    no note, or this folder's entry is already in (its note just couldn't be removed)."""
+    folder = os.path.join(IDENTITIES, name)
+    note = os.path.join(folder, CREATED_BY)
+    if not os.path.exists(note):
+        return None
+    try:
+        ino = os.stat(folder).st_ino
+    except OSError:
+        return None
+    if read_int(os.path.join(CREATED, name)) == ino:
+        remove_note(name)
+        return None
+    try:
+        by = json.loads(read_text(note) or "")
+    except ValueError:
+        warn("unreadable %s for %s" % (CREATED_BY, name))
+        by = None
     md = os.path.join(folder, name + ".md")
-    return {"task": frontmatter_value(md, "task"), "project": frontmatter_value(md, "project")}
+    return {"task": frontmatter_value(md, "task"), "project": frontmatter_value(md, "project"),
+            "by": by if isinstance(by, dict) else {}}, ino
+
+
+def created_done(name, ino):
+    try:
+        os.makedirs(CREATED, exist_ok=True)
+        write_atomic(os.path.join(CREATED, name), "%d\n" % ino)
+    except OSError as e:
+        warn("couldn't note %s as logged: %s" % (name, e))
+    remove_note(name)
+
+
+def remove_note(name):
+    try:
+        os.unlink(os.path.join(IDENTITIES, name, CREATED_BY))
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        warn("couldn't remove %s's %s: %s" % (name, CREATED_BY, e))
 
 
 def cmd_created(argv):
-    if len(argv) != 1 or not NAME_RE.match(argv[0]):
+    if len(argv) != 1 or not NAME_RE.fullmatch(argv[0]):
         usage("created takes an agent name")
-    name = argv[0]
-    folder = os.path.join(IDENTITIES, name)
-    note = os.path.join(folder, CREATED_BY)
+    return 0 if record_many([{"created": argv[0]}]) else 1
+
+
+def record_many(items):
+    """Append several entries under one hold of the lock. True when every one went in."""
     try:
-        with open(note, encoding="utf-8") as f:
-            by = json.load(f)
-    except FileNotFoundError:
-        return 0
-    except (OSError, ValueError) as e:
-        warn("unreadable %s for %s: %s" % (CREATED_BY, name, e))
-        by = None
-    if not isinstance(by, dict):
-        by = {}
-    details = agent_details(folder, name)
-    details["by"] = by
-    if record("created", name, details) is not None:
-        try:
-            os.unlink(note)
-        except OSError:
-            pass
-    return 0
+        done = []
+        with Appender() as a:
+            for item in items:
+                if "created" in item:
+                    found = created_details(item["created"])
+                    if found is not None:
+                        details, ino = found
+                        a.add("created", item["created"], details)
+                        done.append((item["created"], ino))
+                else:
+                    a.add(item["kind"], item["agent"], item["details"])
+        for name, ino in done:
+            created_done(name, ino)
+        return True
+    except Exception as e:  # noqa: BLE001
+        warn("missed %d entr%s: %s" % (len(items), "y" if len(items) == 1 else "ies", e))
+        return False
+
+
+def valid_item(item):
+    if not isinstance(item, dict):
+        return False
+    if "created" in item:
+        return isinstance(item["created"], str) and bool(NAME_RE.fullmatch(item["created"]))
+    return (item.get("kind") in KINDS and isinstance(item.get("agent"), str)
+            and bool(NAME_RE.fullmatch(item["agent"])) and isinstance(item.get("details"), dict))
+
+
+def clean_details(details):
+    return {k: v for k, v in details.items() if k not in ("seq", "at", "kind", "agent")}
 
 
 def cmd_record(argv):
-    if len(argv) not in (2, 3) or argv[0] not in KINDS or not NAME_RE.match(argv[1]):
+    if len(argv) not in (2, 3) or argv[0] not in KINDS or not NAME_RE.fullmatch(argv[1]):
         usage("record takes a kind (%s), an agent name and optional details" % "|".join(KINDS))
     details = {}
     if len(argv) == 3:
@@ -330,61 +523,92 @@ def cmd_record(argv):
             usage("details must be a JSON object")
         if not isinstance(details, dict):
             usage("details must be a JSON object")
-    for key in ("seq", "at", "kind", "agent"):
-        details.pop(key, None)
-    return 0 if record(argv[0], argv[1], details) is not None else 1
+    return 0 if record(argv[0], argv[1], clean_details(details)) is not None else 1
+
+
+def cmd_record_many(argv):
+    if argv:
+        usage("record-many reads its entries on stdin")
+    items = []
+    for line in sys.stdin.read().splitlines():
+        if not line.strip():
+            continue
+        try:
+            item = json.loads(line)
+        except ValueError:
+            usage("each line must be a JSON object")
+        if not valid_item(item):
+            usage("each line is {\"kind\", \"agent\", \"details\"} or {\"created\": <agent>}")
+        if "details" in item:
+            item["details"] = clean_details(item["details"])
+        items.append(item)
+    return 0 if not items or record_many(items) else 1
 
 
 # --------------------------------------------------------------------------------- hook
 
-ENVELOPE_RE = re.compile(r"<task-notification>\s*<summary>(.*?)</summary>\s*<event>(.*?)</event>", re.S)
-RELAY_RE = re.compile(r"^\[room (\S+)\] \[(@[^\]\s]+)\]")
-WAKEUP_RE = re.compile(r"^⏰ \[scheduled: (.+?) @ ")
-SENSOR_RE = re.compile(r"^📡 \[sensor(?: broken| tripped)?: (.+?) @ ")
+ENVELOPE_RE = re.compile(r"<task-notification>\s*<summary>(.*?)</summary>\s*<event>(.*?)</event>\s*</task-notification>", re.S)
+WRAPPER_RE = re.compile(r"</?pasted_content[^>]*>")
+RELAY_RE = re.compile(r"\[room (\S+)\] \[(@[^\]\s]+)\]")
+WAKEUP_RE = re.compile(r"⏰ \[scheduled: (.+?) @ ")
+SENSOR_RE = re.compile(r"📡 \[sensor(?: broken| tripped)?: (.+?) @ ")
 PERSON_RE = re.compile(r"^- (\S+) · relay ID (@\S+)", re.M)
 
 
 def people_by_mxid():
-    try:
-        with open(PEOPLE, encoding="utf-8") as f:
-            return {mxid: user for user, mxid in PERSON_RE.findall(f.read())}
-    except OSError:
-        return {}
+    return {mxid: user for user, mxid in PERSON_RE.findall(read_text(PEOPLE) or "")}
+
+
+def classify_event(summary, event):
+    """Who one delivered event came from, or None when it's machinery."""
+    if not summary.startswith("Ambient watcher event"):
+        return None  # compaction done, the background-work check, an app moved, ...
+    event = event.strip()
+    r = RELAY_RE.match(event)
+    if r:
+        room, mxid = r.groups()
+        person = people_by_mxid().get(mxid)
+        if person:
+            return {"user": person, "via": "relay", "room": room}
+        return {"agent": mxid[1:].split(":", 1)[0], "via": "relay", "room": room}
+    w = WAKEUP_RE.match(event)
+    if w:
+        return {"wakeup": w.group(1)}
+    s = SENSOR_RE.match(event)
+    if s:
+        return {"sensor": s.group(1)}
+    return None
 
 
 def classify(prompt, me):
-    """Who a prompt came from, or None when it's machinery (not activity)."""
-    text = prompt.strip()
-    if "<task-notification>" in text:
-        m = ENVELOPE_RE.search(text)
-        if not m or not m.group(1).startswith("Ambient watcher event"):
-            return None  # compaction done, the background-work check, an app moved, ...
-        event = m.group(2).strip()
-        r = RELAY_RE.match(event)
-        if r:
-            room, mxid = r.groups()
-            person = people_by_mxid().get(mxid)
-            if person:
-                return {"user": person, "via": "relay", "room": room}
-            return {"agent": mxid[1:].split(":", 1)[0], "via": "relay", "room": room}
-        w = WAKEUP_RE.match(event)
-        if w:
-            return {"wakeup": w.group(1)}
-        s = SENSOR_RE.match(event)
-        if s:
-            return {"sensor": s.group(1)}
-        return None
-    first = text.split(None, 1)[0] if text else ""
-    if first == "/compact":
-        return None  # the supervisor's compaction request
-    if first == "/id" and text.split()[1:2] == [me]:
-        return None  # the agent being loaded
-    return {"user": None, "via": "app"}
+    """Who a prompt came from: a list with one entry per sender (empty for machinery).
+    Delivered events arrive as envelopes at the very start of the prompt; several may have
+    been queued into one prompt, and anything else in it was typed."""
+    text = WRAPPER_RE.sub("", prompt).strip()
+    if text.startswith("<task-notification>"):
+        sources, typed = [], ENVELOPE_RE.sub("", text).strip()
+        for m in ENVELOPE_RE.finditer(text):
+            source = classify_event(m.group(1), m.group(2))
+            if source is not None:
+                sources.append(source)
+        if typed:
+            sources.append({"user": None, "via": "app"})
+        return sources
+    words = text.split()
+    if words[:1] == ["/compact"]:
+        return []  # the supervisor's compaction request
+    if words[:2] == ["/id", me] and len(words) == 2:
+        return []  # the agent being loaded
+    return [{"user": None, "via": "app"}] if text else []
+
+
+def turn_flag(me):
+    return os.path.join(TURNS, me)
 
 
 def cmd_hook():
     me = os.environ.get("FLEET_IDENTITY") or ""
-    if not NAME_RE.match(me):
+    if not NAME_RE.fullmatch(me):
         return 0  # not a fleet agent's session
     try:
         payload = json.loads(sys.stdin.read() or "{}")
@@ -395,11 +619,29 @@ def cmd_hook():
     event = payload.get("hook_event_name")
     if event == "UserPromptSubmit":
         prompt = payload.get("prompt")
-        source = classify(prompt, me) if isinstance(prompt, str) else None
-        if source is not None:
-            record("message", me, {"from": source})
+        sources = classify(prompt, me) if isinstance(prompt, str) else []
+        if sources and record_many([{"kind": "message", "agent": me, "details": {"from": s}} for s in sources]):
+            # A reply only answers a turn that began with a message: a turn the machinery
+            # started (compaction done, a background-work check) writes none.
+            os.makedirs(TURNS, exist_ok=True)
+            with open(turn_flag(me), "w"):
+                pass
     elif event == "Stop":
-        record("reply", me, {})
+        if payload.get("stop_hook_active"):
+            return 0  # the same turn, carried on by another Stop hook
+        if os.path.exists(turn_flag(me)):
+            record("reply", me, {})
+            try:
+                os.unlink(turn_flag(me))
+            except FileNotFoundError:
+                pass
+    elif event == "StopFailure":
+        # The turn ended in an error: its messages stay unanswered, and the next turn
+        # (often machinery) mustn't count as their reply.
+        try:
+            os.unlink(turn_flag(me))
+        except FileNotFoundError:
+            pass
     return 0
 
 
@@ -415,25 +657,18 @@ def main():
     if not argv:
         usage()
     cmd, rest = argv[0], argv[1:]
-    if cmd == "read":
-        return cmd_read(rest)
-    if cmd == "record":
-        return cmd_record(rest)
-    if cmd == "created":
-        return cmd_created(rest)
     if cmd == "hook":
         try:
             return cmd_hook()
         except Exception as e:  # noqa: BLE001 — a hook never fails the agent's turn
             warn("hook failed: %s" % e)
             return 0
-    usage("unknown command '%s'" % cmd)
-    return 2
+    commands = {"read": cmd_read, "record": cmd_record, "record-many": cmd_record_many,
+                "created": cmd_created, "prune": cmd_prune}
+    if cmd not in commands:
+        usage("unknown command '%s'" % cmd)
+    return commands[cmd](rest)
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except Unavailable as e:
-        sys.stderr.write("fleet-activity: %s; try again\n" % e)
-        sys.exit(1)
+    sys.exit(main())

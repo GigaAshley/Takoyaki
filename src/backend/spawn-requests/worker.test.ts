@@ -229,7 +229,7 @@ describe("spawn-request worker", () => {
     });
 
     it("an agent's request names the agent; anything else is unknown", () => {
-      expect(createdByOf({ requested_by: "aqua" })).toEqual({ agent: "aqua" });
+      expect(createdByOf({ requested_by: "heron" })).toEqual({ agent: "heron" });
       expect(createdByOf({ requested_by: "Some Tool v2" })).toBeUndefined();
       expect(createdByOf({})).toBeUndefined();
     });

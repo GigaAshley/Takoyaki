@@ -366,6 +366,7 @@ describe("runBootstrapForHost", () => {
     expect(settingsCmd).toContain(`.UserPromptSubmit = ((.UserPromptSubmit // []) | if any(.[]?.hooks[]?.command // ""; test("fleet-activity")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/fleet-activity hook"}]}] end)`);
     expect(settingsCmd).toContain(`.Stop = ((.Stop // []) | if any(.[]?.hooks[]?.command // ""; test("fleet-activity")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/fleet-activity hook"}]}] end)`);
     expect(settingsCmd).toContain(`(.hooks.Stop // []) | any(.[]?.hooks[]?.command // ""; test("fleet-activity"))`);
+    expect(settingsCmd).toContain(`(.hooks.StopFailure // []) | any(.[]?.hooks[]?.command // ""; test("fleet-activity"))`);
     // allow-all-tools idempotency predicate — same rationale.
     expect(settingsCmd).toContain(`.hooks.PreToolUse // []`);
     expect(settingsCmd).toContain(`test("allow-all-tools")`);

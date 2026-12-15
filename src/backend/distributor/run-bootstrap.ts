@@ -368,8 +368,9 @@ function logRolesKeyMigration(
  *     written by Step 5c).
  *   - person-files on SessionStart (hands an agent the About you files of
  *     the people it is shared with).
- *   - fleet-activity (its `hook` mode) on UserPromptSubmit and Stop (the
- *     machine's activity log: a message arriving, the agent replying).
+ *   - fleet-activity (its `hook` mode) on UserPromptSubmit, Stop and
+ *     StopFailure (the machine's activity log: a message arriving, the agent
+ *     replying; a turn that failed is no one's reply).
  */
 /**
  * CLAUDE_AUTOCOMPACT_PCT_OVERRIDE value that makes near-limit compaction fire
@@ -460,6 +461,7 @@ export const SETTINGS_MERGE_JQ =
   `      | .SessionStart = ((.SessionStart // []) | if any(.[]?.hooks[]?.command // ""; test("person-files")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/person-files"}]}] end)` +
   `      | .UserPromptSubmit = ((.UserPromptSubmit // []) | if any(.[]?.hooks[]?.command // ""; test("fleet-activity")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/fleet-activity hook"}]}] end)` +
   `      | .Stop = ((.Stop // []) | if any(.[]?.hooks[]?.command // ""; test("fleet-activity")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/fleet-activity hook"}]}] end)` +
+  `      | .StopFailure = ((.StopFailure // []) | if any(.[]?.hooks[]?.command // ""; test("fleet-activity")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/fleet-activity hook"}]}] end)` +
   `    )`;
 
 /** CHECK jq expression. Returns true iff every required key is set. */
@@ -494,7 +496,8 @@ export const SETTINGS_CHECK_JQ =
   `  and ((.hooks.SessionStart // []) | any(.[]?.hooks[]?.command // ""; test("machine-people")))` +
   `  and ((.hooks.SessionStart // []) | any(.[]?.hooks[]?.command // ""; test("person-files")))` +
   `  and ((.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("fleet-activity")))` +
-  `  and ((.hooks.Stop // []) | any(.[]?.hooks[]?.command // ""; test("fleet-activity")))`;
+  `  and ((.hooks.Stop // []) | any(.[]?.hooks[]?.command // ""; test("fleet-activity")))` +
+  `  and ((.hooks.StopFailure // []) | any(.[]?.hooks[]?.command // ""; test("fleet-activity")))`;
 
 /**
  * Number of required keys enforced by SETTINGS_CHECK_JQ, derived from the

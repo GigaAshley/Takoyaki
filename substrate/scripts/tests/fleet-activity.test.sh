@@ -43,7 +43,7 @@ run_test() {
 setup() {
   local s; s=$(mktemp -d)
   mkdir -p "$s/fleet/identities" "$s/fleet/projects" "$s/fleet/host"
-  printf 'People on this machine\n\n- ashley · relay ID @ashley:example.net · time zone America/New_York\n' \
+  printf 'People on this machine\n\n- riley · relay ID @riley:example.net · time zone America/New_York\n' \
     > "$s/fleet/host/people.md"
   printf '%s' "$s"
 }
@@ -58,7 +58,7 @@ serve_once() { fc "$1" serve --until-idle >> "$1/serve.log" 2>&1; }
 # hook <s> <agent> <event> [prompt]: run the hook as Claude Code would.
 hook() {
   local payload
-  payload=$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name": sys.argv[1], "prompt": sys.argv[2]}))' "$3" "${4:-}")
+  payload=$(python3 -c 'import json,sys; d={"hook_event_name": sys.argv[1], "prompt": sys.argv[2]}; d.update(json.loads(sys.argv[3])); print(json.dumps(d))' "$3" "${4:-}" "${5:-{\}}")
   printf '%s' "$payload" | FLEET_IDENTITY="$2" FLEET_ACTIVITY_FLEET_DIR="$1/fleet" python3 "$FA" hook
 }
 
@@ -88,33 +88,87 @@ project() { mkdir -p "$1/fleet/projects/$2"; printf -- '---\ndisplayName: %s\n--
 test_bookmark_moves_as_a_reader_reads() {
   local s; s=$(setup)
   fa "$s" record reply finch; fa "$s" record reply wren
-  assert_eq "1 2" "$(fa "$s" read --as aqua | python3 -c 'import json,sys; print(" ".join(str(json.loads(l)["seq"]) for l in sys.stdin))')" "first read: everything"
-  assert_eq "" "$(fa "$s" read --as aqua)" "second read: nothing new"
+  assert_eq "1 2" "$(fa "$s" read --as kestrel | python3 -c 'import json,sys; print(" ".join(str(json.loads(l)["seq"]) for l in sys.stdin))')" "first read: everything"
+  assert_eq "" "$(fa "$s" read --as kestrel)" "second read: nothing new"
   fa "$s" record reply heron
-  assert_eq "3" "$(fa "$s" read --as aqua | python3 -c 'import json,sys; print(" ".join(str(json.loads(l)["seq"]) for l in sys.stdin))')" "only what's new"
-  assert_eq "3" "$(tr -d '\n' < "$s/fleet/activity/readers/aqua")" "bookmark on disk"
+  assert_eq "3" "$(fa "$s" read --as kestrel | python3 -c 'import json,sys; print(" ".join(str(json.loads(l)["seq"]) for l in sys.stdin))')" "only what's new"
+  assert_eq "3" "$(cut -d' ' -f1 < "$s/fleet/activity/readers/kestrel")" "bookmark on disk"
 }
 
 test_readers_keep_separate_bookmarks() {
   local s; s=$(setup)
   fa "$s" record reply finch
-  fa "$s" read --as aqua >/dev/null
+  fa "$s" read --as kestrel >/dev/null
   assert_eq 1 "$(fa "$s" read --as bilbo | grep -c .)" "another reader still gets it"
-  assert_eq 0 "$(fa "$s" read --as aqua | grep -c .)" "aqua's bookmark untouched"
+  assert_eq 0 "$(fa "$s" read --as kestrel | grep -c .)" "kestrel's bookmark untouched"
 }
 
 test_read_from_a_number_moves_no_bookmark() {
   local s; s=$(setup)
   fa "$s" record reply a1; fa "$s" record reply a2; fa "$s" record reply a3
-  fa "$s" read --as aqua >/dev/null
+  fa "$s" read --as kestrel >/dev/null
   assert_eq "2 3" "$(fa "$s" read --from 2 | python3 -c 'import json,sys; print(" ".join(str(json.loads(l)["seq"]) for l in sys.stdin))')" "from 2 onward"
-  assert_eq "3" "$(tr -d '\n' < "$s/fleet/activity/readers/aqua")" "bookmark unchanged"
+  assert_eq "3" "$(cut -d' ' -f1 < "$s/fleet/activity/readers/kestrel")" "bookmark unchanged"
 }
 
 test_read_needs_a_reader_or_a_number() {
   local s; s=$(setup)
   fa "$s" read >/dev/null 2>&1; assert_eq 2 "$?" "bare read is a usage error"
   fa "$s" read --as "../x" >/dev/null 2>&1; assert_eq 2 "$?" "a reader name can't be a path"
+  fa "$s" read --as ".." >/dev/null 2>&1; assert_eq 2 "$?" "nor a dot name"
+  fa "$s" read --as $'kestrel\n' >/dev/null 2>&1; assert_eq 2 "$?" "nor end in a newline"
+  fa "$s" record reply $'finch\n' >/dev/null 2>&1; assert_eq 2 "$?" "an agent name can't end in a newline"
+}
+
+test_a_read_cut_short_keeps_the_bookmark() {
+  local s; s=$(setup)
+  # More than a pipe holds, so the reader stopping early is seen.
+  python3 - "$s/fleet/activity" <<'PY'
+import json, os, sys
+os.makedirs(sys.argv[1], exist_ok=True)
+with open(sys.argv[1] + "/log.jsonl", "w") as f:
+    for i in range(1, 3001):
+        f.write(json.dumps({"seq": i, "at": "2026-12-15T10:00:00-05:00", "kind": "reply", "agent": "a"}) + "\n")
+open(sys.argv[1] + "/seq", "w").write("3000\n")
+PY
+  fa "$s" read --as kestrel 2>/dev/null | head -1 >/dev/null
+  assert_absent "$s/fleet/activity/readers/kestrel" "no bookmark moved"
+  assert_eq 3000 "$(fa "$s" read --as kestrel | grep -c .)" "nothing lost: everything comes again"
+}
+
+test_read_limit_moves_the_bookmark_only_as_far_as_printed() {
+  local s; s=$(setup)
+  for i in 1 2 3 4 5; do fa "$s" record reply "a$i"; done
+  assert_eq "1 2" "$(fa "$s" read --as kestrel --limit 2 | python3 -c 'import json,sys; print(" ".join(str(json.loads(l)["seq"]) for l in sys.stdin))')" "two"
+  assert_eq "3 4 5" "$(fa "$s" read --as kestrel | python3 -c 'import json,sys; print(" ".join(str(json.loads(l)["seq"]) for l in sys.stdin))')" "then the rest"
+}
+
+test_read_follows_its_place_across_a_prune() {
+  local s; s=$(setup)
+  mkdir -p "$s/fleet/activity"
+  printf '{"seq":1,"at":"2020-01-01T00:00:00+00:00","kind":"reply","agent":"old"}\n' > "$s/fleet/activity/log.jsonl"
+  printf '1\n' > "$s/fleet/activity/seq"
+  fa "$s" record reply b; fa "$s" read --as kestrel >/dev/null
+  fa "$s" prune
+  fa "$s" record reply c
+  assert_eq "3" "$(fa "$s" read --as kestrel | python3 -c 'import json,sys; print(" ".join(str(json.loads(l)["seq"]) for l in sys.stdin))')" "only the new one"
+}
+
+test_a_half_written_line_doesnt_swallow_the_next_entry() {
+  local s; s=$(setup)
+  fa "$s" record reply a
+  printf '{"seq":2,"at":"2026' >> "$s/fleet/activity/log.jsonl"
+  fa "$s" record reply b
+  assert_eq "b" "$(fa "$s" read --from 2 | python3 -c 'import json,sys; print(" ".join(json.loads(l)["agent"] for l in sys.stdin))')" "b is readable"
+}
+
+test_numbering_never_drops_below_a_bookmark() {
+  local s; s=$(setup)
+  for i in 1 2 3; do fa "$s" record reply "a$i"; done
+  fa "$s" read --as kestrel >/dev/null
+  rm -f "$s/fleet/activity/log.jsonl" "$s/fleet/activity/seq"
+  fa "$s" record reply fresh
+  assert_eq 1 "$(fa "$s" read --as kestrel | grep -c .)" "the reader still sees the new entry"
 }
 
 test_numbers_survive_a_lost_counter() {
@@ -131,8 +185,28 @@ test_old_entries_drop_off() {
   printf '{"seq":1,"at":"2020-01-01T00:00:00+00:00","kind":"reply","agent":"old"}\n' > "$s/fleet/activity/log.jsonl"
   printf '1\n' > "$s/fleet/activity/seq"
   fa "$s" record reply new
+  assert_eq $'old\nnew' "$(entries "$s" 'e["agent"]')" "writing never prunes"
+  fa "$s" prune
   assert_eq "new" "$(entries "$s" 'e["agent"]')" "the 2020 entry is gone"
   assert_eq "2" "$(entries "$s" 'e["seq"]')" "numbers keep going"
+  printf '{"seq":3,"at":"2020-01-01T00:00:00+00:00","kind":"reply","agent":"old2"}\n' >> "$s/fleet/activity/log.jsonl"
+  fa "$s" prune
+  assert_eq 2 "$(count "$s")" "at most once a day"
+}
+
+test_the_supervisor_prunes_daily() {
+  local s; s=$(setup)
+  mkdir -p "$s/fleet/activity"
+  printf '{"seq":1,"at":"2020-01-01T00:00:00+00:00","kind":"reply","agent":"old"}\n' > "$s/fleet/activity/log.jsonl"
+  (
+    export AGENT_SUPERVISOR_LIB_ONLY=1 AGENT_IDENTITIES_DIR="$s/fleet/identities" AGENT_FLEET_ACTIVITY_BIN="$FA"
+    # shellcheck source=/dev/null
+    source "$SUPERVISOR" >/dev/null 2>&1
+    log() { :; }
+    prune_activity_log
+  )
+  assert_eq 0 "$(count "$s")" "pruned"
+  [ -f "$s/fleet/activity/.pruned" ] || fail "stamped"
 }
 
 # ------------------------------------------------------------------------------- hook
@@ -151,9 +225,9 @@ relay_event() {  # relay_event <mxid> <room>
 
 test_hook_relay_names_person_or_agent_and_room() {
   local s; s=$(setup)
-  hook "$s" finch UserPromptSubmit "$(relay_event @ashley:example.net '!r1:example.net')"
-  hook "$s" finch UserPromptSubmit "$(relay_event @aqua:example.net '!r2:example.net')"
-  assert_eq $'{"room": "!r1:example.net", "user": "ashley", "via": "relay"}\n{"agent": "aqua", "room": "!r2:example.net", "via": "relay"}' \
+  hook "$s" finch UserPromptSubmit "$(relay_event @riley:example.net '!r1:example.net')"
+  hook "$s" finch UserPromptSubmit "$(relay_event @kestrel:example.net '!r2:example.net')"
+  assert_eq $'{"room": "!r1:example.net", "user": "riley", "via": "relay"}\n{"agent": "kestrel", "room": "!r2:example.net", "via": "relay"}' \
     "$(entries "$s" 'e["from"]')" "person, then agent"
 }
 
@@ -180,10 +254,38 @@ test_hook_skips_machinery() {
 
 test_hook_reply_on_stop_only_in_fleet_sessions() {
   local s; s=$(setup)
+  hook "$s" finch UserPromptSubmit "hello"
   hook "$s" finch Stop
+  hook "$s" "" UserPromptSubmit "hello"
   hook "$s" "" Stop
+  assert_eq $'message\nreply' "$(entries "$s")" "one reply, for the fleet agent's normal finish"
+}
+
+test_reply_only_answers_a_turn_that_began_with_a_message() {
+  local s; s=$(setup)
+  local cd=$'<task-notification>\n<summary>Compaction done (finch) — delivered by agent-supervisor</summary>\n<event>done</event>\n</task-notification>'
+  hook "$s" finch UserPromptSubmit "$cd"; hook "$s" finch Stop
+  assert_eq 0 "$(count "$s")" "a machinery turn writes no reply"
+  # A message whose turn fails, then a machinery turn: the message stays unanswered.
+  hook "$s" finch UserPromptSubmit "$(relay_event @riley:example.net '!r1:example.net')"
   hook "$s" finch StopFailure
-  assert_eq "reply" "$(entries "$s")" "one reply, for the fleet agent's normal finish"
+  hook "$s" finch UserPromptSubmit "$cd"; hook "$s" finch Stop
+  assert_eq "message" "$(entries "$s")" "no reply after the failed turn"
+  # A message queued while a machinery turn runs is answered when it ends.
+  hook "$s" finch UserPromptSubmit "$cd"; hook "$s" finch UserPromptSubmit "and one more thing"; hook "$s" finch Stop
+  assert_eq $'message\nmessage\nreply' "$(entries "$s")" "answered"
+  # Another Stop hook carrying the same turn on doesn't write a second reply.
+  hook "$s" finch UserPromptSubmit "hi"; hook "$s" finch Stop "" '{"stop_hook_active": false}'
+  hook "$s" finch Stop "" '{"stop_hook_active": true}'
+  assert_eq 2 "$(entries "$s" | grep -c reply)" "one reply per turn"
+}
+
+test_hook_several_envelopes_and_typed_text_in_one_prompt() {
+  local s; s=$(setup)
+  hook "$s" finch UserPromptSubmit "$(relay_event @riley:example.net '!r1:example.net')$(relay_event @kestrel:example.net '!r2:example.net')"$'\nalso typed this'
+  assert_eq $'riley\nkestrel\napp' "$(entries "$s" 'e["from"].get("user") or e["from"].get("agent") or e["from"]["via"]')" "each sender"
+  hook "$s" finch UserPromptSubmit "Look at this transcript: <task-notification><summary>Compaction done</summary><event>x</event></task-notification>"
+  assert_eq "app" "$(entries "$s" 'e["from"].get("via","")' | tail -1)" "a typed message quoting an envelope is still typed"
 }
 
 test_hook_never_fails_the_turn_when_the_log_is_locked() {
@@ -212,7 +314,7 @@ test_hook_never_fails_the_turn_when_the_log_is_unwritable() {
 test_created_from_the_setup_note_via_the_supervisor() {
   local s; s=$(setup)
   agent "$s" heron work
-  printf '{"agent":"aqua"}' > "$s/fleet/identities/heron/.created-by"
+  printf '{"agent":"kestrel"}' > "$s/fleet/identities/heron/.created-by"
   agent "$s" sched-1 ""
   printf '{"scheduled":"disk-filling-up","sensor":true}' > "$s/fleet/identities/sched-1/.created-by"
   (
@@ -222,7 +324,7 @@ test_created_from_the_setup_note_via_the_supervisor() {
     log() { :; }
     log_created_agents
   )
-  assert_eq $'heron {"agent": "aqua"} Doing heron work\nsched-1 {"scheduled": "disk-filling-up", "sensor": true} Doing sched-1 None' \
+  assert_eq $'heron {"agent": "kestrel"} Doing heron work\nsched-1 {"scheduled": "disk-filling-up", "sensor": true} Doing sched-1 None' \
     "$(entries "$s" 'e["agent"]+" "+json.dumps(e["by"],sort_keys=True)+" "+str(e["task"])+" "+str(e["project"])')" "created entries"
   assert_absent "$s/fleet/identities/heron/.created-by" "note consumed"
   assert_absent "$s/fleet/identities/sched-1/.created-by" "note consumed"
@@ -240,10 +342,10 @@ test_created_without_a_note_logs_nothing() {
 test_archive_by_a_person_records_where_it_went() {
   local s; s=$(setup)
   agent "$s" robin personal
-  fc "$s" submit agent-archive '{"name":"robin","asker":"ashley"}' --id a1 --by user:JqbJ5OmBQhQ --wait 0 >/dev/null
+  fc "$s" submit agent-archive '{"name":"robin","asker":"riley"}' --id a1 --by user:u-test-1 --wait 0 >/dev/null
   serve_once "$s"
   assert_eq "archived" "$(entries "$s")" "one archive entry"
-  assert_eq '{"user": "ashley"}' "$(entries "$s" 'e["by"]')" "who"
+  assert_eq '{"user": "riley"}' "$(entries "$s" 'e["by"]')" "who"
   assert_eq "Doing robin personal $s/fleet/identities-archive/robin" "$(entries "$s" 'e["task"]+" "+e["project"]+" "+e["where"]')" "what and where"
 }
 
@@ -262,43 +364,43 @@ test_archive_causes() {
 test_project_and_role_archives_name_what_took_the_agent() {
   local s; s=$(setup)
   project "$s" later; agent "$s" sparrow later
-  fc "$s" submit project-archive '{"slug":"later","expected":{"projects":["later"],"agents":["sparrow"],"apps":[]},"asker":"ashley"}' \
-    --id p1 --by user:JqbJ5OmBQhQ --wait 0 >/dev/null
+  fc "$s" submit project-archive '{"slug":"later","expected":{"projects":["later"],"agents":["sparrow"],"apps":[]},"asker":"riley"}' \
+    --id p1 --by user:u-test-1 --wait 0 >/dev/null
   serve_once "$s"
-  assert_eq '{"user": "ashley", "with_project": "later"}' "$(entries "$s" 'e["by"]')" "with its project"
+  assert_eq '{"user": "riley", "with_project": "later"}' "$(entries "$s" 'e["by"]')" "with its project"
   local r; r=$(setup)
   mkdir -p "$r/fleet/roles/eng"; printf -- '---\ndisplayName: Eng\n---\n' > "$r/fleet/roles/eng/eng.md"
   mkdir -p "$r/fleet/identities/ann"; printf -- '---\nroles: [eng]\ntask: "Ann work"\n---\n' > "$r/fleet/identities/ann/ann.md"
-  fc "$r" submit role-archive '{"name":"eng","expected":{"agents":["ann"]},"asker":"ashley"}' --id r1 --by user:JqbJ5OmBQhQ --wait 0 >/dev/null
+  fc "$r" submit role-archive '{"name":"eng","expected":{"agents":["ann"]},"asker":"riley"}' --id r1 --by user:u-test-1 --wait 0 >/dev/null
   serve_once "$r"
-  assert_eq 'ann {"user": "ashley", "with_role": "eng"}' "$(entries "$r" 'e["agent"]+" "+json.dumps(e["by"],sort_keys=True)')" "with its role"
+  assert_eq 'ann {"user": "riley", "with_role": "eng"}' "$(entries "$r" 'e["agent"]+" "+json.dumps(e["by"],sort_keys=True)')" "with its role"
 }
 
 test_unarchive_logged_once_when_really_back() {
   local s; s=$(setup)
   mkdir -p "$s/fleet/identities-archive/robin"
   printf -- '---\nroles: []\ntask: "Insurance claim"\nproject: personal\n---\n' > "$s/fleet/identities-archive/robin/robin.md"
-  fc "$s" submit agent-unarchive '{"name":"robin","asker":"ashley"}' --id u1 --by user:JqbJ5OmBQhQ --wait 0 >/dev/null
-  fc "$s" submit agent-unarchive '{"name":"robin"}' --id u2 --by user:JqbJ5OmBQhQ --wait 0 >/dev/null
+  fc "$s" submit agent-unarchive '{"name":"robin","asker":"riley"}' --id u1 --by user:u-test-1 --wait 0 >/dev/null
+  fc "$s" submit agent-unarchive '{"name":"robin"}' --id u2 --by user:u-test-1 --wait 0 >/dev/null
   serve_once "$s"
   assert_eq 0 "$(count "$s")" "nothing until it's back"
   mv "$s/fleet/identities-archive/robin" "$s/fleet/identities/robin"   # the supervisor brings it back
   fc "$s" finish u1 done --result '{"name":"robin"}' >/dev/null
   fc "$s" finish u2 done --result '{"name":"robin"}' >/dev/null
   assert_eq "unarchived" "$(entries "$s")" "one entry for one return"
-  assert_eq "{\"user\": \"ashley\"} Insurance claim personal $s/fleet/identities/robin" \
+  assert_eq "{\"user\": \"riley\"} Insurance claim personal $s/fleet/identities/robin" \
     "$(entries "$s" 'json.dumps(e["by"])+" "+e["task"]+" "+e["project"]+" "+e["where"]')" "who, what, where"
 }
 
 test_moves_and_pins() {
   local s; s=$(setup)
   project "$s" work; project "$s" work-takoyaki; agent "$s" finch work
-  fc "$s" submit agent-project '{"name":"finch","project":"work-takoyaki","asker":"ashley"}' --id m1 --by user:JqbJ5OmBQhQ --wait 0 >/dev/null
+  fc "$s" submit agent-project '{"name":"finch","project":"work-takoyaki","asker":"riley"}' --id m1 --by user:u-test-1 --wait 0 >/dev/null
   fc "$s" submit agent-project '{"name":"finch","project":"work-takoyaki"}' --id m2 --by agent:finch --wait 0 >/dev/null
   fc "$s" submit agent-pin '{"name":"finch","pinned":true}' --id p1 --by agent:finch --wait 0 >/dev/null
   fc "$s" submit agent-project '{"name":"finch","project":"work","birth":true}' --id b1 --wait 0 >/dev/null
   serve_once "$s"
-  assert_eq $'work-takoyaki work {"user": "ashley"}\nNone work-takoyaki {"agent": "finch"}' \
+  assert_eq $'work-takoyaki work {"user": "riley"}\nNone work-takoyaki {"agent": "finch"}' \
     "$(entries "$s" 'str(e["project"])+" "+str(e["was"])+" "+json.dumps(e["by"],sort_keys=True)')" \
     "a move, a no-op move, a pin out of the project; filing a newborn isn't a move"
 }
@@ -308,10 +410,78 @@ test_change_goes_ahead_when_the_log_cant_be_written() {
   [ "$(id -u)" = 0 ] && return 0
   agent "$s" robin ""
   mkdir -p "$s/fleet/activity"; chmod 500 "$s/fleet/activity"
-  fc "$s" submit agent-archive '{"name":"robin"}' --id a1 --by user:JqbJ5OmBQhQ --wait 0 >/dev/null
+  fc "$s" submit agent-archive '{"name":"robin"}' --id a1 --by user:u-test-1 --wait 0 >/dev/null
   serve_once "$s"
   chmod 700 "$s/fleet/activity"
   [ -f "$s/fleet/identities/robin/.archiving" ] || fail "archive claimed anyway"
+}
+
+test_a_return_after_a_missed_archive_entry_is_still_logged() {
+  local s; s=$(setup)
+  agent "$s" robin ""
+  touch "$s/fleet/identities/robin/.unarchive-logged"   # it came back once before
+  mkdir -p "$s/fleet/activity"; chmod 500 "$s/fleet/activity"
+  [ "$(id -u)" = 0 ] && { chmod 700 "$s/fleet/activity"; return 0; }
+  fc "$s" submit agent-archive '{"name":"robin"}' --id a1 --by user:u-test-1 --wait 0 >/dev/null
+  serve_once "$s"
+  chmod 700 "$s/fleet/activity"
+  assert_absent "$s/fleet/identities/robin/.unarchive-logged" "the archive clears the return marker even though its entry was missed"
+  rm -f "$s/fleet/identities/robin/.archiving"
+  fc "$s" submit agent-unarchive '{"name":"robin"}' --id u1 --by user:u-test-1 --wait 0 >/dev/null 2>&1
+  # (the agent is live here; the finish path is what matters)
+  python3 - "$s/fleet/.changes/background/u1.json" <<'PY' 2>/dev/null
+import json, os, sys
+os.makedirs(os.path.dirname(sys.argv[1]), exist_ok=True)
+json.dump({"id": "u1", "seq": 9, "kind": "agent-unarchive", "args": {"name": "robin"}, "by": {"user": "u-test-1"}}, open(sys.argv[1], "w"))
+PY
+  fc "$s" finish u1 done --result '{"name":"robin"}' >/dev/null
+  assert_eq "unarchived" "$(entries "$s")" "the new return is logged"
+}
+
+test_a_newborn_archived_before_launch_is_created_then_archived() {
+  local s; s=$(setup)
+  agent "$s" quick ""
+  printf '{"user":"riley"}' > "$s/fleet/identities/quick/.created-by"
+  fc "$s" submit agent-archive '{"name":"quick","asker":"riley"}' --id a1 --by user:u-test-1 --wait 0 >/dev/null
+  serve_once "$s"
+  assert_eq $'created\narchived' "$(entries "$s")" "created comes first"
+  assert_absent "$s/fleet/identities/quick/.created-by" "the note doesn't go into the archive"
+}
+
+test_a_note_that_cant_be_removed_is_logged_once() {
+  local s; s=$(setup)
+  [ "$(id -u)" = 0 ] && return 0
+  agent "$s" stuck ""
+  printf '{}' > "$s/fleet/identities/stuck/.created-by"
+  chmod 555 "$s/fleet/identities/stuck"
+  fa "$s" created stuck 2>/dev/null; fa "$s" created stuck 2>/dev/null
+  chmod 755 "$s/fleet/identities/stuck"
+  assert_eq "created" "$(entries "$s")" "once"
+}
+
+test_created_reports_a_missed_entry() {
+  local s; s=$(setup)
+  [ "$(id -u)" = 0 ] && return 0
+  agent "$s" heron ""
+  printf '{}' > "$s/fleet/identities/heron/.created-by"
+  mkdir -p "$s/fleet/activity"; chmod 500 "$s/fleet/activity"
+  fa "$s" created heron 2>/dev/null; local rc=$?
+  chmod 700 "$s/fleet/activity"
+  assert_eq 1 "$rc" "a missed entry is a failure, so the supervisor says so"
+  [ -f "$s/fleet/identities/heron/.created-by" ] || fail "the note stays for the next pass"
+}
+
+test_a_big_archive_writes_its_entries_after_the_change() {
+  local s; s=$(setup)
+  mkdir -p "$s/fleet/roles/eng"; printf -- '---\ndisplayName: Eng\n---\n' > "$s/fleet/roles/eng/eng.md"
+  local names=() i
+  for i in 1 2 3 4 5 6; do
+    mkdir -p "$s/fleet/identities/e$i"; printf -- '---\nroles: [eng]\ntask: "e%s"\n---\n' "$i" > "$s/fleet/identities/e$i/e$i.md"; names+=("\"e$i\"")
+  done
+  local list; list=$(IFS=,; printf '%s' "${names[*]}")
+  fc "$s" submit role-archive "{\"name\":\"eng\",\"expected\":{\"agents\":[$list]}}" --id r1 --by user:u-test-1 --wait 0 >/dev/null
+  serve_once "$s"
+  assert_eq 6 "$(count "$s")" "one entry per agent"
 }
 
 printf 'fleet-activity\n'
