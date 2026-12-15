@@ -350,5 +350,3 @@ export function safeName(name: string): string {
   const clean = base.replace(/[\u0000-\u001f\u007f]/g, "").trim();
   return clean || `attachment.${extOf(name)}`;
 }
-
-export { SendLog };

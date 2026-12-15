@@ -10,7 +10,10 @@ export type Level = (typeof LEVELS)[number];
 
 /** Cliq's ids: digits, or letters, digits and "_" (chats "CT_…", channels "O…"/"T…"/"P…"). */
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,120}$/, "must be a Cliq id");
-const userRef = z.string().min(1).max(254);
+/** A person: their Cliq id (digits) or one plain address. */
+const userRef = z.string().regex(/^(\d{1,30}|[^\s@,;<>"'{}]{1,64}@[A-Za-z0-9.-]{1,253})$/, "must be a person's Cliq id or one email address");
+/** Cliq's file ids are long hex strings. */
+const fileId = z.string().regex(/^[A-Za-z0-9_-]{1,256}$/, "must be a Cliq file id");
 const time = z.string().min(1).max(64);
 const zone = z.string().min(1).max(64).optional();
 const text = z.string().min(1).max(5000);
@@ -49,7 +52,7 @@ export const zohoCliqInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("mentions"), limit: z.number().int().min(1).max(100).optional() }),
   z.strictObject({ action: z.literal("pinned"), chat: id }),
   z.strictObject({ action: z.literal("starred") }),
-  z.strictObject({ action: z.literal("download"), file: id }),
+  z.strictObject({ action: z.literal("download"), file: fileId }),
   z.strictObject({ action: z.literal("people"), search: z.string().min(1).max(200).optional(), limit: z.number().int().min(1).max(100).optional() }),
   z.strictObject({ action: z.literal("person"), user: userRef }),
   z.strictObject({ action: z.literal("statuses") }),
@@ -81,7 +84,7 @@ export const zohoCliqInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("set_status"), status: id }),
   z.strictObject({
     action: z.literal("remind"),
-    text: z.string().min(1).max(1000),
+    text: z.string().min(1).max(512).optional(),
     at: time,
     chat: id.optional(),
     message: id.optional(),
@@ -90,7 +93,7 @@ export const zohoCliqInput = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("update_reminder"),
     reminder: id,
-    text: z.string().min(1).max(1000).optional(),
+    text: z.string().min(1).max(512).optional(),
     at: time.optional(),
     time_zone: zone,
   }),
@@ -101,9 +104,11 @@ export const zohoCliqInput = z.discriminatedUnion("action", [
     description: z.string().max(1000).optional(),
     /** Never "external". */
     level: z.enum(["organization", "team", "private"]),
+    /** Team channels: the teams (ids) it belongs to. */
+    teams: z.array(z.string().regex(/^\d{1,30}$/)).min(1).max(10).optional(),
     members: z.array(userRef).max(100).optional(),
   }),
-  z.strictObject({ action: z.literal("create_group_chat"), title: z.string().min(1).max(100), members: z.array(userRef).min(1).max(100) }),
+  z.strictObject({ action: z.literal("create_group_chat"), title: z.string().min(1).max(100), members: z.array(userRef).min(1).max(50) }),
   z.strictObject({ action: z.literal("join_channel"), channel: id }),
   z.strictObject({ action: z.literal("leave_channel"), channel: id }),
   z.strictObject({

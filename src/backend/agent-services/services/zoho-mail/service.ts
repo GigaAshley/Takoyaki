@@ -25,7 +25,8 @@
 import { defineService, fail, ok, type ConnectedAccount, type ServiceContext, type ServiceOutputFile } from "../../engine/types.js";
 import { getPersonTimeZone } from "../../../utils/person-time-zone.js";
 import { checkInsideDomains, parseDomains } from "../../zoho/domains.js";
-import { compose, SendLog } from "./compose.js";
+import { compose } from "./compose.js";
+import { SendLog } from "../../zoho/send-log.js";
 import { ACTION_LEVEL, LEVELS, zohoMailInput, type ZohoMailInput } from "./input.js";
 import {
   accountAction,

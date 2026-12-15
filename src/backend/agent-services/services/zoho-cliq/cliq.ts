@@ -23,7 +23,7 @@ import { ZohoError, type CliqApi } from "./cliq-api.js";
 /** The most a file may be, either way. */
 export const MAX_FILE_BYTES = 250 * 1024 * 1024;
 /** Chats bigger than this can't be checked member by member (within Cliq's rate limits), so they're refused for posting. */
-const MAX_CHECKED_MEMBERS = 1000;
+const MAX_CHECKED_MEMBERS = 500;
 
 export interface CliqCtx {
   api: CliqApi;
@@ -36,6 +36,9 @@ export interface CliqCtx {
   posts: SendLog;
   postCap: number;
   sentFile: { bytes: Buffer } | null;
+  /** Chats already checked in this request, and the person's external channels. */
+  checked: Map<string, Outcome | null>;
+  externalChats?: Set<string>;
   now(): number;
   addFile(ext: string, bytes: Buffer): number;
 }
@@ -69,6 +72,7 @@ function messageView(x: Raw, zone: string): Record<string, unknown> {
     from: str(sender.name) ?? str(x.sender),
     from_id: str(sender.id),
     at: when(x.time, zone),
+    ...(num(x.time) !== null ? { at_ms: num(x.time) } : {}),
     type: str(x.type) ?? "text",
     text: str(content.text) ?? str(content.comment) ?? (typeof x.text === "string" ? x.text : null),
     ...(file ? { file: { id: str(file.id), name: str(file.name), size: num(file.size), type: str(file.type) } } : {}),
@@ -94,11 +98,14 @@ export async function readAction(m: CliqCtx, input: ZohoCliqInput, level: string
     case "me":
       return done({ address: m.address, level, posts_per_hour: m.postCap, inside_domains: [...m.insideDomains] });
     case "chats": {
-      const kinds: Record<string, string> = { direct: "direct_message", group: "group_chat", channel: "channel", thread: "thread" };
-      const body = await m.api.call({ v: 2, method: "GET", path: "/chats", query: { limit: input.limit ?? 50 } });
-      let chats = list(body, "chats", "data");
-      if (input.kind && input.kind !== "all") chats = chats.filter((c) => str(c.chat_type) === kinds[input.kind!]);
-      return done({ chats: chats.map((c) => chatView(c, m.zone)), ...note(m) });
+      const types: Record<string, string> = { direct: "dm", group: "chat", channel: "channel", thread: "threads" };
+      const body = await m.api.call({
+        v: 3,
+        method: "GET",
+        path: "/chats",
+        query: { limit: input.limit ?? 50, type: input.kind && input.kind !== "all" ? types[input.kind] : undefined },
+      });
+      return done({ chats: list(body, "chats", "data").map((c) => chatView(c, m.zone)), ...note(m) });
     }
     case "channels": {
       const body = await m.api.call({ v: 3, method: "GET", path: "/channels", query: { joined: true, limit: input.limit ?? 50, next_token: input.next } });
@@ -200,7 +207,7 @@ export async function readAction(m: CliqCtx, input: ZohoCliqInput, level: string
     case "reminders": {
       const body = await m.api.call({ v: 2, method: "GET", path: "/reminders" });
       return done({
-        reminders: list(body, "data", "reminders").map((x) => ({
+        reminders: list(body, "list", "data", "reminders").map((x) => ({
           id: str(x.id),
           text: str(x.content),
           at: when(x.time, m.zone),
@@ -248,7 +255,7 @@ async function chatMembers(m: CliqCtx, chat: string): Promise<{ list: Member[]; 
   const out: Member[] = [];
   let next: string | undefined;
   for (let i = 0; i < 50; i++) {
-    const body = await m.api.call({ v: 3, method: "GET", path: `/chats/${chat}/members`, query: { limit: 100, next_token: next } });
+    const body = await m.api.call({ v: 3, method: "GET", path: `/chats/${chat}/members`, query: { fields: "user_id,email_id,name", next_token: next } });
     for (const x of list(body, "members", "data")) {
       out.push({ id: str(x.user_id) ?? str(x.id), name: str(x.name), address: str(x.email_id) });
     }
@@ -266,15 +273,30 @@ const inside = (m: CliqCtx, address: string | null) => {
 /** Chat kinds a post may go to; anything else (bots, other products, unknown) is refused. */
 const POSTABLE = new Set(["direct_message", "group_chat", "channel", "thread"]);
 
-/** Null when everyone in the chat (and a thread's parent) is inside; otherwise the refusal. */
-async function insideChat(m: CliqCtx, chat: string, seen = new Set<string>()): Promise<Outcome | null> {
-  if (seen.has(chat)) return null;
-  seen.add(chat);
+/** Null when everyone in the chat (and a thread's parent) is inside; otherwise the refusal. Each chat is checked once per request. */
+async function insideChat(m: CliqCtx, chat: string): Promise<Outcome | null> {
+  const known = m.checked.get(chat);
+  if (known !== undefined) return known;
+  const out = await checkChat(m, chat);
+  m.checked.set(chat, out);
+  return out;
+}
+
+async function checkChat(m: CliqCtx, chat: string): Promise<Outcome | null> {
   const body = await m.api.call({ v: 3, method: "GET", path: `/chats/${chat}` });
   const info = ((body.data as Raw | undefined) ?? body) as Raw;
   const kind = str(info.chat_type);
   if (!kind || !POSTABLE.has(kind)) {
     return fail("outside_recipients", "agents can only post in direct chats, group chats, channels and threads inside the organisation; nothing was sent", { chat });
+  }
+  // Cliq marks chats that have guests in them.
+  const guests = await m.api.call({ v: 3, method: "GET", path: "/chats", query: { chat_ids: chat, type: "guests" } });
+  if (list(guests, "chats", "data").some((c) => str(c.chat_id) === chat)) {
+    return fail("outside_recipients", "that chat has guests in it; nothing was sent", { chat });
+  }
+  // An external channel is outside even with only insiders in it now.
+  if (kind === "channel" && (await externalChatIds(m)).has(chat)) {
+    return fail("outside_recipients", "that's an external channel; agents stay inside the organisation", { chat });
   }
   const members = await chatMembers(m, chat);
   if (members.more) {
@@ -282,36 +304,52 @@ async function insideChat(m: CliqCtx, chat: string, seen = new Set<string>()): P
   }
   const outside = members.list.filter((x) => !inside(m, x.address)).map((x) => x.address ?? x.name ?? x.id ?? "someone");
   if (outside.length > 0) {
-    return fail("outside_recipients", "that chat has people outside the organisation (or guests); nothing was sent", {
+    return fail("outside_recipients", "that chat has people outside the organisation; nothing was sent", {
       chat,
       outside: outside.slice(0, 20),
       inside_domains: [...m.insideDomains],
     });
   }
-  // Guests can have any address: everyone must also be one of the
-  // organisation's own people in Cliq's directory.
-  const known = await orgPeople(m, members.list.map((x) => x.id ?? ""));
-  const guests = members.list.filter((x) => !x.id || !known.has(x.id)).map((x) => x.address ?? x.name ?? x.id ?? "someone");
-  if (guests.length > 0) {
-    return fail("outside_recipients", "that chat has guests or people from another organisation; nothing was sent", { chat, outside: guests.slice(0, 20) });
-  }
-  // A channel's own kind: an external channel is outside even with only insiders in it now.
-  const channel = str(info.channel_id);
-  if (kind === "channel" && channel) {
-    const out = await externalChannel(m, channel);
-    if (out) return out;
+  // A guest can have any address: everyone must be one of the organisation's own people.
+  const people = await orgPeople(m, members.list.map((x) => x.id ?? ""));
+  const strangers = members.list.filter((x) => !x.id || !people.has(x.id)).map((x) => x.address ?? x.name ?? x.id ?? "someone");
+  if (strangers.length > 0) {
+    return fail("outside_recipients", "that chat has guests or people from another organisation; nothing was sent", { chat, outside: strangers.slice(0, 20) });
   }
   const parent = str(info.parent_chat_id);
-  return parent ? insideChat(m, parent, seen) : null;
+  return parent ? insideChat(m, parent) : null;
 }
 
-/** The ids among these that are the organisation's own people (not guests). */
+/** The chat ids of every external channel the person is in (fetched once per request). */
+async function externalChatIds(m: CliqCtx): Promise<Set<string>> {
+  if (m.externalChats) return m.externalChats;
+  const ids = new Set<string>();
+  let next: string | undefined;
+  for (let i = 0; i < 20; i++) {
+    const body = await m.api.call({ v: 3, method: "GET", path: "/channels", query: { joined: true, level: "external", limit: 100, next_token: next } });
+    for (const c of list(body, "data", "channels")) {
+      const id = str(c.chat_id);
+      if (id) ids.add(id);
+    }
+    next = str(body.next_token) ?? undefined;
+    if (!next) break;
+  }
+  m.externalChats = ids;
+  return ids;
+}
+
+/** The ids among these that are the organisation's own people (not guests or clients). */
 async function orgPeople(m: CliqCtx, ids: string[]): Promise<Set<string>> {
   const found = new Set<string>();
   const wanted = [...new Set(ids.filter(Boolean))];
-  for (let i = 0; i < wanted.length; i += 25) {
-    const batch = wanted.slice(i, i + 25);
-    const body = await m.api.call({ v: 2, method: "GET", path: "/users", query: { user_ids: batch.join(","), user_type: "org_user", limit: 100 } });
+  for (let i = 0; i < wanted.length; i += 100) {
+    const batch = wanted.slice(i, i + 100);
+    const body = await m.api.call({
+      v: 2,
+      method: "GET",
+      path: "/users",
+      query: { user_ids: batch.join(","), user_type: "org_user", ignore_guests: true, limit: 100 },
+    });
     for (const x of list(body, "data", "users")) {
       for (const k of [str(x.id), str(x.zuid), str(x.user_id)]) if (k && batch.includes(k)) found.add(k);
     }
@@ -351,8 +389,10 @@ async function insidePerson(m: CliqCtx, ref: string): Promise<{ ok: true; id: st
     };
   }
   // One of the organisation's own people (a guest can have any address).
-  const body = await m.api.call({ v: 2, method: "GET", path: "/users", query: { user_ids: id ?? address, user_type: "org_user" } });
-  const hit = list(body, "data", "users").find((x) => [str(x.id), str(x.zuid)].includes(id) || plainAddress(str(x.email_id) ?? "") === address);
+  const body = await m.api.call({ v: 2, method: "GET", path: "/users", query: { user_ids: id ?? address, user_type: "org_user", ignore_guests: true } });
+  const hit = list(body, "data", "users").find(
+    (x) => (id !== null && [str(x.id), str(x.zuid)].includes(id)) || plainAddress(str(x.email_id) ?? "") === address,
+  );
   if (!hit) {
     return {
       ok: false,
@@ -362,6 +402,39 @@ async function insidePerson(m: CliqCtx, ref: string): Promise<{ ok: true; id: st
     };
   }
   return { ok: true, id: id ?? str(hit.id) ?? str(hit.zuid), address };
+}
+
+// ── mentions in text ────────────────────────────────────────────────────
+
+/**
+ * Mentions reach people beyond the chat: a channel mention ({#…}) notifies
+ * that whole channel and posts there, a team mention notifies a team. Only
+ * {@all}, {@available} and mentions of people already in the chat are let
+ * through. Null when the text is fine.
+ */
+async function checkMentions(m: CliqCtx, text: string, chat: string | null, colleague: string | null): Promise<Outcome | null> {
+  const tokens = [...text.matchAll(/\{([@#])([^{}\s]{1,200})\}/g)];
+  if (tokens.length === 0) return null;
+  let members: Member[] | null = null;
+  for (const [, sigil, raw] of tokens) {
+    const who = raw.replace(/^!/, "");
+    if (sigil === "#") {
+      return fail("outside_recipients", "a channel mention notifies everyone in that channel; mention people in this chat instead", { mention: `{#${raw}}` });
+    }
+    if (who === "all" || who === "available") continue;
+    if (chat === null) {
+      if (colleague !== null && (who.toLowerCase() === colleague)) continue;
+      return fail("outside_recipients", "in a direct message, only the person you're writing to can be mentioned", { mention: `{@${raw}}` });
+    }
+    members ??= (await chatMembers(m, chat)).list;
+    const hit = members.some((x) => x.id === who || (x.address !== null && x.address.toLowerCase() === who.toLowerCase()));
+    if (!hit) {
+      return fail("outside_recipients", "only people in this chat (or {@all} / {@available}) can be mentioned; a mention of anyone else or a team reaches beyond it", {
+        mention: `{@${raw}}`,
+      });
+    }
+  }
+  return null;
 }
 
 // ── the hourly posting limit ────────────────────────────────────────────
@@ -401,6 +474,8 @@ export async function workAction(m: CliqCtx, input: ZohoCliqInput, sentName: str
     case "post": {
       const target = await whereTo(m, input.chat, input.to);
       if (target.ok === false) return target.out;
+      const mentions = await checkMentions(m, input.text, target.chat, target.address);
+      if (mentions) return mentions;
       return posting(m, 1, async () => {
         const body = await m.api.call({
           v: 2,
@@ -416,7 +491,7 @@ export async function workAction(m: CliqCtx, input: ZohoCliqInput, sentName: str
         const out = await insideChat(m, c);
         if (out) return out;
       }
-      return posting(m, input.to_chats.length, async () => {
+      return posting(m, input.to_chats.length * input.messages.length, async () => {
         const body = await m.api.call({
           v: 3,
           method: "POST",
@@ -432,6 +507,10 @@ export async function workAction(m: CliqCtx, input: ZohoCliqInput, sentName: str
       if (m.sentFile.bytes.byteLength > MAX_FILE_BYTES) return fail("too_large", "the most that can be sent is 250 MB");
       const target = await whereTo(m, input.chat, input.to);
       if (target.ok === false) return target.out;
+      if (input.comment) {
+        const mentions = await checkMentions(m, input.comment, target.chat, target.address);
+        if (mentions) return mentions;
+      }
       const form = new FormData();
       form.append("files", new Blob([m.sentFile.bytes as Uint8Array<ArrayBuffer>]), sentName);
       if (input.comment) form.append("comments", input.comment);
@@ -447,7 +526,7 @@ export async function workAction(m: CliqCtx, input: ZohoCliqInput, sentName: str
       });
     }
     case "edit": {
-      const out = await insideChat(m, input.chat);
+      const out = (await insideChat(m, input.chat)) ?? (await checkMentions(m, input.text, input.chat, null));
       if (out) return out;
       await m.api.call({ v: 2, method: "PUT", path: `/chats/${input.chat}/messages/${input.message}`, json: { text: input.text } });
       return done({ edited: true, chat: input.chat, message: input.message });
@@ -468,7 +547,7 @@ export async function workAction(m: CliqCtx, input: ZohoCliqInput, sentName: str
     case "pin": {
       const out = await insideChat(m, input.chat);
       if (out) return out;
-      await m.api.call({ v: 3, method: "POST", path: `/chats/${input.chat}/pin-messages`, json: { message_id: input.message } });
+      await m.api.call({ v: 3, method: "POST", path: `/chats/${input.chat}/pin-messages`, json: { message_id: input.message, expiry_time: -1, notify: false } });
       return done({ pinned: input.message, chat: input.chat });
     }
     case "mark_read":
@@ -481,17 +560,20 @@ export async function workAction(m: CliqCtx, input: ZohoCliqInput, sentName: str
       const t = parseTimeIn(input.at, input.time_zone, "at");
       if (t.ok === false) return fail("bad_time", t.error);
       if (t.ms <= m.now()) return fail("bad_time", "at is already past");
-      const body = await m.api.call({
-        v: 2,
-        method: "POST",
-        path: "/reminders",
-        json: {
-          content: input.text,
-          time: t.ms,
-          ...(input.chat ? { chat_id: input.chat } : {}),
-          ...(input.message ? { message_id: input.message } : {}),
-        },
-      });
+      // Only the person's own reminders: about something, or about a message
+      // (Cliq names the message by the time it was sent). Never one that
+      // notifies a chat or other people.
+      let json: Record<string, unknown>;
+      if (input.message) {
+        if (!input.chat) return fail("invalid_request", "a reminder about a message needs its chat too");
+        const sentAt = /^(\d{13})/.exec(input.message)?.[1];
+        if (!sentAt) return fail("invalid_request", "message must be a Cliq message id (it starts with the time it was sent)");
+        json = { chat_id: input.chat, message_id: Number(sentAt), time: t.ms };
+      } else {
+        if (!input.text) return fail("invalid_request", "give text for the reminder (or a chat and message to be reminded about)");
+        json = { content: input.text, time: t.ms };
+      }
+      const body = await m.api.call({ v: 2, method: "POST", path: "/reminders", json });
       return done({ reminder: str(body.id) ?? str((body.data as Raw | undefined)?.id), at: formatTime(t.ms, m.zone), ...note(m) });
     }
     case "update_reminder": {
@@ -511,6 +593,7 @@ export async function workAction(m: CliqCtx, input: ZohoCliqInput, sentName: str
       return done({ reminder: input.reminder, done: doneNow });
     }
     case "create_channel": {
+      if (input.level === "team" && !input.teams?.length) return fail("invalid_request", "a team channel needs teams (their ids)");
       const members = await insideMembers(m, input.members ?? []);
       if (members.ok === false) return members.out;
       const body = await m.api.call({
@@ -522,6 +605,7 @@ export async function workAction(m: CliqCtx, input: ZohoCliqInput, sentName: str
           level: input.level,
           ...(input.description ? { description: input.description } : {}),
           ...(members.list.length ? { email_ids: members.list.map((x) => x.address) } : {}),
+          ...(input.teams?.length ? { team_ids: input.teams.map(Number) } : {}),
           configurations: { allow_client_user: "disable" },
         },
       });
@@ -582,7 +666,11 @@ export async function workAction(m: CliqCtx, input: ZohoCliqInput, sentName: str
       }
       const ids = members.list.map((x) => x.id);
       if (ids.some((x) => !x)) return fail("invalid_request", "give members by their Cliq id (from people or members)");
-      await m.api.call({ v: 3, method: adding ? "POST" : "DELETE", path: `/chats/${input.chat}/members`, json: { user_ids: ids } });
+      await m.api.call(
+        adding
+          ? { v: 3, method: "POST", path: `/chats/${input.chat}/members`, json: { user_ids: ids } }
+          : { v: 3, method: "DELETE", path: `/chats/${input.chat}/members`, query: { user_ids: ids.join(",") } },
+      );
       return done({ chat: input.chat, [adding ? "added" : "removed"]: ids });
     }
     default:

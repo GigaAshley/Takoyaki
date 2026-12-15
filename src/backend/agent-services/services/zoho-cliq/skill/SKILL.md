@@ -39,7 +39,7 @@ zoho-cliq send_file '{"chat":"<chat id>"}' --file report.pdf
 | `chats` | `kind` (`all`, `direct`, `group`, `channel`, `thread`), `limit` | their chats, with unread counts |
 | `channels` | `limit`, `next` | channels they're in (`channel`, `chat`, name, level) |
 | `members` | `chat` | who's in a chat (ids, names, addresses) |
-| `messages` | `chat`, `since`, `before`, `limit` (≤100) | messages; page back with `before` = the oldest `at` you got |
+| `messages` | `chat`, `since`, `before`, `limit` (≤100) | messages; page back with `before` = the oldest message's `at_ms` |
 | `message` | `chat`, `message` | one message |
 | `search` | `query`, `chats` (≤5), `since`, `before`, `limit` (≤50), `next` | matching messages across their chats |
 | `mentions` | `limit` | where they were mentioned or replied to |
@@ -51,14 +51,14 @@ zoho-cliq send_file '{"chat":"<chat id>"}' --file report.pdf
 | `statuses` | — | their saved statuses (ids for `set_status`) |
 | `reminders` | — | their reminders |
 
-A message: `id, from, from_id, at, type, text`, and `file {id, name, size}` for a file.
+A message: `id, from, from_id, at, at_ms, type, text`, and `file {id, name, size}` for a file. A person is named by their Cliq id (digits) or one plain address.
 
 ## Taking part (Work)
 
 | Action | Fields |
 | --- | --- |
-| `post` | `chat` or `to` (a colleague's address or id), `text`, `reply_to` (a message id: a threaded reply) |
-| `forward` | `chat`, `messages`, `to_chats` |
+| `post` | `chat` (a thread is its own chat) or `to` (a colleague's address or id), `text`, `reply_to` (a message id: a quoted reply) |
+| `forward` | `chat`, `messages`, `to_chats` (each message to each chat counts as one post) |
 | `send_file` | `chat` or `to`, `comment`, plus `--file` |
 | `edit` | `chat`, `message`, `text` (their own messages) |
 | `react` / `unreact` | `chat`, `message`, `emoji` (e.g. `:thumbsup:`) |
@@ -66,17 +66,17 @@ A message: `id, from, from_id, at, type, text`, and `file {id, name, size}` for 
 | `pin` | `chat`, `message` |
 | `mark_read` | `chat`, `up_to` (the last message you dealt with) |
 | `set_status` | `status` (from `statuses`) |
-| `remind` | `text`, `at`, `chat` + `message` (optional: about a message) |
+| `remind` | `at`, and `text` — or `chat` + `message` to be reminded about a message. Reminders are only ever the person's own. |
 | `update_reminder` | `reminder`, `text`, `at` |
 | `complete_reminder` | `reminder`, `done` (default true) |
-| `create_channel` | `name`, `description`, `level` (`organization`, `team`, `private`), `members` |
+| `create_channel` | `name`, `description`, `level` (`organization`, `team` with `teams`, `private`), `members` |
 | `create_group_chat` | `title`, `members` |
 | `join_channel` / `leave_channel` | `channel` |
 | `add_members` / `remove_members` | `channel` or `chat`, `members` (ids or addresses) |
 
-Text is Cliq's own formatting (`*bold*`, `_italic_`, `{@<user id>}` to mention), up to 5000 characters.
+Text is Cliq's own formatting (`*bold*`, `_italic_`), up to 5000 characters. Mentions: `{@<id or address>}` only for people already in that chat, plus `{@all}` and `{@available}`; channel and team mentions are refused (they reach beyond the chat).
 
-**Inside the organisation.** Before anything is put in front of people (posts, forwards, files, edits, reactions, pins, new chats and channels, new members), every member of that chat must have an address at the person's own domain or a domain an admin listed. Otherwise nothing happens and you get `outside_recipients` (with `outside`). Guests and external channels count as outside. Don't work around it.
+**Inside the organisation.** Before anything is put in front of people (posts, forwards, files, edits, reactions, pins, new chats and channels, new members), every member of that chat must have an address at the person's own domain or a domain an admin listed. Otherwise nothing happens and you get `outside_recipients` (with `outside`). Guests, people from another organisation and external channels count as outside, and chats over 500 members can't be checked, so they're refused too. Don't work around it.
 
 **Hourly posting limit.** Each person's agents can post only so many times an hour (`post_limit`, with `next_free`).
 

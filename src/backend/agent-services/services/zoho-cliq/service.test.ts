@@ -33,6 +33,8 @@ interface Call {
 }
 type Answer = { status?: number; json?: unknown; bytes?: Buffer; headers?: Record<string, string> };
 
+let GUEST_CHATS: string[] = [];
+let EXTERNAL_CHANNELS: Array<{ channel_id: string; chat_id: string }> = [];
 const DIRECTORY = [
   { id: "100", email_id: "pat@org.example" },
   { id: "101", email_id: "ann@org.example" },
@@ -42,6 +44,19 @@ const members = (...emails: string[]) => ({ members: emails.map((e, i) => ({ use
 function standIn(overrides: Record<string, (c: Call) => Answer> = {}) {
   const calls: Call[] = [];
   const routes: Record<string, (c: Call) => Answer> = {
+    // v3 chat list: also answers "which of these chats have guests" (none here).
+    "GET /api/v3/chats": (c) =>
+      c.url.searchParams.get("type") === "guests"
+        ? { json: { chats: (GUEST_CHATS as string[]).filter((id) => (c.url.searchParams.get("chat_ids") ?? "").split(",").includes(id)).map((id) => ({ chat_id: id })) } }
+        : {
+            json: {
+              chats: [
+                { chat_id: CHAT, name: "Ops", chat_type: "group_chat", unread_message_count: 2, last_modified_time: "2026-11-27T14:30:00Z" },
+                { chat_id: "CT_9_9", name: "Ann", chat_type: "direct_message", unread_message_count: 0 },
+              ].filter((x) => c.url.searchParams.get("type") !== "dm" || x.chat_type === "direct_message"),
+            },
+          },
+    "GET /api/v3/channels": (c) => ({ json: { data: c.url.searchParams.get("level") === "external" ? EXTERNAL_CHANNELS : [] } }),
     "GET /api/v2/chats": () => ({
       json: {
         chats: [
@@ -198,13 +213,14 @@ describe("zoho-cliq: reading", () => {
   it("shows messages in the person's zone, and pages back by time", async () => {
     const t = setup({ zone: "America/Los_Angeles" });
     const r = okResult(await t.call({ action: "messages", chat: CHAT, before: "2026-12-01T00:00:00Z", limit: 20 }));
-    expect(r.result.messages[0]).toMatchObject({ id: "1795789800000_1", from: "Ann", at: "2026-11-27T06:30:00-08:00", text: "Lunch at noon?" });
+    expect(r.result.messages[0]).toMatchObject({ id: "1795789800000_1", from: "Ann", at: "2026-11-27T06:30:00-08:00", at_ms: 1795789800000, text: "Lunch at noon?" });
     expect(t.z.calls.at(-1)!.url.searchParams.get("totime")).toBe(String(Date.parse("2026-12-01T00:00:00Z")));
   });
 
   it("filters chats by kind", async () => {
     const t = setup();
     const r = okResult(await t.call({ action: "chats", kind: "direct" }));
+    expect(t.z.calls.at(-1)!.url.searchParams.get("type")).toBe("dm");
     expect(r.result.chats.map((c: { chat: string }) => c.chat)).toEqual(["CT_9_9"]);
   });
 
@@ -260,7 +276,7 @@ describe("zoho-cliq: nothing reaches outside the organisation", () => {
     const t = setup();
     okResult(await t.call({ action: "post", to: "ann@org.example", text: "hi" }));
     expect(failed(await t.call({ action: "post", to: "sam@client.example", text: "hi" })).code).toBe("outside_recipients");
-    expect(failed(await t.call({ action: "post", to: "sam@client.example,ann@org.example", text: "hi" })).code).toBe("invalid_request");
+    expect(() => zohoCliqInput.parse({ action: "post", to: "sam@client.example,ann@org.example", text: "hi" })).toThrow();
   });
 
   it("doesn't count a sign-up-anywhere domain as inside", async () => {
@@ -271,8 +287,9 @@ describe("zoho-cliq: nothing reaches outside the organisation", () => {
   it("keeps new channels, chats and members inside", async () => {
     const t = setup();
     expect(failed(await t.call({ action: "create_channel", name: "x", level: "organization", members: ["sam@client.example"] })).code).toBe("outside_recipients");
-    okResult(await t.call({ action: "create_channel", name: "launch", level: "team", members: ["ann@org.example"] }));
-    expect(bodyOf(t.z.calls.find((c) => c.method === "POST" && c.url.pathname === "/api/v3/channels")!)).toMatchObject({ level: "team", email_ids: ["ann@org.example"] });
+    expect(failed(await t.call({ action: "create_channel", name: "launch", level: "team", members: ["ann@org.example"] })).code).toBe("invalid_request");
+    okResult(await t.call({ action: "create_channel", name: "launch", level: "team", teams: ["42"], members: ["ann@org.example"] }));
+    expect(bodyOf(t.z.calls.find((c) => c.method === "POST" && c.url.pathname === "/api/v3/channels")!)).toMatchObject({ level: "team", team_ids: [42], email_ids: ["ann@org.example"] });
     expect(failed(await t.call({ action: "create_group_chat", title: "Plan", members: ["900"] })).code).toBe("outside_recipients");
     okResult(await t.call({ action: "create_group_chat", title: "Plan", members: ["ann@org.example"] }));
     expect(bodyOf(t.z.calls.find((c) => c.method === "POST" && c.url.pathname === "/api/v3/chats")!)).toEqual({ chat_type: "group_chat", title: "Plan", user_ids: ["101"] });
@@ -294,15 +311,70 @@ describe("zoho-cliq: guests, external channels, and adding people", () => {
   });
 
   it("refuses an external channel even when everyone in it now is inside", async () => {
-    const t = setup({ routes: { [`GET /api/v3/chats/${CHAT}`]: () => ({ json: { data: { chat_id: CHAT, chat_type: "channel", channel_id: EXTCHANNEL } } }) } });
-    expect(failed(await t.call({ action: "post", chat: CHAT, text: "hi" })).code).toBe("outside_recipients");
-    expect(writes(t.z.calls)).toEqual([]);
+    EXTERNAL_CHANNELS = [{ channel_id: EXTCHANNEL, chat_id: CHAT }];
+    try {
+      const t = setup({ routes: { [`GET /api/v3/chats/${CHAT}`]: () => ({ json: { data: { chat_id: CHAT, chat_type: "channel" } } }) } });
+      expect(failed(await t.call({ action: "post", chat: CHAT, text: "hi" })).code).toBe("outside_recipients");
+      expect(writes(t.z.calls)).toEqual([]);
+    } finally {
+      EXTERNAL_CHANNELS = [];
+    }
+  });
+
+  it("refuses a chat Cliq marks as having guests", async () => {
+    GUEST_CHATS = [CHAT];
+    try {
+      const t = setup();
+      expect(failed(await t.call({ action: "post", chat: CHAT, text: "hi" })).code).toBe("outside_recipients");
+    } finally {
+      GUEST_CHATS = [];
+    }
+  });
+
+  it("lets mentions through only for people in the chat", async () => {
+    const t = setup();
+    okResult(await t.call({ action: "post", chat: CHAT, text: "{@101} and {@all}, see this" }));
+    for (const text of ["see {#O1731000000016}", "ping {@900}", "team {@1234567}"]) {
+      expect(failed(await t.call({ action: "post", chat: CHAT, text })).code).toBe("outside_recipients");
+    }
+    expect(failed(await t.call({ action: "edit", chat: CHAT, message: "1795789800000_1", text: "{#E1}" })).code).toBe("outside_recipients");
+    expect(failed(await t.call({ action: "post", to: "ann@org.example", text: "cc {@pat@org.example}" })).code).toBe("outside_recipients");
+    okResult(await t.call({ action: "post", to: "ann@org.example", text: "hi {@ann@org.example}" }));
   });
 
   it("won't add anyone to a channel that has outsiders in it", async () => {
     const t = setup({ routes: { [`GET /api/v3/channels/${CHANNEL}`]: () => ({ json: { data: { channel_id: CHANNEL, chat_id: OUTCHAT, level: "organization" } } }) } });
     expect(failed(await t.call({ action: "add_members", channel: CHANNEL, members: ["ann@org.example"] })).code).toBe("outside_recipients");
     expect(writes(t.z.calls)).toEqual([]);
+  });
+});
+
+describe("zoho-cliq: requests in Cliq's own shape", () => {
+  it("pins without notifying, removes chat members by query, counts forwards per message", async () => {
+    const t = setup({
+      settings: { post_cap: "20" },
+      routes: {
+        [`POST /api/v3/chats/${CHAT}/pin-messages`]: () => ({ json: {} }),
+        [`DELETE /api/v3/chats/${CHAT}/members`]: () => ({ json: {} }),
+      },
+    });
+    okResult(await t.call({ action: "pin", chat: CHAT, message: "1795789800000_1" }));
+    expect(bodyOf(t.z.calls.at(-1)!)).toEqual({ message_id: "1795789800000_1", expiry_time: -1, notify: false });
+    okResult(await t.call({ action: "remove_members", chat: CHAT, members: ["101"] }));
+    expect(t.z.calls.at(-1)!.url.searchParams.get("user_ids")).toBe("101");
+    expect(t.z.calls.at(-1)!.body).toBeUndefined();
+    okResult(await t.call({ action: "forward", chat: CHAT, messages: ["1", "2", "3", "4", "5"], to_chats: [CHAT, CHAT] }));
+    expect(failed(await t.call({ action: "forward", chat: CHAT, messages: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"], to_chats: [CHAT] })).code).toBe("post_limit");
+  });
+
+  it("checks each chat once per request, whatever the number of targets", async () => {
+    const t = setup();
+    okResult(await t.call({ action: "forward", chat: CHAT, messages: ["1"], to_chats: [CHAT, CHAT, CHAT] }));
+    expect(t.z.calls.filter((c) => c.url.pathname === `/api/v3/chats/${CHAT}/members`).length).toBe(1);
+  });
+
+  it("takes only a Cliq id or one plain address for a person", () => {
+    for (const bad of ["..", ".", "a,b@org.example", "Sam <s@x.example>"]) expect(() => zohoCliqInput.parse({ action: "person", user: bad })).toThrow();
   });
 });
 
@@ -338,7 +410,10 @@ describe("zoho-cliq: working", () => {
   it("sets reminders in the person's zone", async () => {
     const t = setup();
     const r = okResult(await t.call({ action: "remind", text: "Call Ann", at: "2026-12-16T09:00:00", time_zone: "America/New_York" }));
-    expect(bodyOf(t.z.calls.at(-1)!)).toMatchObject({ content: "Call Ann", time: Date.parse("2026-12-16T14:00:00Z") });
+    expect(bodyOf(t.z.calls.at(-1)!)).toEqual({ content: "Call Ann", time: Date.parse("2026-12-16T14:00:00Z") });
+    okResult(await t.call({ action: "remind", chat: CHAT, message: "1795789800000_1", at: "2026-12-16T15:00:00Z" }));
+    // A message reminder: Cliq names the message by when it was sent; it never notifies the chat.
+    expect(bodyOf(t.z.calls.at(-1)!)).toEqual({ chat_id: CHAT, message_id: 1795789800000, time: Date.parse("2026-12-16T15:00:00Z") });
     expect(r.result.at).toBe("2026-12-16T09:00:00-05:00");
     expect(failed(await t.call({ action: "remind", text: "x", at: "2026-12-01T00:00:00Z" })).code).toBe("bad_time");
   });
@@ -354,10 +429,10 @@ describe("zoho-cliq: regions, failures and the log", () => {
   });
 
   it("drops a refused token, but not for an ordinary no", async () => {
-    const t = setup({ routes: { "GET /api/v2/chats": () => ({ status: 401, json: { code: "oauthtoken_invalid" } }) } });
+    const t = setup({ routes: { "GET /api/v3/chats": () => ({ status: 401, json: { code: "oauthtoken_invalid" } }) } });
     expect(failed(await t.call({ action: "chats" })).code).toBe("zoho_refused");
     expect(t.rejected).toHaveBeenCalled();
-    const u = setup({ routes: { "GET /api/v2/chats": () => ({ status: 401, json: { code: "operation_not_permitted" } }) } });
+    const u = setup({ routes: { "GET /api/v3/chats": () => ({ status: 401, json: { code: "operation_not_permitted" } }) } });
     expect(failed(await u.call({ action: "chats" })).code).toBe("no_access");
     expect(u.rejected).not.toHaveBeenCalled();
   });

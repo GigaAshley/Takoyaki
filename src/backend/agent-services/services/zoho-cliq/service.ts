@@ -158,6 +158,7 @@ export function createZohoCliqService(
         posts,
         postCap: Number(ctx.settings.post_cap) || 50,
         sentFile: ctx.attachments.file ? { bytes: ctx.attachments.file.bytes } : null,
+        checked: new Map(),
         now: () => ctx.now(),
         addFile: (ext, bytes) => files.push({ ext, bytes }) - 1,
       };
