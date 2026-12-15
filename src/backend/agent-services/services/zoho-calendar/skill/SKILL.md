@@ -36,7 +36,7 @@ zoho-calendar create_event '{"title":"Review","start":"2026-12-18T15:00:00","end
 | --- | --- | --- |
 | `me` | — | their address, level, whether deleting is on |
 | `calendars` | `which` (`own`, `group`, `others`, `all`) | id, name, yours, default |
-| `events` | `calendar` (default: their main one), `from`, `to` (up to a year), `details` | events, repeats shown occurrence by occurrence |
+| `events` | `calendar` (default: their main one), `from`, `to` (up to a year), `details` | events, repeats shown occurrence by occurrence (each with its `occurrence` id) |
 | `event` | `calendar`, `event`, `occurrence` | one event, with attendees and their replies, and its `version` |
 | `occurrences` | `calendar`, `event`, `from`, `to` (≤90 days) | each occurrence of a repeating event (with its `occurrence` id) |
 | `search` | `text`, `calendar`, `from`, `to` (≤3 months) | events whose title matches |
@@ -44,7 +44,7 @@ zoho-calendar create_event '{"title":"Review","start":"2026-12-18T15:00:00","end
 | `groups` | — | groups that can be invited (ids) |
 | `settings` | — | their calendar settings |
 
-An event: `id, calendar, title, start, end, all_day, repeat, occurrence, location, description, organizer, you_are, attendees [{address, reply, optional}], reminders, private, free, meeting_link, version`.
+An event: `id, calendar, title, start, end, all_day, repeat, occurrence, location, description, organizer, you_are, attendees [{address, reply, optional}], reminders [{how, minutes_before | minutes_after}], private, free, meeting_link, version`.
 
 ## Working (Work levels)
 
@@ -52,7 +52,7 @@ An event: `id, calendar, title, start, end, all_day, repeat, occurrence, locatio
 | --- | --- |
 | `create_event` | `title`, `start` + `end` (or `start_date` [+ `end_date`] for all day), `time_zone`, `calendar`, `repeat`, `location`, `description`, `link`, `reminders`, `free`, `private`, `color`, `meeting` (add a Zoho Meeting link), `attendees`, `groups`, `notify` |
 | `update_event` | `calendar`, `event`, any of the above, `add_attendees`, `remove_attendees`, `add_groups`, `remove_groups`; for a repeating event `occurrence` and `apply_to` (`this`, `this_and_following`, `all`) |
-| `move_event` | `calendar`, `event`, `to_calendar` |
+| `move_event` | `calendar`, `event`, `to_calendar` (one of their own calendars) |
 | `delete_event` | `calendar`, `event`, `occurrence`, `apply_to` — only events the person organised, and only when deleting is on |
 | `create_calendar` | `name`, `color`, `description`, `reminders`, `in_free_busy` |
 | `update_calendar` | `calendar`, `name`, `color`, `description`, `reminders`, `in_free_busy` |
@@ -61,7 +61,8 @@ An event: `id, calendar, title, start, end, all_day, repeat, occurrence, locatio
 - `attendees`: `[{"address":"ann@example.org","optional":true}]`. Attendees are emailed (`notify: false` asks Zoho not to; Zoho still emails people outside).
 - `reminders`: `[{"how":"popup","minutes_before":10}]`.
 - `repeat`: a rule like `FREQ=WEEKLY;BYDAY=MO,WE;COUNT=10`.
-- A change replaces the event as Zoho holds it now. If someone changed it meanwhile you get `changed_meanwhile`: read it again and redo the change.
+- Repeating events: `apply_to` `this` or `this_and_following` need the `occurrence` id (from `events` or `occurrences`); `all` (the default) changes the whole series.
+- A change replaces the event as Zoho holds it now, keeping everything you didn't change. If someone changed it meanwhile you get `changed_meanwhile`: read it again and redo the change. A very large event (a long description and many attendees) can be refused as `too_large`.
 
 **Inside the organisation.** At Work inside, every attendee must be at the person's own domain or a domain an admin listed, and an event that already has anyone else on it can't be changed, moved or deleted (Zoho emails outside invitees on every change). You get `outside_recipients` with `outside`; nothing changes. Don't work around it.
 

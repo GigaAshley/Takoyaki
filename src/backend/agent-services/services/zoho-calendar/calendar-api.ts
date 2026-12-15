@@ -86,7 +86,9 @@ function errorFor(status: number, body: unknown): ZohoError {
   const code = typeof first?.error_code === "string" ? first.error_code : null;
   const words = [first?.message, first?.description].find((x): x is string => typeof x === "string") ?? null;
   const detail = [code, words].filter(Boolean).join(": ").slice(0, 300) || null;
-  if (status === 401) return code === null || /TOKEN|TICKET|AUTH/i.test(code) ? new ZohoError("refused", detail, status) : new ZohoError("no_access", detail, status);
+  // Calendar answers 401 also when the person may not do something: only a
+  // bad token or ticket means the access itself was refused.
+  if (status === 401) return code !== null && /TOKEN|TICKET/i.test(code) ? new ZohoError("refused", detail, status) : new ZohoError("no_access", detail, status);
   if (status === 403) return /SCOPE|PLAN|LICENSE/i.test(code ?? "") ? new ZohoError("forbidden", detail, status) : new ZohoError("no_access", detail, status);
   if (status === 404) return new ZohoError("not_found", detail, status);
   if (status === 409) return new ZohoError("conflict", detail, status);

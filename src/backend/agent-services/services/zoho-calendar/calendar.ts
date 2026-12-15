@@ -13,8 +13,8 @@
  */
 
 import { fail, type ServiceResult } from "../../engine/types.js";
-import { formatTime, parseTimeIn, wallClock } from "../../zoho/times.js";
-import { domainOf } from "../../zoho/domains.js";
+import { formatTime, parseTimeIn, wallClock, zoneOk } from "../../zoho/times.js";
+import { domainOf, plainAddress } from "../../zoho/domains.js";
 import type { In, ZohoCalendarInput } from "./input.js";
 import { ZohoError, type CalendarApi } from "./calendar-api.js";
 
@@ -84,9 +84,33 @@ function instant(value: string, zone: string | undefined, field: string): { ok: 
 
 // ── how events are shown ────────────────────────────────────────────────
 
+/** Zoho's reminder minutes: negative is before the start, positive after. */
+function reminderView(r: Raw): Record<string, unknown> {
+  const n = Number(r.minutes) || 0;
+  return { how: str(r.action), ...(n <= 0 ? { minutes_before: -n } : { minutes_after: n }) };
+}
+const remindersOut = (list: Array<{ how: string; minutes_before: number }>) => list.map((r) => ({ action: r.how, minutes: -r.minutes_before }));
+
+/** The group ids on an event: Zoho gives an object keyed by group id (and a group list). */
+function groupIds(e: Raw): number[] {
+  const ids = new Set<number>();
+  const ga = e.group_attendees;
+  if (ga && typeof ga === "object" && !Array.isArray(ga)) for (const k of Object.keys(ga)) ids.add(Number(k));
+  for (const g of arr(ga)) ids.add(Number(g.zid ?? g.id));
+  for (const g of arr(e.group_list)) ids.add(Number(g.id));
+  return [...ids].filter((n) => Number.isFinite(n) && n > 0);
+}
+
+/** Addresses of the members Zoho shows inside an event's groups. */
+function groupMemberAddresses(e: Raw): string[] {
+  const ga = e.group_attendees;
+  if (!ga || typeof ga !== "object" || Array.isArray(ga)) return [];
+  return Object.values(ga as Record<string, unknown>).flatMap((v) => arr(v).map((x) => str(x.email)).filter((x): x is string => !!x));
+}
+
 function eventView(e: Raw, zone: string): Record<string, unknown> {
   const dt = (e.dateandtime ?? {}) as Raw;
-  const reminders = arr(e.reminders).map((r) => ({ how: str(r.action), minutes_before: Math.abs(Number(r.minutes) || 0) }));
+  const reminders = arr(e.reminders).map(reminderView);
   const link = str(((e.conference_data as Raw | undefined)?.meetingdata as Raw | undefined)?.meeting_link);
   return {
     id: str(e.uid),
@@ -126,6 +150,10 @@ function insideOnly(m: CalCtx, addresses: Array<string | null>, why: string): Ou
 }
 
 const peopleOn = (e: Raw): Array<string | null> => [str(e.organizer), ...arr(e.attendees).map((a) => str(a.email))];
+
+const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+/** Zoho's default event length codes. */
+const DURATIONS = [15, 30, 45, 60, 90, 120];
 
 // ── read ────────────────────────────────────────────────────────────────
 
@@ -179,6 +207,7 @@ export async function readAction(m: CalCtx, input: ZohoCalendarInput, level: str
       if (r.ok === false) return r.out;
       const calendar = input.calendar ?? (await defaultCalendar(m));
       const out: Record<string, unknown>[] = [];
+      const seen = new Set<string>();
       for (let start = r.from; start < r.to; start += LIST_WINDOW_DAYS * DAY) {
         const end = Math.min(r.to, start + LIST_WINDOW_DAYS * DAY);
         const body = await m.api.call({
@@ -187,7 +216,20 @@ export async function readAction(m: CalCtx, input: ZohoCalendarInput, level: str
           query: { range: JSON.stringify({ start: zohoUtc(start), end: zohoUtc(end) }), byinstance: true },
           headers: input.details ? { Accept: "application/json+large" } : undefined,
         });
-        out.push(...arr(body.events).map((e) => eventView(e, m.zone)));
+        for (const e of arr(body.events)) {
+          const v = eventView(e, m.zone);
+          // An occurrence's id is its start in UTC (a day for all-day ones), as Zoho names it.
+          if (!v.occurrence && (e.isrep === true || str(e.rrule))) {
+            const st = readZohoTime(((e.dateandtime ?? {}) as Raw).start);
+            if (st) v.occurrence = "day" in st ? zohoDate(st.day) : zohoUtc(st.ms);
+          }
+          // Windows share their edges: list each event (occurrence) once.
+          const key = `${v.id}|${v.occurrence ?? v.start}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            out.push(v);
+          }
+        }
       }
       return done({ calendar, events: out, ...note(m) });
     }
@@ -244,14 +286,15 @@ export async function readAction(m: CalCtx, input: ZohoCalendarInput, level: str
     }
     case "settings": {
       const body = await m.api.call({ method: "GET", path: "/settings" });
-      const s = ((body.settings as Raw | undefined) ?? body) as Raw;
+      const s = (arr(body.settings)[0] ?? (body.settings as Raw | undefined) ?? {}) as Raw;
+      const day = (v: unknown) => (typeof v === "number" || /^\d$/.test(String(v)) ? DAYS[Number(v)] ?? null : str(v));
       return done({
         settings: {
           time_zone: str(s.timezone),
-          week_starts: str(s.weekstart),
-          work_week: [str(s.workweek_start), str(s.workweek_end)],
+          week_starts: day(s.weekstart),
+          work_week: [day(s.workweek_start), day(s.workweek_end)],
           work_hours: [s.hourstart ?? null, s.hourend ?? null],
-          default_event_minutes: str(s.event_duration),
+          default_event_minutes: DURATIONS[Number(s.event_duration)] ?? null,
           accept_invites: str(s.allow_eventinvite),
         },
       });
@@ -292,13 +335,14 @@ function timesFrom(f: EventFields): { ok: true; value: Raw | null } | { ok: fals
 }
 
 function fieldsFrom(f: EventFields): Raw {
+  // (the agent's reminders are "minutes before"; Zoho wants them negative)
   return {
     ...(f.title !== undefined ? { title: f.title } : {}),
     ...(f.repeat !== undefined ? { rrule: f.repeat } : {}),
     ...(f.location !== undefined ? { location: f.location } : {}),
     ...(f.description !== undefined ? { description: f.description } : {}),
     ...(f.link !== undefined ? { url: f.link } : {}),
-    ...(f.reminders !== undefined ? { reminders: f.reminders.map((r) => ({ action: r.how, minutes: r.minutes_before })) } : {}),
+    ...(f.reminders !== undefined ? { reminders: remindersOut(f.reminders) } : {}),
     ...(f.free !== undefined ? { transparency: f.free ? 1 : 0 } : {}),
     ...(f.private !== undefined ? { isprivate: f.private } : {}),
     ...(f.color !== undefined ? { color: f.color } : {}),
@@ -318,6 +362,31 @@ async function uploadFile(m: CalCtx): Promise<string | Outcome> {
 
 const EDIT_TYPE = { this: "only", this_and_following: "following", all: "all" } as const;
 
+/**
+ * Everyone known to be on an event: organiser, attendees (from the series
+ * when an occurrence doesn't list them) and members Zoho shows in its groups.
+ * Null when Zoho gave no attendee list at all, so nobody can be vouched for.
+ */
+function knownPeople(series: Raw, current: Raw): Array<string | null> | null {
+  const withList = [current, series].find((e) => Array.isArray(e.attendees));
+  if (!withList) return null;
+  return [str(series.organizer), str(current.organizer), ...peopleOn(withList), ...groupMemberAddresses(series), ...groupMemberAddresses(current)];
+}
+
+/** An event's version, as Zoho's digits (null if it didn't give one). */
+function etagOf(e: Raw): number | null {
+  const v = str(e.etag);
+  return v && /^\d{1,20}$/.test(v) ? Number(v) : null;
+}
+
+/** Calendar takes its JSON in the request's address: refuse before it's too long to send. */
+const MAX_DATA_CHARS = 24_000;
+function urlTooLong(data: Raw): Outcome | null {
+  return encodeURIComponent(JSON.stringify(data)).length > MAX_DATA_CHARS
+    ? fail("too_large", "this event is too big to send to Zoho in one change (shorten the description or the attendee list)")
+    : null;
+}
+
 // ── work ────────────────────────────────────────────────────────────────
 
 export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<Outcome> {
@@ -327,92 +396,117 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
       if (times.ok === false) return times.out;
       if (!times.value) return fail("invalid_request", "give start and end (or start_date for all day)");
       if (!input.title) return fail("invalid_request", "give a title");
-      const people = (input.attendees ?? []).map((a) => a.address.toLowerCase());
+      const people = (input.attendees ?? []).map((a) => plainAddress(a.address)!);
       const out = insideOnly(m, people, "an event with people outside the organisation emails them");
       if (out) return out;
-      let fileId: string | null = null;
-      if (input.file) {
-        const f = await uploadFile(m);
-        if (typeof f !== "string") return f;
-        fileId = f;
-      }
       const calendar = input.calendar ?? (await defaultCalendar(m));
       const eventdata: Raw = {
         ...times.value,
         ...fieldsFrom(input),
-        ...(people.length ? { attendees: (input.attendees ?? []).map((a) => ({ email: a.address.toLowerCase(), permission: 1, attendance: a.optional ? 2 : 1 })) } : {}),
+        ...(people.length ? { attendees: (input.attendees ?? []).map((a) => ({ email: plainAddress(a.address)!, permission: 1, attendance: a.optional ? 2 : 1 })) } : {}),
         ...(input.groups?.length ? { group_attendees: input.groups.map((g) => ({ zid: Number(g) })) } : {}),
-        ...(fileId ? { attach: { fileId } } : {}),
         // Below Work anywhere, invitees can't pass the event on.
         ...(m.anywhere ? {} : { allowForwarding: false }),
         notify_attendee: people.length || input.groups?.length ? (input.notify === false ? 0 : 1) : 0,
       };
+      const tooBig = urlTooLong(eventdata);
+      if (tooBig) return tooBig;
+      if (input.file) {
+        const f = await uploadFile(m);
+        if (typeof f !== "string") return f;
+        eventdata.attach = { fileId: f };
+      }
       const body = await m.api.call({ method: "POST", path: `/calendars/${encodeURIComponent(calendar)}/events`, query: { eventdata: JSON.stringify(eventdata) } });
       const e = arr(body.events)[0];
       return done({ created: e ? eventView(e, m.zone) : null, ...note(m) });
     }
     case "update_event": {
-      const current = await getEvent(m, input.calendar, input.event, input.occurrence);
-      if (!current) return fail("not_found", "no such event");
+      const scope = input.apply_to ?? (input.occurrence ? "this" : "all");
+      if (scope !== "all" && !input.occurrence) return fail("invalid_request", "changing this occurrence (or this and following) needs occurrence (from occurrences)");
+      if (input.time_zone && !input.start && !input.end && !input.start_date && !input.end_date) {
+        return fail("invalid_request", "time_zone alone changes nothing: give the new start and end with it");
+      }
+      // The series carries the attendee list; an occurrence may not show it.
+      const series = await getEvent(m, input.calendar, input.event);
+      if (!series) return fail("not_found", "no such event");
+      const current = scope === "all" ? series : await getEvent(m, input.calendar, input.event, input.occurrence);
+      if (!current) return fail("not_found", "no such occurrence");
+      const known = knownPeople(series, current);
+      if (known === null && !m.anywhere) {
+        return fail("outside_recipients", "Zoho didn't say who's on this event, so it can't be checked that everyone is inside; that needs the Work anywhere level");
+      }
       const removing = new Set((input.remove_attendees ?? []).map((a) => a.toLowerCase()));
-      const adding = (input.add_attendees ?? []).map((a) => ({ address: a.address.toLowerCase(), optional: a.optional }));
+      const adding = (input.add_attendees ?? []).map((a) => ({ address: plainAddress(a.address)!, optional: a.optional }));
       const out =
-        insideOnly(m, peopleOn(current), "this event has people outside the organisation, and Zoho emails them on every change") ??
+        insideOnly(m, known ?? [], "this event has people outside the organisation, and Zoho emails them on every change") ??
         insideOnly(m, adding.map((a) => a.address), "inviting people outside the organisation emails them");
       if (out) return out;
       const times = timesFrom(input);
       if (times.ok === false) return times.out;
-      let fileId: string | null = null;
-      if (input.file) {
-        const f = await uploadFile(m);
-        if (typeof f !== "string") return f;
-        fileId = f;
-      }
+      const version = etagOf(current);
+      if (!version) return fail("zoho_unavailable", "Zoho didn't give this event's version, so it can't be changed safely");
       // Zoho replaces the whole event on a change: start from what's there.
-      const kept = arr(current.attendees)
+      const source = arr(current.attendees).length ? current : series;
+      const kept = arr(source.attendees)
         .filter((a) => !removing.has((str(a.email) ?? "").toLowerCase()))
-        .map((a) => ({ email: str(a.email), attendance: Number(a.attendance) === 2 ? 2 : 1, permission: Math.min(3, Number(a.permission ?? a.privilege) || 1) }));
+        .map((a) => {
+          const perm = Number(a.permission ?? a.privilege);
+          return {
+            email: str(a.email),
+            ...(str(a.zid) ? { zid: Number(a.zid) } : {}),
+            ...(str(a.status) ? { status: str(a.status) } : {}),
+            attendance: Number(a.attendance) === 2 ? 2 : Number(a.attendance) === 0 ? 0 : 1,
+            ...(perm >= 0 && perm <= 3 ? { permission: perm } : {}),
+          };
+        });
       const have = new Set(kept.map((a) => (a.email ?? "").toLowerCase()));
       const attendees = [...kept, ...adding.filter((a) => !have.has(a.address)).map((a) => ({ email: a.address, attendance: a.optional ? 2 : 1, permission: 1 }))];
       const dt = (current.dateandtime ?? {}) as Raw;
       const currentTimes = (() => {
-        const s = readZohoTime(dt.start);
-        const e = readZohoTime(dt.end);
-        if (!s || !e) return null;
+        const st = readZohoTime(dt.start);
+        const en = readZohoTime(dt.end);
+        if (!st || !en) return null;
         const conv = (t: { ms: number } | { day: string }) => ("day" in t ? zohoDate(t.day) : zohoUtc(t.ms));
-        return { isallday: current.isallday === true, dateandtime: { start: conv(s), end: conv(e), ...(str(dt.timezone) ? { timezone: str(dt.timezone) } : {}) } };
+        return { isallday: current.isallday === true, dateandtime: { start: conv(st), end: conv(en), ...(str(dt.timezone) ? { timezone: str(dt.timezone) } : {}) } };
       })();
       const when = times.value ?? currentTimes;
       if (!when) return fail("zoho_unavailable", "Zoho didn't give this event's times, so it can't be changed safely");
-      const existingFiles = arr(current.attachments).map((a) => str(a.fileId)).filter(Boolean) as string[];
-      const files = [...existingFiles, ...(fileId ? [fileId] : [])];
-      const droppedGroups = new Set((input.remove_groups ?? []).map(Number));
-      const groups = [
-        ...arr(current.group_attendees).map((g) => ({ zid: Number(g.zid) })),
-        ...(input.add_groups ?? []).map((g) => ({ zid: Number(g) })),
-      ].filter((g, i, all) => Number.isFinite(g.zid) && !droppedGroups.has(g.zid) && all.findIndex((x) => x.zid === g.zid) === i);
+      const dropped = new Set((input.remove_groups ?? []).map(Number));
+      const groups = [...new Set([...groupIds(current), ...groupIds(series), ...(input.add_groups ?? []).map(Number)])].filter((g) => !dropped.has(g));
+      // Whichever description Zoho holds, never both.
+      const description = input.description !== undefined ? {} : str(current.richtext_description) ? { richtext_description: str(current.richtext_description) } : str(current.description) ? { description: str(current.description) } : {};
+      let fileId: string | null = null;
       const eventdata: Raw = {
         title: str(current.title) ?? "",
         ...when,
-        ...(str(current.rrule) ? { rrule: str(current.rrule) } : {}),
+        ...(str(current.rrule) && scope !== "this" ? { rrule: str(current.rrule) } : {}),
         ...(str(current.location) ? { location: str(current.location) } : {}),
-        ...(str(current.description) ? { description: str(current.description) } : {}),
+        ...description,
         ...(str(current.url) ? { url: str(current.url) } : {}),
         ...(str(current.color) ? { color: str(current.color) } : {}),
         isprivate: current.isprivate === true,
         transparency: Number(current.transparency) === 1 ? 1 : 0,
-        reminders: arr(current.reminders).map((r) => ({ action: str(r.action), minutes: Math.abs(Number(r.minutes) || 0) })),
+        // Zoho's own reminder values, passed through unchanged.
+        reminders: arr(current.reminders).map((r) => ({ action: str(r.action), minutes: Number(r.minutes) || 0 })),
+        ...(typeof current.calendar_alarm === "boolean" ? { calendar_alarm: current.calendar_alarm } : {}),
         ...(str(current.conference) ? { conference: str(current.conference) } : {}),
         ...fieldsFrom(input),
         attendees,
-        ...(groups.length ? { group_attendees: groups } : {}),
-        ...(files.length ? { attach: { fileId: files.join(",") } } : {}),
-        ...(m.anywhere ? {} : { allowForwarding: false }),
-        etag: Number(current.etag),
-        ...(input.occurrence ? { recurrenceid: input.occurrence } : {}),
-        ...(input.occurrence || input.apply_to ? { recurrence_edittype: EDIT_TYPE[input.apply_to ?? (input.occurrence ? "this" : "all")] } : {}),
-        notify_attendee: attendees.length || groups.length ? (input.notify === false ? 0 : 1) : 0,
+        ...(groups.length ? { group_attendees: groups.map((zid) => ({ zid })) } : {}),
+        allowForwarding: m.anywhere ? current.allowForwarding === true : false,
+        etag: version,
+        ...(scope !== "all" ? { recurrenceid: input.occurrence, recurrence_edittype: EDIT_TYPE[scope] } : str(current.rrule) ? { recurrence_edittype: "all" } : {}),
+        notify_attendee: attendees.length > 1 || groups.length ? (input.notify === false ? 0 : 1) : 0,
       };
+      const tooBig = urlTooLong(eventdata);
+      if (tooBig) return tooBig;
+      if (input.file) {
+        const f = await uploadFile(m);
+        if (typeof f !== "string") return f;
+        fileId = f;
+        // Only the new file: Zoho adds it to the ones already there.
+        eventdata.attach = { fileId };
+      }
       try {
         const body = await m.api.call({
           method: "PUT",
@@ -429,9 +523,15 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
       }
     }
     case "move_event": {
+      // Only between the person's own calendars.
+      const own = await m.api.call({ method: "GET", path: "/calendars", query: { category: "own" } });
+      const mine = arr(own.calendars).filter((c) => str(c.privilege) === "owner" || str(c.privilege) === null);
+      if (!mine.some((c) => str(c.uid) === input.to_calendar)) return fail("not_allowed", "events can only be moved into the person's own calendars");
       const current = await getEvent(m, input.calendar, input.event);
       if (!current) return fail("not_found", "no such event");
-      const out = insideOnly(m, peopleOn(current), "this event has people outside the organisation, and Zoho emails them on every change");
+      const known = knownPeople(current, current);
+      if (known === null && !m.anywhere) return fail("outside_recipients", "Zoho didn't say who's on this event, so it can't be checked; that needs the Work anywhere level");
+      const out = insideOnly(m, known ?? [], "this event has people outside the organisation, and Zoho emails them on every change");
       if (out) return out;
       await m.api.call({
         method: "POST",
@@ -444,26 +544,34 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
       if (!m.deleteOn) {
         return fail("not_allowed", "deleting events is switched off for this organisation (an admin switches it on in Admin → Services once Zoho is confirmed to keep deleted events in its Trash)");
       }
-      const current = await getEvent(m, input.calendar, input.event, input.occurrence);
-      if (!current) return fail("not_found", "no such event");
-      const organizer = (str(current.organizer) ?? "").toLowerCase();
-      if (str(current.role) !== "organizer" && (!m.address || organizer !== m.address.toLowerCase())) {
+      const scope = input.apply_to ?? (input.occurrence ? "this" : "all");
+      if (scope !== "all" && !input.occurrence) return fail("invalid_request", "deleting this occurrence (or this and following) needs occurrence (from occurrences)");
+      const series = await getEvent(m, input.calendar, input.event);
+      if (!series) return fail("not_found", "no such event");
+      const current = scope === "all" ? series : await getEvent(m, input.calendar, input.event, input.occurrence);
+      if (!current) return fail("not_found", "no such occurrence");
+      const organizer = (str(series.organizer) ?? "").toLowerCase();
+      if (str(series.role) !== "organizer" && (!m.address || organizer !== m.address.toLowerCase())) {
         return fail("not_allowed", "only events the person organised can be deleted");
       }
-      const out = insideOnly(m, peopleOn(current), "this event has people outside the organisation, and deleting it emails them");
+      const known = knownPeople(series, current);
+      if (known === null && !m.anywhere) return fail("outside_recipients", "Zoho didn't say who's on this event, so it can't be checked; that needs the Work anywhere level");
+      const out = insideOnly(m, known ?? [], "this event has people outside the organisation, and deleting it emails them");
       if (out) return out;
+      const version = etagOf(current);
+      if (!version) return fail("zoho_unavailable", "Zoho didn't give this event's version, so it can't be deleted safely");
       const eventdata: Raw = {
         uid: input.event,
-        etag: Number(current.etag),
-        ...(input.occurrence ? { recurrenceid: input.occurrence, recurrence_edittype: EDIT_TYPE[input.apply_to === "this_and_following" ? "this_and_following" : "this"] } : {}),
-        notify_attendee: arr(current.attendees).length > 1 ? (input.notify === false ? 0 : 1) : 0,
+        etag: version,
+        ...(scope !== "all" ? { recurrenceid: input.occurrence, recurrence_edittype: EDIT_TYPE[scope] } : {}),
+        notify_attendee: arr(series.attendees).length > 1 || groupIds(series).length ? (input.notify === false ? 0 : 1) : 0,
       };
       try {
         await m.api.call({
           method: "DELETE",
           path: `/calendars/${encodeURIComponent(input.calendar)}/events/${encodeURIComponent(input.event)}`,
           query: { eventdata: JSON.stringify(eventdata) },
-          headers: { etag: String(current.etag) },
+          headers: { etag: String(version) },
         });
       } catch (err) {
         if (err instanceof ZohoError && err.kind === "conflict") {
@@ -471,7 +579,7 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
         }
         throw err;
       }
-      return done({ deleted: input.event, ...(input.occurrence ? { occurrence: input.occurrence } : {}) });
+      return done({ deleted: input.event, ...(scope !== "all" ? { occurrence: input.occurrence, apply_to: scope } : {}) });
     }
     case "create_calendar": {
       // Never public, never private-flag changes: only these keys are sent.
@@ -480,7 +588,7 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
         color: input.color ?? "#8cbf40",
         ...(input.description !== undefined ? { description: input.description } : {}),
         ...(input.in_free_busy !== undefined ? { include_infreebusy: input.in_free_busy } : {}),
-        ...(input.reminders ? { reminders: input.reminders.map((r) => ({ action: r.how, minutes: r.minutes_before })) } : {}),
+        ...(input.reminders ? { reminders: remindersOut(input.reminders) } : {}),
       };
       const body = await m.api.call({ method: "POST", path: "/calendars", query: { calendarData: JSON.stringify(data) } });
       const c = arr(body.calendars)[0];
@@ -492,7 +600,7 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
         ...(input.color !== undefined ? { color: input.color } : {}),
         ...(input.description !== undefined ? { description: input.description } : {}),
         ...(input.in_free_busy !== undefined ? { include_infreebusy: input.in_free_busy } : {}),
-        ...(input.reminders ? { reminders: input.reminders.map((r) => ({ action: r.how, minutes: r.minutes_before })) } : {}),
+        ...(input.reminders ? { reminders: remindersOut(input.reminders) } : {}),
       };
       if (Object.keys(data).length === 0) return fail("invalid_request", "give something to change");
       await m.api.call({ method: "PUT", path: `/calendars/${encodeURIComponent(input.calendar)}`, query: { calendarData: JSON.stringify(data) } });
@@ -506,10 +614,11 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
         ...(input.work_week_end !== undefined ? { workweek_end: input.work_week_end } : {}),
         ...(input.work_hours_start !== undefined ? { hourstart: input.work_hours_start } : {}),
         ...(input.work_hours_end !== undefined ? { hourend: input.work_hours_end } : {}),
-        ...(input.default_event_minutes !== undefined ? { event_duration: input.default_event_minutes } : {}),
+        ...(input.default_event_minutes !== undefined ? { event_duration: String(DURATIONS.indexOf(Number(input.default_event_minutes))) } : {}),
         ...(input.accept_invites !== undefined ? { allow_eventinvite: input.accept_invites } : {}),
       };
       if (Object.keys(data).length === 0) return fail("invalid_request", "give a setting to change");
+      if (input.time_zone !== undefined && !zoneOk(input.time_zone)) return fail("invalid_request", `time_zone "${input.time_zone}" isn't a time zone name`);
       await m.api.call({ method: "PUT", path: "/settings", query: { settingsdata: JSON.stringify(data) } });
       return done({ updated: Object.keys(data) });
     }

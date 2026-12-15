@@ -209,7 +209,7 @@ describe("zoho-calendar: outsiders only at Work anywhere", () => {
   it("leaves events that have outsiders alone at Work inside", async () => {
     const t = setup();
     expect(failed(await t.call({ action: "update_event", calendar: CAL, event: OUTEV, title: "x" })).code).toBe("outside_recipients");
-    expect(failed(await t.call({ action: "move_event", calendar: CAL, event: OUTEV, to_calendar: "other" })).code).toBe("outside_recipients");
+    expect(failed(await t.call({ action: "move_event", calendar: CAL, event: OUTEV, to_calendar: CAL })).code).toBe("outside_recipients");
     expect(writes(t.z.calls)).toEqual([]);
   });
 
@@ -231,15 +231,15 @@ describe("zoho-calendar: changes keep what's there", () => {
       description: "Agenda: budget",
       location: "Room 9",
       dateandtime: { start: "20261218T200000Z", end: "20261218T203000Z", timezone: "America/New_York" },
-      reminders: [{ action: "popup", minutes: 10 }],
+      reminders: [{ action: "popup", minutes: -10 }],
       etag: 1500358633876,
     });
     expect(sent.attendees.map((a: { email: string }) => a.email)).toEqual(["pat@org.example", "kim@org.example"]);
     expect(t.z.calls.find((c) => c.method === "GET" && decodeURIComponent(c.url.pathname).endsWith(EV))!.headers.Accept).toBe("application/json+large");
   });
 
-  it("adds and removes groups on an existing event", async () => {
-    const t = setup({ routes: { [`GET /api/v1/calendars/${CAL}/events/${EV}`]: () => ({ json: { events: [event(EV, { group_attendees: [{ zid: 111 }] })] } }) } });
+  it("adds and removes groups on an existing event (Zoho lists them keyed by group)", async () => {
+    const t = setup({ routes: { [`GET /api/v1/calendars/${CAL}/events/${EV}`]: () => ({ json: { events: [event(EV, { group_attendees: { "111": [{ email: "ann@org.example" }] } })] } }) } });
     okResult(await t.call({ action: "update_event", calendar: CAL, event: EV, add_groups: ["222"], remove_groups: ["111"] }));
     expect(sentData(t.z.calls.at(-1)!).group_attendees).toEqual([{ zid: 222 }]);
   });
@@ -258,6 +258,95 @@ describe("zoho-calendar: changes keep what's there", () => {
       ),
     );
     expect(sentData(t.z.calls.at(-1)!).attach).toEqual({ fileId: "1669355207679000001" });
+  });
+});
+
+describe("zoho-calendar: fixes from review", () => {
+  it("sends reminders as minutes before (negative to Zoho) and shows them that way", async () => {
+    const t = setup();
+    okResult(await t.call({ action: "create_event", title: "x", start: "2026-12-18T15:00:00Z", end: "2026-12-18T16:00:00Z", reminders: [{ how: "popup", minutes_before: 15 }] }));
+    expect(sentData(t.z.calls.at(-1)!).reminders).toEqual([{ action: "popup", minutes: -15 }]);
+    const r = okResult(await t.call({ action: "event", calendar: CAL, event: EV }));
+    expect(r.result.event.reminders).toEqual([{ how: "popup", minutes_before: 10 }]);
+  });
+
+  it("checks an occurrence against the series' attendees, and refuses when nobody can be vouched for", async () => {
+    const OCC = "20261218T200000Z";
+    const t = setup({
+      routes: {
+        [`GET /api/v1/calendars/${CAL}/events/${OUTEV}`]: (c) =>
+          c.url.searchParams.get("recurrenceid")
+            ? { json: { events: [{ ...event(OUTEV), attendees: undefined, recurrenceid: OCC }] } }
+            : { json: { events: [event(OUTEV, { rrule: "FREQ=WEEKLY", attendees: [{ email: "pat@org.example" }, { email: "sam@client.example" }] })] } },
+      },
+    });
+    expect(failed(await t.call({ action: "update_event", calendar: CAL, event: OUTEV, occurrence: OCC, title: "x" })).code).toBe("outside_recipients");
+    const u = setup({
+      routes: { [`GET /api/v1/calendars/${CAL}/events/${EV}`]: () => ({ json: { events: [{ ...event(EV), attendees: undefined }] } }) },
+    });
+    expect(failed(await u.call({ action: "update_event", calendar: CAL, event: EV, title: "x" })).code).toBe("outside_recipients");
+    expect(writes([...t.z.calls, ...u.z.calls])).toEqual([]);
+  });
+
+  it("needs an occurrence for this / this-and-following, and edits the series for all", async () => {
+    const t = setup({ settings: { allow_delete: "on" } });
+    expect(failed(await t.call({ action: "update_event", calendar: CAL, event: EV, apply_to: "this", title: "x" })).code).toBe("invalid_request");
+    expect(failed(await t.call({ action: "delete_event", calendar: CAL, event: EV, apply_to: "this" })).code).toBe("invalid_request");
+    okResult(await t.call({ action: "update_event", calendar: CAL, event: EV, occurrence: "20261218T200000Z", apply_to: "all", title: "y" }));
+    const sent = sentData(t.z.calls.at(-1)!);
+    expect(sent.recurrenceid).toBeUndefined();
+    expect(t.z.calls.filter((c) => c.method === "GET" && c.url.searchParams.get("recurrenceid")).length).toBe(0);
+  });
+
+  it("refuses a change without a version from Zoho", async () => {
+    const t = setup({ routes: { [`GET /api/v1/calendars/${CAL}/events/${EV}`]: () => ({ json: { events: [event(EV, { etag: undefined })] } }) } });
+    expect(failed(await t.call({ action: "update_event", calendar: CAL, event: EV, title: "x" })).code).toBe("zoho_unavailable");
+    expect(writes(t.z.calls)).toEqual([]);
+  });
+
+  it("keeps replies, formatted descriptions and alarms on a change", async () => {
+    const t = setup({
+      routes: { [`GET /api/v1/calendars/${CAL}/events/${EV}`]: () => ({ json: { events: [event(EV, { richtext_description: "<b>Agenda</b>", calendar_alarm: true })] } }) },
+    });
+    okResult(await t.call({ action: "update_event", calendar: CAL, event: EV, location: "Room 2" }));
+    const sent = sentData(t.z.calls.at(-1)!);
+    expect(sent.richtext_description).toBe("<b>Agenda</b>");
+    expect(sent.description).toBeUndefined();
+    expect(sent.calendar_alarm).toBe(true);
+    expect(sent.attendees[0]).toMatchObject({ email: "pat@org.example", status: "ACCEPTED" });
+  });
+
+  it("moves only into the person's own calendars", async () => {
+    const t = setup();
+    expect(failed(await t.call({ action: "move_event", calendar: CAL, event: EV, to_calendar: "someonesgroupcal" })).code).toBe("not_allowed");
+    expect(writes(t.z.calls)).toEqual([]);
+  });
+
+  it("reads settings from Zoho's list, and sends default length as Zoho's code", async () => {
+    const t = setup({
+      routes: {
+        "GET /api/v1/settings": () => ({ json: { settings: [{ timezone: "Asia/Kolkata", weekstart: 0, workweek_start: 1, workweek_end: 5, hourstart: 9, hourend: 18, event_duration: 1, allow_eventinvite: "allow" }] } }),
+        "PUT /api/v1/settings": () => ({ json: {} }),
+      },
+    });
+    const r = okResult(await t.call({ action: "settings" }));
+    expect(r.result.settings).toMatchObject({ time_zone: "Asia/Kolkata", week_starts: "sunday", work_week: ["monday", "friday"], default_event_minutes: 30 });
+    okResult(await t.call({ action: "update_settings", default_event_minutes: "60" }));
+    expect(sentData(t.z.calls.at(-1)!, "settingsdata")).toEqual({ event_duration: "3" });
+    expect(failed(await t.call({ action: "update_settings", time_zone: "Mars/Olympus" })).code).toBe("invalid_request");
+  });
+
+  it("lists each event once across windows, with occurrence ids for repeats", async () => {
+    const t = setup({ routes: { [`GET /api/v1/calendars/${CAL}/events`]: () => ({ json: { events: [event(EV, { isrep: true })] } }) } });
+    const r = okResult(await t.call({ action: "events", from: "2026-12-01T00:00:00Z", to: "2027-02-09T00:00:00Z" }));
+    expect(r.result.events).toHaveLength(1);
+    expect(r.result.events[0].occurrence).toBe("20261218T200000Z");
+  });
+
+  it("only takes http(s) links and plain addresses", () => {
+    const base = { action: "create_event", title: "x", start: "2026-12-18T15:00:00Z", end: "2026-12-18T16:00:00Z" };
+    expect(() => zohoCalendarInput.parse({ ...base, link: "javascript:alert(1)" })).toThrow();
+    expect(() => zohoCalendarInput.parse({ ...base, attendees: [{ address: "a\\b@org.example" }] })).toThrow();
   });
 });
 

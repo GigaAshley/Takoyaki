@@ -4,6 +4,7 @@
  */
 
 import { z } from "zod";
+import { plainAddress } from "../../zoho/domains.js";
 
 export const LEVELS = ["read", "work_inside", "work_anywhere"] as const;
 export type Level = (typeof LEVELS)[number];
@@ -14,7 +15,7 @@ const eventId = z.string().regex(/^[A-Za-z0-9_\-.]{1,100}(@[A-Za-z0-9.\-]{1,100}
 const time = z.string().min(1).max(64);
 const zone = z.string().min(1).max(64).optional();
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "must be a date like 2026-12-31");
-const address = z.string().regex(/^[^\s@,;<>"'{}]{1,64}@[A-Za-z0-9.-]{1,253}$/, "must be one email address");
+const address = z.string().refine((a) => plainAddress(a) !== null, "must be one plain email address");
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/, "must be a colour like #8cbf40");
 /** One occurrence of a repeating event: its start as Zoho names it (yyyyMMddTHHmmssZ, or yyyyMMdd). */
 const occurrence = z.string().regex(/^\d{8}(T\d{6}Z)?$/, "must be an occurrence id like 20261218T150000Z (from occurrences)");
@@ -35,7 +36,7 @@ const eventFields = {
   repeat: rrule.optional(),
   location: z.string().max(255).optional(),
   description: z.string().max(10_000).optional(),
-  link: z.string().url().max(1000).optional(),
+  link: z.string().url().max(1000).refine((u) => /^https?:\/\//i.test(u), "must be an http(s) link").optional(),
   reminders: reminders.optional(),
   /** Shows as free in free/busy. */
   free: z.boolean().optional(),
