@@ -22,7 +22,7 @@ Services today: `agent-phone` (Twilio calls), `image-gen` (OpenAI; the model
 is chosen under Admin → Models), `stt` (speech to text, with its own provider),
 `postgres-query` (read-only SQL against one Postgres database), `zoho-mail`
 (the person's own Zoho mailbox, by level), `zoho-workdrive` (the person's own
-Zoho WorkDrive, by level). Admins run
+Zoho WorkDrive, by level), `zoho-cliq` (the person's own Zoho Cliq, by level). Admins run
 them from **Admin → Services**: keys, settings, which machines may use each
 one, usage and errors (`admin/`).
 
@@ -49,7 +49,7 @@ still have their own scanner.
 | `registry.ts`                 | Finds the services by reading `services/`                                    |
 | `distribution.ts`             | Turns each service's `skill/` and `bin/` into distributor rows               |
 | `services/<name>/`            | One service each: everything about it lives in its folder                    |
-| `zoho/`                       | Shared by the Zoho services: times, the inside-the-organisation domains      |
+| `zoho/`                       | Shared by the Zoho services: times, inside-the-organisation domains, send caps |
 | `user-secrets/`               | Per-person keys: encrypted store, acting-user resolution                     |
 | `accounts/`                   | Connected accounts: providers, people's levels, connect/return, tokens       |
 | `admin/key-store.ts`          | The key store contract, and the encrypted database store                     |

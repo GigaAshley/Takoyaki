@@ -31,6 +31,7 @@ import {
 import { addressesOf, done, extOf, fetchMessage, rawAddresses, type MailCtx, type MessageFacts, type Outcome } from "./mailbox.js";
 import { formatTime, parseTimeIn, zohoClock, zohoTime, zohoZoneLabel } from "../../zoho/times.js";
 import { insideDomains } from "../../zoho/domains.js";
+import { SendLog } from "../../zoho/send-log.js";
 import { zid, ZohoError } from "./zoho-api.js";
 
 /** Zoho's answers that mean the message surely wasn't sent. */
@@ -50,32 +51,6 @@ export interface ComposeEnv {
   attachments: Record<string, ServiceAttachment>;
 }
 
-/** Sends per person in the last hour, in memory. */
-export class SendLog {
-  private readonly times = new Map<string, number[]>();
-  /** Take a place under the cap; false when it's full. */
-  reserve(userId: string, cap: number, now: number): boolean {
-    const recent = (this.times.get(userId) ?? []).filter((t) => t > now - HOUR_MS);
-    if (recent.length >= cap) {
-      this.times.set(userId, recent);
-      return false;
-    }
-    recent.push(now);
-    this.times.set(userId, recent);
-    return true;
-  }
-  /** Give back a place whose send didn't happen. */
-  release(userId: string, at: number): void {
-    const list = this.times.get(userId);
-    const i = list?.lastIndexOf(at) ?? -1;
-    if (list && i >= 0) list.splice(i, 1);
-  }
-  /** When the oldest send in the window drops out of it. */
-  nextFree(userId: string, now: number): number | null {
-    const recent = (this.times.get(userId) ?? []).filter((t) => t > now - HOUR_MS);
-    return recent.length > 0 ? Math.min(...recent) + HOUR_MS : null;
-  }
-}
 
 const uniqByAddress = (list: Mailbox[]) => {
   const seen = new Set<string>();
@@ -375,3 +350,5 @@ export function safeName(name: string): string {
   const clean = base.replace(/[\u0000-\u001f\u007f]/g, "").trim();
   return clean || `attachment.${extOf(name)}`;
 }
+
+export { SendLog };
