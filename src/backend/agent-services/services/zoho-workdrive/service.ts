@@ -27,7 +27,7 @@ import { loadAccount, readAction, workAction, MAX_FILE_BYTES, type DriveAccount,
 import { actionLevel, LEVELS, zohoWorkDriveInput } from "./input.js";
 import { REGION_HOSTS, WorkDriveApi, ZohoError, type DriveFetch } from "./workdrive-api.js";
 
-/** Reading, and exporting Zoho's own documents (Writer's approval only comes whole). */
+/** Reading, and exporting Sheet spreadsheets. */
 const READ_SCOPES = [
   "WorkDrive.users.READ",
   "WorkDrive.team.READ",
@@ -38,7 +38,6 @@ const READ_SCOPES = [
   "ZohoSearch.securesearch.READ",
   "WorkDrive.comments.READ",
   "WorkDrive.labels.READ",
-  "ZohoWriter.documentEditor.ALL",
   "ZohoSheet.dataAPI.READ",
 ];
 /**
@@ -50,6 +49,8 @@ const READ_SCOPES = [
  */
 const WORK_SCOPES = [
   ...READ_SCOPES,
+  // Exporting Writer documents: Writer only offers its whole permission, so not at Read.
+  "ZohoWriter.documentEditor.ALL",
   "WorkDrive.files.CREATE",
   "WorkDrive.files.UPDATE",
   // Looking a share up before changing it: only inside shares are changed.

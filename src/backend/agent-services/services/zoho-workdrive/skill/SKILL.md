@@ -52,7 +52,7 @@ zoho-workdrive upload '{"folder":"<folder id>"}' --file report.pdf
 
 - `kind`: `all`, `files`, `folders`, `documents`, `spreadsheets`, `presentations`, `pdf`, `images`, `audio`, `video`.
 - An item: `id, name, kind (folder, file, writer, sheet, show), extension, size, parent, modified, modified_by, created, created_by`.
-- Zoho's own documents download readable: Writer as `docx` (or `as`: `pdf`, `txt`, `html`, `odt`, `rtf`), Sheet as `xlsx` (or `csv`, `pdf`, `ods`, `tsv`). Show presentations download as WorkDrive gives them.
+- Zoho's own documents download readable: Writer as `docx` (or `as`: `pdf`, `txt`, `html`, `odt`, `rtf`; at Read, Writer documents download only as WorkDrive gives them, without `as`), Sheet as `xlsx` (or `csv`, `pdf`, `ods`, `tsv`). Show presentations download as WorkDrive gives them.
 - `changes`: with `since` (up to a month back), what changed since then; without, a starting point. Pass the answer's `next` to see what changed after it.
 - Files and folders up to 250 MB. Bigger ones get `too_large`.
 

@@ -243,7 +243,7 @@ export async function readAction(m: DriveCtx, input: ZohoWorkDriveInput, level: 
       return done({ ...paged(t.items, p.limit, p.offset, m.zone), ...timesNote(m) });
     }
     case "download":
-      return downloadAction(m, input);
+      return downloadAction(m, input, level);
     case "changes":
       return changesAction(m, input);
     case "stats": {
@@ -340,7 +340,7 @@ export function extOf(name: string): string {
   return m ? m[1].toLowerCase() : "bin";
 }
 
-async function downloadAction(m: DriveCtx, input: In<"download">): Promise<Outcome> {
+async function downloadAction(m: DriveCtx, input: In<"download">, level: string): Promise<Outcome> {
   const r = await m.api.one({ method: "GET", path: `/files/${input.item}` });
   if (!r) return fail("not_found", "WorkDrive has no such file or folder");
   const item = summarize(r, m.zone);
@@ -354,7 +354,12 @@ async function downloadAction(m: DriveCtx, input: In<"download">): Promise<Outco
   if (input.as && item.kind !== "writer" && item.kind !== "sheet") {
     return fail("invalid_request", "as is for Zoho's own Writer and Sheet documents; other files download as they are");
   }
-  if (item.kind === "writer" && !input.version) {
+  // Writer's export needs Writer's whole permission, which only Work asks for:
+  // at Read a Writer document downloads as WorkDrive gives it.
+  if (item.kind === "writer" && level !== "work" && input.as) {
+    return fail("not_allowed", "exporting a Writer document to a chosen format needs the Work level; leave out as to download it as WorkDrive gives it");
+  }
+  if (item.kind === "writer" && level === "work" && !input.version) {
     const format = input.as ?? "docx";
     if (!WRITER_FORMATS.has(format)) return fail("invalid_request", `a Writer document exports as ${[...WRITER_FORMATS].join(", ")}`);
     const got = await m.api.bytes({ method: "GET", path: `${m.api.hosts.api}/writer/api/v1/download/${input.item}`, query: { format } }, MAX_FILE_BYTES);

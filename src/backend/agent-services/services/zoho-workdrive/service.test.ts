@@ -171,8 +171,9 @@ describe("zoho-workdrive: levels and what Zoho is asked for", () => {
   it("Read asks for no permission to change anything in WorkDrive", () => {
     const changing = read.scopes.filter((s) => /CREATE|UPDATE|DELETE/.test(s));
     expect(changing).toEqual([]);
-    // Writer's export only comes as "everything in Writer"; nothing else is ALL.
-    expect(read.scopes.filter((s) => s.endsWith(".ALL"))).toEqual(["ZohoWriter.documentEditor.ALL"]);
+    // Nothing whole: Writer's export (only offered as "everything in Writer") is for Work.
+    expect(read.scopes.filter((s) => s.endsWith(".ALL"))).toEqual([]);
+    expect(work.scopes).toContain("ZohoWriter.documentEditor.ALL");
     expect(read.scopes).toEqual(expect.arrayContaining(["WorkDrive.files.READ", "ZohoSearch.securesearch.READ", "ZohoSheet.dataAPI.READ"]));
   });
 
@@ -292,6 +293,14 @@ describe("zoho-workdrive: downloads and exports", () => {
     const r = okResult(await t.call({ action: "download", item: DOC }));
     expect(r.result).toMatchObject({ kind: "writer", exported_as: "docx" });
     expect(t.z.calls.at(-1)!.url.href).toBe(`https://www.zohoapis.com/writer/api/v1/download/${DOC}?format=docx`);
+  });
+
+  it("at Read, downloads a Writer document as WorkDrive gives it, and refuses a chosen format", async () => {
+    const t = setup({ level: "read", routes: { [`GET /v1/workdrive/download/${DOC}`]: () => ({ bytes: Buffer.from("DOC"), headers: { "content-disposition": 'attachment; filename="Plan.docx"' } }) } });
+    const r = okResult(await t.call({ action: "download", item: DOC }));
+    expect(r.files?.[0]).toMatchObject({ ext: "docx" });
+    expect(t.z.calls.some((c) => c.url.pathname.startsWith("/writer/"))).toBe(false);
+    expect(failed(await t.call({ action: "download", item: DOC, as: "pdf" })).code).toBe("not_allowed");
   });
 
   it("exports a Sheet spreadsheet, falling back to WorkDrive's own download if Sheet won't", async () => {
