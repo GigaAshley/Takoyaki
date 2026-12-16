@@ -1,0 +1,238 @@
+"""Relay isolation add-on: refuses every connection Takoyaki's reach list doesn't allow.
+
+Takoyaki works out who can reach whom and hands the relay the finished list. This add-on
+only looks pairs up; it holds no rules of its own. Shape: shape-relay-isolation-enforcement.
+
+The list (POSTed by Takoyaki's relay admin account to /_synapse/client/takoyaki/reach):
+  {
+    "version": int,              echoed back so Takoyaki knows which list is in effect
+    "open_all": bool,            every local account reaches every other
+    "exempt": [mxid],            reach anyone (Takoyaki's admin account)
+    "directory_rooms": [roomid], Takoyaki's internal directory rooms
+    "reach": {mxid: [mxid]}      two-way by construction
+  }
+
+A local account missing from the list reaches nobody. With no list at all, everyone is
+isolated. The last list survives relay restarts.
+"""
+
+import json
+import logging
+import os
+
+from synapse.api.errors import AuthError, Codes, SynapseError
+from synapse.http.server import DirectServeJsonResource
+from synapse.http.servlet import parse_json_object_from_request
+from synapse.module_api import NOT_SPAM, ModuleApi
+
+logger = logging.getLogger(__name__)
+
+PATH = "/_synapse/client/takoyaki/reach"
+FROZEN = (
+    "This room is frozen: some of its members can't reach each other under the "
+    "current relay rules. Its history is still readable."
+)
+UNREACHABLE = "You can't reach that account under the current relay rules."
+DIRECTORY_POST = "Only Takoyaki can post in its directory rooms."
+
+
+class _ReachResource(DirectServeJsonResource):
+    def __init__(self, owner: "TakoyakiReach"):
+        super().__init__()
+        self.owner = owner
+
+    async def _async_render_POST(self, request):
+        requester = await self.owner.api.get_user_by_req(request)
+        user_id = requester.user.to_string()
+        if not await self.owner.api.is_user_admin(user_id):
+            raise AuthError(403, "Only the relay admin can hand over the reach list")
+        record = parse_json_object_from_request(request)
+        try:
+            self.owner.apply(record, persist=True)
+        except (TypeError, ValueError) as e:
+            raise SynapseError(400, f"Malformed reach list: {e}", Codes.BAD_JSON)
+        return 200, {"ok": True, "version": self.owner.version}
+
+
+class TakoyakiReach:
+    def __init__(self, config: dict, api: ModuleApi):
+        self.api = api
+        self.state_path = config["state_path"]
+        self.server = api.server_name
+        self.version = None
+        self.open_all = False
+        self.exempt = frozenset()
+        self.directory_rooms = frozenset()
+        self.reach = {}
+        if os.path.exists(self.state_path):
+            try:
+                with open(self.state_path) as f:
+                    self.apply(json.load(f), persist=False)
+            except Exception:
+                # A damaged saved list must not open anything: stay isolated until Takoyaki
+                # hands over a fresh one.
+                logger.exception("takoyaki_reach: saved reach list unreadable; staying isolated")
+        else:
+            logger.info("takoyaki_reach: no reach list yet; everyone is isolated")
+
+        api.register_spam_checker_callbacks(
+            check_event_for_spam=self.check_event_for_spam,
+            user_may_invite=self.user_may_invite,
+            user_may_join_room=self.user_may_join_room,
+            user_may_send_3pid_invite=self.user_may_send_3pid_invite,
+            check_username_for_spam=self.check_username_for_spam,
+        )
+        api.register_third_party_rules_callbacks(check_event_allowed=self.check_event_allowed)
+        api.register_web_resource(PATH, _ReachResource(self))
+
+    @staticmethod
+    def parse_config(config):
+        if not isinstance(config.get("state_path"), str):
+            raise ValueError("takoyaki_reach needs a state_path")
+        return config
+
+    # -- the list ----------------------------------------------------------------------
+
+    def apply(self, record, persist):
+        if not isinstance(record, dict):
+            raise TypeError("reach list must be an object")
+        version = record.get("version")
+        if not isinstance(version, int):
+            raise TypeError("version must be an integer")
+        raw_reach = record.get("reach", {})
+        if not isinstance(raw_reach, dict):
+            raise TypeError("reach must be an object")
+        reach = {}
+        for a, targets in raw_reach.items():
+            if not isinstance(targets, list):
+                raise TypeError("reach entries must be lists")
+            reach[a] = frozenset(targets)
+        open_all = bool(record.get("open_all", False))
+        exempt = frozenset(record.get("exempt", []))
+        directory_rooms = frozenset(record.get("directory_rooms", []))
+
+        if persist:
+            tmp = self.state_path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(record, f)
+            os.replace(tmp, self.state_path)
+
+        self.version = version
+        self.open_all = open_all
+        self.exempt = exempt
+        self.directory_rooms = directory_rooms
+        self.reach = reach
+        logger.info(
+            "takoyaki_reach: reach list v%s in effect (open_all=%s, accounts=%d, exempt=%d)",
+            version, open_all, len(reach), len(exempt),
+        )
+
+    def _local(self, mxid):
+        return mxid.split(":", 1)[-1] == self.server
+
+    def can_reach(self, a, b):
+        if a == b:
+            return True
+        # The relay talks to no other relay, so remote accounts never get this far; if one
+        # does, it reaches nobody.
+        if not self._local(a) or not self._local(b):
+            return False
+        if a in self.exempt or b in self.exempt:
+            return True
+        if self.open_all:
+            return a in self.reach and b in self.reach
+        return b in self.reach.get(a, ())
+
+    # -- rooms -------------------------------------------------------------------------
+
+    async def _members(self, room_id):
+        state = await self.api.get_room_state(room_id, [("m.room.member", None)])
+        return [
+            ev.state_key
+            for ev in state.values()
+            if ev.content.get("membership") in ("join", "invite")
+        ]
+
+    async def _frozen(self, room_id):
+        if room_id in self.directory_rooms:
+            return False
+        members = await self._members(room_id)
+        for i, a in enumerate(members):
+            for b in members[i + 1:]:
+                if not self.can_reach(a, b):
+                    return True
+        return False
+
+    async def _unreachable_member(self, user, room_id, also=()):
+        for m in list(also) + await self._members(room_id):
+            if not self.can_reach(user, m):
+                return m
+        return None
+
+    # -- checks ------------------------------------------------------------------------
+
+    async def check_event_for_spam(self, event):
+        # Messages, edits, reactions, room name, topic: everything a member posts that
+        # isn't a membership change.
+        if event.type == "m.room.create" or not self._local(event.sender):
+            return NOT_SPAM
+        if event.room_id in self.directory_rooms:
+            if event.sender in self.exempt:
+                return NOT_SPAM
+            return (Codes.FORBIDDEN, {"error": DIRECTORY_POST, "takoyaki_reason": "directory"})
+        if await self._frozen(event.room_id):
+            logger.info("takoyaki_reach: refused post by %s in frozen room %s", event.sender, event.room_id)
+            return (Codes.FORBIDDEN, {"error": FROZEN, "takoyaki_reason": "frozen"})
+        return NOT_SPAM
+
+    async def check_event_allowed(self, event, state):
+        # Membership events skip the post check above, and some carry text or open a room
+        # to readers, so they're gated here.
+        if not self._local(event.sender):
+            return True, None
+        if (
+            event.type == "m.room.history_visibility"
+            and event.content.get("history_visibility") == "world_readable"
+        ):
+            logger.info("takoyaki_reach: refused world-readable room %s", event.room_id)
+            return False, None
+        if (
+            event.type == "m.room.member"
+            and event.content.get("membership") == "knock"
+            and event.room_id not in self.directory_rooms
+        ):
+            for (etype, _), ev in state.items():
+                if etype != "m.room.member" or ev.content.get("membership") not in ("join", "invite"):
+                    continue
+                if not self.can_reach(event.sender, ev.state_key):
+                    logger.info("takoyaki_reach: refused knock by %s on %s", event.sender, event.room_id)
+                    return False, None
+        return True, None
+
+    async def user_may_invite(self, inviter, invitee, room_id):
+        if room_id in self.directory_rooms:
+            return NOT_SPAM
+        blocked = await self._unreachable_member(invitee, room_id, also=[inviter])
+        if blocked is not None:
+            logger.info(
+                "takoyaki_reach: refused invite of %s by %s into %s (can't reach %s)",
+                invitee, inviter, room_id, blocked,
+            )
+            return (Codes.FORBIDDEN, {"error": UNREACHABLE, "takoyaki_reason": "unreachable"})
+        return NOT_SPAM
+
+    async def user_may_join_room(self, user, room_id, is_invited):
+        if room_id in self.directory_rooms:
+            return NOT_SPAM
+        blocked = await self._unreachable_member(user, room_id)
+        if blocked is not None:
+            logger.info("takoyaki_reach: refused join of %s into %s (can't reach %s)", user, room_id, blocked)
+            return (Codes.FORBIDDEN, {"error": UNREACHABLE, "takoyaki_reason": "unreachable"})
+        return NOT_SPAM
+
+    async def user_may_send_3pid_invite(self, inviter, medium, address, room_id):
+        return (Codes.FORBIDDEN, {"error": "Email and phone invites are turned off on this relay."})
+
+    async def check_username_for_spam(self, user_profile, requester_id):
+        # True hides the account from the searcher's directory results.
+        return not self.can_reach(requester_id, user_profile["user_id"])

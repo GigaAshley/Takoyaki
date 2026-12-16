@@ -200,16 +200,18 @@ services:
     networks:
       - skynet-net
 
-  # Matrix homeserver for deployments that co-locate their fleet's relay.
+  # Takoyaki's relay (Matrix homeserver): the stock image plus the isolation
+  # add-on and Takoyaki's fixed relay settings (docker/synapse/), laid over the
+  # volume's homeserver.yaml at start. Takoyaki always talks to this relay
+  # through the `matrix` alias (also Caddy's reverse_proxy → matrix:8008 route).
   # SYNAPSE_SERVER_NAME must be set per-deployment (either at this env-var
-  # default or in /opt/skynet/skynet.env). On first startup with no
-  # homeserver.yaml in the volume, the image auto-generates config from the
-  # env vars. Skynet does NOT wire itself to this service — the relay
-  # account lives on whatever homeserver the deployment chose (external or
-  # co-located). The `matrix` network alias is load-bearing for Caddy's
-  # reverse_proxy → matrix:8008 route.
+  # default or in /opt/skynet/skynet.env); a fresh synapse-data volume needs the
+  # one-shot `run --rm --no-deps synapse generate` first.
   synapse:
-    image: ghcr.io/element-hq/synapse:latest
+    build:
+      context: ..
+      dockerfile: docker/Synapse.Dockerfile
+    image: skynet-synapse:local
     container_name: synapse
     logging: *default-logging
     restart: unless-stopped

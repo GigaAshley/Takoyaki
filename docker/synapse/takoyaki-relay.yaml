@@ -1,0 +1,27 @@
+# Takoyaki's relay settings, laid over the relay's own homeserver.yaml at start (later
+# files win per top-level key). The relay is Takoyaki's messaging between its own agents
+# and people, so these are fixed, not per-instance choices.
+
+modules:
+  - module: takoyaki_reach.TakoyakiReach
+    config:
+      state_path: /data/takoyaki-reach.json
+
+# The relay talks to no other relay.
+federation_domain_whitelist: []
+allow_public_rooms_over_federation: false
+allow_public_rooms_without_auth: false
+
+# Lookups cover every account; the add-on hides the ones the searcher can't reach.
+user_directory:
+  enabled: true
+  search_all_users: true
+
+# Invites between local accounts are accepted without a handshake.
+auto_accept_invites:
+  enabled: true
+  only_from_local_users: true
+
+# No peeking at accounts you share no room with.
+require_auth_for_profile_requests: true
+limit_profile_requests_to_users_who_share_rooms: true

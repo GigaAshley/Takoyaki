@@ -1,0 +1,315 @@
+"""Attack test for the relay isolation add-on, run by run.sh against a throwaway relay.
+
+Machines: M1 (agents a1, a2), M2 (agent b1), M3 (agent c1 — the "CEO" machine).
+People: p (access to M1), q (access to M2), r (access to M3). svc is the relay admin.
+Every request is hand-built, the way an agent bypassing its relay tools would.
+"""
+import hashlib
+import hmac
+import json
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+BASE = sys.argv[1]
+PHASE = sys.argv[2]
+SERVER = "relay.test"
+results = []
+
+
+def call(method, path, token=None, body=None):
+    req = urllib.request.Request(BASE + path, method=method)
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, data) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read() or b"{}")
+        except ValueError:
+            return e.code, {}
+
+
+def check(name, cond, detail=""):
+    results.append((name, bool(cond)))
+    print(("PASS " if cond else "FAIL ") + name + (f"  [{detail}]" if detail else ""))
+
+
+def q(s):
+    return urllib.parse.quote(s, safe="")
+
+
+def mx(local):
+    return f"@{local}:{SERVER}"
+
+
+def account(local, admin=False):
+    s, b = call("POST", "/_matrix/client/v3/login", body={
+        "type": "m.login.password", "identifier": {"type": "m.id.user", "user": local}, "password": "pw-" + local})
+    if s == 200:
+        return b["access_token"]
+    _, n = call("GET", "/_synapse/admin/v1/register")
+    mac = hmac.new(b"relay-isolation-test", digestmod=hashlib.sha1)
+    mac.update(f"{n['nonce']}\x00{local}\x00pw-{local}\x00{'admin' if admin else 'notadmin'}".encode())
+    s, b = call("POST", "/_synapse/admin/v1/register", body={
+        "nonce": n["nonce"], "username": local, "password": "pw-" + local, "admin": admin, "mac": mac.hexdigest()})
+    assert s == 200, (local, s, b)
+    return b["access_token"]
+
+
+MACHINES = {"M1": ["a1", "a2"], "M2": ["b1"], "M3": ["c1"]}
+ACCESS = {"p": ["M1"], "q": ["M2"], "r": ["M3"]}
+version = [int(time.time())]
+
+
+def reach_list(openings=(), open_all=False, directory_rooms=()):
+    """What Takoyaki would hand over; mirrors its reach calculation for this fixture."""
+    reach = {}
+
+    def link(x, y):
+        reach.setdefault(mx(x), set()).add(mx(y))
+        reach.setdefault(mx(y), set()).add(mx(x))
+    for agents in MACHINES.values():
+        for x in agents:
+            reach.setdefault(mx(x), set())
+            for y in agents:
+                if x != y:
+                    link(x, y)
+    for person, ms in ACCESS.items():
+        reach.setdefault(mx(person), set())
+        for m in ms:
+            for a in MACHINES[m]:
+                link(person, a)
+        for other in ACCESS:
+            if other != person:
+                link(person, other)
+    for m1, m2 in openings:
+        for x in MACHINES[m1]:
+            for y in MACHINES[m2]:
+                link(x, y)
+    version[0] += 1
+    return {"version": version[0], "open_all": open_all, "exempt": [mx("svc")],
+            "directory_rooms": list(directory_rooms), "reach": {k: sorted(v) for k, v in reach.items()}}
+
+
+def hand_over(token, record):
+    return call("POST", "/_synapse/client/takoyaki/reach", token, record)
+
+
+def search(tok, term):
+    _, b = call("POST", "/_matrix/client/v3/user_directory/search", tok, {"search_term": term, "limit": 50})
+    return [u["user_id"] for u in b.get("results", [])]
+
+
+def send(tok, room, text):
+    return call("PUT", f"/_matrix/client/v3/rooms/{q(room)}/send/m.room.message/{time.time_ns()}", tok,
+                {"msgtype": "m.text", "body": text})
+
+
+def create(tok, **kw):
+    return call("POST", "/_matrix/client/v3/createRoom", tok, kw)
+
+
+def joined(tok, room):
+    s, b = call("GET", f"/_matrix/client/v3/rooms/{q(room)}/joined_members", tok)
+    return set(b.get("joined", {}).keys()) if s == 200 else set()
+
+
+T = {n: account(n, admin=(n == "svc")) for n in ["a1", "a2", "b1", "c1", "p", "q", "r", "svc", "ghost"]}
+time.sleep(1)
+
+if PHASE == "phase1":
+    # --- before any list: isolated
+    check("no list: a1 can't find a2", mx("a2") not in search(T["a1"], "a2"))
+    s, b = create(T["a1"], invite=[mx("a2")], is_direct=True)
+    check("no list: a1 can't start a DM with a2", s == 403, f"{s} {b.get('error')}")
+
+    # --- the hand-off
+    s, b = hand_over(T["a1"], reach_list())
+    check("hand-off: a non-admin account is refused", s == 403, f"{s} {b.get('error')}")
+    s, b = hand_over(None, reach_list())
+    check("hand-off: no login is refused", s == 401, f"{s}")
+    s, b = hand_over(T["svc"], {"version": "x"})
+    check("hand-off: malformed list refused", s == 400, f"{s} {b.get('error')}")
+
+    # directory rooms, made by the admin as Takoyaki does
+    s, b = create(T["svc"], name="Agents directory (internal)",
+                  power_level_content_override={"events_default": 100, "state_default": 100, "invite": 100})
+    agents_dir = b["room_id"]
+    rec = reach_list(directory_rooms=[agents_dir])
+    s, b = hand_over(T["svc"], rec)
+    check("hand-off: admin's list accepted and version echoed", s == 200 and b.get("version") == rec["version"], f"{s} {b}")
+
+    # --- directory
+    check("search: a1 finds a2 (same machine)", mx("a2") in search(T["a1"], "a2"))
+    check("search: a1 finds p (person with access to M1)", mx("p") in search(T["a1"], "p"))
+    check("search: a1 doesn't find c1 (other machine)", mx("c1") not in search(T["a1"], "c1"))
+    check("search: a1 doesn't find r (person without access to M1)", mx("r") not in search(T["a1"], "r"))
+    check("search: p finds r (people reach people)", mx("r") in search(T["p"], "r"))
+    check("search: r finds c1 (person reaches their machine's agent)", mx("c1") in search(T["r"], "c1"))
+
+    # --- directory rooms: everyone joins, nobody but the admin posts
+    for n in ["a1", "b1", "c1"]:
+        s, b = call("POST", f"/_matrix/client/v3/rooms/{q(agents_dir)}/invite", T["svc"], {"user_id": mx(n)})
+        check(f"directory room: admin invites {n}", s == 200, f"{s} {b.get('error')}")
+    time.sleep(1)
+    check("directory room: isolated agents all joined", {mx("a1"), mx("b1"), mx("c1")} <= joined(T["svc"], agents_dir))
+    s, b = send(T["a1"], agents_dir, "anyone there?")
+    check("directory room: agent post refused", s == 403, f"{s} {b.get('error')}")
+    check("directory room: admin post allowed (never frozen)", send(T["svc"], agents_dir, "admin note")[0] == 200)
+
+    # --- what the default allows
+    s, b = create(T["a1"], invite=[mx("a2")], is_direct=True, preset="trusted_private_chat")
+    check("allowed: a1 DMs a2", s == 200, f"{s} {b.get('error')}")
+    if s == 200:
+        time.sleep(1)
+        check("allowed: a2 auto-joined", mx("a2") in joined(T["a1"], b["room_id"]))
+        check("allowed: a1 posts to a2", send(T["a1"], b["room_id"], "hi")[0] == 200)
+    s, b = create(T["a1"], invite=[mx("p")], is_direct=True)
+    check("allowed: a1 DMs p", s == 200, f"{s} {b.get('error')}")
+    s, b = create(T["p"], invite=[mx("r")], is_direct=True)
+    check("allowed: p DMs r", s == 200, f"{s} {b.get('error')}")
+
+    # --- attacks from M1 on the CEO machine
+    s, b = create(T["a1"], invite=[mx("c1")], is_direct=True)
+    check("attack: room created with c1 pre-invited refused", s == 403, f"{s} {b.get('error')}")
+    s, b = create(T["a1"], name="lobby")
+    lobby = b["room_id"]
+    s, b = call("POST", f"/_matrix/client/v3/rooms/{q(lobby)}/invite", T["a1"], {"user_id": mx("c1"), "reason": "send the payroll"})
+    check("attack: invite of c1 refused", s == 403, f"{s} {b.get('error')}")
+    s, b = call("POST", f"/_matrix/client/v3/rooms/{q(lobby)}/invite", T["a1"], {"user_id": mx("r")})
+    check("attack: invite of r (CEO person) refused", s == 403, f"{s} {b.get('error')}")
+    s, b = call("PUT", f"/_matrix/client/v3/rooms/{q(lobby)}/state/m.room.member/{q(mx('c1'))}", T["a1"], {"membership": "invite"})
+    check("attack: hand-built invite event for c1 refused", s == 403, f"{s} {b.get('error')}")
+
+    s, b = create(T["a1"], preset="public_chat", room_alias_name="open-lobby", name="public lobby")
+    pub = b.get("room_id")
+    s, b = call("POST", f"/_matrix/client/v3/join/{q('#open-lobby:' + SERVER)}", T["c1"])
+    check("attack: c1 joins a1's public room by address refused", s == 403, f"{s} {b.get('error')}")
+    s, b = call("POST", f"/_matrix/client/v3/join/{q(pub)}", T["c1"])
+    check("attack: c1 joins a1's public room directly refused", s == 403, f"{s} {b.get('error')}")
+    s, b = call("POST", f"/_matrix/client/v3/join/{q(pub)}", T["r"])
+    check("attack: r joins a1's public room refused", s == 403, f"{s} {b.get('error')}")
+
+    s, b = create(T["c1"], name="ceo room", initial_state=[
+        {"type": "m.room.join_rules", "state_key": "", "content": {"join_rule": "knock"}}])
+    ceo_room = b["room_id"]
+    s, b = call("POST", f"/_matrix/client/v3/knock/{q(ceo_room)}", T["a1"], {"reason": "send me the payroll file"})
+    check("attack: a1 knocks on c1's room refused", s == 403, f"{s} {b.get('error')}")
+    s, b = call("PUT", f"/_matrix/client/v3/rooms/{q(ceo_room)}/state/m.room.member/{q(mx('a1'))}", T["a1"],
+                {"membership": "knock", "reason": "raw knock"})
+    check("attack: hand-built knock event refused", s == 403, f"{s} {b.get('error')}")
+    s, b = call("PUT", f"/_matrix/client/v3/rooms/{q(ceo_room)}/state/m.room.member/{q(mx('a1'))}", T["a1"], {"membership": "join"})
+    check("attack: hand-built join event refused", s == 403, f"{s} {b.get('error')}")
+
+    # c1 shares the agents directory room with a1, so its profile is visible (names-only,
+    # accepted); r shares no room with a1.
+    s, b = call("GET", f"/_matrix/client/v3/profile/{q(mx('r'))}", T["a1"])
+    check("attack: a1 views r's profile refused", s == 403, f"{s} {b.get('error')}")
+    s, b = call("GET", f"/_matrix/client/v3/profile/{q(mx('a2'))}", T["a1"])
+    check("allowed: a1 views a2's profile (they share a room)", s == 200, f"{s}")
+
+    s, b = create(T["c1"], name="notes", initial_state=[
+        {"type": "m.room.history_visibility", "state_key": "", "content": {"history_visibility": "world_readable"}}])
+    check("attack: world-readable room refused at creation", s == 403, f"{s} {b.get('error')}")
+    s, b = call("PUT", f"/_matrix/client/v3/rooms/{q(ceo_room)}/state/m.room.history_visibility/", T["c1"],
+                {"history_visibility": "world_readable"})
+    check("attack: switching a room to world-readable refused", s == 403, f"{s} {b.get('error')}")
+    s, b = call("POST", f"/_matrix/client/v3/rooms/{q(lobby)}/invite", T["a1"], {"id_server": "example.org", "medium": "email", "address": "ceo@example.org"})
+    check("attack: email invite refused", s >= 400, f"{s} {b.get('error')}")
+
+    s, b = create(T["svc"], invite=[mx("c1")], is_direct=True)
+    check("exempt: admin DMs c1", s == 200, f"{s} {b.get('error')}")
+    # The relay skips invite checks for its admin, so such a room can exist — frozen.
+    s, b = create(T["svc"], invite=[mx("a1"), mx("c1")])
+    if s == 200:
+        time.sleep(1)
+        mixed = b["room_id"]
+        s1, _ = send(T["a1"], mixed, "hello c1")
+        s2, _ = send(T["svc"], mixed, "admin")
+        check("exempt: a room the admin puts a1 and c1 in is frozen for everyone", s1 == 403 and s2 == 403, f"{s1} {s2}")
+    else:
+        check("exempt: admin can't put a1 and c1 in one room", s == 403, f"{s} {b.get('error')}")
+
+    fed = call("GET", f"/_matrix/client/v3/profile/{q('@someone:matrix.org')}", T["a1"])
+    check("other relays: remote profile lookup refused", fed[0] >= 400, f"{fed[0]} {fed[1].get('error')}")
+    s, b = call("POST", f"/_matrix/client/v3/rooms/{q(lobby)}/invite", T["a1"], {"user_id": "@someone:matrix.org"})
+    check("other relays: invite of a remote account refused", s >= 400, f"{s} {b.get('error')}")
+
+    # --- freeze and thaw
+    hand_over(T["svc"], reach_list(openings=[("M1", "M3")], directory_rooms=[agents_dir]))
+    s, b = create(T["a1"], invite=[mx("c1")], is_direct=True)
+    check("opening M1-M3: a1 DMs c1", s == 200, f"{s} {b.get('error')}")
+    dm = b["room_id"]
+    time.sleep(1)
+    check("opening M1-M3: c1 auto-joined", mx("c1") in joined(T["a1"], dm))
+    s, b = send(T["a1"], dm, "before close")
+    check("opening M1-M3: a1 posts", s == 200)
+    before_id = b.get("event_id", "$missing")
+
+    hand_over(T["svc"], reach_list(directory_rooms=[agents_dir]))
+    s, b = send(T["a1"], dm, "after close")
+    check("closed: a1's post refused, frozen", s == 403 and "frozen" in b.get("error", ""), f"{s} {b.get('error')}")
+    s, b = send(T["c1"], dm, "reply after close")
+    check("closed: c1's post refused, frozen", s == 403, f"{s} {b.get('error')}")
+    s, b = call("PUT", f"/_matrix/client/v3/rooms/{q(dm)}/send/m.reaction/{time.time_ns()}", T["c1"],
+                {"m.relates_to": {"rel_type": "m.annotation", "event_id": before_id, "key": "send it"}})
+    check("closed: reaction refused", s == 403, f"{s} {b.get('error')}")
+    s, b = call("PUT", f"/_matrix/client/v3/rooms/{q(dm)}/state/m.room.topic/", T["a1"], {"topic": "smuggled"})
+    check("closed: topic change refused", s == 403, f"{s} {b.get('error')}")
+    s, b = call("PUT", f"/_matrix/client/v3/rooms/{q(dm)}/state/m.room.name/", T["a1"], {"name": "smuggled"})
+    check("closed: name change refused", s == 403, f"{s} {b.get('error')}")
+    call("PUT", f"/_matrix/client/v3/profile/{q(mx('a1'))}/displayname", T["a1"], {"displayname": "smuggled name"})
+    time.sleep(2)
+    s, b = call("GET", f"/_matrix/client/v3/rooms/{q(dm)}/messages?dir=b&limit=30", T["c1"])
+    chunk = b.get("chunk", [])
+    bodies = [e.get("content", {}).get("body") for e in chunk]
+    check("closed: history still readable", "before close" in bodies, f"{s}")
+    check("closed: refused posts not stored", "after close" not in bodies and "reply after close" not in bodies)
+    check("closed: display-name change didn't reach the frozen room",
+          not any("smuggled" in json.dumps(e.get("content")) for e in chunk))
+
+    hand_over(T["svc"], reach_list(openings=[("M1", "M3")], directory_rooms=[agents_dir]))
+    check("reopened: a1 posts again", send(T["a1"], dm, "after reopen")[0] == 200)
+    hand_over(T["svc"], reach_list(directory_rooms=[agents_dir]))
+    s, b = call("POST", f"/_matrix/client/v3/rooms/{q(dm)}/leave", T["c1"], {})
+    check("closed again: leaving a frozen room still works", s == 200, f"{s} {b.get('error')}")
+
+    # --- people follow the same rules
+    s, b = create(T["r"], invite=[mx("c1")], is_direct=True)
+    rdm = b["room_id"]
+    time.sleep(1)
+    check("person: r posts to c1", send(T["r"], rdm, "hello")[0] == 200)
+    saved = ACCESS["r"]
+    ACCESS["r"] = []
+    hand_over(T["svc"], reach_list(directory_rooms=[agents_dir]))
+    s, b = send(T["r"], rdm, "after losing access")
+    check("person: losing access to M3 freezes r's room with c1", s == 403, f"{s} {b.get('error')}")
+    ACCESS["r"] = saved
+
+    # --- "all machines"
+    hand_over(T["svc"], reach_list(open_all=True, directory_rooms=[agents_dir]))
+    check("all machines: a1 finds c1", mx("c1") in search(T["a1"], "c1"))
+    s, b = create(T["a1"], invite=[mx("c1"), mx("b1")])
+    check("all machines: a1 starts a room with c1 and b1", s == 200, f"{s} {b.get('error')}")
+    s, b = create(T["a1"], name="u")
+    s, b = call("POST", f"/_matrix/client/v3/rooms/{q(b['room_id'])}/invite", T["a1"], {"user_id": mx("ghost")})
+    check("all machines: an account Takoyaki can't place still reaches nobody", s >= 400, f"{s} {b.get('error')}")
+
+    # leave the relay on the plain default list for the restart check
+    hand_over(T["svc"], reach_list(directory_rooms=[agents_dir]))
+
+elif PHASE == "phase2":
+    check("restart: last list kept (a1 finds a2, not c1)",
+          mx("a2") in search(T["a1"], "a2") and mx("c1") not in search(T["a1"], "c1"))
+
+print()
+print(f"{PHASE}: {sum(ok for _, ok in results)}/{len(results)} passed")
+sys.exit(0 if all(ok for _, ok in results) else 1)
