@@ -141,7 +141,9 @@ function standIn(overrides: Record<string, (c: Call) => { status?: number; json?
     const c: Call = { method: init.method, url: u, body: init.body };
     calls.push(c);
     const route = routes[`${init.method} ${u.pathname}`];
-    const a = route ? route(c) : { status: 404, json: { status: { code: 404, description: "no route" } } };
+    let a = route ? route(c) : { status: 404, json: { status: { code: 404, description: "no route" } } };
+    // Like Zoho: a file asked for as JSON only is refused.
+    if (a.bytes && init.headers?.Accept === "application/json") a = { status: 406, json: { status: { code: 406, description: "Not Acceptable" } } };
     const status = a.status ?? 200;
     const text = a.bytes ? "" : typeof a.json === "string" ? a.json : JSON.stringify(a.json ?? {});
     return {

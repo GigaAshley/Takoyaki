@@ -93,7 +93,8 @@ export class ZohoMailApi {
 
   /** The raw bytes of an answer (attachments, inline pictures). */
   async bytes(c: ZohoCall): Promise<Buffer> {
-    const res = await this.send(c);
+    // Any type: Zoho answers 406 when the file isn't the JSON we'd otherwise ask for.
+    const res = await this.send(c, "*/*");
     const buf = Buffer.from(await res.arrayBuffer());
     if (!res.ok) {
       let body: { status?: { code?: unknown; description?: unknown }; data?: unknown } = {};
@@ -107,11 +108,11 @@ export class ZohoMailApi {
     return buf;
   }
 
-  private async send(c: ZohoCall): Promise<ResponseLike> {
+  private async send(c: ZohoCall, accept = "application/json"): Promise<ResponseLike> {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(c.query ?? {})) if (v !== undefined) qs.set(k, String(v));
     const url = `${this.host}/api${c.path}${qs.size > 0 ? `?${qs}` : ""}`;
-    const headers: Record<string, string> = { Authorization: `Zoho-oauthtoken ${this.accessToken}`, Accept: "application/json" };
+    const headers: Record<string, string> = { Authorization: `Zoho-oauthtoken ${this.accessToken}`, Accept: accept };
     let body: string | Buffer | undefined;
     if (c.json !== undefined) {
       headers["Content-Type"] = "application/json";
