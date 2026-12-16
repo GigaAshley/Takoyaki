@@ -28,6 +28,8 @@ export interface BackfillDeps {
   sessions(): readonly Pick<SessionState, "hostId" | "tmuxSession">[];
   machineIdForHostRow(hostId: number): Promise<string | null>;
   serverName(): Promise<string | null>;
+  /** People's relay accounts and the admin account: never placed as agents. */
+  notAgentAccounts(): Promise<ReadonlySet<string>>;
   accountCreatedAt(mxid: string): Promise<{ ok: true; createdAt: number | null } | { ok: false }>;
   now(): number;
 }
@@ -73,11 +75,20 @@ export async function runBackfill(deps: BackfillDeps): Promise<boolean> {
   }
   if (seen.size === 0) return false;
 
+  const notAgents = await deps.notAgentAccounts();
   const recorded = new Map((await listAgentRecords()).map((r) => [r.mxid, r.machineId]));
   const conflicted = new Set((await listAgentConflicts()).map((c) => c.mxid));
   let placed = false;
 
   for (const [mxid, { name, machines }] of seen) {
+    if (notAgents.has(mxid)) {
+      databaseLogger.warn("relay isolation: a machine reports an agent named after a person's or the admin's account; ignored", {
+        operation: "relay_isolation_backfill_person_account",
+        mxid,
+        machineIds: [...machines],
+      });
+      continue;
+    }
     const own = recorded.get(mxid);
     if (own !== undefined) {
       if ([...machines].some((m) => m !== own)) await noteAgentConflict(mxid, [own, ...machines]);

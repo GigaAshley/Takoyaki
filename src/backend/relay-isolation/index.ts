@@ -12,20 +12,28 @@ import { getSubscriptionRegistry } from "../fleet-status/subscription-registry.j
 import { databaseLogger } from "../utils/logger.js";
 import { productionBackfillAccountCreatedAt, runBackfill } from "./backfill.js";
 import { createHandoff, sendToRelay, type Handoff, type RelayIsolationStatus } from "./handoff.js";
-import { gatherReachInputs } from "./inputs.js";
+import { gatherReachInputs, peopleWithMachineAccess } from "./inputs.js";
 import { getAgentRecord, machineIdForHostRow, recordAgentMachine } from "./store.js";
 
 let handoff: Handoff | null = null;
 
+async function notAgentAccounts(): Promise<ReadonlySet<string>> {
+  const accounts = new Set((await peopleWithMachineAccess()).map((p) => p.mxid));
+  const admin = (await getMatrixAdminCreds())?.userId;
+  if (admin) accounts.add(admin);
+  return accounts;
+}
+
 export function startRelayIsolation(): void {
   if (handoff) return;
   handoff = createHandoff({
-    gatherInputs: gatherReachInputs,
+    gatherInputs: () => gatherReachInputs(),
     backfill: () =>
       runBackfill({
         sessions: () => getSubscriptionRegistry()?.getSnapshot() ?? [],
         machineIdForHostRow,
         serverName: async () => (await getMatrixAdminCreds())?.serverName ?? null,
+        notAgentAccounts,
         accountCreatedAt: productionBackfillAccountCreatedAt,
         now: () => Date.now(),
       }),

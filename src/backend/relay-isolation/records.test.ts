@@ -105,7 +105,7 @@ describe("recording where agents live", () => {
   it("gathered inputs feed the reach list: agents, people, admin, directory rooms", async () => {
     await recordAgentCreatedFor({ mxid: "@ace:s", hostId: 10, identityName: "ace", source: "birth" });
     await recordAgentCreatedFor({ mxid: "@ceo-agent:s", hostId: 30, identityName: "ceo-agent", source: "birth" });
-    const list = computeReachList(await gatherReachInputs());
+    const list = computeReachList(await gatherReachInputs(async () => new Set()));
     expect(list.reach["@ace:s"]).toEqual(["@ann_human:s", "@ben_human:s"]);
     expect(list.reach["@ceo-agent:s"]).toEqual(["@ceo_human:s"]);
     expect(list.exempt).toEqual(["@skynet-admin:s"]);
@@ -116,10 +116,20 @@ describe("recording where agents live", () => {
     await recordAgentCreatedFor({ mxid: "@ace:s", hostId: 10, identityName: "ace", source: "birth" });
     await recordAgentCreatedFor({ mxid: "@ceo-agent:s", hostId: 30, identityName: "ceo-agent", source: "birth" });
     sqlite.exec(`INSERT INTO relay_openings (kind, a, b) VALUES ('machine-machine', '10', '30')`);
-    const list = computeReachList(await gatherReachInputs());
+    const list = computeReachList(await gatherReachInputs(async () => new Set()));
     expect(list.reach["@ace:s"]).toContain("@ceo-agent:s");
     sqlite.exec(`DELETE FROM relay_openings; INSERT INTO relay_openings (kind) VALUES ('all')`);
-    expect(computeReachList(await gatherReachInputs()).open_all).toBe(true);
+    expect(computeReachList(await gatherReachInputs(async () => new Set())).open_all).toBe(true);
+  });
+
+  it("an archived (switched-off) agent keeps its record but is left off the list and reaches nobody", async () => {
+    await recordAgentCreatedFor({ mxid: "@ace:s", hostId: 10, identityName: "ace", source: "birth" });
+    await recordAgentCreatedFor({ mxid: "@old:s", hostId: 10, identityName: "old", source: "birth" });
+    const list = computeReachList(await gatherReachInputs(async () => new Set(["@old:s"])));
+    expect(list.reach["@old:s"]).toBeUndefined();
+    expect(list.agents).not.toContain("@old:s");
+    expect(list.reach["@ace:s"]).not.toContain("@old:s");
+    expect(await recordedMachineOf("@old:s")).toBe("10");
   });
 });
 
@@ -135,6 +145,7 @@ describe("runBackfill — placing agents that predate isolation", () => {
       sessions: () => sessions,
       machineIdForHostRow: async (id) => (({ 10: "10", 11: "10", 20: "20", 30: "30" }) as Record<number, string>)[id] ?? null,
       serverName: async () => "s",
+      notAgentAccounts: async () => new Set(["@ann_human:s", "@skynet-admin:s"]),
       accountCreatedAt: async (mxid) => {
         lookups.push(mxid);
         return { ok: true, createdAt: mxid in created ? created[mxid] : CUTOFF - 100 };
@@ -183,6 +194,16 @@ describe("runBackfill — placing agents that predate isolation", () => {
     expect(await runBackfill(d)).toBe(false);
     expect(await recordedMachineOf("@ceo-agent:s")).toBe("30");
     expect(await listAgentConflicts()).toMatchObject([{ mxid: "@ceo-agent:s", machineIds: ["20", "30"] }]);
+    expect(d.lookups).toEqual([]);
+  });
+
+  it("never places a person's or the admin's account as an agent", async () => {
+    const d = deps([
+      { hostId: "20", tmuxSession: "ann_human" },
+      { hostId: "20", tmuxSession: "skynet-admin" },
+    ]);
+    expect(await runBackfill(d)).toBe(false);
+    expect(await listAgentRecords()).toEqual([]);
     expect(d.lookups).toEqual([]);
   });
 

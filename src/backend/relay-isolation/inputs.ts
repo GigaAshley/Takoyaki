@@ -65,17 +65,68 @@ export async function peopleWithMachineAccess(now: Date = new Date()): Promise<A
     .map((p) => ({ mxid: p.mxid, machineIds: [...(machinesOf.get(p.id) ?? [])].sort() }));
 }
 
-export async function gatherReachInputs(): Promise<ReachInputs> {
-  const [agents, people, openings, creds, agentsRoom, humansRoom] = await Promise.all([
+/**
+ * Relay accounts that are switched off (archiving does this). Their agent
+ * records stay, so an un-archive can still be checked against them, but they
+ * are left off the reach list and reach nobody. If the relay can't be asked,
+ * the last answer stands.
+ */
+let lastSwitchedOff: ReadonlySet<string> = new Set();
+let lastSwitchedOffAt = 0;
+const SWITCHED_OFF_TTL_MS = 60_000;
+
+export async function switchedOffAccounts(now: number = Date.now()): Promise<ReadonlySet<string>> {
+  if (lastSwitchedOffAt !== 0 && now - lastSwitchedOffAt < SWITCHED_OFF_TTL_MS) return lastSwitchedOff;
+  const creds = await getMatrixAdminCreds();
+  if (!creds) return lastSwitchedOff;
+  const found = new Set<string>();
+  let from: string | null = "0";
+  try {
+    for (let page = 0; from !== null && page < 100; page++) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 15_000);
+      try {
+        const response = await fetch(
+          `${creds.homeserverBase}/_synapse/admin/v2/users?deactivated=true&guests=false&limit=1000&from=${encodeURIComponent(from)}`,
+          { headers: { Authorization: `Bearer ${creds.accessToken}` }, signal: controller.signal },
+        );
+        if (!response.ok) return lastSwitchedOff;
+        const body = (await response.json()) as { users?: Array<{ name?: unknown; deactivated?: unknown }>; next_token?: unknown };
+        for (const u of body.users ?? []) {
+          if (typeof u.name === "string" && (u.deactivated === true || u.deactivated === 1)) found.add(u.name);
+        }
+        from = typeof body.next_token === "string" || typeof body.next_token === "number" ? String(body.next_token) : null;
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+  } catch {
+    return lastSwitchedOff;
+  }
+  lastSwitchedOff = found;
+  lastSwitchedOffAt = now;
+  return found;
+}
+
+export function __resetSwitchedOffForTests(): void {
+  lastSwitchedOff = new Set();
+  lastSwitchedOffAt = 0;
+}
+
+export async function gatherReachInputs(
+  switchedOff: () => Promise<ReadonlySet<string>> = () => switchedOffAccounts(),
+): Promise<ReachInputs> {
+  const [agents, people, openings, creds, agentsRoom, humansRoom, off] = await Promise.all([
     listAgentRecords(),
     peopleWithMachineAccess(),
     listOpenings(),
     getMatrixAdminCreds(),
     getAgentsRegistryRoomId(),
     getHumansRegistryRoomId(),
+    switchedOff(),
   ]);
   return {
-    agents: agents.map((a) => ({ mxid: a.mxid, machineId: a.machineId })),
+    agents: agents.filter((a) => !off.has(a.mxid)).map((a) => ({ mxid: a.mxid, machineId: a.machineId })),
     people,
     openings,
     adminMxid: creds?.userId ?? null,
