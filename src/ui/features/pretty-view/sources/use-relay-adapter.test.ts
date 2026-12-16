@@ -375,10 +375,10 @@ describe("useRelayAdapter (Phase 93 Slice 3)", () => {
     });
   });
 
-  it("Test 10: fetchOlder fires WS send with type:fetch_older_range and count=20 (uses oldest event from history)", async () => {
+  it("Test 10: fetchOlder fires WS send with type:fetch_older_range and count=20 (server keeps the cursor)", async () => {
     const { result } = renderHook(() => useRelayAdapter(RELAY_SOURCE, true));
-    const e1 = makeMatrixEvent({ event_id: "$oldest" });
-    const e2 = makeMatrixEvent({ event_id: "$newer" });
+    const e1 = makeMatrixEvent({ event_id: "$newer" });
+    const e2 = makeMatrixEvent({ event_id: "$oldest" });
     act(() => {
       instances[0].simulateOpen();
       instances[0].simulateFrame({
@@ -393,11 +393,113 @@ describe("useRelayAdapter (Phase 93 Slice 3)", () => {
     // connectToRoom + fetch_older_range.
     expect(instances[0].sent).toHaveLength(2);
     const payload = JSON.parse(instances[0].sent[1]);
-    expect(payload).toEqual({
-      type: "fetch_older_range",
-      beforeEventId: "$oldest",
-      count: 20,
+    expect(payload).toEqual({ type: "fetch_older_range", count: 20 });
+    expect(result.current.loadOlderStatus).toBe("loading");
+  });
+
+  it("Test 10b: a second fetchOlder while one is in flight sends nothing", async () => {
+    const { result } = renderHook(() => useRelayAdapter(RELAY_SOURCE, true));
+    act(() => {
+      instances[0].simulateOpen();
+      instances[0].simulateFrame({
+        type: "history_batch",
+        events: [makeMatrixEvent()],
+        hasMore: true,
+      });
     });
+    await act(async () => {
+      await result.current.fetchOlder!();
+      await result.current.fetchOlder!();
+    });
+    expect(instances[0].sent).toHaveLength(2);
+  });
+
+  it("Test 10c: older_batch adds the page above the loaded messages, keeps them, and updates hasOlder", async () => {
+    const onPrepend = vi.fn();
+    const ref = { current: onPrepend as (() => void) | null };
+    const { result } = renderHook(() =>
+      useRelayAdapter(RELAY_SOURCE, true, { beforeOlderPrependRef: ref }),
+    );
+    const recent = makeMatrixEvent({
+      event_id: "$recent",
+      origin_server_ts: 1_700_000_100_000,
+      content: { msgtype: "m.text", body: "recent" },
+    });
+    const old = makeMatrixEvent({
+      event_id: "$old",
+      origin_server_ts: 1_700_000_000_000,
+      content: { msgtype: "m.text", body: "old" },
+    });
+    act(() => {
+      instances[0].simulateOpen();
+      instances[0].simulateFrame({
+        type: "history_batch",
+        events: [recent],
+        hasMore: true,
+      });
+    });
+    await act(async () => {
+      await result.current.fetchOlder!();
+    });
+    act(() => {
+      // Includes a duplicate of an already-loaded event — dropped.
+      instances[0].simulateFrame({
+        type: "older_batch",
+        events: [recent, old],
+        hasMore: false,
+      });
+    });
+    expect(onPrepend).toHaveBeenCalledTimes(1);
+    const ids = result.current.messages.map((m) => (m as { eventId?: string }).eventId);
+    expect(ids).toEqual(["$old", "$recent"]);
+    expect(result.current.hasOlder).toBe(false);
+    expect(result.current.loadOlderStatus).toBe("idle");
+    // The in-flight guard is released: another request can go out.
+    await act(async () => {
+      await result.current.fetchOlder!();
+    });
+    expect(instances[0].sent).toHaveLength(3);
+  });
+
+  it("Test 10d: older_error shows the button's retry state without a pane error", async () => {
+    const { result } = renderHook(() => useRelayAdapter(RELAY_SOURCE, true));
+    act(() => {
+      instances[0].simulateOpen();
+      instances[0].simulateFrame({
+        type: "history_batch",
+        events: [makeMatrixEvent()],
+        hasMore: true,
+      });
+    });
+    await act(async () => {
+      await result.current.fetchOlder!();
+    });
+    act(() => {
+      instances[0].simulateFrame({ type: "older_error", message: "admin_api_non_2xx" });
+    });
+    expect(result.current.loadOlderStatus).toBe("error");
+    expect(result.current.loadOlderError).toBe("admin_api_non_2xx");
+    expect(result.current.error).toBeNull();
+    expect(result.current.hasOlder).toBe(true);
+  });
+
+  it("Test 10e: the socket closing mid-request clears the spinner", async () => {
+    const { result } = renderHook(() => useRelayAdapter(RELAY_SOURCE, true));
+    act(() => {
+      instances[0].simulateOpen();
+      instances[0].simulateFrame({
+        type: "history_batch",
+        events: [makeMatrixEvent()],
+        hasMore: true,
+      });
+    });
+    await act(async () => {
+      await result.current.fetchOlder!();
+    });
+    act(() => {
+      instances[0].simulateClose();
+    });
+    expect(result.current.loadOlderStatus).toBe("idle");
   });
 
   it("Test 11: isVisible flip false→true toggles WS close+reopen", () => {

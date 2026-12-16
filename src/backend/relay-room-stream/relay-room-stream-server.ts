@@ -76,6 +76,10 @@ import { users } from "../database/db/schema.js";
 import { eq } from "drizzle-orm";
 import { getRoomJoinedMembers } from "../matrix/matrix-admin-client.js";
 import { fetchRoomHistory } from "./matrix-message-fetch.js";
+import {
+  RelayHistoryPager,
+  type FetchHistoryPage,
+} from "./relay-history-pager.js";
 import { sendRoomMessage } from "./matrix-message-send.js";
 import {
   classifyParticipants,
@@ -112,6 +116,9 @@ const RATE_LIMIT_MAX_SENDS = 30;
 /** Initial history load size (matches pretty view's D-14 = 20). */
 const INITIAL_HISTORY_COUNT = 20;
 
+/** Most messages one load-older request may ask for. */
+const MAX_OLDER_COUNT = 100;
+
 /**
  * Membership-tick poll interval. M5 fixup 2026-09-09: bumped 2s → 30s
  * now that H1 wired the tick. Membership changes are user-initiated
@@ -147,9 +154,9 @@ const LIVE_EVENT_POLL_BATCH_SIZE = 20;
  * Client → server frame types.
  */
 export type ConnectToRoomFrame = { type: "connectToRoom"; roomId: string };
+/** The connection's pager remembers where the last page ended. */
 export type FetchOlderRangeFrame = {
   type: "fetch_older_range";
-  beforeEventId: string;
   count: number;
 };
 export type SendMessageFrame = {
@@ -176,6 +183,14 @@ export type HistoryBatchFrame = {
   events: unknown[];
   hasMore: boolean;
 };
+/** A load-older page — the client adds it above what it already has. */
+export type OlderBatchFrame = {
+  type: "older_batch";
+  events: unknown[];
+  hasMore: boolean;
+};
+/** A load-older read failed; the pane stays usable and can retry. */
+export type OlderErrorFrame = { type: "older_error"; message: string };
 export type LiveEventFrame = { type: "live_event"; event: unknown };
 export type SendAckFrame = {
   type: "send_ack";
@@ -196,6 +211,8 @@ export type ServerFrame =
   | SessionFrame
   | ParticipantsFrame
   | HistoryBatchFrame
+  | OlderBatchFrame
+  | OlderErrorFrame
   | LiveEventFrame
   | SendAckFrame
   | SendErrorFrame
@@ -456,11 +473,10 @@ export interface WsAuthContext {
 /**
  * All deps for the connectToRoom handler. Injectable for tests.
  *
- * `fetchInitialHistory` returns an `endToken` on the ok path — the Matrix
- * `end` cursor from the backward-pagination response, which becomes the
- * forward-pagination `from` cursor the live-event tick uses to seed its
- * subscription. May be null when the initial batch is empty (D-17
- * empty-room state) — the live-event tick short-circuits until a later
+ * `fetchInitialHistory` returns a `liveToken` on the ok path — the Matrix
+ * `start` cursor of the first backward page, i.e. the room's "now"
+ * position, which the live-event tick follows forward. May be null if
+ * Matrix leaves it out — the live-event tick short-circuits until a later
  * seed lands.
  */
 export interface HandleConnectToRoomDeps
@@ -474,7 +490,7 @@ export interface HandleConnectToRoomDeps
         ok: true;
         events: unknown[];
         hasMore: boolean;
-        endToken: string | null;
+        liveToken: string | null;
       }
     | { ok: false; status: number; error: string }
   >;
@@ -584,7 +600,7 @@ export async function handleConnectToRoom(
   // per-connection emit closure into the per-room tick driver.
   outcome.subscription = {
     initialMemberSet,
-    initialSinceToken: history.endToken,
+    initialSinceToken: history.liveToken,
   };
 
   databaseLogger.info("relay_room_stream connect ok", {
@@ -592,7 +608,7 @@ export async function handleConnectToRoom(
     userId,
     roomId,
     historyCount: history.events.length,
-    hasSinceToken: history.endToken !== null,
+    hasSinceToken: history.liveToken !== null,
   });
 
   return outcome;
@@ -604,7 +620,6 @@ export async function handleConnectToRoom(
 export interface HandleFetchOlderDeps extends AccessGateDeps {
   fetchOlder: (
     roomId: string,
-    beforeEventId: string,
     count: number,
   ) => Promise<
     | { ok: true; events: unknown[]; hasMore: boolean }
@@ -613,8 +628,8 @@ export interface HandleFetchOlderDeps extends AccessGateDeps {
 }
 
 /**
- * Dispatch the `fetch_older_range` frame. Emits history_batch on
- * success, error on failure. Access-gate check per T-90-BE-02.
+ * Dispatch the `fetch_older_range` frame. Emits older_batch on success,
+ * older_error on failure. Access-gate check per T-90-BE-02.
  */
 export async function handleFetchOlderRange(
   auth: WsAuthContext,
@@ -629,15 +644,29 @@ export async function handleFetchOlderRange(
     return [{ type: "error", message: "not_found" }];
   }
 
-  const result = await deps.fetchOlder(roomId, frame.beforeEventId, frame.count);
+  const result = await deps.fetchOlder(roomId, frame.count);
   if (result.ok === false) {
     if (result.error === "not_member" || result.error === "not_found") {
       return [{ type: "inactive", reason: result.error }];
     }
-    return [{ type: "error", message: `fetch_older_failed:${result.error}` }];
+    databaseLogger.warn("relay_room_stream fetch older failed", {
+      operation: "relay_room_stream_fetch_older_failed",
+      userId: auth.userId,
+      roomId,
+      status: result.status,
+      error: result.error,
+    });
+    return [{ type: "older_error", message: result.error }];
   }
+  databaseLogger.info("relay_room_stream fetch older ok", {
+    operation: "relay_room_stream_fetch_older_ok",
+    userId: auth.userId,
+    roomId,
+    count: result.events.length,
+    hasMore: result.hasMore,
+  });
   return [
-    { type: "history_batch", events: result.events, hasMore: result.hasMore },
+    { type: "older_batch", events: result.events, hasMore: result.hasMore },
   ];
 }
 
@@ -717,17 +746,13 @@ export function parseClientFrame(raw: unknown): ClientFrame | null {
   }
 
   if (obj.type === "fetch_older_range") {
-    const f = obj as { beforeEventId?: unknown; count?: unknown };
-    if (typeof f.beforeEventId !== "string" || f.beforeEventId.length === 0) {
-      return null;
-    }
+    const f = obj as { count?: unknown };
     if (typeof f.count !== "number" || !Number.isInteger(f.count) || f.count <= 0) {
       return null;
     }
     return {
       type: "fetch_older_range",
-      beforeEventId: f.beforeEventId,
-      count: f.count,
+      count: Math.min(f.count, MAX_OLDER_COUNT),
     };
   }
 
@@ -1093,14 +1118,14 @@ function extractJwt(req: IncomingMessage): string | undefined {
 }
 
 /**
- * Build the production deps object for the connect/fetch/send/tick
- * handlers. Composed once at module load; testable seams live in the
- * pure exports above.
+ * Build the production deps object for the connect/send/tick handlers.
+ * Composed once at module load; history reads are per connection (see
+ * `makeHistoryDeps`). Testable seams live in the pure exports above.
  *
  * Exported so scoped tests can exercise the composition layer's small but
- * load-bearing decisions (M2 `hasMore` = "batch came back full", H1
- * `fetchLive` dir=f wiring, sinceToken carry-forward) without spinning
- * up a real WebSocketServer. Not part of the public API surface.
+ * load-bearing decisions (H1 `fetchLive` dir=f wiring, sinceToken
+ * carry-forward) without spinning up a real WebSocketServer. Not part of
+ * the public API surface.
  */
 export function makeProductionDeps() {
   const classifierDeps: ClassifyParticipantsDeps = {
@@ -1118,42 +1143,6 @@ export function makeProductionDeps() {
     lookupRoomTitle,
     fetchMembers,
     classifierDeps,
-    fetchInitialHistory: async (roomId: string) => {
-      const result = await fetchRoomHistory(roomId, {
-        dir: "b",
-        count: INITIAL_HISTORY_COUNT,
-      });
-      if (result.ok === false) return result;
-      return {
-        ok: true as const,
-        events: result.events,
-        // M2 fixup: `hasMore` reflects "batch came back full" (not "Matrix
-        // returned an `end` cursor") — Matrix returns `end` even on empty
-        // start-of-history chunks, which used to render an infinite
-        // "load older" button.
-        hasMore: result.events.length === INITIAL_HISTORY_COUNT,
-        // H1 wire-up: expose the `end` cursor so the live-event tick can
-        // seed its forward-pagination `from` from the same boundary the
-        // initial backward-history returned. Null when Matrix omits `end`
-        // (D-17 empty-room state).
-        endToken: typeof result.end === "string" ? result.end : null,
-      };
-    },
-    fetchOlder: async (roomId: string, beforeEventId: string, count: number) => {
-      const result = await fetchRoomHistory(roomId, {
-        dir: "b",
-        beforeEventId,
-        count,
-      });
-      if (result.ok === false) return result;
-      return {
-        ok: true as const,
-        events: result.events,
-        // M2 fixup: same "batch came back full" discipline as
-        // fetchInitialHistory (see the sibling comment above).
-        hasMore: result.events.length === count,
-      };
-    },
     // H1 wire-up: forward-paging live-event fetch. Uses the same
     // fetchRoomHistory helper but with dir=f so we get NEW events since
     // the `sinceToken` cursor. `nextSinceToken` = the response's `end`
@@ -1174,6 +1163,43 @@ export function makeProductionDeps() {
     },
     send: sendRoomMessage,
     checkRate: (userId: string) => checkRateLimit(userId),
+  };
+}
+
+/** One backward `/messages` read for the history pager. */
+export const fetchHistoryPage: FetchHistoryPage = async (roomId, from, limit) => {
+  const result = await fetchRoomHistory(roomId, {
+    dir: "b",
+    beforeEventId: from,
+    count: limit,
+  });
+  if (result.ok === false) return result;
+  return {
+    ok: true,
+    events: result.events,
+    rawCount: result.rawCount,
+    start: result.start,
+    end: result.end,
+  };
+};
+
+/**
+ * History deps for one connection, read through that connection's pager:
+ * the initial load and every load-older page continue from where the last
+ * one stopped.
+ */
+export function makeHistoryDeps(pager: RelayHistoryPager): Pick<
+  HandleConnectToRoomDeps,
+  "fetchInitialHistory"
+> &
+  Pick<HandleFetchOlderDeps, "fetchOlder"> {
+  return {
+    fetchInitialHistory: async () => {
+      const result = await pager.readOlder(INITIAL_HISTORY_COUNT);
+      if (result.ok === false) return result;
+      return { ...result, liveToken: pager.liveToken };
+    },
+    fetchOlder: (_roomId, count) => pager.readOlder(count),
   };
 }
 
@@ -1251,6 +1277,8 @@ function startWebSocketServer(): void {
 
     // Per-connection state.
     let boundRoomId: string | null = null;
+    // History reads for the bound room — set on connectToRoom.
+    let historyDeps: ReturnType<typeof makeHistoryDeps> | null = null;
     // H1 wire-up: dispose closure from subscribeRoom. Called on ws close
     // to deregister this connection from the per-room tick driver and,
     // if it was the last subscriber, tear down the timers.
@@ -1301,7 +1329,13 @@ function startWebSocketServer(): void {
 
       if (frame.type === "connectToRoom") {
         boundRoomId = frame.roomId;
-        const outcome = await handleConnectToRoom(auth, frame, deps);
+        historyDeps = makeHistoryDeps(
+          new RelayHistoryPager(frame.roomId, fetchHistoryPage),
+        );
+        const outcome = await handleConnectToRoom(auth, frame, {
+          ...deps,
+          ...historyDeps,
+        });
         for (const f of outcome.frames) {
           emit(f);
         }
@@ -1326,7 +1360,7 @@ function startWebSocketServer(): void {
         return;
       }
 
-      if (boundRoomId === null) {
+      if (boundRoomId === null || historyDeps === null) {
         sendFrame({
           type: "error",
           message: "connect_first",
@@ -1336,7 +1370,10 @@ function startWebSocketServer(): void {
 
       let outFrames: ServerFrame[] = [];
       if (frame.type === "fetch_older_range") {
-        outFrames = await handleFetchOlderRange(auth, boundRoomId, frame, deps);
+        outFrames = await handleFetchOlderRange(auth, boundRoomId, frame, {
+          ...deps,
+          ...historyDeps,
+        });
       } else if (frame.type === "send_message") {
         outFrames = await handleSendMessage(auth, boundRoomId, frame, deps);
       }

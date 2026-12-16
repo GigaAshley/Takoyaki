@@ -24,11 +24,12 @@ import type {
   ChatSurfaceAdapterState,
 } from "./chat-surface-source";
 import { useHarnessAdapter } from "./use-harness-adapter";
-import { useRelayAdapter } from "./use-relay-adapter";
+import { useRelayAdapter, type RelayAdapterOptions } from "./use-relay-adapter";
 
 export function useChatSurfaceAdapter(
   source: ChatSurfaceSource,
   isVisible: boolean,
+  relayOptions?: RelayAdapterOptions,
 ): ChatSurfaceAdapterState {
   // Pitfall 2 resolution: call BOTH underlying adapter hooks unconditionally,
   // in stable order, regardless of `source.kind`. Each adapter accepts a
@@ -42,6 +43,7 @@ export function useChatSurfaceAdapter(
   const relayState = useRelayAdapter(
     source.kind === "relay" ? source : null,
     isVisible,
+    relayOptions,
   );
 
   // D-08: `source.kind` is the ONE hard case-discriminator.

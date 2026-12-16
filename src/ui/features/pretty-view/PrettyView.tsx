@@ -781,7 +781,13 @@ export function PrettyView({
   // stub returns `isReady=false, participants={humans:[],agents:[]}` so
   // the anchor shows the loading placeholder immediately for a relay
   // source (Warning 2 fix).
-  const chatSurfaceAdapter = useChatSurfaceAdapter(source, isVisible);
+  // Relay rooms: the adapter calls this just before it adds an older page,
+  // so the reading position is recorded while the old list is on screen.
+  // Points at capturePrependAnchor once that's defined below.
+  const relayBeforeOlderPrependRef = useRef<(() => void) | null>(null);
+  const chatSurfaceAdapter = useChatSurfaceAdapter(source, isVisible, {
+    beforeOlderPrependRef: relayBeforeOlderPrependRef,
+  });
   // Phase 93 Slice 6 (post-close fix): log relay-adapter error transitions
   // via useEffect (was inline console.info inside a JSX IIFE — fired every
   // render while error !== null, spamming logs proportional to render count).
@@ -1922,6 +1928,7 @@ export function PrettyView({
       }
     }
   }, []);
+  relayBeforeOlderPrependRef.current = capturePrependAnchor;
 
   // Phase 50 D-18 (Blocker #4 middle): widened to (text, mqid?) so the
   // ComposeBox-generated mqid threads through to the parent's onSend
@@ -5089,12 +5096,25 @@ export function PrettyView({
               below them — load-older is absent on a fresh conversation, so it
               can't be what provides the gap. */}
           <div data-testid="pv-header-clearance" aria-hidden="true" style={{ height: 64 }} />
-          <LoadMoreOlderButton
-            hasOlder={hasOlderMessages}
-            status={loadOlderState}
-            error={loadOlderError}
-            onClick={handleLoadOlder}
-          />
+          {source.kind === "relay" ? (
+            <LoadMoreOlderButton
+              hasOlder={chatSurfaceAdapter.hasOlder === true}
+              status={
+                chatSurfaceAdapter.loadOlderStatus === "loading"
+                  ? "in-flight"
+                  : chatSurfaceAdapter.loadOlderStatus ?? "idle"
+              }
+              error={chatSurfaceAdapter.loadOlderError ?? null}
+              onClick={() => void chatSurfaceAdapter.fetchOlder?.()}
+            />
+          ) : (
+            <LoadMoreOlderButton
+              hasOlder={hasOlderMessages}
+              status={loadOlderState}
+              error={loadOlderError}
+              onClick={handleLoadOlder}
+            />
+          )}
           {/* Phase 43 (plan 43-07a): plain-DOM message rendering. Every entry
               in messages[] is a real in-flow child of the outer scroll
               container. No sized virtualizer wrapper, no absolute positioning,

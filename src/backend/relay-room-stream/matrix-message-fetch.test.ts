@@ -60,6 +60,7 @@ describe("fetchRoomHistory (Phase 90 Plan 04 Task 1)", () => {
     expect(result).toEqual({
       ok: true,
       events: [SAMPLE_EVENT],
+      rawCount: 1,
       end: "cursor-next",
     });
   });
@@ -136,6 +137,7 @@ describe("fetchRoomHistory (Phase 90 Plan 04 Task 1)", () => {
     expect(result).toEqual({
       ok: true,
       events: [],
+      rawCount: 0,
     });
   });
 
@@ -197,6 +199,9 @@ describe("fetchRoomHistory (Phase 90 Plan 04 Task 1)", () => {
     if (result.ok) {
       expect(result.events.length).toBe(1);
       expect(result.events[0]!.type).toBe("m.room.message");
+      // The pager needs the pre-filter size to tell "room start" from
+      // "page of state events".
+      expect(result.rawCount).toBe(2);
     }
   });
 

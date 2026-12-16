@@ -24,7 +24,7 @@
  *
  * Test 5 (adapter call — indirect, source-file grep):
  *   `useChatSurfaceAdapter` is called EXACTLY once inside PrettyView.tsx with
- *   `(source, isVisible)` as arguments (grep-based assertion on the source
+ *   `(source, isVisible, …)` as its leading arguments (grep-based assertion on the source
  *   file — module-mock introspection would double-count due to the stubbed
  *   sub-hooks running inside the unified hook).
  *
@@ -234,14 +234,14 @@ describe("PrettyView — Phase 92 Slice 1 source-prop foundation", () => {
     expect(openClaudeSessionSocketMock).not.toHaveBeenCalled();
   });
 
-  it("Test 5 (adapter call — source-file grep): useChatSurfaceAdapter is called with (source, isVisible)", () => {
+  it("Test 5 (adapter call — source-file grep): useChatSurfaceAdapter is called with (source, isVisible, …)", () => {
     const src = readFileSync(
       path.resolve(__dirname, "PrettyView.tsx"),
       "utf-8",
     );
-    // Grep-based assertion: the two-arg adapter call is present exactly
-    // once in PrettyView.tsx.
-    const matches = src.match(/useChatSurfaceAdapter\(source,\s*isVisible\)/g);
+    // Grep-based assertion: the adapter call leading with (source,
+    // isVisible) is present exactly once in PrettyView.tsx.
+    const matches = src.match(/useChatSurfaceAdapter\(source,\s*isVisible[,)]/g);
     expect(matches).not.toBeNull();
     expect(matches!.length).toBe(1);
   });

@@ -56,6 +56,8 @@ import { getRoomMessages, type MatrixEvent } from "../matrix/matrix-admin-client
 export type FetchRoomHistoryOk = {
   ok: true;
   events: MatrixEvent[];
+  /** Timeline events in the chunk before non-messages were dropped. */
+  rawCount: number;
   end?: string;
   start?: string;
 };
@@ -124,7 +126,11 @@ export async function fetchRoomHistory(
   // returned as-is (`{ok: true, events: []}`) — the WS server's initial
   // history_batch frame will just have zero events; the pane renders with
   // the presence row + compose bar only.
-  const passthrough: FetchRoomHistoryOk = { ok: true, events: messagesOnly };
+  const passthrough: FetchRoomHistoryOk = {
+    ok: true,
+    events: messagesOnly,
+    rawCount: result.events.length,
+  };
   if (result.end !== undefined) passthrough.end = result.end;
   if (result.start !== undefined) passthrough.start = result.start;
   return passthrough;

@@ -37,6 +37,7 @@ import {
   runLiveEventTick,
   subscribeRoom,
   memberSetsEqual,
+  makeHistoryDeps,
   RELAY_ROOM_STREAM_PORT,
   type WsAuthContext,
   type HandleConnectToRoomDeps,
@@ -47,6 +48,8 @@ import {
   type RoomTickDeps,
   type ServerFrame,
 } from "./relay-room-stream-server.js";
+// eslint-disable-next-line import/first
+import { RelayHistoryPager } from "./relay-history-pager.js";
 
 const OWNER_USER = "user-owner-1";
 const OTHER_USER = "user-other-2";
@@ -92,7 +95,7 @@ function makeConnectDeps(overrides: {
       ),
     fetchInitialHistory:
       overrides.fetchInitialHistory ??
-      (async () => ({ ok: true, events: [], hasMore: false, endToken: null })),
+      (async () => ({ ok: true, events: [], hasMore: false, liveToken: null })),
   };
 }
 
@@ -125,36 +128,23 @@ describe("parseClientFrame (Phase 90 Plan 04 Task 2)", () => {
   it("Test E: rejects fetch_older_range with invalid fields", () => {
     expect(parseClientFrame({ type: "fetch_older_range" })).toBeNull();
     expect(
-      parseClientFrame({ type: "fetch_older_range", beforeEventId: "" }),
+      parseClientFrame({ type: "fetch_older_range", count: 0 }),
     ).toBeNull();
     expect(
-      parseClientFrame({
-        type: "fetch_older_range",
-        beforeEventId: "$e:s",
-        count: 0,
-      }),
+      parseClientFrame({ type: "fetch_older_range", count: "20" }),
     ).toBeNull();
     expect(
-      parseClientFrame({
-        type: "fetch_older_range",
-        beforeEventId: "$e:s",
-        count: "20",
-      }),
+      parseClientFrame({ type: "fetch_older_range", count: 2.5 }),
     ).toBeNull();
   });
 
-  it("Test F: accepts valid fetch_older_range", () => {
+  it("Test F: accepts valid fetch_older_range (count capped at 100)", () => {
     expect(
-      parseClientFrame({
-        type: "fetch_older_range",
-        beforeEventId: "$e:s",
-        count: 20,
-      }),
-    ).toEqual({
-      type: "fetch_older_range",
-      beforeEventId: "$e:s",
-      count: 20,
-    });
+      parseClientFrame({ type: "fetch_older_range", count: 20 }),
+    ).toEqual({ type: "fetch_older_range", count: 20 });
+    expect(
+      parseClientFrame({ type: "fetch_older_range", count: 5000 }),
+    ).toEqual({ type: "fetch_older_range", count: 100 });
   });
 
   it("Test G: rejects send_message with invalid fields", () => {
@@ -214,7 +204,7 @@ describe("handleConnectToRoom (Phase 90 Plan 04 Task 2)", () => {
         ok: true,
         events: [{ event_id: "$e1:s" }, { event_id: "$e2:s" }],
         hasMore: true,
-        endToken: "end-cursor-1",
+        liveToken: "end-cursor-1",
       }),
     });
     const outcome = await handleConnectToRoom(
@@ -341,7 +331,7 @@ describe("handleConnectToRoom (Phase 90 Plan 04 Task 2)", () => {
 });
 
 describe("handleFetchOlderRange (Phase 90 Plan 04 Task 2)", () => {
-  it("Test 4: authorized fetch returns history_batch derived from fetchOlder cursor+count", async () => {
+  it("Test 4: authorized fetch returns an older_batch from fetchOlder", async () => {
     const fetchOlder = vi.fn().mockResolvedValue({
       ok: true,
       events: [{ event_id: "$older-1:s" }],
@@ -354,13 +344,13 @@ describe("handleFetchOlderRange (Phase 90 Plan 04 Task 2)", () => {
     const outFrames = await handleFetchOlderRange(
       makeAuth(OWNER_USER, OWNER_MXID),
       ROOM_ID,
-      { type: "fetch_older_range", beforeEventId: "cursor-x", count: 20 },
+      { type: "fetch_older_range", count: 20 },
       deps,
     );
-    expect(fetchOlder).toHaveBeenCalledWith(ROOM_ID, "cursor-x", 20);
+    expect(fetchOlder).toHaveBeenCalledWith(ROOM_ID, 20);
     expect(outFrames).toEqual([
       {
-        type: "history_batch",
+        type: "older_batch",
         events: [{ event_id: "$older-1:s" }],
         hasMore: true,
       },
@@ -375,7 +365,7 @@ describe("handleFetchOlderRange (Phase 90 Plan 04 Task 2)", () => {
     const outFrames = await handleFetchOlderRange(
       makeAuth(OTHER_USER, null),
       ROOM_ID,
-      { type: "fetch_older_range", beforeEventId: "c", count: 20 },
+      { type: "fetch_older_range", count: 20 },
       deps,
     );
     expect(outFrames).toEqual([{ type: "error", message: "not_found" }]);
@@ -393,10 +383,30 @@ describe("handleFetchOlderRange (Phase 90 Plan 04 Task 2)", () => {
     const outFrames = await handleFetchOlderRange(
       makeAuth(OWNER_USER, OWNER_MXID),
       ROOM_ID,
-      { type: "fetch_older_range", beforeEventId: "c", count: 20 },
+      { type: "fetch_older_range", count: 20 },
       deps,
     );
     expect(outFrames).toEqual([{ type: "inactive", reason: "not_member" }]);
+  });
+
+  it("Test 4d: other fetch_older failures → older_error (pane stays usable)", async () => {
+    const deps: HandleFetchOlderDeps = {
+      ownsRelayRoomSession: () => true,
+      fetchOlder: vi.fn().mockResolvedValue({
+        ok: false,
+        status: 502,
+        error: "admin_api_non_2xx",
+      }),
+    };
+    const outFrames = await handleFetchOlderRange(
+      makeAuth(OWNER_USER, OWNER_MXID),
+      ROOM_ID,
+      { type: "fetch_older_range", count: 20 },
+      deps,
+    );
+    expect(outFrames).toEqual([
+      { type: "older_error", message: "admin_api_non_2xx" },
+    ]);
   });
 });
 
@@ -1037,5 +1047,34 @@ describe("module-scope invariants (Phase 90 Plan 04 Task 2)", () => {
     // wasn't free, the constructor would throw synchronously.
     // (Guarded by env var; see relay-room-stream-server.ts bottom.)
     expect(process.env.VITEST).toBe("true");
+  });
+});
+
+describe("makeHistoryDeps (per-connection history through one pager)", () => {
+  it("initial load seeds the live cursor from the first page; load-older continues after it", async () => {
+    const msgs = Array.from({ length: 25 }, (_, i) => ({
+      event_id: `$m${25 - i}`,
+      type: "m.room.message",
+    }));
+    const fetchPage = vi.fn(async (_roomId: string, from: string | undefined) =>
+      from === undefined
+        ? { ok: true as const, events: msgs, rawCount: 25, start: "now-1", end: "older-1" }
+        : { ok: true as const, events: [], rawCount: 0, start: from },
+    );
+    const history = makeHistoryDeps(new RelayHistoryPager(ROOM_ID, fetchPage));
+
+    const initial = await history.fetchInitialHistory(ROOM_ID);
+    expect(initial.ok).toBe(true);
+    if (!initial.ok) return;
+    expect(initial.liveToken).toBe("now-1");
+    expect(initial.events).toHaveLength(20);
+    expect(initial.hasMore).toBe(true);
+
+    const older = await history.fetchOlder(ROOM_ID, 20);
+    expect(older.ok && older.events.map((e) => (e as { event_id: string }).event_id)).toEqual([
+      "$m5", "$m4", "$m3", "$m2", "$m1",
+    ]);
+    expect(older.ok && older.hasMore).toBe(false);
+    expect(fetchPage).toHaveBeenLastCalledWith(ROOM_ID, "older-1", expect.any(Number));
   });
 });

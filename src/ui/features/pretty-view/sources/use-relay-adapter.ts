@@ -55,6 +55,8 @@
  *   - session:        flips isReady=true; no other side effect (roomTitle is
  *                     already carried on `source.roomTitle`).
  *   - history_batch:  replace history; set hasOlder from hasMore.
+ *   - older_batch:    add above history (de-duped); set hasOlder.
+ *   - older_error:    load-older status → error (button offers retry).
  *   - live_event:     append (with pending-correlation via Pitfall 4).
  *   - send_ack:       remove pending.
  *   - send_error:     flipToFailed.
@@ -232,11 +234,21 @@ function matrixEventToStreamEvent(
   };
 }
 
+export interface RelayAdapterOptions {
+  /**
+   * Called just before an older page is added above the loaded messages,
+   * while the old list is still on screen — PrettyView records the reading
+   * position here so it can hold it once the page renders.
+   */
+  beforeOlderPrependRef?: { current: (() => void) | null };
+}
+
 // ─── Hook ────────────────────────────────────────────────────────────────────
 
 export function useRelayAdapter(
   source: Extract<ChatSurfaceSource, { kind: "relay" }> | null,
   isVisible: boolean,
+  options: RelayAdapterOptions = {},
 ): ChatSurfaceAdapterState {
   // Hooks that MUST be called unconditionally regardless of `source` (Pitfall
   // 2). Passing null source keeps the hook alive but inert; every hook still
@@ -293,6 +305,9 @@ export function useRelayAdapter(
   // history ref-mirror so fetchOlder (useCallback with [] deps) can read the
   // latest history without re-creating on every history change.
   const historyRef = useRef<MatrixEvent[]>([]);
+  // One load-older request at a time; cleared by its answer or a new socket.
+  const loadOlderInFlightRef = useRef<boolean>(false);
+  const beforeOlderPrependRef = options.beforeOlderPrependRef;
   // Retry key that triggers the WS-setup effect to re-run on reconnect.
   const [retryKey, setRetryKey] = useState<number>(0);
 
@@ -543,35 +558,32 @@ export function useRelayAdapter(
   );
 
   // ── fetchOlder — Promise-returning wrapper (adapter contract) ────────────
-  // The adapter contract signature is `() => Promise<void>` (no argument).
-  // The source hook took a beforeEventId argument; we compute it internally
-  // from the oldest event in history (via historyRef) so callers don't need
-  // to thread it.
+  // The server keeps this connection's place in the room's history, so the
+  // request carries only the page size. The answer is an `older_batch`
+  // (or `older_error`) frame.
   const fetchOlder = useCallback(async (): Promise<void> => {
+    if (loadOlderInFlightRef.current) return;
     const ws = wsRef.current;
     if (ws === null || ws.readyState !== WebSocket.OPEN) return;
-    const hist = historyRef.current;
-    if (hist.length === 0) return;
-    const beforeEventId = hist[0].event_id;
     const payload: FetchOlderRangePayload = {
       type: "fetch_older_range",
-      beforeEventId,
       count: LOAD_OLDER_COUNT,
     };
     try {
       ws.send(JSON.stringify(payload));
-      setLoadOlderStatus("loading");
-      setLoadOlderError(null);
     } catch {
       setLoadOlderStatus("error");
       setLoadOlderError("send_failed");
       return;
     }
+    loadOlderInFlightRef.current = true;
+    setLoadOlderStatus("loading");
+    setLoadOlderError(null);
     // eslint-disable-next-line no-console
     console.info({
       operation: "relay_room_fetch_older",
-      beforeEventId,
       count: LOAD_OLDER_COUNT,
+      loadedCount: historyRef.current.length,
       roomId: roomIdRef.current,
     });
   }, []);
@@ -648,6 +660,7 @@ export function useRelayAdapter(
         case "history_batch":
           setHistory(parsed.events);
           setHasOlder(parsed.hasMore);
+          loadOlderInFlightRef.current = false;
           setLoadOlderStatus("idle");
           setLoadOlderError(null);
           // Belt-and-suspenders: history_batch also flips isReady=true (in
@@ -659,6 +672,40 @@ export function useRelayAdapter(
           // still fires history_batch with events:[]), so the signal
           // is the frame itself, not events.length > 0.
           setIsMessagesLoaded(true);
+          break;
+        case "older_batch": {
+          loadOlderInFlightRef.current = false;
+          const older = parsed.events;
+          // eslint-disable-next-line no-console
+          console.info({
+            operation: "relay_room_fetch_older_batch",
+            count: older.length,
+            hasMore: parsed.hasMore,
+            roomId: roomIdRef.current,
+          });
+          if (older.length > 0) {
+            beforeOlderPrependRef?.current?.();
+            setHistory((prev) => {
+              const have = new Set(prev.map((e) => e.event_id));
+              const fresh = older.filter((e) => !have.has(e.event_id));
+              return fresh.length === 0 ? prev : [...fresh, ...prev];
+            });
+          }
+          setHasOlder(parsed.hasMore);
+          setLoadOlderStatus("idle");
+          setLoadOlderError(null);
+          break;
+        }
+        case "older_error":
+          loadOlderInFlightRef.current = false;
+          // eslint-disable-next-line no-console
+          console.info({
+            operation: "relay_room_fetch_older_error",
+            message: parsed.message,
+            roomId: roomIdRef.current,
+          });
+          setLoadOlderStatus("error");
+          setLoadOlderError(parsed.message);
           break;
         case "live_event": {
           const evt = parsed.event;
@@ -796,6 +843,12 @@ export function useRelayAdapter(
       });
       // Clear pending timers on close.
       clearAllPendingSends();
+      // A load-older request dies with the socket; the reconnect's
+      // history_batch starts the list over.
+      if (loadOlderInFlightRef.current) {
+        loadOlderInFlightRef.current = false;
+        setLoadOlderStatus("idle");
+      }
       // Phase 111 SKEW-09: if the skew-lock has been tripped (either by
       // this WS's own 4409 close code detected in relay-room-api.ts, or by
       // another lane), don't reconnect — the shell is about to reload and

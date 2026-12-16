@@ -213,14 +213,27 @@ export interface ParticipantsFrame {
   agents: AgentParticipant[];
 }
 
-/**
- * Emitted on initial connect (20 newest events) and in response to
- * `fetch_older_range` client frames.
- */
+/** Emitted on connect: the room's newest messages. Replaces the list. */
 export interface HistoryBatchFrame {
   type: "history_batch";
   events: MatrixEvent[];
   hasMore: boolean;
+}
+
+/**
+ * Answer to `fetch_older_range`: the next older messages, to add above the
+ * ones already loaded. `hasMore` is false once the room's start is reached.
+ */
+export interface OlderBatchFrame {
+  type: "older_batch";
+  events: MatrixEvent[];
+  hasMore: boolean;
+}
+
+/** A `fetch_older_range` read failed; the connection stays up. */
+export interface OlderErrorFrame {
+  type: "older_error";
+  message: string;
 }
 
 /**
@@ -274,6 +287,8 @@ export type RelayRoomServerEvent =
   | SessionFrame
   | ParticipantsFrame
   | HistoryBatchFrame
+  | OlderBatchFrame
+  | OlderErrorFrame
   | LiveEventFrame
   | SendAckFrame
   | SendErrorFrame
@@ -302,13 +317,11 @@ export interface SendMessagePayload {
 }
 
 /**
- * Sent by the pane's LoadMoreOlderButton (Plan 06 wires the caller).
- * `beforeEventId` is the oldest currently-loaded event's id; `count` is 20
- * to match pretty view's WORKING_SET_CAP (D-14).
+ * Sent by the pane's LoadMoreOlderButton. The server remembers where the
+ * connection's last page ended, so only the page size travels.
  */
 export interface FetchOlderRangePayload {
   type: "fetch_older_range";
-  beforeEventId: string;
   count: number;
 }
 

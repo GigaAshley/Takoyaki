@@ -142,6 +142,10 @@ type AdapterState = {
   sendMessage: (b: string, m: string) => Promise<boolean>;
   error: string | null;
   isReady: boolean;
+  hasOlder?: boolean;
+  loadOlderStatus?: "idle" | "loading" | "error";
+  loadOlderError?: string | null;
+  fetchOlder?: () => Promise<void>;
 };
 const adapterMock = vi.fn<() => AdapterState>();
 const sendMessageSpy = vi.fn(async (_b: string, _m: string) => true);
@@ -443,6 +447,74 @@ describe("PrettyView relay source (Phase 93 Slice 3 Task 3)", () => {
     if (harnessTextarea !== null) {
       expect(harnessTextarea.getAttribute("placeholder")).toBe("Write a message…");
     }
+  });
+
+  it("Test 5d (load older): the button shows in a relay room with older history and asks the adapter for the next page", () => {
+    const fetchOlder = vi.fn(async () => {});
+    const relayMessage = {
+      type: "relay_inbound",
+      room: "!room:x",
+      sender: "@a:x",
+      matrixEventId: "$1",
+      body: "hi",
+      raw: "hi",
+      eventId: "$1",
+      ts: 0,
+    };
+    adapterMock.mockReturnValue(
+      defaultAdapterState({
+        isReady: true,
+        messages: [relayMessage],
+        hasOlder: true,
+        loadOlderStatus: "idle",
+        fetchOlder,
+      }),
+    );
+    const view = () => (
+      <PrettyView
+        source={{ kind: "relay", roomId: "!room:x", roomTitle: "Test Room" }}
+        hostId={0}
+        tmuxSession=""
+        isVisible={true}
+        onSend={() => true}
+      />
+    );
+    // The message column stays visibility:hidden until the landing scroll
+    // (no layout in jsdom), which hides it from role queries — find the
+    // button by its class instead.
+    const { container, rerender } = render(view());
+    const button = () =>
+      container.querySelector<HTMLButtonElement>("button.pv-load-older");
+    expect(button()?.getAttribute("aria-label")).toBe("Load older messages");
+    fireEvent.click(button()!);
+    expect(fetchOlder).toHaveBeenCalledTimes(1);
+
+    // While the page loads, the button can't be pressed again.
+    adapterMock.mockReturnValue(
+      defaultAdapterState({
+        isReady: true,
+        messages: [relayMessage],
+        hasOlder: true,
+        loadOlderStatus: "loading",
+        fetchOlder,
+      }),
+    );
+    rerender(view());
+    expect(button()?.getAttribute("aria-label")).toBe("Loading older messages…");
+    expect(button()?.disabled).toBe(true);
+
+    // Room start reached: no button.
+    adapterMock.mockReturnValue(
+      defaultAdapterState({
+        isReady: true,
+        messages: [relayMessage],
+        hasOlder: false,
+        loadOlderStatus: "idle",
+        fetchOlder,
+      }),
+    );
+    rerender(view());
+    expect(button()).toBeNull();
   });
 
   it("Test 6 (error state, D-20): mount with relay source AND adapter.error !== null → ChatSurfaceErrorState renders", () => {
