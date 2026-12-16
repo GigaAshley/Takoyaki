@@ -131,7 +131,7 @@ function standInZoho() {
   let down = false;
   let n = 0;
   /** What the cancel address answers: Zoho's documented yes, or something else. */
-  let revokeAnswer: "success" | "html" | "failure" = "success";
+  let revokeAnswer: "success" | "html" | "failure" | "lying" = "success";
   let apiDomain = "https://www.zohoapis.eu";
   /** Runs while a renewal is in flight (to cut someone off mid-renewal). */
   let duringRenew: (() => Promise<void>) | null = null;
@@ -176,6 +176,8 @@ function standInZoho() {
     if (u.pathname === "/oauth/v2/token/revoke") {
       if (revokeAnswer === "html") return { status: 200, ok: true, text: async () => "<html>Sign in</html>" };
       if (revokeAnswer === "failure") return json(200, { status: "failure" });
+      // Says yes, cancels nothing.
+      if (revokeAnswer === "lying") return json(200, { status: "success" });
       const r = refresh.get(u.searchParams.get("token") ?? "");
       if (r) r.live = false;
       return json(200, { status: "success" });
@@ -217,7 +219,7 @@ function standInZoho() {
     refresh,
     calls,
     setDown: (d: boolean) => (down = d),
-    setRevokeAnswer: (a: "success" | "html" | "failure") => (revokeAnswer = a),
+    setRevokeAnswer: (a: "success" | "html" | "failure" | "lying") => (revokeAnswer = a),
     setApiDomain: (d: string) => (apiDomain = d),
     onNextRenew: (fn: () => Promise<void>) => (duringRenew = fn),
     live: () => [...refresh.values()].filter((r) => r.live),
@@ -716,6 +718,20 @@ describe("races and doubtful answers", () => {
     zoho.setRevokeAnswer("success");
     await sweep();
     expect(zoho.live()).toHaveLength(0);
+  });
+
+  it("a cancel Zoho says yes to but that still renews is kept and retried", async () => {
+    await setUpApp();
+    await setLevelFor("u-alice", "read");
+    await comeBack(zoho.approve(await connect()), "u-alice");
+    zoho.setRevokeAnswer("lying");
+    await call("DELETE", "/users/me/services/zoho-mail/connection", undefined, "u-alice");
+    expect(zoho.live()).toHaveLength(1);
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM agent_service_pending_revokes").get()).toEqual({ n: 1 });
+    zoho.setRevokeAnswer("success");
+    await sweep();
+    expect(zoho.live()).toHaveLength(0);
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM agent_service_pending_revokes").get()).toEqual({ n: 0 });
   });
 
   it("the token is queued for cancelling before the connection is dropped", async () => {

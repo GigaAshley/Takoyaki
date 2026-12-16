@@ -427,6 +427,15 @@ async function tryRevoke(id: number): Promise<boolean> {
   if (!provider) return false;
   const r = await revokeToken(deps.fetch, provider, p.accountsServer, p.token);
   if (r.ok === true) {
+    // Make sure the yes was true: a cancelled token must no longer renew.
+    // Only a renewal that works counts against it; no answer proves nothing.
+    const app = await appCredentials(provider);
+    const check = app ? await renewAccess(deps.fetch, provider, p.accountsServer, app, p.token) : null;
+    if (check?.ok === true) {
+      warn("PROVIDER SAID A TOKEN WAS CANCELLED BUT IT STILL WORKS; keeping it queued to cancel again", { provider: p.provider, reason: p.reason });
+      await store.failPendingRevoke(id, p.attempts + 1, "still_renews_after_cancel");
+      return false;
+    }
     await store.finishPendingRevoke(id);
     return true;
   }
