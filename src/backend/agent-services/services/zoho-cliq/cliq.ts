@@ -39,6 +39,8 @@ export interface CliqCtx {
   /** Chats already checked in this request, and the person's external channels. */
   checked: Map<string, Outcome | null>;
   externalChats?: Set<string>;
+  /** Channels among the checked chats: Cliq takes a channel's posts by the channel, not its chat. */
+  channelOf?: Map<string, { id: string | null; uniqueName: string | null }>;
   now(): number;
   addFile(ext: string, bytes: Buffer): number;
 }
@@ -298,6 +300,7 @@ async function checkChat(m: CliqCtx, chat: string): Promise<Outcome | null> {
   if (kind === "channel" && (await externalChatIds(m)).has(chat)) {
     return fail("outside_recipients", "that's an external channel; agents stay inside the organisation", { chat });
   }
+  if (kind === "channel") await rememberChannel(m, chat, info);
   const members = await chatMembers(m, chat);
   if (members.more) {
     return fail("outside_recipients", "that chat has too many members to check that all are inside the organisation; nothing was sent", { chat });
@@ -321,6 +324,34 @@ async function checkChat(m: CliqCtx, chat: string): Promise<Outcome | null> {
 }
 
 /** The chat ids of every external channel the person is in (fetched once per request). */
+/** A channel's own id and unique name, from its chat's details or the person's joined channels. */
+async function rememberChannel(m: CliqCtx, chat: string, info: Raw): Promise<void> {
+  let id = str(info.channel_id);
+  let uniqueName = str(info.unique_name) ?? str(info.channel_unique_name);
+  let next: string | undefined;
+  for (let i = 0; (!id || !uniqueName) && i < 20; i++) {
+    const body = await m.api.call({ v: 3, method: "GET", path: "/channels", query: { joined: true, limit: 100, next_token: next } });
+    const c = list(body, "data", "channels").find((x) => str(x.chat_id) === chat);
+    if (c) {
+      id = id ?? str(c.channel_id);
+      uniqueName = uniqueName ?? str(c.unique_name);
+      break;
+    }
+    next = str(body.next_token) ?? undefined;
+    if (!next) break;
+  }
+  (m.channelOf ??= new Map()).set(chat, { id, uniqueName });
+}
+
+/** Where a post or file goes in Cliq for a checked chat or a person. */
+function postPath(m: CliqCtx, target: { chat: string | null; address: string | null }, what: "message" | "files"): string {
+  if (!target.chat) return `/buddies/${encodeURIComponent(target.address!)}/${what}`;
+  const ch = m.channelOf?.get(target.chat);
+  if (what === "message" && ch?.id) return `/channels/${ch.id}/message`;
+  if (what === "files" && ch?.uniqueName) return `/channelsbyname/${encodeURIComponent(ch.uniqueName)}/files`;
+  return `/chats/${target.chat}/${what}`;
+}
+
 async function externalChatIds(m: CliqCtx): Promise<Set<string>> {
   if (m.externalChats) return m.externalChats;
   const ids = new Set<string>();
@@ -480,7 +511,7 @@ export async function workAction(m: CliqCtx, input: ZohoCliqInput, sentName: str
         const body = await m.api.call({
           v: 2,
           method: "POST",
-          path: target.chat ? `/chats/${target.chat}/message` : `/buddies/${encodeURIComponent(target.address!)}/message`,
+          path: postPath(m, target, "message"),
           json: { text: input.text, ...(input.reply_to ? { reply_to: input.reply_to } : {}) },
         });
         return { posted: true, message: str(body.message_id), ...(target.chat ? { chat: target.chat } : { to: target.address }) };
@@ -518,7 +549,7 @@ export async function workAction(m: CliqCtx, input: ZohoCliqInput, sentName: str
         const body = await m.api.call({
           v: 2,
           method: "POST",
-          path: target.chat ? `/chats/${target.chat}/files` : `/buddies/${encodeURIComponent(target.address!)}/files`,
+          path: postPath(m, target, "files"),
           form,
           transfer: true,
         });

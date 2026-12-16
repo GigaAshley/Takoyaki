@@ -239,6 +239,26 @@ describe("zoho-cliq: nothing reaches outside the organisation", () => {
     expect(bodyOf(t.z.calls.at(-1)!)).toEqual({ text: "On it", reply_to: "1795789800000_1" });
   });
 
+  it("posts and sends files into a channel through the channel itself, as Cliq requires", async () => {
+    const CH_CHAT = "CT_1423_6923";
+    const t = setup({
+      routes: {
+        [`GET /api/v3/chats/${CH_CHAT}`]: () => ({ json: { data: { chat_id: CH_CHAT, chat_type: "channel" } } }),
+        [`GET /api/v3/chats/${CH_CHAT}/members`]: () => ({ json: members("pat@org.example") }),
+        "GET /api/v3/channels": (c) => ({
+          json: { data: c.url.searchParams.get("level") === "external" ? [] : [{ channel_id: "P256", chat_id: CH_CHAT, unique_name: "launchroom" }] },
+        }),
+        "POST /api/v2/channels/P256/message": () => ({ json: { message_id: "m1" } }),
+        "POST /api/v2/channelsbyname/launchroom/files": () => ({ json: { message_id: "m2" } }),
+      },
+    });
+    okResult(await t.call({ action: "post", chat: CH_CHAT, text: "Hello" }));
+    expect(t.z.calls.at(-1)!.url.pathname).toBe("/api/v2/channels/P256/message");
+    const file = { file: { filename: "file.pdf", ext: "pdf", bytes: Buffer.from("PDF") } };
+    okResult(await t.call({ action: "send_file", chat: CH_CHAT, file: { slot: "file", name: "a.pdf" } }, file));
+    expect(t.z.calls.at(-1)!.url.pathname).toBe("/api/v2/channelsbyname/launchroom/files");
+  });
+
   it("refuses a chat with anyone outside, a thread whose channel has outsiders, and bot chats", async () => {
     const t = setup();
     for (const chat of [OUTCHAT, THREAD, BOTCHAT]) {

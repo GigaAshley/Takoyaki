@@ -57,7 +57,7 @@ A message: `id, from, from_id, at, at_ms, type, text`, and `file {id, name, size
 
 | Action | Fields |
 | --- | --- |
-| `post` | `chat` (a thread is its own chat) or `to` (a colleague's address or id), `text`, `reply_to` (a message id: a quoted reply) |
+| `post` | `chat` (a thread is its own chat) or `to` (a colleague's address or id; not the person's own), `text`, `reply_to` (a message id: a quoted reply) |
 | `forward` | `chat`, `messages`, `to_chats` (each message to each chat counts as one post) |
 | `send_file` | `chat` or `to`, `comment`, plus `--file` |
 | `edit` | `chat`, `message`, `text` (their own messages) |
@@ -69,8 +69,8 @@ A message: `id, from, from_id, at, at_ms, type, text`, and `file {id, name, size
 | `remind` | `at`, and `text` — or `chat` + `message` to be reminded about a message. Reminders are only ever the person's own. |
 | `update_reminder` | `reminder`, `text`, `at` |
 | `complete_reminder` | `reminder`, `done` (default true) |
-| `create_channel` | `name`, `description`, `level` (`organization`, `team` with `teams`, `private`), `members` |
-| `create_group_chat` | `title`, `members` |
+| `create_channel` | `name`, `description`, `level` (`organization`, `team` with `teams`, `private`), `members`. The person becomes its admin; leaving it then needs another admin, which the person sets in Cliq itself, and channels can't be deleted here: create one only when asked. |
+| `create_group_chat` | `title`, `members` (at least two besides the person) |
 | `join_channel` / `leave_channel` | `channel` |
 | `add_members` / `remove_members` | `channel` or `chat`, `members` (ids or addresses) |
 
