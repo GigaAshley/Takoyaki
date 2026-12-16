@@ -105,13 +105,14 @@ describe("matrix-admin-creds-store", () => {
     // overrides it via PATCH /matrix-admin/creds/server-name. hostSideBase
     // (2026-09-11) is nullable, seeded later via PATCH
     // /matrix-admin/creds/host-side-base.
+    // An address stored the old way (before it was fixed) becomes the
+    // address machines use to reach the relay.
     expect(readBack).toEqual({
       ...creds,
       homeserverBase: "http://matrix:8008",
       serverName: "boreal.example-tailnet.ts.net",
-      hostSideBase: null,
+      hostSideBase: "http://100.70.0.4:8008",
     });
-    expect(readBack!.hostSideBase).toBeNull();
   });
 
   it("Test 2: After setMatrixAdminCreds, raw access_token + password columns are FieldCrypto JSON (not plaintext)", async () => {
@@ -232,7 +233,7 @@ describe("matrix-admin-creds-store", () => {
       accessToken: "syt_new_token",
       password: "new-password",
       serverName: "example.com",
-      hostSideBase: null,
+      hostSideBase: "http://new-base:8008",
     });
   });
 
@@ -258,7 +259,7 @@ describe("matrix-admin-creds-store", () => {
       accessToken: "syt_original_token",
       password: "original-password",
       serverName: "boreal.example-tailnet.ts.net",
-      hostSideBase: null,
+      hostSideBase: "http://100.70.0.4:8008",
     });
   });
 
@@ -369,6 +370,16 @@ describe("matrix-admin-creds-store", () => {
 
     const cleared = await setMatrixAdminHostSideBase(null);
     expect(cleared).toBe(true);
+    // Cleared: falls back to the address stored the old way.
+    expect((await getMatrixAdminCreds())?.hostSideBase).toBe("http://synapse:8008");
+
+    // A row stored with Takoyaki's own relay address has no machine address.
+    await setMatrixAdminCreds({
+      homeserverBase: "http://matrix:8008",
+      userId: "@skynet-admin:example.com",
+      accessToken: "syt_x",
+      password: "p",
+    });
     expect((await getMatrixAdminCreds())?.hostSideBase).toBeNull();
   });
 

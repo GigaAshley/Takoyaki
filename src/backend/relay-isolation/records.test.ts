@@ -95,8 +95,8 @@ describe("recording where agents live", () => {
     expect(await listAgentConflicts()).toEqual([]);
   });
 
-  it("an unknown host row leaves the agent unplaced, without throwing", async () => {
-    await recordAgentCreatedFor({ mxid: "@ace:s", hostId: 999, identityName: "ace" });
+  it("an unknown host row fails the birth rather than leave the agent unplaced", async () => {
+    await expect(recordAgentCreatedFor({ mxid: "@ace:s", hostId: 999, identityName: "ace" })).rejects.toThrow(/unplaced/);
     expect(await recordedMachineOf("@ace:s")).toBeNull();
   });
 
@@ -185,6 +185,17 @@ describe("placeExistingAgents — the admin's one-time placement", () => {
     const second = await placeExistingAgents(deps({ "10": folders("ace"), "30": folders("ceo-agent") }));
     expect(second.placed).toEqual([{ mxid: "@ceo-agent:s", machineId: "30" }]);
     expect(second.alreadyRecorded).toBe(1);
+  });
+
+  it("uses the account an agent's relay file names, when it's on this relay", async () => {
+    const report = await placeExistingAgents(
+      deps({ "10": ["ace\t@ace-box-maintainer:s", "ace-2\t@ace:s", "odd\t@odd:elsewhere", "__done__"].join("\n") }),
+    );
+    expect(report.placed).toEqual([
+      { mxid: "@ace-box-maintainer:s", machineId: "10" },
+      { mxid: "@ace:s", machineId: "10" },
+      { mxid: "@odd:s", machineId: "10" },
+    ]);
   });
 
   it("a cut-off listing counts as unreachable, and odd folder names are skipped", async () => {

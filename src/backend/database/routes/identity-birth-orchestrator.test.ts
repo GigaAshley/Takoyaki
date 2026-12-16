@@ -68,6 +68,12 @@ vi.mock("../../claude-session/identity-artifact-reader.js", () => ({
   writeIdentityFile: vi.fn(),
 }));
 vi.mock("../../fleet-change/front-door.js", () => ({ submitFrontDoor: vi.fn() }));
+// Relay isolation records live in the DB; births here only need them to succeed.
+vi.mock("../../relay-isolation/index.js", () => ({
+  recordAgentCreatedFor: vi.fn(async () => undefined),
+  recordedMachineOf: vi.fn(async () => null),
+  machineIdForHostRow: vi.fn(async () => "1"),
+}));
 
 vi.mock("node:child_process", () => ({
   exec: vi.fn(),

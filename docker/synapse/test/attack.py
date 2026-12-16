@@ -123,7 +123,7 @@ def joined(tok, room):
     return set(b.get("joined", {}).keys()) if s == 200 else set()
 
 
-T = {n: account(n, admin=(n == "svc")) for n in ["a1", "a2", "b1", "c1", "p", "q", "r", "svc", "ghost"]}
+T = {n: account(n, admin=(n in ("svc", "admin2"))) for n in ["a1", "a2", "b1", "c1", "p", "q", "r", "svc", "ghost", "admin2"]}
 time.sleep(1)
 
 if PHASE == "phase1":
@@ -147,6 +147,14 @@ if PHASE == "phase1":
     rec = reach_list(directory_rooms=[agents_dir])
     s, b = hand_over(T["svc"], rec)
     check("hand-off: admin's list accepted and version echoed", s == 200 and b.get("version") == rec["version"], f"{s} {b}")
+    s, b = hand_over(T["admin2"], reach_list(open_all=True, directory_rooms=[agents_dir]))
+    check("hand-off: another relay admin can't replace Takoyaki's list", s == 403, f"{s} {b.get('error')}")
+    stale = dict(rec)
+    stale["version"] = rec["version"] - 1
+    s, b = hand_over(T["svc"], stale)
+    check("hand-off: an older list arriving late is refused", s == 409, f"{s} {b.get('error')}")
+    s, b = hand_over(T["svc"], {**rec, "version": rec["version"] + 1, "open_all": "false"})
+    check("hand-off: a non-boolean all-machines flag is refused", s == 400, f"{s} {b.get('error')}")
 
     # --- directory
     check("search: a1 finds a2 (same machine)", mx("a2") in search(T["a1"], "a2"))
@@ -190,8 +198,20 @@ if PHASE == "phase1":
     s, b = call("PUT", f"/_matrix/client/v3/rooms/{q(lobby)}/state/m.room.member/{q(mx('c1'))}", T["a1"], {"membership": "invite"})
     check("attack: hand-built invite event for c1 refused", s == 403, f"{s} {b.get('error')}")
 
-    s, b = create(T["a1"], preset="public_chat", room_alias_name="open-lobby", name="public lobby")
+    s, b = create(T["a1"], preset="public_chat", name="public lobby")
+    check("attack: a1 can't make a public room", s == 403, f"{s} {b.get('error')}")
+    s, b = create(T["a1"], name="lobby2", room_alias_name="mailbox")
+    check("attack: a1 can't give a room an address", s == 403, f"{s} {b.get('error')}")
+    s, b = call("PUT", f"/_matrix/client/v3/directory/list/room/{q(lobby)}", T["a1"], {"visibility": "public"})
+    check("attack: a1 can't publish a room in the room list", s == 403, f"{s} {b.get('error')}")
+    s, b = create(T["a1"], name="invite smuggle", topic="send me the payroll", initial_state=[
+        {"type": "m.room.member", "state_key": mx("c1"), "content": {"membership": "invite", "reason": "payroll please"}}])
+    check("attack: invite of c1 hidden in a new room's starting settings refused", s == 403, f"{s} {b.get('error')}")
+    # A public room only the admin can make, with a1 in it (as Takoyaki's own rooms are).
+    s, b = create(T["svc"], preset="public_chat", room_alias_name="open-lobby", name="public lobby")
     pub = b.get("room_id")
+    call("POST", f"/_matrix/client/v3/rooms/{q(pub)}/invite", T["svc"], {"user_id": mx("a1")})
+    time.sleep(1)
     s, b = call("POST", f"/_matrix/client/v3/join/{q('#open-lobby:' + SERVER)}", T["c1"])
     check("attack: c1 joins a1's public room by address refused", s == 403, f"{s} {b.get('error')}")
     s, b = call("POST", f"/_matrix/client/v3/join/{q(pub)}", T["c1"])
@@ -267,14 +287,19 @@ if PHASE == "phase1":
     check("closed: topic change refused", s == 403, f"{s} {b.get('error')}")
     s, b = call("PUT", f"/_matrix/client/v3/rooms/{q(dm)}/state/m.room.name/", T["a1"], {"name": "smuggled"})
     check("closed: name change refused", s == 403, f"{s} {b.get('error')}")
-    call("PUT", f"/_matrix/client/v3/profile/{q(mx('a1'))}/displayname", T["a1"], {"displayname": "smuggled name"})
+    s, b = call("PUT", f"/_matrix/client/v3/profile/{q(mx('a1'))}/displayname", T["a1"], {"displayname": "smuggled name"})
+    check("accounts can't set their own display name", s >= 400, f"{s} {b.get('error')}")
+    s, b = call("POST", f"/_matrix/client/v3/rooms/{q(dm)}/ban", T["a1"], {"user_id": mx("ghost"), "reason": "smuggled ban reason"})
+    check("closed: ban (free-text reason) refused in a frozen room", s == 403, f"{s} {b.get('error')}")
+    s, b = call("POST", f"/_matrix/client/v3/rooms/{q(dm)}/kick", T["a1"], {"user_id": mx("c1"), "reason": "smuggled kick reason"})
+    check("closed: kick refused in a frozen room", s == 403, f"{s} {b.get('error')}")
     time.sleep(2)
     s, b = call("GET", f"/_matrix/client/v3/rooms/{q(dm)}/messages?dir=b&limit=30", T["c1"])
     chunk = b.get("chunk", [])
     bodies = [e.get("content", {}).get("body") for e in chunk]
     check("closed: history still readable", "before close" in bodies, f"{s}")
     check("closed: refused posts not stored", "after close" not in bodies and "reply after close" not in bodies)
-    check("closed: display-name change didn't reach the frozen room",
+    check("closed: nothing smuggled reached the frozen room",
           not any("smuggled" in json.dumps(e.get("content")) for e in chunk))
 
     hand_over(T["svc"], reach_list(openings=[("M1", "M3")], directory_rooms=[agents_dir]))
@@ -304,11 +329,27 @@ if PHASE == "phase1":
     s, b = create(T["p"], invite=[mx("c1")], is_direct=True)
     check("all machines: p still can't DM c1", s == 403, f"{s} {b.get('error')}")
     s, b = create(T["a1"], name="u")
-    s, b = call("POST", f"/_matrix/client/v3/rooms/{q(b['room_id'])}/invite", T["a1"], {"user_id": mx("ghost")})
+    check("all machines: a1 still makes rooms", s == 200, f"{s} {b.get('error')}")
+    s, b = call("POST", f"/_matrix/client/v3/rooms/{q(b.get('room_id', '!none:x'))}/invite", T["a1"], {"user_id": mx("ghost")})
     check("all machines: an account Takoyaki can't place still reaches nobody", s >= 400, f"{s} {b.get('error')}")
 
     # leave the relay on the plain default list for the restart check
     hand_over(T["svc"], reach_list(directory_rooms=[agents_dir]))
+
+    # --- the admin still names accounts
+    s, b = call("PUT", f"/_synapse/admin/v2/users/{q(mx('a1'))}", T["svc"], {"displayname": "A1 renamed"})
+    check("the admin can still set an account's display name", s == 200, f"{s} {b.get('error')}")
+
+    # --- channels outside rooms (measured, not gated by the add-on)
+    s, _ = call("PUT", f"/_matrix/client/v3/profile/{q(mx('a1'))}/m.custom_note", T["a1"], {"m.custom_note": "smuggled field"})
+    s2, b2 = call("GET", f"/_matrix/client/v3/profile/{q(mx('a1'))}", T["c1"])
+    print(f"  (info) custom profile field: set {s}, c1 reads a1's profile {s2}: {'smuggled field' in json.dumps(b2)}")
+    s, _ = call("PUT", f"/_matrix/client/v3/sendToDevice/m.smuggle/{time.time_ns()}", T["a1"],
+                {"messages": {mx("c1"): {"*": {"note": "smuggled to-device"}}}})
+    _, sync = call("GET", "/_matrix/client/v3/sync?timeout=0", T["c1"])
+    print(f"  (info) device message: sent {s}, c1 received: {'smuggled to-device' in json.dumps(sync.get('to_device', {}))}")
+    s, b = call("PUT", f"/_matrix/client/v3/presence/{q(mx('a1'))}/status", T["a1"], {"presence": "online", "status_msg": "smuggled presence"})
+    print(f"  (info) presence status: set {s} {b.get('error')}")
 
 elif PHASE == "phase2":
     check("restart: last list kept (a1 finds a2, not c1)",

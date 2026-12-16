@@ -38,10 +38,12 @@ export interface PlacementReport {
   unreachableMachines: Array<{ machineId: string; name: string }>;
 }
 
-// One agent folder name per line from both the live and the archive folder.
-// Folder names are the relay account's localpart.
-const LIST_AGENTS = `for d in "$HOME/fleet/identities" "$HOME/fleet/identities-archive"; do [ -d "$d" ] && find "$d" -mindepth 1 -maxdepth 1 -type d -printf '%f\\n'; done; echo __done__`;
+// One line per agent folder in the live and archive folders: the folder name,
+// a tab, and the relay account its relay.json names (empty if none). The
+// account is normally the folder name; older agents can differ.
+const LIST_AGENTS = `for d in "$HOME/fleet/identities" "$HOME/fleet/identities-archive"; do [ -d "$d" ] || continue; for f in "$d"/*/; do [ -d "$f" ] || continue; n=$(basename "$f"); u=$(sed -n 's/.*"user_id"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' "$f/relay.json" 2>/dev/null | head -n1); printf '%s\\t%s\\n' "$n" "$u"; done; done; echo __done__`;
 const NAME_RE = /^[a-z0-9][a-z0-9._=-]{0,254}$/;
+const MXID_RE = /^@([a-z0-9._=\/+-]{1,255}):(.+)$/;
 
 export async function placeExistingAgents(deps: PlacementDeps): Promise<PlacementReport> {
   const serverName = await deps.serverName();
@@ -57,9 +59,12 @@ export async function placeExistingAgents(deps: PlacementDeps): Promise<Placemen
       continue;
     }
     for (const line of out.split("\n")) {
-      const name = line.trim();
+      const [rawName, rawAccount = ""] = line.split("\t");
+      const name = rawName.trim();
       if (!NAME_RE.test(name)) continue;
-      const mxid = `@${name}:${serverName}`;
+      const account = MXID_RE.exec(rawAccount.trim());
+      // relay.json's account wins when it's on this relay; otherwise the folder name.
+      const mxid = account && account[2] === serverName ? account[0] : `@${name}:${serverName}`;
       const entry = seen.get(mxid) ?? { name, machines: new Set<string>() };
       entry.machines.add(machine.machineId);
       seen.set(mxid, entry);

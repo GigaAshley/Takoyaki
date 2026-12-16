@@ -108,6 +108,11 @@ export async function switchedOffAccounts(now: number = Date.now()): Promise<Rea
   return found;
 }
 
+/** Ask the relay again on the next pass (e.g. after an un-archive). */
+export function forgetSwitchedOffAccounts(): void {
+  lastSwitchedOffAt = 0;
+}
+
 export function __resetSwitchedOffForTests(): void {
   lastSwitchedOff = new Set();
   lastSwitchedOffAt = 0;

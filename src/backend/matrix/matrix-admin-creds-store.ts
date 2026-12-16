@@ -122,7 +122,9 @@ export async function getMatrixAdminCreds(): Promise<MatrixAdminCreds | null> {
     accessToken,
     password,
     serverName: row.serverName ?? serverNameOfMxid(row.userId),
-    hostSideBase: row.hostSideBase ?? null,
+    // Machines reach the same relay at an address of their own. Instances set
+    // up before the relay address was fixed stored it as homeserver_base.
+    hostSideBase: row.hostSideBase ?? (row.homeserverBase !== RELAY_BASE ? row.homeserverBase : null),
   };
 }
 

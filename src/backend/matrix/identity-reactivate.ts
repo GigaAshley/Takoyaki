@@ -41,7 +41,7 @@ import {
 } from "./matrix-admin-client.js";
 import { getMatrixAdminCreds } from "./matrix-admin-creds-store.js";
 import { extractServerName } from "./username-to-mxid.js";
-import { machineIdForHostRow, recordedMachineOf } from "../relay-isolation/index.js";
+import { machineIdForHostRow, noteAccountReactivated, recordedMachineOf } from "../relay-isolation/index.js";
 import {
   getAgentsRegistryRoomId,
   getHumansRegistryRoomId,
@@ -81,6 +81,8 @@ export interface IdentityReactivateDeps {
   /** Relay isolation: the machine on record for an agent account, or null. */
   recordedMachineOf(mxid: string): Promise<string | null>;
   machineIdForHostRow(hostId: number): Promise<string | null>;
+  /** Relay isolation: put the switched-back-on account on the reach list now. */
+  noteAccountReactivated(): void;
 }
 
 const productionDeps: IdentityReactivateDeps = {
@@ -99,6 +101,7 @@ const productionDeps: IdentityReactivateDeps = {
   generatePassword: () => randomBytes(32).toString("base64url"),
   recordedMachineOf,
   machineIdForHostRow,
+  noteAccountReactivated,
 };
 
 /** Chat-server trouble: the supervisor keeps its flag and asks again later. */
@@ -194,6 +197,7 @@ export function createIdentityReactivateService(
         ctx.log.warn("identity-reactivate: agents-directory re-join failed (best-effort)", { ...logCtx, status: joined.status, error: joined.error });
       }
 
+      deps.noteAccountReactivated();
       ctx.log.info("identity-reactivate: account reactivated", logCtx);
       return ok<IdentityReactivateResult>({ user_id: account, password });
     },

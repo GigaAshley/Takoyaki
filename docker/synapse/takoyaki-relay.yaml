@@ -25,3 +25,16 @@ auto_accept_invites:
 # No peeking at accounts you share no room with.
 require_auth_for_profile_requests: true
 limit_profile_requests_to_users_who_share_rooms: true
+
+# Accounts come only from Takoyaki.
+enable_registration: false
+allow_guest_access: false
+
+# Names and pictures are set by Takoyaki through the admin API; accounts can't
+# change their own (a change reaches every room they're in, frozen or not).
+enable_set_displayname: false
+enable_set_avatar_url: false
+
+# Presence carries a free-text status to everyone sharing a room.
+presence:
+  enabled: false

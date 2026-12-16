@@ -37,6 +37,12 @@ UNREACHABLE = "You can't reach that account under the current relay rules."
 DIRECTORY_POST = "Only Takoyaki can post in its directory rooms."
 
 
+def _strings(value, what):
+    if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+        raise TypeError(f"{what} must be a list of strings")
+    return frozenset(value)
+
+
 class _ReachResource(DirectServeJsonResource):
     def __init__(self, owner: "TakoyakiReach"):
         super().__init__()
@@ -47,11 +53,19 @@ class _ReachResource(DirectServeJsonResource):
         user_id = requester.user.to_string()
         if not await self.owner.api.is_user_admin(user_id):
             raise AuthError(403, "Only the relay admin can hand over the reach list")
+        # Once a list is in effect, only the admin it names may replace it.
+        if self.owner.version is not None and user_id not in self.owner.exempt:
+            raise AuthError(403, "Only Takoyaki's relay admin can hand over the reach list")
         record = parse_json_object_from_request(request)
         try:
-            self.owner.apply(record, persist=True)
+            applied = self.owner.apply(record, persist=True)
         except (TypeError, ValueError) as e:
             raise SynapseError(400, f"Malformed reach list: {e}", Codes.BAD_JSON)
+        except OSError as e:
+            # The list is in effect but couldn't be saved; Takoyaki retries.
+            raise SynapseError(500, f"Reach list applied but not saved: {e}")
+        if not applied:
+            raise SynapseError(409, f"A newer reach list (v{self.owner.version}) is already in effect")
         return 200, {"ok": True, "version": self.owner.version}
 
 
@@ -83,6 +97,8 @@ class TakoyakiReach:
             user_may_join_room=self.user_may_join_room,
             user_may_send_3pid_invite=self.user_may_send_3pid_invite,
             check_username_for_spam=self.check_username_for_spam,
+            user_may_publish_room=self.user_may_publish_room,
+            user_may_create_room_alias=self.user_may_create_room_alias,
         )
         api.register_third_party_rules_callbacks(check_event_allowed=self.check_event_allowed)
         api.register_web_resource(PATH, _ReachResource(self))
@@ -96,29 +112,26 @@ class TakoyakiReach:
     # -- the list ----------------------------------------------------------------------
 
     def apply(self, record, persist):
+        """Put a list in effect. False when it is older than the one in effect."""
         if not isinstance(record, dict):
             raise TypeError("reach list must be an object")
         version = record.get("version")
-        if not isinstance(version, int):
+        if not isinstance(version, int) or isinstance(version, bool):
             raise TypeError("version must be an integer")
         raw_reach = record.get("reach", {})
         if not isinstance(raw_reach, dict):
             raise TypeError("reach must be an object")
         reach = {}
         for a, targets in raw_reach.items():
-            if not isinstance(targets, list):
-                raise TypeError("reach entries must be lists")
-            reach[a] = frozenset(targets)
-        open_all = bool(record.get("open_all", False))
-        agents = frozenset(record.get("agents", []))
-        exempt = frozenset(record.get("exempt", []))
-        directory_rooms = frozenset(record.get("directory_rooms", []))
-
-        if persist:
-            tmp = self.state_path + ".tmp"
-            with open(tmp, "w") as f:
-                json.dump(record, f)
-            os.replace(tmp, self.state_path)
+            reach[a] = _strings(targets, "reach entries")
+        open_all = record.get("open_all", False)
+        if not isinstance(open_all, bool):
+            raise TypeError("open_all must be true or false")
+        agents = _strings(record.get("agents", []), "agents")
+        exempt = _strings(record.get("exempt", []), "exempt")
+        directory_rooms = _strings(record.get("directory_rooms", []), "directory_rooms")
+        if self.version is not None and version <= self.version:
+            return False
 
         self.version = version
         self.open_all = open_all
@@ -130,6 +143,12 @@ class TakoyakiReach:
             "takoyaki_reach: reach list v%s in effect (open_all=%s, accounts=%d, exempt=%d)",
             version, open_all, len(reach), len(exempt),
         )
+        if persist:
+            tmp = self.state_path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(record, f)
+            os.replace(tmp, self.state_path)
+        return True
 
     def _local(self, mxid):
         return mxid.split(":", 1)[-1] == self.server
@@ -190,9 +209,10 @@ class TakoyakiReach:
         return NOT_SPAM
 
     async def check_event_allowed(self, event, state):
-        # Membership events skip the post check above, and some carry text or open a room
-        # to readers, so they're gated here.
-        if not self._local(event.sender):
+        # Runs for every event the relay creates locally, including the starting
+        # settings of a new room and membership changes, which the post check
+        # above never sees.
+        if not self._local(event.sender) or event.sender in self.exempt:
             return True, None
         if (
             event.type == "m.room.history_visibility"
@@ -200,16 +220,32 @@ class TakoyakiReach:
         ):
             logger.info("takoyaki_reach: refused world-readable room %s", event.room_id)
             return False, None
-        if (
-            event.type == "m.room.member"
-            and event.content.get("membership") == "knock"
-            and event.room_id not in self.directory_rooms
-        ):
-            for (etype, _), ev in state.items():
-                if etype != "m.room.member" or ev.content.get("membership") not in ("join", "invite"):
-                    continue
-                if not self.can_reach(event.sender, ev.state_key):
-                    logger.info("takoyaki_reach: refused knock by %s on %s", event.sender, event.room_id)
+        if event.type == "m.room.join_rules" and event.content.get("join_rule") == "public":
+            logger.info("takoyaki_reach: refused public room %s", event.room_id)
+            return False, None
+        if event.type != "m.room.member" or event.room_id in self.directory_rooms:
+            return True, None
+
+        membership = event.content.get("membership")
+        target = event.state_key
+        members = [
+            ev.state_key for (etype, _), ev in state.items()
+            if etype == "m.room.member" and ev.content.get("membership") in ("join", "invite")
+        ]
+        # Leaving yourself always works, even from a frozen room.
+        if membership == "leave" and target == event.sender:
+            return True, None
+        # In a frozen room no membership change carries anything through: no kicks,
+        # bans, unbans or invites (their reasons are free text).
+        if any(not self.can_reach(a, b) for i, a in enumerate(members) for b in members[i + 1:]):
+            logger.info("takoyaki_reach: refused %s by %s in frozen room %s", membership, event.sender, event.room_id)
+            return False, None
+        # Knocks and invites (including those in a new room's starting settings)
+        # need reach to everyone already there.
+        if membership in ("knock", "invite"):
+            for m in [event.sender] + members:
+                if not self.can_reach(target, m):
+                    logger.info("takoyaki_reach: refused %s of %s in %s", membership, target, event.room_id)
                     return False, None
         return True, None
 
@@ -236,6 +272,18 @@ class TakoyakiReach:
 
     async def user_may_send_3pid_invite(self, inviter, medium, address, room_id):
         return (Codes.FORBIDDEN, {"error": "Email and phone invites are turned off on this relay."})
+
+    async def user_may_publish_room(self, user_id, room_id):
+        # No public room list: it shows a room's name and topic to non-members.
+        if user_id in self.exempt:
+            return NOT_SPAM
+        return (Codes.FORBIDDEN, {"error": "Publishing rooms is turned off on this relay."})
+
+    async def user_may_create_room_alias(self, user_id, room_alias):
+        # Room addresses are how non-members find rooms; only Takoyaki makes them.
+        if user_id in self.exempt:
+            return NOT_SPAM
+        return (Codes.FORBIDDEN, {"error": "Room addresses are turned off on this relay."})
 
     async def check_username_for_spam(self, user_profile, requester_id):
         # True hides the account from the searcher's directory results.

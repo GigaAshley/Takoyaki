@@ -11,7 +11,7 @@ import { getMatrixAdminCreds } from "../matrix/matrix-admin-creds-store.js";
 import { acquireMachineChannel, getMachines } from "../instance-wide/production.js";
 import { databaseLogger } from "../utils/logger.js";
 import { createHandoff, sendToRelay, type Handoff, type RelayIsolationStatus } from "./handoff.js";
-import { gatherReachInputs, peopleWithMachineAccess } from "./inputs.js";
+import { forgetSwitchedOffAccounts, gatherReachInputs, peopleWithMachineAccess } from "./inputs.js";
 import { placeExistingAgents, type PlacementReport } from "./initial-placement.js";
 import { getAgentRecord, machineIdForHostRow, recordAgentMachine } from "./store.js";
 
@@ -64,33 +64,32 @@ export async function runInitialPlacement(): Promise<PlacementReport> {
 
 /**
  * Takoyaki just created an agent's relay account at birth for the machine
- * behind `hostId`: that is the agent's machine from now on.
- * Never throws — a failure leaves the agent unplaced (isolated) and logged.
+ * behind `hostId`: that is the agent's machine from now on. Throws when the
+ * record can't be written, so the birth fails (and rolls the account back)
+ * rather than leaving an agent that can never use the relay.
  */
 export async function recordAgentCreatedFor(opts: {
   mxid: string;
   hostId: number;
   identityName: string;
 }): Promise<void> {
-  try {
-    const machineId = await machineIdForHostRow(opts.hostId);
-    if (!machineId) {
-      databaseLogger.error("relay isolation: no machine for host row; agent left unplaced", undefined, {
-        operation: "relay_isolation_agent_unplaced",
-        mxid: opts.mxid,
-        hostId: opts.hostId,
-      });
-      return;
-    }
-    await recordAgentMachine({ mxid: opts.mxid, machineId, identityName: opts.identityName, source: "birth" });
-    requestReachHandoff();
-  } catch (err) {
-    databaseLogger.error("relay isolation: recording the agent's machine failed; agent left unplaced", err, {
-      operation: "relay_isolation_agent_record_failed",
+  const machineId = await machineIdForHostRow(opts.hostId);
+  if (!machineId) {
+    databaseLogger.error("relay isolation: no machine for host row; birth can't place the agent", undefined, {
+      operation: "relay_isolation_agent_unplaced",
       mxid: opts.mxid,
       hostId: opts.hostId,
     });
+    throw new Error(`relay_isolation_unplaced: no machine for host ${opts.hostId}`);
   }
+  await recordAgentMachine({ mxid: opts.mxid, machineId, identityName: opts.identityName, source: "birth" });
+  requestReachHandoff();
+}
+
+/** An archived agent was switched back on: put it back on the list now. */
+export function noteAccountReactivated(): void {
+  forgetSwitchedOffAccounts();
+  requestReachHandoff();
 }
 
 /**

@@ -76,6 +76,7 @@ import { writeIdentityFile } from "../../claude-session/per-identity-file.js";
 // in-process backfill safety net (backfill is fully manual, SSH-based).
 import { joinAgentToAgentsRegistry } from "../../relay-sessions/registry-rooms.js";
 import { machineIdForHostRow, recordAgentCreatedFor, recordedMachineOf } from "../../relay-isolation/index.js";
+import { getUserAccountStatus } from "../../matrix/matrix-admin-client.js";
 import { databaseLogger } from "../../utils/logger.js";
 import { submitFrontDoor } from "../../fleet-change/front-door.js";
 import { getSubscriptionRegistry } from "../../fleet-status/subscription-registry.js";
@@ -1200,13 +1201,23 @@ export async function runRelayMintAndWrite(
   // (still an admin-mint concern from the caller's POV).
   // -------------------------------------------------------------------------
   await runStep(6, async () => {
-    // Relay isolation: an account on record for another machine is never
-    // re-issued here (this path updates an existing account's password).
+    // Relay isolation: this path updates an existing account's password, so
+    // it only re-issues an agent account on record for this very machine. An
+    // existing account with no record (a person's, the admin's, or one never
+    // placed) is never taken over.
     const recordedMachine = await recordedMachineOf(mxid);
     if (recordedMachine !== null) {
       const thisMachine = await machineIdForHostRow(opts.hostId);
       if (thisMachine !== recordedMachine) {
         throw new Error(`relay_account_other_machine: ${mxid} lives on another machine`);
+      }
+    } else {
+      const existing = await getUserAccountStatus(mxid);
+      if (existing.ok === false) {
+        throw new Error(`relay_account_check_failed: ${existing.error} (${existing.status})`);
+      }
+      if (existing.exists) {
+        throw new Error(`relay_account_not_this_machines: ${mxid} already exists and isn't on record for this machine`);
       }
     }
     agentPassword = generateAgentPassword();

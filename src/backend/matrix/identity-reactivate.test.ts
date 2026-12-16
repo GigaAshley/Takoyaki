@@ -19,6 +19,7 @@ vi.mock("../relay-sessions/registry-rooms.js", () => ({
 vi.mock("../relay-isolation/index.js", () => ({
   recordedMachineOf: vi.fn(),
   machineIdForHostRow: vi.fn(),
+  noteAccountReactivated: vi.fn(),
 }));
 
 import {
@@ -74,6 +75,7 @@ function deps(overrides: Partial<IdentityReactivateDeps> = {}): IdentityReactiva
     generatePassword: vi.fn(() => "generated-pw"),
     recordedMachineOf: vi.fn(async () => "3"),
     machineIdForHostRow: vi.fn(async () => "3"),
+    noteAccountReactivated: vi.fn(),
     ...overrides,
   } as IdentityReactivateDeps;
 }
@@ -106,8 +108,10 @@ describe("identity-reactivate input", () => {
 });
 
 describe("identity-reactivate service — relay isolation", () => {
-  it("brings it back on the machine it lives on", async () => {
-    expect((await run(deps())).ok).toBe(true);
+  it("brings it back on the machine it lives on, and onto the reach list right away", async () => {
+    const d = deps();
+    expect((await run(d)).ok).toBe(true);
+    expect(d.noteAccountReactivated).toHaveBeenCalled();
   });
 
   it("refuses an account with no machine on record, before touching it", async () => {
