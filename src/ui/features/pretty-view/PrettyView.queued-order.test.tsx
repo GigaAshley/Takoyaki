@@ -56,8 +56,7 @@ const useSessionIdentityMock = vi.fn(() => ({
 }));
 vi.mock("@/features/terminal/session-hue", () => ({
   sessionMatchKey: vi.fn(() => null),
-  useSessionIdentity: (name: string | null | undefined) =>
-    useSessionIdentityMock(name as unknown as never),
+  useSessionIdentity: () => useSessionIdentityMock(),
 }));
 
 vi.mock("@/features/terminal/IdentityBadge", () => ({
