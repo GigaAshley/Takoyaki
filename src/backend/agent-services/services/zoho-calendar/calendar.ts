@@ -157,7 +157,7 @@ function eventView(e: Raw, zone: string): Record<string, unknown> {
     attendees: arr(e.attendees).map((a) => ({ address: str(a.email), reply: str(a.status), ...(Number(a.attendance) === 2 ? { optional: true } : {}) })),
     ...(reminders.length ? { reminders } : {}),
     ...(e.isprivate === true ? { private: true } : {}),
-    ...(Number(e.transparency) === 1 ? { free: true } : {}),
+    free: Number(e.transparency) === 1,
     ...(link ? { meeting_link: link } : {}),
     version: str(e.etag),
   };
