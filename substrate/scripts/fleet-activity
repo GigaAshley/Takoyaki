@@ -21,7 +21,9 @@ the kind, the agent's folder name, and the details for that kind:
 {"scheduled": <slug>[, "sensor": true]}; an archive may add "reason" ("nothing to report",
 "sleep sweep") or "with_project" / "with_role". "from" is {"user": null, "via": "app"}
 (typed in the app — the machine can't tell who), {"user": <name>, "via": "relay", "room"},
-{"agent": <relay name>, "via": "relay", "room"}, {"wakeup": <name>} or {"sensor": <slug>}.
+{"agent": <relay name>, "via": "relay", "room"}, {"wakeup": <name>} or {"sensor": <slug>};
+a newborn a person didn't make gets its instructions with its first load, logged as a message
+from {"scheduled": <slug>[, "sensor": true]} or {"agent": <name or null>, "via": "spawn"}.
 
 No message text is ever stored, nothing is summarised, and nothing here wakes or notifies
 anyone: readers come to it. Writing is best-effort — a failure never holds up what's being
@@ -61,6 +63,7 @@ PRUNED = os.path.join(DIR, ".pruned")
 READERS = os.path.join(DIR, "readers")
 TURNS = os.path.join(DIR, "turns")      # <agent>: its turn began with a logged message
 CREATED = os.path.join(DIR, "created")  # <agent>: the folder whose "created" entry is in
+FIRST = os.path.join(DIR, "first-turn") # <agent>: who started it, until its first load is logged
 IDENTITIES = os.path.join(FLEET, "identities")
 PEOPLE = os.path.join(FLEET, "host", "people.md")
 
@@ -453,10 +456,16 @@ def created_details(name):
             "by": by if isinstance(by, dict) else {}}, ino
 
 
-def created_done(name, ino):
+def created_done(name, ino, by):
     try:
         os.makedirs(CREATED, exist_ok=True)
         write_atomic(os.path.join(CREATED, name), "%d\n" % ino)
+        if "user" not in by:
+            # A newborn a person didn't make in the app (a scheduled conversation's, or an
+            # agent's spawn) gets its instructions with its first load: that load is its first
+            # message, from whoever started it.
+            os.makedirs(FIRST, exist_ok=True)
+            write_atomic(os.path.join(FIRST, name), json.dumps(by) + "\n")
     except OSError as e:
         warn("couldn't note %s as logged: %s" % (name, e))
     remove_note(name)
@@ -488,11 +497,11 @@ def record_many(items):
                     if found is not None:
                         details, ino = found
                         a.add("created", item["created"], details)
-                        done.append((item["created"], ino))
+                        done.append((item["created"], ino, details["by"]))
                 else:
                     a.add(item["kind"], item["agent"], item["details"])
-        for name, ino in done:
-            created_done(name, ino)
+        for name, ino, by in done:
+            created_done(name, ino, by)
         return True
     except Exception as e:  # noqa: BLE001
         warn("missed %d entr%s: %s" % (len(items), "y" if len(items) == 1 else "ies", e))
@@ -548,6 +557,9 @@ def cmd_record_many(argv):
 # --------------------------------------------------------------------------------- hook
 
 ENVELOPE_RE = re.compile(r"<task-notification>\s*<summary>(.*?)</summary>\s*<event>(.*?)</event>\s*</task-notification>", re.S)
+# Any notice block, the harness's own included (a background job finishing: <task-id>,
+# <status>, ... and no <event>) — never typed text.
+NOTICE_RE = re.compile(r"<task-notification>.*?(?:</task-notification>|\Z)", re.S)
 WRAPPER_RE = re.compile(r"</?pasted_content[^>]*>")
 RELAY_RE = re.compile(r"\[room (\S+)\] \[(@[^\]\s]+)\]")
 WAKEUP_RE = re.compile(r"⏰ \[scheduled: (.+?) @ ")
@@ -586,7 +598,7 @@ def classify(prompt, me):
     been queued into one prompt, and anything else in it was typed."""
     text = WRAPPER_RE.sub("", prompt).strip()
     if text.startswith("<task-notification>"):
-        sources, typed = [], ENVELOPE_RE.sub("", text).strip()
+        sources, typed = [], NOTICE_RE.sub("", text).strip()
         for m in ENVELOPE_RE.finditer(text):
             source = classify_event(m.group(1), m.group(2))
             if source is not None:
@@ -606,6 +618,21 @@ def turn_flag(me):
     return os.path.join(TURNS, me)
 
 
+def first_load_source(prompt, me):
+    """A newborn's first load carries its instructions: who started it, or None."""
+    if WRAPPER_RE.sub("", prompt).split() != ["/id", me]:
+        return None
+    try:
+        by = json.loads(read_text(os.path.join(FIRST, me)) or "")
+    except ValueError:
+        return None
+    if not isinstance(by, dict):
+        return None
+    if "scheduled" in by:
+        return {k: by[k] for k in ("scheduled", "sensor") if k in by}
+    return {"agent": by.get("agent"), "via": "spawn"}
+
+
 def cmd_hook():
     me = os.environ.get("FLEET_IDENTITY") or ""
     if not NAME_RE.fullmatch(me):
@@ -620,7 +647,15 @@ def cmd_hook():
     if event == "UserPromptSubmit":
         prompt = payload.get("prompt")
         sources = classify(prompt, me) if isinstance(prompt, str) else []
+        first = first_load_source(prompt, me) if isinstance(prompt, str) and not sources else None
+        if first is not None:
+            sources = [first]
         if sources and record_many([{"kind": "message", "agent": me, "details": {"from": s}} for s in sources]):
+            if first is not None:
+                try:
+                    os.unlink(os.path.join(FIRST, me))
+                except FileNotFoundError:
+                    pass
             # A reply only answers a turn that began with a message: a turn the machinery
             # started (compaction done, a background-work check) writes none.
             os.makedirs(TURNS, exist_ok=True)

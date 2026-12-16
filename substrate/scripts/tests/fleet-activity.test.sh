@@ -484,6 +484,29 @@ test_a_big_archive_writes_its_entries_after_the_change() {
   assert_eq 6 "$(count "$s")" "one entry per agent"
 }
 
+test_the_harness_own_notices_are_never_typed() {
+  local s; s=$(setup)
+  local n=$'<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>t1</tool-use-id>\n<output-file>/tmp/x.output</output-file>\n<status>completed</status>\n<summary>Background command "build" completed (exit code 0)</summary>\n</task-notification>'
+  hook "$s" finch UserPromptSubmit "$n"
+  assert_eq 0 "$(count "$s")" "a background job finishing is no one's message"
+  hook "$s" finch UserPromptSubmit "$n"$'\nand also this'
+  assert_eq "app" "$(entries "$s" 'e["from"]["via"]')" "typed text after it still counts"
+}
+
+test_a_newborns_first_load_is_its_first_message() {
+  local s; s=$(setup)
+  agent "$s" sched-1 ""; printf '{"scheduled":"daily-check","sensor":true}' > "$s/fleet/identities/sched-1/.created-by"
+  agent "$s" spawned ""; printf '{"agent":"heron"}' > "$s/fleet/identities/spawned/.created-by"
+  agent "$s" mine ""; printf '{"user":"riley"}' > "$s/fleet/identities/mine/.created-by"
+  fa "$s" created sched-1; fa "$s" created spawned; fa "$s" created mine
+  for a in sched-1 spawned mine; do hook "$s" "$a" UserPromptSubmit "/id $a"; hook "$s" "$a" Stop; done
+  assert_eq $'sched-1 message {"scheduled": "daily-check", "sensor": true}\nsched-1 reply\nspawned message {"agent": "heron", "via": "spawn"}\nspawned reply' \
+    "$(entries "$s" 'e["agent"]+" "+e["kind"]+(" "+json.dumps(e["from"],sort_keys=True) if "from" in e else "")' | grep -v created)" \
+    "scheduled and spawned first loads count; a person's new agent waits for their typed message"
+  hook "$s" sched-1 UserPromptSubmit "/id sched-1"
+  assert_eq 4 "$(entries "$s" | grep -vc created)" "only the first load counts"
+}
+
 printf 'fleet-activity\n'
 for t in $(declare -F | awk '{print $3}' | grep '^test_'); do run_test "$t"; done
 printf '===============================\nPASS: %d  FAIL: %d\n' "$PASS" "$FAIL"
