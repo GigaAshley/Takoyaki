@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# postgres-query — run one read-only query against the instance's Postgres
-# database.
+# postgres-query — run one read-only query against one of the Postgres
+# databases this machine was given, or list them.
 #
 # Distributed to hosts where an admin switched the service on; installed at
 # ~/.local/bin/postgres-query. Do NOT hand-edit the installed copy.
@@ -9,16 +9,19 @@
 # backend side is src/backend/agent-services/services/postgres-query/.
 #
 # Usage:
-#   postgres-query "SELECT count(*) FROM orders"
-#   postgres-query --file query.sql
+#   postgres-query --databases
+#   postgres-query --database P328 "SELECT count(*) FROM orders"
+#   postgres-query --database P328 --file query.sql
+#   (--database may be left out when the machine has only one)
 #
 # Env overrides:
 #   POSTGRES_QUERY_TIMEOUT_SEC   wait in seconds (default 540 = 9 min, under
 #                                Claude Code's 10-min Bash-tool limit)
 #
 # Exit status:
-#   0  success. Answer JSON on stdout: {columns, row_count, truncated, rows}
-#      or, for a big answer, {columns, row_count, truncated, file: <csv path>}.
+#   0  success. Answer JSON on stdout: {database, columns, row_count, truncated, rows}
+#      or, for a big answer, {database, columns, row_count, truncated, file: <csv path>};
+#      for --databases, {databases: [{name, note}]}.
 #   1  failure or timeout. {reason, message?, sqlstate?, position?} JSON on
 #      stderr; nothing on stdout.
 #   2  usage or local error.
@@ -32,11 +35,13 @@ FLEET_SERVICE="$(dirname -- "$(readlink -f -- "$0")")/fleet-service"
 
 usage() {
   cat >&2 <<'USAGE'
-usage: postgres-query <query>
-       postgres-query --file <query.sql>
+usage: postgres-query [--database <name>] <query>
+       postgres-query [--database <name>] --file <query.sql>
+       postgres-query --databases
        postgres-query -h | --help
 
 Runs one read-only SQL statement and prints the answer as JSON on stdout.
+--databases lists the databases this machine may use; --database names one.
 Big answers come back as a CSV file in ~/fleet/postgres-query-outputs/.
 
 See ~/fleet/skills/postgres-query/SKILL.md.
@@ -45,6 +50,8 @@ USAGE
 
 query=""
 file=""
+database=""
+list_databases=0
 
 set_query() {
   if [ -n "$query" ]; then
@@ -60,6 +67,10 @@ while [ $# -gt 0 ]; do
     --file)
       [ $# -ge 2 ] || { printf 'postgres-query: --file needs a path\n' >&2; usage; exit 2; }
       file="$2"; shift 2;;
+    --database)
+      [ $# -ge 2 ] && [ -n "$2" ] || { printf 'postgres-query: --database needs a name\n' >&2; usage; exit 2; }
+      database="$2"; shift 2;;
+    --databases) list_databases=1; shift;;
     -h|--help) usage; exit 0;;
     --)
       shift
@@ -80,6 +91,12 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+if [ "$list_databases" -eq 1 ]; then
+  if [ -n "$query" ] || [ -n "$file" ] || [ -n "$database" ]; then
+    printf 'postgres-query: --databases takes nothing else\n' >&2
+    exit 2
+  fi
+fi
 if [ -n "$file" ]; then
   if [ -n "$query" ]; then
     printf 'postgres-query: give the query OR --file, not both\n' >&2
@@ -90,7 +107,7 @@ if [ -n "$file" ]; then
     exit 2
   fi
 fi
-if [ -z "$file" ] && [ -z "${query//[[:space:]]/}" ]; then
+if [ "$list_databases" -eq 0 ] && [ -z "$file" ] && [ -z "${query//[[:space:]]/}" ]; then
   printf 'postgres-query: a query (or --file) is required\n' >&2
   usage
   exit 2
@@ -101,10 +118,12 @@ command -v jq >/dev/null 2>&1 || {
 }
 
 # From the file directly: a long query would overflow a command-line argument.
-if [ -n "$file" ]; then
-  input=$(jq -Rs '{query: .}' < "$file") || exit 2
+if [ "$list_databases" -eq 1 ]; then
+  input='{"databases":true}'
+elif [ -n "$file" ]; then
+  input=$(jq -Rs --arg d "$database" '{query: .} + (if $d == "" then {} else {database: $d} end)' < "$file") || exit 2
 else
-  input=$(jq -cn --arg q "$query" '{query: $q}')
+  input=$(jq -cn --arg q "$query" --arg d "$database" '{query: $q} + (if $d == "" then {} else {database: $d} end)')
 fi
 
 response=$(

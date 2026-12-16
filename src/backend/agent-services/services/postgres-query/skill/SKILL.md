@@ -1,25 +1,38 @@
 ---
 name: postgres-query
-description: Query the Postgres database this machine has been given access to, read-only — look up records, count, explore tables. Invoke as `postgres-query "<SQL>"`.
+description: Query the Postgres databases this machine has been given access to, read-only — look up records, count, explore tables. Invoke as `postgres-query --database <name> "<SQL>"`; `postgres-query --databases` lists them.
 distributed: true
 ---
 
 # postgres-query
 
-Read-only SQL against the one Postgres database an admin connected for this machine. The query runs on the app's server; you never see or need the login.
+Read-only SQL against the Postgres databases an admin gave this machine. The query runs on the app's server; you never see or need the login.
+
+## Which database
+
+Each database has a short name (e.g. `P328`) and usually a note saying what it is (e.g. "production, the live data", "vendor test copy"). List the ones this machine may use:
+
+```
+postgres-query --databases
+```
+
+→ `{"databases":[{"name":"P328","note":"production, the live data"},{"name":"T328","note":"test copy"}]}`
+
+Name the one each query runs against with `--database <name>` (any letter case). With only one, you can leave it out. With several, a query without one is refused (`choose_database`) with the list, so pick by the notes. If the user hasn't said which and the notes don't make it clear, ask them. Don't query production when a test copy is what's wanted, or the other way round.
 
 ## Invocation
 
 The helper is `postgres-query`, on your `PATH` (`~/.local/bin/postgres-query`):
 
 ```
-postgres-query "SELECT count(*) FROM orders WHERE created_at > now() - interval '7 days'"
-postgres-query --file /tmp/report.sql
+postgres-query --database P328 "SELECT count(*) FROM orders WHERE created_at > now() - interval '7 days'"
+postgres-query --database P328 --file /tmp/report.sql
 ```
 
 - One statement per call, and it must return rows: SELECT, WITH … SELECT, VALUES, TABLE, SHOW or EXPLAIN. Several statements, COPY, CALL and the like are rejected.
 - Read-only: anything that would change the database (INSERT, UPDATE, DELETE, CREATE, …) is rejected.
 - `--file <path>`: read the query from a file (handy for long queries and quoting).
+- `--database <name>`: which database (see above).
 
 ## Exploring the database
 
@@ -38,7 +51,7 @@ Ask for what you need in as few queries as you can (one catalog query for every 
 Success: exit `0`, JSON on **stdout**:
 
 ```
-{"columns":[{"name":"id","type":"bigint"},{"name":"amount","type":"numeric(12,2)"}],
+{"database":"P328","columns":[{"name":"id","type":"bigint"},{"name":"amount","type":"numeric(12,2)"}],
  "row_count":2, "truncated":false,
  "rows":[{"id":"1","amount":"1.25"},{"id":"2","amount":"2.50"}]}
 ```
@@ -59,7 +72,10 @@ Failure: non-zero exit, `{reason, message?, sqlstate?, position?}` on **stderr**
 | malformed                                                 | Empty query, or over 100,000 characters.                                                                                                                                                                                                                                                                                      |
 | connection_failed                                         | The app couldn't connect to the database. Retry once; if it persists, tell the user an admin should check the connection in Admin → Services.                                                                                                                                                                                 |
 | not_encrypted / superuser_refused / bad_connection_string | The database connection is set up in a way this service won't use. Not retriable: tell the user an admin needs to fix it in Admin → Services.                                                                                                                                                                                 |
-| not_configured                                            | No database connected on this instance yet. Tell the user an admin sets it up in Admin → Services.                                                                                                                                                                                                                            |
+| choose_database                                           | Several databases and none named. `available` lists them with their notes: pick one and retry with `--database`, or ask the user which.                                                                                                                                                                                      |
+| unknown_database                                          | This machine can't use a database by that name. `available` lists the ones it can. Don't guess at others: if the one needed isn't there, tell the user an admin can give this machine that database in Admin → Services.                                                                                                     |
+| no_databases                                              | This machine hasn't been given any databases. Tell the user an admin ticks them for this machine in Admin → Services.                                                                                                                                                                                                         |
+| not_configured                                            | No database added on this instance yet (or the one named has no connection saved). Tell the user an admin sets it up in Admin → Services.                                                                                                                                                                                    |
 | not_enabled                                               | Not switched on for this machine. Tell the user an admin can switch it on in Admin → Services.                                                                                                                                                                                                                                |
 | expired / queue_full                                      | Busy. Retry shortly.                                                                                                                                                                                                                                                                                                          |
 | timeout                                                   | No answer within the helper's wait (9 minutes); the query may still finish. Get its answer with `fleet-service collect <id> --out-dir ~/fleet/postgres-query-outputs` (the ID is in `message`; the answer is under `result`, a CSV under `files`). Don't rerun the query. If collect times out too, escalate to the operator. |

@@ -35,6 +35,7 @@ import { getKeyStore } from "./admin/key-store.js";
 import { effectiveSettings } from "./admin/settings-store.js";
 import { isEnabled } from "./admin/grants.js";
 import { recordUsage } from "./admin/usage.js";
+import { carryOverSingleKey, connectionsForMachine, keyNameFor, listConnections } from "./admin/named-connections.js";
 import { warnOrphanedGrants } from "./admin/orphaned-grants.js";
 import { listAgentMachines } from "./admin/machines.js";
 import { openAccount, sweep as sweepConnectedAccounts } from "./accounts/connections.js";
@@ -100,6 +101,17 @@ export async function startAgentServices(): Promise<void> {
   // Choose now (if nothing has yet), so a setup mistake is logged at start.
   getKeyStore();
   await warnOrphanedGrants();
+  // A service that used to take one key (e.g. one database) gets it as its first named connection.
+  for (const def of AGENT_SERVICES) {
+    if (!def.connections) continue;
+    await carryOverSingleKey(getKeyStore(), def).catch((err) =>
+      systemLogger.warn("agent-services: couldn't carry the single key over yet; retried at next start", {
+        operation: "agent_services_connection_carry_over_failed",
+        service: def.name,
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
+  }
 
   const directRouteDeps = {
     enqueue: enqueueBirth,
@@ -117,6 +129,26 @@ export async function startAgentServices(): Promise<void> {
     getKey: (service, name) => getKeyStore().get(service, name),
     getSettings: (def) => effectiveSettings(def.name, def.settings),
     recordUsage: (r) => recordUsage(r),
+    async connectionsFor(service, machineId) {
+      let total = (await listConnections(service)).length;
+      if (total === 0) {
+        // The carry-over at start may have found the key store unreachable.
+        const def = AGENT_SERVICES.find((d) => d.name === service);
+        if (def) {
+          await carryOverSingleKey(getKeyStore(), def).catch((err) =>
+            systemLogger.warn("agent-services: couldn't carry the single key over yet", {
+              operation: "agent_services_connection_carry_over_failed",
+              service,
+              error: err instanceof Error ? err.message : String(err),
+            }),
+          );
+        }
+        total = (await listConnections(service)).length;
+      }
+      const mine = await connectionsForMachine(service, machineId);
+      return { total, mine: mine.map((c) => ({ id: c.id, name: c.name, note: c.note })) };
+    },
+    connectionValue: (service, id) => getKeyStore().get(service, keyNameFor(id)),
     resolveActingUser,
     loadUserSecret: getUserSecret,
     openAccount,

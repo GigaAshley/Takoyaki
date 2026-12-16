@@ -1023,7 +1023,37 @@ export const agentServiceUsage = sqliteTable("agent_service_usage", {
   ok: integer("ok", { mode: "boolean" }).notNull(),
   code: text("code"),
   fault: integer("fault", { mode: "boolean" }).notNull().default(false),
+  /** The named connection the request used (agent_service_named_connections.id), if any. */
+  connectionId: integer("connection_id"),
 });
+
+/**
+ * A service's named connections (e.g. postgres-query's databases): the admin
+ * names each one and writes an optional note for agents. The connection
+ * itself is a key in the key store, CONNECTION_<id>. Store:
+ * agent-services/admin/named-connections.ts.
+ */
+export const agentServiceNamedConnections = sqliteTable("agent_service_named_connections", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  service: text("service").notNull(),
+  name: text("name").notNull(),
+  note: text("note"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+  updatedBy: text("updated_by"),
+});
+
+/** Which machines may use which named connection; no row = not ticked. */
+export const agentServiceNamedConnectionGrants = sqliteTable(
+  "agent_service_named_connection_grants",
+  {
+    connectionId: integer("connection_id").notNull(),
+    machineId: text("machine_id").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    updatedBy: text("updated_by"),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.connectionId, t.machineId] }) }),
+);
 
 /**
  * Each machine's credential for calling agent services directly. `token` is

@@ -8,7 +8,7 @@
  * USAGE_RETENTION_MS are cleared.
  */
 
-import { and, desc, eq, gte, lt, ne, or } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, lt, ne, or } from "drizzle-orm";
 import { getDb } from "../../database/db/index.js";
 import { agentServiceUsage } from "../../database/db/schema.js";
 import { systemLogger } from "../../utils/logger.js";
@@ -24,6 +24,8 @@ export interface UsageRecord {
   ok: boolean;
   code: string | null;
   fault: boolean;
+  /** The named connection the request used, if any. */
+  connectionId?: number | null;
 }
 
 let lastPrune = 0;
@@ -32,7 +34,7 @@ let lastPrune = 0;
 export async function recordUsage(r: UsageRecord, now: number = Date.now()): Promise<void> {
   try {
     const db = getDb();
-    await db.insert(agentServiceUsage).values({ ...r, at: new Date(now).toISOString() });
+    await db.insert(agentServiceUsage).values({ ...r, connectionId: r.connectionId ?? null, at: new Date(now).toISOString() });
     // A clock that stepped back prunes too, rather than waiting it out.
     if (now - lastPrune > PRUNE_EVERY_MS || now < lastPrune) {
       lastPrune = now;
@@ -63,9 +65,15 @@ export function __resetUsagePrune(): void {
   lastPrune = 0;
 }
 
-/** Whether the service is failing, from its most recent telling record. */
-export async function serviceHealth(service: string): Promise<ServiceHealth> {
+/**
+ * Whether the service is failing, from its most recent telling record. For a
+ * service with named connections, records about one connection are left to
+ * that connection's own state (connectionHealth), so a removed one's old
+ * failure doesn't linger here.
+ */
+export async function serviceHealth(service: string, opts: { connectionsApart?: boolean } = {}): Promise<ServiceHealth> {
   const db = getDb();
+  const own = opts.connectionsApart ? isNull(agentServiceUsage.connectionId) : undefined;
   // The latest record that says something about the service itself: a
   // success, or a failure that is its fault. A bad request says nothing.
   const decisive = (
@@ -76,6 +84,7 @@ export async function serviceHealth(service: string): Promise<ServiceHealth> {
         and(
           eq(agentServiceUsage.service, service),
           or(eq(agentServiceUsage.ok, true), eq(agentServiceUsage.fault, true)),
+          own,
         ),
       )
       .orderBy(desc(agentServiceUsage.id))
@@ -102,6 +111,42 @@ export async function serviceHealth(service: string): Promise<ServiceHealth> {
     lastFault: failing && decisive ? { at: decisive.at, code: decisive.code } : null,
     lastUsedAt: last?.at ?? null,
   };
+}
+
+export interface ConnectionHealth {
+  connectionId: number;
+  /** The last success or fault with this connection was a fault. */
+  failing: boolean;
+  lastFault: { at: string; code: string | null } | null;
+  lastUsedAt: string | null;
+}
+
+/** Each named connection's state, from its own most recent telling record. */
+export async function connectionHealth(service: string, connectionIds: readonly number[]): Promise<ConnectionHealth[]> {
+  const db = getDb();
+  const out: ConnectionHealth[] = [];
+  for (const connectionId of connectionIds) {
+    const mine = and(eq(agentServiceUsage.service, service), eq(agentServiceUsage.connectionId, connectionId));
+    const decisive = (
+      await db
+        .select({ at: agentServiceUsage.at, ok: agentServiceUsage.ok, code: agentServiceUsage.code })
+        .from(agentServiceUsage)
+        .where(and(mine, or(eq(agentServiceUsage.ok, true), eq(agentServiceUsage.fault, true))))
+        .orderBy(desc(agentServiceUsage.id))
+        .limit(1)
+    )[0];
+    const last = (
+      await db.select({ at: agentServiceUsage.at }).from(agentServiceUsage).where(mine).orderBy(desc(agentServiceUsage.id)).limit(1)
+    )[0];
+    const failing = Boolean(decisive && !decisive.ok);
+    out.push({
+      connectionId,
+      failing,
+      lastFault: failing && decisive ? { at: decisive.at, code: decisive.code } : null,
+      lastUsedAt: last?.at ?? null,
+    });
+  }
+  return out;
 }
 
 export interface MachineUsage {

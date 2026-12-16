@@ -399,10 +399,10 @@ describe("agent-services engine", () => {
       await setup([flaky("bad_prompt")], { recordUsage }).submit(envelope({ text: "x" }));
       await setup([echo], { recordUsage }).submit(envelope({ text: "" }));
       expect(recordUsage.mock.calls.map((c) => c[0])).toEqual([
-        { service: "echo", machineId: "m7", hostId: 7, ok: true, code: null, fault: false },
-        { service: "echo", machineId: "m7", hostId: 7, ok: false, code: "provider_down", fault: true },
-        { service: "echo", machineId: "m7", hostId: 7, ok: false, code: "bad_prompt", fault: false },
-        { service: "echo", machineId: "m7", hostId: 7, ok: false, code: "malformed", fault: false },
+        { service: "echo", machineId: "m7", hostId: 7, ok: true, code: null, fault: false, connectionId: null },
+        { service: "echo", machineId: "m7", hostId: 7, ok: false, code: "provider_down", fault: true, connectionId: null },
+        { service: "echo", machineId: "m7", hostId: 7, ok: false, code: "bad_prompt", fault: false, connectionId: null },
+        { service: "echo", machineId: "m7", hostId: 7, ok: false, code: "malformed", fault: false, connectionId: null },
       ]);
     });
 
@@ -777,3 +777,73 @@ describe("agent-services engine", () => {
     });
   });
 });
+
+describe("agent-services engine: named connections", () => {
+  const db = defineService({
+    name: "db",
+    title: "Databases",
+    description: "test",
+    input: z.strictObject({ database: z.string().optional(), list: z.boolean().optional() }),
+    connections: { noun: "database", label: "Databases", description: "d", valueLabel: "Connection string", valueDescription: "v" },
+    ttlMs: 60_000,
+    handle: async (input, ctx) => {
+      if (input.list) return ok({ available: ctx.connections!.available });
+      const o = await ctx.connections!.open(input.database);
+      return o.ok === true ? ok({ name: o.name, value: o.value }) : o.result;
+    },
+  });
+  const P = { id: 1, name: "P328", note: "production" };
+  const T = { id: 4, name: "T328", note: null };
+
+  function withConnections(mine: Array<typeof P | typeof T>, total = 4, recordUsage?: EngineDeps["recordUsage"]) {
+    const engine = createAgentServiceEngine({
+      services: [db],
+      ...storeDeps({}),
+      recordUsage,
+      now: () => NOW,
+      connectionsFor: async (_s, machineId) => ({ total, mine: machineId === "m7" ? mine : [] }),
+      connectionValue: async (_s, id) => (id === 1 ? "postgres://p" : id === 4 ? "postgres://t" : null),
+    });
+    const ask = async (input: unknown) => (await engine.submit(HOST, request({ service: "db", input }))).body as Record<string, any>;
+    return { engine, ask };
+  }
+
+  it("opens the one named, in any letter case, and records which", async () => {
+    const recordUsage = vi.fn(async () => {});
+    const { ask } = withConnections([P, T], 4, recordUsage);
+    expect(await ask({ database: "t328" })).toMatchObject({ ok: true, result: { name: "T328", value: "postgres://t" } });
+    expect(recordUsage.mock.calls[0][0]).toMatchObject({ ok: true, connectionId: 4 });
+  });
+
+  it("never guesses between several, and refuses one the machine wasn't given, listing what it may use", async () => {
+    const { ask } = withConnections([P, T]);
+    const none = await ask({});
+    expect(none).toMatchObject({ ok: false, error: { code: "choose_database", available: [{ name: "P328", note: "production" }, { name: "T328", note: null }] } });
+    const other = await ask({ database: "M328" });
+    expect(other).toMatchObject({ ok: false, error: { code: "unknown_database" } });
+    expect(JSON.stringify([none, other])).not.toContain("postgres://");
+  });
+
+  it("uses the only one when none is named", async () => {
+    const { ask } = withConnections([P]);
+    expect(await ask({})).toMatchObject({ ok: true, result: { name: "P328" } });
+  });
+
+  it("a machine given none is told so; with none at all the service isn't set up", async () => {
+    expect(await withConnections([]).ask({ database: "P328" })).toMatchObject({ ok: false, error: { code: "no_databases" } });
+    expect(await withConnections([], 0).ask({})).toMatchObject({ ok: false, error: { code: "not_configured" } });
+  });
+
+  it("lists names and notes only", async () => {
+    const r = await withConnections([P, T]).ask({ list: true });
+    expect(r.result.available).toEqual([
+      { name: "P328", note: "production" },
+      { name: "T328", note: null },
+    ]);
+  });
+
+  it("won't start a service with connections without the connection store", () => {
+    expect(() => createAgentServiceEngine({ services: [db], ...storeDeps({}) })).toThrow(/connection store/);
+  });
+});
+

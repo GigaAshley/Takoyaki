@@ -9,7 +9,9 @@
  *   - sees its usage and recent errors over the last 30 days;
  *   - sets each person's key, for services that need one per person;
  *   - for services that act on people's own accounts: the provider app,
- *     and each person's level and connection (ServiceAccountSections).
+ *     and each person's level and connection (ServiceAccountSections);
+ *   - for services with named connections (e.g. databases): each one, and
+ *     which hosts may use it (ServiceConnectionsSection).
  * Backing routes: src/backend/agent-services/admin/routes.ts.
  */
 
@@ -48,6 +50,7 @@ import { AdminBack, adminErrorMessage, formatAdminDate, relativeAdminTime, useEs
 import { ServiceKeyRow } from "./ServiceKeyRow";
 import { CurrentModels } from "./AdminModelsPane";
 import { ServiceAccountSections } from "./ServiceAccountSections";
+import { ServiceConnectionsSection } from "./ServiceConnectionsSection";
 
 const STATE_CHIP: Record<ServiceState, { text: string; tone: "warn" | "ok" | "danger" }> = {
   not_set_up: { text: "Not set up", tone: "warn" },
@@ -179,6 +182,8 @@ function AdminServicesList({ onOpen }: { onOpen: (name: string) => void }) {
                 ? `Needs ${s.missing.join(", ")}`
                 : s.keyProblem
                 ? s.keyProblem
+                : s.failingConnections.length > 0
+                ? `Failing: ${s.failingConnections.join(", ")}`
                 : `On for ${s.machinesOn} of ${s.machinesTotal} host${s.machinesTotal === 1 ? "" : "s"}${
                     s.lastUsedAt ? ` · last used ${relativeAdminTime(s.lastUsedAt, now)}` : ""
                   }`
@@ -354,7 +359,12 @@ function AdminServiceView({
             {s.keyProblem}
           </p>
         )}
-        {s.state === "failing" && !s.keyProblem && s.lastFault && (
+        {s.failingConnections.length > 0 && (
+          <p className="text-[13px] text-[var(--k-danger-text)]" data-testid="admin-service-failing-connections">
+            Failing: {s.failingConnections.join(", ")}. Each clears with its next request that works.
+          </p>
+        )}
+        {s.state === "failing" && !s.keyProblem && s.lastFault && s.failingConnections.length === 0 && (
           <p className="text-[13px] text-[var(--k-danger-text)]" data-testid="admin-service-fault">
             Last failed {relativeAdminTime(s.lastFault.at, now)}: {codeWords(s.lastFault.code)}. It clears with the next
             request that works.
@@ -439,6 +449,10 @@ function AdminServiceView({
             ))}
           </div>
         </KitSettingsGroup>
+      )}
+
+      {s.connections && (
+        <ServiceConnectionsSection service={s.name} connections={s.connections} machines={s.machines} codeWords={codeWords} act={act} />
       )}
 
       {s.account && (

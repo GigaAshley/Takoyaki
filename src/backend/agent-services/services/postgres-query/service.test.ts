@@ -22,7 +22,7 @@ import {
   type QueryOutcome,
   type RunOptions,
 } from "./run-query.js";
-import type { ServiceContext } from "../../engine/types.js";
+import { fail, type ServiceContext } from "../../engine/types.js";
 
 const URL_KEY = "postgres://reader:s3cret-pw@db.example:5432/app";
 
@@ -34,8 +34,16 @@ const ctx = (
     requestId: "0b5c2f9e-1a2b-4c3d-8e9f-001122334455",
     host: { id: "1", idNum: 1 },
     attachments: {},
-    secrets: { POSTGRES_URL: URL_KEY },
+    secrets: {},
     settings,
+    // As the engine hands it over: this machine may use one database, "app".
+    connections: {
+      available: [{ name: "app", note: "the main one" }],
+      open: async (name) =>
+        name === undefined || name.toLowerCase() === "app"
+          ? { ok: true, name: "app", value: URL_KEY }
+          : { ok: false, result: fail("unknown_database", `no ${name}`, { available: [{ name: "app", note: "the main one" }] }) },
+    },
     userSecrets: {},
     log,
     now: () => 0,
@@ -86,6 +94,39 @@ describe("postgres-query input", () => {
   });
 });
 
+describe("postgres-query databases", () => {
+  it("lists the machine's databases, names and notes only", async () => {
+    const { svc, calls } = serviceWith({ ok: true, columns: [], rows: [], truncated: false });
+    const r = await svc.handle({ databases: true }, ctx().c);
+    expect(r).toEqual({ ok: true, result: { databases: [{ name: "app", note: "the main one" }] } });
+    expect(JSON.stringify(r)).not.toContain("s3cret");
+    expect(calls).toEqual([]);
+  });
+
+  it("runs against the database named, and refuses one the machine can't use without running anything", async () => {
+    const { svc, calls } = serviceWith({ ok: true, columns: cols, rows: rows(1), truncated: false });
+    const r = await svc.handle({ query: "select 1", database: "APP" }, ctx().c);
+    expect(r).toMatchObject({ ok: true, result: { database: "app" } });
+    expect(calls[0].connectionString).toBe(URL_KEY);
+    const refused = await svc.handle({ query: "select 1", database: "prod" }, ctx().c);
+    expect(refused).toMatchObject({ ok: false, code: "unknown_database", details: { available: [{ name: "app" }] } });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("takes a query or a request for the list, not both", () => {
+    expect(postgresQueryInput.safeParse({ databases: true }).success).toBe(true);
+    expect(postgresQueryInput.safeParse({ query: "select 1", databases: true }).success).toBe(false);
+    expect(postgresQueryInput.safeParse({ query: "select 1", database: "" }).success).toBe(false);
+  });
+
+  it("names a carried-over connection after the database it points at", async () => {
+    const { databaseNameOf } = await import("./service.js");
+    expect(databaseNameOf("postgres://j328:pw@jvbounce01.javelinaweb.com:5328/p328?sslmode=require")).toBe("p328");
+    expect(databaseNameOf("postgres://u:p@h/my_db")).toBeNull();
+    expect(databaseNameOf("not a url")).toBeNull();
+  });
+});
+
 describe("postgres-query answers", () => {
   it("passes the admin's limits and the stored connection to the query", async () => {
     const { svc, calls } = serviceWith({
@@ -117,6 +158,7 @@ describe("postgres-query answers", () => {
     expect(r).toEqual({
       ok: true,
       result: {
+        database: "app",
         columns: cols,
         row_count: INLINE_MAX_ROWS,
         truncated: false,
@@ -135,6 +177,7 @@ describe("postgres-query answers", () => {
     const r = await svc.handle({ query: "select" }, ctx().c);
     if (r.ok !== true) throw new Error("expected success");
     expect(r.result).toEqual({
+      database: "app",
       columns: cols,
       row_count: INLINE_MAX_ROWS + 1,
       truncated: true,

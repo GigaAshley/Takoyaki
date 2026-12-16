@@ -8,6 +8,10 @@
  *   DELETE /users/admin/services/:service/keys/:name
  *   PUT    /users/admin/services/:service/settings/:name           { value } ("" = back to default)
  *   PUT    /users/admin/services/:service/machines/:machineId      { enabled }
+ *   POST   /users/admin/services/:service/connections              { name, note?, value }
+ *   PATCH  /users/admin/services/:service/connections/:id          { name?, note?, value? }
+ *   DELETE /users/admin/services/:service/connections/:id
+ *   PUT    /users/admin/services/:service/connections/:id/machines/:machineId   { on }
  *   PUT    /users/admin/services/:service/people/:userId/keys/:name   { value }
  *   DELETE /users/admin/services/:service/people/:userId/keys/:name
  *   POST   /users/admin/service-machines/:machineId/revoke         cut the machine off
@@ -47,7 +51,18 @@ import { ParameterStoreUnreachableError } from "./parameter-store.js";
 import { clearSetting, effectiveSettings, setSetting, storedSettings } from "./settings-store.js";
 import { enabledMachines, setEnabled } from "./grants.js";
 import { accountView, providerAppMissing } from "../accounts/status.js";
-import { serviceHealth, usageSummary } from "./usage.js";
+import { connectionHealth, serviceHealth, usageSummary } from "./usage.js";
+import {
+  addConnection,
+  connectionMachines,
+  listConnections,
+  NamedConnectionError,
+  onServiceSwitchedOff,
+  onServiceSwitchedOn,
+  removeConnection,
+  setConnectionMachine,
+  updateConnection,
+} from "./named-connections.js";
 import {
   listServices,
   machineCredentials,
@@ -73,6 +88,12 @@ export interface ServicesRouteDeps extends OverviewDeps {
   issueMachine(machineId: string): Promise<void>;
   /** Write credential changes to the machines now. */
   deliverCredentials(): Promise<void>;
+  addConnection: typeof addConnection;
+  updateConnection: typeof updateConnection;
+  removeConnection: typeof removeConnection;
+  setConnectionMachine: typeof setConnectionMachine;
+  onServiceSwitchedOn: typeof onServiceSwitchedOn;
+  onServiceSwitchedOff: typeof onServiceSwitchedOff;
 }
 
 /** One re-push for a burst of switch changes (an admin flipping several). */
@@ -101,7 +122,7 @@ export const defaultServicesRouteDeps: ServicesRouteDeps = {
   storedSettings,
   enabledMachines,
   listAgentMachines,
-  serviceHealth: (s) => serviceHealth(s),
+  serviceHealth: (s, o) => serviceHealth(s, o),
   usageSummary: (s) => usageSummary(s),
   listMachineCredentialStatus,
   async listUsers() {
@@ -123,6 +144,15 @@ export const defaultServicesRouteDeps: ServicesRouteDeps = {
   revokeMachine: (machineId, by) => revokeMachineCredential(machineId, by),
   issueMachine: (machineId) => issueNewMachineCredential(machineId),
   deliverCredentials: deliverCredentialsNow,
+  listConnections,
+  connectionMachines,
+  connectionHealth: (s, ids) => connectionHealth(s, ids),
+  addConnection,
+  updateConnection,
+  removeConnection,
+  setConnectionMachine,
+  onServiceSwitchedOn,
+  onServiceSwitchedOff,
 };
 
 export function registerServicesAdminRoutes(
@@ -267,12 +297,122 @@ export function registerServicesAdminRoutes(
       if (!(await deps.listAgentMachines()).some((m) => m.machineId === machineId)) {
         return res.status(404).json({ error: "No such host" });
       }
+      // Off: the machine's ticks go first (and again on a retry), so switching it back on starts from nothing.
+      if (!enabled) await deps.onServiceSwitchedOff(def, machineId);
       const changed = await deps.setEnabled(def.name, machineId, enabled, actor(req));
+      if (changed && enabled) await deps.onServiceSwitchedOn(def, machineId, actor(req));
       if (changed) deps.resweep(`agent service ${def.name} switched ${enabled ? "on" : "off"}`);
       log("admin_service_machine_switched", { service: def.name, machineId, enabled, changed, actorId: actor(req) });
       res.json({ ok: true, changed });
     } catch (err) {
       failed(res, err, "switch the host");
+    }
+  });
+
+  // ── named connections (e.g. postgres-query's databases) ──
+  const withConnections = (req: Request, res: Response): ServiceDefinition | null => {
+    const def = findService(req, res);
+    if (def && !def.connections) {
+      res.status(404).json({ error: "This service has no named connections" });
+      return null;
+    }
+    return def;
+  };
+  const connectionId = (req: Request): number | null => {
+    const n = Number(param(req, "id"));
+    return Number.isInteger(n) && n > 0 ? n : null;
+  };
+  const optionalString = (v: unknown): string | undefined | false => (v === undefined ? undefined : typeof v === "string" ? v : false);
+  const connectionFailed = (res: Response, err: unknown, what: string) => {
+    if (err instanceof NamedConnectionError) {
+      return res.status(err.message === "No such connection." ? 404 : 400).json({ error: err.message });
+    }
+    return keyChangeFailed(res, err, what);
+  };
+
+  router.post("/admin/services/:service/connections", requireAdmin, async (req, res) => {
+    try {
+      const def = withConnections(req, res);
+      if (!def) return;
+      const body = (req.body ?? {}) as { name?: unknown; note?: unknown };
+      const value = readValue(req);
+      if (value === null) return badValue(res);
+      if (typeof body.name !== "string") return res.status(400).json({ error: "name must be a string" });
+      const note = optionalString(body.note);
+      if (note === false) return res.status(400).json({ error: "note must be a string" });
+      const added = await deps.addConnection(deps.keyStore, def.name, { name: body.name, note, value }, actor(req));
+      log("admin_service_connection_added", { service: def.name, id: added.id, name: added.name, actorId: actor(req) });
+      res.json({ ok: true, id: added.id });
+    } catch (err) {
+      connectionFailed(res, err, "add it");
+    }
+  });
+
+  router.patch("/admin/services/:service/connections/:id", requireAdmin, async (req, res) => {
+    try {
+      const def = withConnections(req, res);
+      if (!def) return;
+      const id = connectionId(req);
+      if (id === null) return res.status(404).json({ error: "No such connection." });
+      const body = (req.body ?? {}) as { name?: unknown; note?: unknown; value?: unknown };
+      const name = optionalString(body.name);
+      const note = optionalString(body.note);
+      if (name === false || note === false) return res.status(400).json({ error: "name and note must be strings" });
+      let value: string | undefined;
+      if (body.value !== undefined) {
+        const v = readValue(req);
+        if (v === null) return badValue(res);
+        value = v;
+      }
+      const updated = await deps.updateConnection(deps.keyStore, def.name, id, { name, note, value }, actor(req));
+      log("admin_service_connection_updated", {
+        service: def.name,
+        id,
+        name: updated.name,
+        renamed: name !== undefined,
+        valueReplaced: value !== undefined,
+        actorId: actor(req),
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      connectionFailed(res, err, "save it");
+    }
+  });
+
+  router.delete("/admin/services/:service/connections/:id", requireAdmin, async (req, res) => {
+    try {
+      const def = withConnections(req, res);
+      if (!def) return;
+      const id = connectionId(req);
+      if (id === null) return res.status(404).json({ error: "No such connection." });
+      await deps.removeConnection(deps.keyStore, def.name, id);
+      log("admin_service_connection_removed", { service: def.name, id, actorId: actor(req) });
+      res.json({ ok: true });
+    } catch (err) {
+      connectionFailed(res, err, "remove it");
+    }
+  });
+
+  router.put("/admin/services/:service/connections/:id/machines/:machineId", requireAdmin, async (req, res) => {
+    try {
+      const def = withConnections(req, res);
+      if (!def) return;
+      const id = connectionId(req);
+      if (id === null) return res.status(404).json({ error: "No such connection." });
+      const machineId = param(req, "machineId");
+      const on = (req.body as { on?: unknown } | undefined)?.on;
+      if (typeof on !== "boolean") return res.status(400).json({ error: "on must be true or false" });
+      if (!(await deps.listAgentMachines()).some((m) => m.machineId === machineId)) {
+        return res.status(404).json({ error: "No such host" });
+      }
+      if (on && !(await deps.enabledMachines(def.name)).has(machineId)) {
+        return res.status(409).json({ error: "Switch the service on for this host first." });
+      }
+      const changed = await deps.setConnectionMachine(def.name, id, machineId, on, actor(req));
+      log("admin_service_connection_machine_set", { service: def.name, id, machineId, on, changed, actorId: actor(req) });
+      res.json({ ok: true, changed });
+    } catch (err) {
+      connectionFailed(res, err, "change the host");
     }
   });
 

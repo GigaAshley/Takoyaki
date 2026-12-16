@@ -32,6 +32,34 @@ export interface ServiceSummary {
   lastUsedAt: string | null;
   machinesOn: number;
   machinesTotal: number;
+  /** Named connections (e.g. databases) whose latest use failed. */
+  failingConnections: string[];
+}
+
+/** One named connection (e.g. a database), never its value. */
+export interface ServiceConnection {
+  id: number;
+  name: string;
+  note: string | null;
+  /** Null when the key store can't tell right now. */
+  isSet: boolean | null;
+  /** Hosts (machine ids) it's ticked for. */
+  machineIds: string[];
+  state: "working" | "failing" | "unused";
+  lastFault: { at: string; code: string | null } | null;
+  lastUsedAt: string | null;
+}
+
+export interface ServiceConnections {
+  /** One of them, e.g. "database". */
+  noun: string;
+  /** The list, e.g. "Databases". */
+  label: string;
+  description: string;
+  /** The connection itself, e.g. "Connection string". */
+  valueLabel: string;
+  valueDescription: string;
+  items: ServiceConnection[];
 }
 
 export interface ServiceKey {
@@ -93,6 +121,8 @@ export interface ServiceDetail extends ServiceSummary {
   };
   /** Null unless the service acts on people's own accounts (connected accounts). */
   account: ServiceAccount | null;
+  /** Null unless the service has named connections (e.g. databases). */
+  connections: ServiceConnections | null;
 }
 
 /** Where a person stands with a connected-account service. */
@@ -182,6 +212,53 @@ export async function setServiceSetting(service: string, setting: string, value:
     await authApi.put(`${BASE}/${enc(service)}/settings/${enc(setting)}`, { value });
   } catch (error) {
     handleApiError(error, "save setting");
+  }
+}
+
+/** A refusal the admin can act on (a clashing name, an AWS problem) keeps the server's words. */
+function connectionError(error: unknown, operation: string): never {
+  if (axios.isAxiosError(error)) {
+    const status = error.response?.status;
+    const message = (error.response?.data as { error?: unknown } | undefined)?.error;
+    if ((status === 400 || status === 404) && typeof message === "string" && message) throw new Error(message);
+  }
+  keyStoreError(error, operation);
+}
+
+export async function addServiceConnection(service: string, c: { name: string; note: string; value: string }): Promise<void> {
+  try {
+    await authApi.post(`${BASE}/${enc(service)}/connections`, c);
+  } catch (error) {
+    connectionError(error, "add it");
+  }
+}
+
+/** Only the fields given change; the value is replaced, never shown. */
+export async function updateServiceConnection(
+  service: string,
+  id: number,
+  change: { name?: string; note?: string; value?: string },
+): Promise<void> {
+  try {
+    await authApi.patch(`${BASE}/${enc(service)}/connections/${id}`, change);
+  } catch (error) {
+    connectionError(error, "save it");
+  }
+}
+
+export async function removeServiceConnection(service: string, id: number): Promise<void> {
+  try {
+    await authApi.delete(`${BASE}/${enc(service)}/connections/${id}`);
+  } catch (error) {
+    connectionError(error, "remove it");
+  }
+}
+
+export async function setServiceConnectionMachine(service: string, id: number, machineId: string, on: boolean): Promise<void> {
+  try {
+    await authApi.put(`${BASE}/${enc(service)}/connections/${id}/machines/${enc(machineId)}`, { on });
+  } catch (error) {
+    handleApiError(error, "change the host");
   }
 }
 

@@ -733,6 +733,31 @@ async function initializeCompleteDatabase(): Promise<void> {
     CREATE INDEX IF NOT EXISTS agent_service_usage_service_at
         ON agent_service_usage (service, at);
 
+    -- A service's named connections (e.g. postgres-query's databases). The
+    -- connection itself is a key in the key store (CONNECTION_<id>); this
+    -- row holds the admin's name and note for agents.
+    CREATE TABLE IF NOT EXISTS agent_service_named_connections (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        service TEXT NOT NULL,
+        name TEXT NOT NULL,
+        note TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT
+    );
+    -- Names are unique per service, whatever their letter case.
+    CREATE UNIQUE INDEX IF NOT EXISTS agent_service_named_connections_name
+        ON agent_service_named_connections (service, lower(name));
+
+    -- Which machines may use which named connection. A missing row is off.
+    CREATE TABLE IF NOT EXISTS agent_service_named_connection_grants (
+        connection_id INTEGER NOT NULL,
+        machine_id TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT,
+        PRIMARY KEY (connection_id, machine_id)
+    );
+
     -- Connected accounts (agent-services/accounts/): each person's level for
     -- a service that acts on their own account at an outside provider. No
     -- row = not allowed.
@@ -1674,6 +1699,7 @@ const migrateSchema = async () => {
   // When the session last proved who it is (password + code) — read by
   // the "confirm it's you" check on sensitive actions.
   addColumnIfNotExists("sessions", "confirmed_at", "TEXT");
+  addColumnIfNotExists("agent_service_usage", "connection_id", "INTEGER");
 
   try {
     sqlite

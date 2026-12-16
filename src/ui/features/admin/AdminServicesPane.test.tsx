@@ -105,6 +105,24 @@ vi.mock("@/api/agent-services-admin-api", () => {
         throw new mod.DisconnectsPeopleError("Removing it disconnects 3 people; they'll each need to connect again once it's back.", 3);
       }
     }),
+    addServiceConnection: vi.fn(async (service: string, c: { name: string; note: string; value: string }) => {
+      const conns = find(service).connections!;
+      if (conns.items.some((x) => x.name.toLowerCase() === c.name.toLowerCase())) throw new Error(`There's already one called ${c.name}.`);
+      conns.items.push({ id: conns.items.length + 1, name: c.name, note: c.note || null, isSet: true, machineIds: [], state: "unused", lastFault: null, lastUsedAt: null });
+    }),
+    updateServiceConnection: vi.fn(async (service: string, id: number, change: { name?: string; note?: string }) => {
+      const c = find(service).connections!.items.find((x) => x.id === id)!;
+      if (change.name !== undefined) c.name = change.name;
+      if (change.note !== undefined) c.note = change.note || null;
+    }),
+    removeServiceConnection: vi.fn(async (service: string, id: number) => {
+      const conns = find(service).connections!;
+      conns.items = conns.items.filter((x) => x.id !== id);
+    }),
+    setServiceConnectionMachine: vi.fn(async (service: string, id: number, machineId: string, on: boolean) => {
+      const c = find(service).connections!.items.find((x) => x.id === id)!;
+      c.machineIds = on ? [...c.machineIds, machineId] : c.machineIds.filter((m) => m !== machineId);
+    }),
     setPersonLevel: vi.fn(async (service: string, userId: string, level: string) => {
       const p = find(service).account!.people.find((x) => x.userId === userId)!;
       p.level = level;
@@ -141,6 +159,8 @@ function seed() {
       lastUsedAt: "2026-11-25T00:00:00Z",
       machinesOn: 0,
       machinesTotal: 0,
+      failingConnections: [],
+      connections: null,
       keys: [{ name: "TWILIO_AUTH_TOKEN", label: "Twilio auth token", description: "Twilio console", needed: true, isSet: true, updatedAt: null }],
       settings: [],
       machines: machines(),
@@ -165,6 +185,8 @@ function seed() {
       lastUsedAt: null,
       machinesOn: 0,
       machinesTotal: 0,
+      failingConnections: [],
+      connections: null,
       keys: [
         { name: "GROQ_API_KEY", label: "Groq API key", description: "console.groq.com", needed: false, isSet: false, updatedAt: null },
         { name: "MISTRAL_API_KEY", label: "Mistral API key", description: "console.mistral.ai", needed: false, isSet: false, updatedAt: null },
@@ -200,6 +222,8 @@ function seed() {
       lastUsedAt: null,
       machinesOn: 0,
       machinesTotal: 0,
+      failingConnections: [],
+      connections: null,
       keys: [],
       settings: [],
       machines: machines(),
@@ -221,6 +245,8 @@ function seed() {
       lastUsedAt: null,
       machinesOn: 0,
       machinesTotal: 0,
+      failingConnections: [],
+      connections: null,
       keys: [],
       settings: [],
       machines: machines(),
@@ -517,4 +543,86 @@ describe("Admin → Services", () => {
     await user.keyboard("{Escape}");
     await screen.findByTestId("admin-services-list");
   });
+
+  it("a service with databases: add one, edit it, tick it per host, and remove it after asking", async () => {
+    server.services.push({
+      name: "postgres-query",
+      title: "Postgres database",
+      description: "Read-only queries",
+      state: "failing",
+      missing: [],
+      keyProblem: null,
+      lastUsedAt: null,
+      machinesOn: 0,
+      machinesTotal: 0,
+      failingConnections: ["T328"],
+      keys: [],
+      settings: [],
+      machines: [
+        { machineId: "1", name: "t1000", enabled: true },
+        { machineId: "2", name: "thenasty", enabled: false },
+      ],
+      lastFault: null,
+      usage,
+      personKeys: null,
+      account: null,
+      connections: {
+        noun: "database",
+        label: "Databases",
+        description: "Each database an agent may query",
+        valueLabel: "Connection string",
+        valueDescription: "postgres://…",
+        items: [
+          { id: 1, name: "T328", note: null, isSet: true, machineIds: [], state: "failing", lastFault: { at: "2026-12-16T00:00:00Z", code: "connection_failed" }, lastUsedAt: "2026-12-16T00:00:00Z" },
+        ],
+      },
+    });
+    const dialogs = autoAnswerKitDialogs({ confirm: true });
+    const user = userEvent.setup();
+    render(<Harness />);
+    expect((await screen.findByTestId("admin-service-row-postgres-query")).textContent).toContain("Failing: T328");
+    await user.click(screen.getByTestId("admin-service-row-postgres-query"));
+    expect((await screen.findByTestId("admin-service-failing-connections")).textContent).toContain("T328");
+    expect(screen.getByTestId("admin-service-connection-T328-state").textContent).toBe("Failing");
+
+    // Add: the name and connection are needed; the connection is typed, never shown.
+    const add = "admin-service-connection-add";
+    await user.type(screen.getByTestId(`${add}-name`), "P328");
+    await user.type(screen.getByTestId(`${add}-note`), "production");
+    expect((screen.getByTestId(`${add}-save`) as HTMLButtonElement).disabled).toBe(true);
+    await user.type(screen.getByTestId(`${add}-value`), "postgres://u:pw@h/p328");
+    expect((screen.getByTestId(`${add}-value`) as HTMLInputElement).type).toBe("password");
+    await user.click(screen.getByTestId(`${add}-save`));
+    expect(api.addServiceConnection).toHaveBeenCalledWith("postgres-query", { name: "P328", note: "production", value: "postgres://u:pw@h/p328" });
+    expect((await screen.findByTestId("admin-service-connection-P328")).textContent).toContain("production");
+
+    // A clashing name stays in the form with the reason.
+    await user.type(screen.getByTestId(`${add}-name`), "p328");
+    await user.type(screen.getByTestId(`${add}-value`), "postgres://x");
+    await user.click(screen.getByTestId(`${add}-save`));
+    expect((await screen.findByTestId(add)).textContent).toContain("There's already one called p328.");
+
+    // Edit: rename and note, leaving the connection as saved.
+    await user.click(screen.getByTestId("admin-service-connection-P328-edit"));
+    const form = "admin-service-connection-P328-form";
+    await user.clear(screen.getByTestId(`${form}-note`));
+    await user.type(screen.getByTestId(`${form}-note`), "production, the live data");
+    await user.click(screen.getByTestId(`${form}-save`));
+    expect(api.updateServiceConnection).toHaveBeenCalledWith("postgres-query", 2, { note: "production, the live data" });
+
+    // Ticks are offered for hosts the service is on for.
+    const tick = (await screen.findByTestId("admin-service-connection-P328-on-1")) as HTMLInputElement;
+    expect(screen.queryByTestId("admin-service-connection-P328-on-2")).toBeNull();
+    await user.click(tick);
+    expect(api.setServiceConnectionMachine).toHaveBeenCalledWith("postgres-query", 2, "1", true);
+    await waitFor(() => expect(screen.getByTestId("admin-service-connection-P328").textContent).toContain("Hosts: t1000"));
+
+    // Remove asks first, saying how many hosts lose it.
+    await user.click(screen.getByTestId("admin-service-connection-P328-remove"));
+    expect(dialogs.calls[0].opts.title).toBe("Remove P328?");
+    expect(String(dialogs.calls[0].opts.body)).toContain("1 host uses it");
+    expect(api.removeServiceConnection).toHaveBeenCalledWith("postgres-query", 2);
+    await waitFor(() => expect(screen.queryByTestId("admin-service-connection-P328")).toBeNull());
+  });
 });
+

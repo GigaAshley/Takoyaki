@@ -78,7 +78,19 @@ export interface EngineDeps {
     ok: boolean;
     code: string | null;
     fault: boolean;
+    /** The named connection the request used, if it opened one. */
+    connectionId?: number | null;
   }) => Promise<void>;
+  /**
+   * For services that declare `connections`: how many the service has in
+   * all, and the ones `machineId` may use. Required if any service does.
+   */
+  connectionsFor?: (
+    service: string,
+    machineId: string,
+  ) => Promise<{ total: number; mine: Array<{ id: number; name: string; note: string | null }> }>;
+  /** A named connection's value (its key), or null when unset. */
+  connectionValue?: (service: string, id: number) => Promise<string | null>;
   /**
    * Work out which user a request from `hostIdNum` acts for, optionally
    * named by the envelope's `as_user`. Required if any service declares
@@ -181,6 +193,14 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
         `${def.name} declares account but the engine has no connected accounts`,
       );
     }
+    if (def.connections) {
+      if (!deps.connectionsFor || !deps.connectionValue) {
+        throw new Error(`${def.name} declares connections but the engine has no connection store`);
+      }
+      if (!/^[a-z][a-z_]{0,30}$/.test(def.connections.noun)) {
+        throw new Error(`${def.name}: connections.noun must be lower-case letters, e.g. "database"`);
+      }
+    }
     const rpm = def.rateLimitPerMinute?.();
     runtimes.set(def.name, {
       def,
@@ -204,6 +224,7 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
     id: string,
     service: string | null,
     result: ServiceResult | EngineFailure,
+    connectionId: number | null = null,
   ): Promise<ServiceAnswer> {
     const rt = service ? runtimes.get(service) : undefined;
     if (rt && !rt.core && deps.recordUsage) {
@@ -214,6 +235,7 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
         hostId: host.idNum,
         ok: result.ok === true,
         code,
+        connectionId,
         fault:
           code !== null &&
           (ENGINE_FAULT_CODES.has(code) || (rt.def.faultCodes ?? []).includes(code)),
@@ -275,8 +297,10 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
     asUser: string | undefined,
   ): Promise<ServiceAnswer> {
     const { def } = rt;
+    // The named connection the handler opened, recorded with its outcome.
+    let usedConnection: number | null = null;
     const answer = (result: ServiceResult | EngineFailure) =>
-      respond(host, id, def.name, result);
+      respond(host, id, def.name, result, usedConnection);
 
     if (now() > receivedAt + def.ttlMs) {
       return answer(
@@ -417,6 +441,56 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
       }
     }
 
+    let connections: ServiceContext["connections"];
+    if (def.connections) {
+      const spec = def.connections;
+      let found: Awaited<ReturnType<NonNullable<EngineDeps["connectionsFor"]>>>;
+      try {
+        found = await deps.connectionsFor!(def.name, host.machineId);
+      } catch (err) {
+        // The reason may name the key store's path: for admins, not agents.
+        systemLogger.warn("agent-services: connections couldn't be read", {
+          operation: "agent_services_connections_unreadable",
+          service: def.name,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return answer(engineFailure("internal", `${def.name} can't read its ${spec.noun}s right now; an admin can see why in Admin → Services`));
+      }
+      if (found.total === 0) return notConfigured(`at least one ${spec.noun}`);
+      const mine = found.mine;
+      const available = mine.map((c) => ({ name: c.name, note: c.note }));
+      const refuse = (code: string, message: string) => ({
+        ok: false as const,
+        result: { ok: false as const, code, message, details: { available } },
+      });
+      connections = {
+        available,
+        async open(name) {
+          if (mine.length === 0) {
+            return refuse(`no_${spec.noun}s`, `this machine hasn't been given any ${spec.noun}s; ${ADMIN_FIX}`);
+          }
+          let pick: (typeof mine)[number] | undefined;
+          if (name === undefined || name.trim() === "") {
+            if (mine.length > 1) {
+              return refuse(`choose_${spec.noun}`, `name the ${spec.noun} to use: one of ${mine.map((c) => c.name).join(", ")}`);
+            }
+            pick = mine[0];
+          } else {
+            pick = mine.find((c) => c.name.toLowerCase() === name.trim().toLowerCase());
+            if (!pick) {
+              return refuse(`unknown_${spec.noun}`, `this machine can't use a ${spec.noun} called "${name}"; it can use ${mine.map((c) => c.name).join(", ")}`);
+            }
+          }
+          usedConnection = pick.id;
+          const value = await deps.connectionValue!(def.name, pick.id);
+          if (!value) {
+            return refuse("not_configured", `the ${spec.noun} ${pick.name} has no ${spec.valueLabel.toLowerCase()} yet; ${ADMIN_FIX}`);
+          }
+          return { ok: true, name: pick.name, value };
+        },
+      };
+    }
+
     if (rt.bucket) await rt.bucket.acquire();
 
     const logContext = {
@@ -434,6 +508,7 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
       user,
       userSecrets,
       account,
+      connections,
       now,
       log: {
         info: (m, c) =>

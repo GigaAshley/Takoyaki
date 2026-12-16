@@ -1,6 +1,12 @@
 /**
- * postgres-query — run one read-only query against the instance's Postgres
- * database and hand the rows back to the agent.
+ * postgres-query — run one read-only query against one of the Postgres
+ * databases an admin gave the agent's machine, and hand the rows back.
+ *
+ * Databases are named connections (engine/types.ts NamedConnectionsSpec):
+ * an admin names each and ticks it per machine; the agent names the one a
+ * query runs against, or lists the ones it may use. An instance that had
+ * the single POSTGRES_URL gets it as a database named after the database
+ * it points at.
  *
  * Agent side: bin/postgres-query (wrapper over fleet-service) and skill/SKILL.md,
  * both in this folder. Safety rules live in run-query.ts.
@@ -17,6 +23,7 @@
 
 import { z } from "zod";
 import {
+  CONNECTION_NAME_RE,
   defineService,
   fail,
   ok,
@@ -33,15 +40,33 @@ export const MAX_QUERY_CHARS = 100_000;
 export const INLINE_MAX_ROWS = 100;
 export const INLINE_MAX_BYTES = 64 * 1024;
 
-export const postgresQueryInput = z.strictObject({
-  query: z
-    .string()
-    .max(MAX_QUERY_CHARS, `must be at most ${MAX_QUERY_CHARS} characters`)
-    .refine((s) => s.trim().length > 0, "must not be empty"),
-});
+export const postgresQueryInput = z.union([
+  z.strictObject({
+    query: z
+      .string()
+      .max(MAX_QUERY_CHARS, `must be at most ${MAX_QUERY_CHARS} characters`)
+      .refine((s) => s.trim().length > 0, "must not be empty"),
+    /** Which database (any letter case); may be left out when the machine has only one. */
+    database: z.string().min(1).max(64).optional(),
+  }),
+  /** The databases this machine may use. */
+  z.strictObject({ databases: z.literal(true) }),
+]);
+
+/** A carried-over connection's name: the database it points at, when that makes a good name. */
+export function databaseNameOf(connectionString: string): string | null {
+  try {
+    const db = decodeURIComponent(new URL(connectionString.trim()).pathname.replace(/^\//, ""));
+    return CONNECTION_NAME_RE.test(db) ? db : null;
+  } catch {
+    return null;
+  }
+}
 
 /** What the agent gets: `rows` for small answers, `file` (a CSV) for big ones. */
 export interface PostgresAnswer {
+  /** The database it ran against. */
+  database: string;
   columns: Array<{ name: string; type: string }>;
   row_count: number;
   truncated: boolean;
@@ -60,14 +85,18 @@ export function createPostgresQueryService(
     name: "postgres-query",
     title: "Postgres database",
     description:
-      "Read-only queries against one Postgres database. Answers land on the agent's machine, so switch it on only where that data may go. Give it a login of its own: agents can see and stop other sessions using the same login.",
+      "Read-only queries against the Postgres databases you add. Answers land on the agent's machine, so give each machine only the databases whose data may go there. Give each database a login of its own: agents can see and stop other sessions using the same login.",
     input: postgresQueryInput,
-    secrets: {
-      POSTGRES_URL: {
-        label: "Connection string",
-        description:
-          "postgres://user:password@host:5432/database. Use a read-only login; superusers are refused. Encrypted unless it ends ?sslmode=disable. Add ?sslmode=verify-full to also check the server's certificate (publicly trusted certificates only).",
-      },
+    connections: {
+      noun: "database",
+      label: "Databases",
+      description:
+        "Each database an agent may query, by a short name agents use (e.g. P328). The note tells agents what it is (e.g. production, test copy). Tick each machine's databases below.",
+      valueLabel: "Connection string",
+      valueDescription:
+        "postgres://user:password@host:5432/database. Use a read-only login; superusers are refused. Encrypted unless it ends ?sslmode=disable. Add ?sslmode=verify-full to also check the server's certificate (publicly trusted certificates only).",
+      carryOverKey: "POSTGRES_URL",
+      nameFor: databaseNameOf,
     },
     settings: {
       time_limit: {
@@ -104,13 +133,18 @@ export function createPostgresQueryService(
     concurrency: 4,
 
     async handle(input, ctx) {
+      if ("databases" in input) {
+        return ok<unknown>({ databases: ctx.connections?.available ?? [] });
+      }
+      const opened = await ctx.connections!.open(input.database);
+      if (opened.ok === false) return opened.result;
       const timeLimitMs = (Number(ctx.settings.time_limit) || 30) * 1000;
       const rowCap = Number(ctx.settings.row_cap) || 10_000;
       const start = ctx.now();
       let outcome: QueryOutcome;
       try {
         outcome = await deps.runQuery({
-          connectionString: ctx.secrets.POSTGRES_URL,
+          connectionString: opened.value,
           query: input.query,
           timeLimitMs,
           rowCap,
@@ -138,7 +172,7 @@ export function createPostgresQueryService(
       }
 
       try {
-        return answer(outcome, ms, ctx);
+        return answer(outcome, ms, ctx, opened.name);
       } catch (err) {
         ctx.log.warn("answer couldn't be built", {
           errName: err instanceof Error ? err.name : "unknown",
@@ -157,9 +191,11 @@ function answer(
   outcome: Extract<QueryOutcome, { ok: true }>,
   ms: number,
   ctx: ServiceContext,
+  database: string,
 ) {
   const { columns, rows, truncated } = outcome;
   const meta: PostgresAnswer = {
+    database,
     columns,
     row_count: rows.length,
     truncated,

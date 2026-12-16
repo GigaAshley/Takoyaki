@@ -128,6 +128,9 @@ describe("adding a service is one folder", () => {
       // Shipped services acting on people's own accounts need these to start.
       resolveActingUser: async () => ({ ok: false, code: "unknown_user", message: "none" }),
       openAccount: async () => ({ ok: false, code: "not_connected", message: "none" }),
+      // ...and ones with named connections (e.g. databases), these.
+      connectionsFor: async () => ({ total: 0, mine: [] }),
+      connectionValue: async () => null,
     });
     const answered = (
       await engine.submit(

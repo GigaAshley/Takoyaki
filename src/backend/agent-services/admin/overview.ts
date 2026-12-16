@@ -8,13 +8,16 @@
  *               up;
  *   failing     the key store can't say whether a needed key is set (AWS
  *               unreachable, or refusing), or the last success-or-fault
- *               record was a fault (usage.ts);
+ *               record was a fault (usage.ts), for the service or for one
+ *               of its named connections (named in failingConnections);
  *   ready.
  */
 
 import type { ServiceDefinition } from "../engine/types.js";
 import type { InstanceKeyStore } from "./key-store.js";
-import type { ServiceHealth, UsageSummary } from "./usage.js";
+import type { ConnectionHealth, ServiceHealth, UsageSummary } from "./usage.js";
+import type { NamedConnection } from "./named-connections.js";
+import { keyNameFor } from "./named-connections.js";
 import type { MachineCredentialStatus } from "../machine-credentials/store.js";
 import type { AccountView } from "../accounts/status.js";
 
@@ -35,7 +38,7 @@ export interface OverviewDeps {
   storedSettings(service: string): Promise<Record<string, string>>;
   enabledMachines(service: string): Promise<Set<string>>;
   listAgentMachines(): Promise<AgentMachine[]>;
-  serviceHealth(service: string): Promise<ServiceHealth>;
+  serviceHealth(service: string, opts?: { connectionsApart?: boolean }): Promise<ServiceHealth>;
   usageSummary(service: string): Promise<UsageSummary>;
   /** Each machine's service credential, without values. */
   listMachineCredentialStatus(): Promise<MachineCredentialStatus[]>;
@@ -45,6 +48,33 @@ export interface OverviewDeps {
   providerAppMissing?(def: ServiceDefinition): Promise<string[]>;
   /** Connected-account services: provider app, levels and people. */
   accountView?(def: ServiceDefinition): Promise<AccountView | null>;
+  /** Services with named connections: the connections, their machines and their state. */
+  listConnections?(service: string): Promise<NamedConnection[]>;
+  connectionMachines?(service: string): Promise<Map<number, Set<string>>>;
+  connectionHealth?(service: string, ids: readonly number[]): Promise<ConnectionHealth[]>;
+}
+
+/** One named connection, as Admin → Services shows it. Never its value. */
+export interface ConnectionView {
+  id: number;
+  name: string;
+  note: string | null;
+  /** Null when the key store can't tell right now. */
+  isSet: boolean | null;
+  /** Machines it's ticked for. */
+  machineIds: string[];
+  state: "working" | "failing" | "unused";
+  lastFault: { at: string; code: string | null } | null;
+  lastUsedAt: string | null;
+}
+
+export interface ConnectionsView {
+  noun: string;
+  label: string;
+  description: string;
+  valueLabel: string;
+  valueDescription: string;
+  items: ConnectionView[];
 }
 
 export interface KeyView {
@@ -82,6 +112,8 @@ export interface ServiceSummary {
   lastUsedAt: string | null;
   machinesOn: number;
   machinesTotal: number;
+  /** Named connections whose latest use failed (e.g. "T328"). */
+  failingConnections: string[];
 }
 
 export interface MachineView {
@@ -119,6 +151,43 @@ export interface ServiceDetail extends ServiceSummary {
   };
   /** Null unless the service acts on people's own accounts (connected accounts). */
   account: AccountView | null;
+  /** Null unless the service has named connections. */
+  connections: ConnectionsView | null;
+}
+
+async function connectionsView(def: ServiceDefinition, deps: OverviewDeps): Promise<ConnectionsView | null> {
+  const spec = def.connections;
+  if (!spec || !deps.listConnections || !deps.connectionMachines || !deps.connectionHealth) return null;
+  const list = await deps.listConnections(def.name);
+  const machines = await deps.connectionMachines(def.name);
+  const health = new Map((await deps.connectionHealth(def.name, list.map((c) => c.id))).map((h) => [h.connectionId, h]));
+  let status: Awaited<ReturnType<InstanceKeyStore["status"]>> = [];
+  try {
+    status = await deps.keyStore.status(def.name, list.map((c) => keyNameFor(c.id)));
+  } catch {
+    // The key store can't say right now: shown as unknown.
+  }
+  return {
+    noun: spec.noun,
+    label: spec.label,
+    description: spec.description,
+    valueLabel: spec.valueLabel,
+    valueDescription: spec.valueDescription,
+    items: list.map((c) => {
+      const h = health.get(c.id);
+      const set = status.find((k) => k.name === keyNameFor(c.id));
+      return {
+        id: c.id,
+        name: c.name,
+        note: c.note,
+        isSet: set ? set.isSet : null,
+        machineIds: [...(machines.get(c.id) ?? [])].sort(),
+        state: h?.failing ? "failing" : h?.lastUsedAt ? "working" : "unused",
+        lastFault: h?.lastFault ?? null,
+        lastUsedAt: h?.lastUsedAt ?? null,
+      };
+    }),
+  };
 }
 
 async function keysAndSettings(def: ServiceDefinition, deps: OverviewDeps) {
@@ -173,17 +242,22 @@ export async function summarize(
   def: ServiceDefinition,
   deps: OverviewDeps,
   machines: AgentMachine[],
-): Promise<ServiceSummary & { keys: KeyView[]; settings: SettingView[]; lastFault: ServiceHealth["lastFault"] }> {
+): Promise<
+  ServiceSummary & { keys: KeyView[]; settings: SettingView[]; lastFault: ServiceHealth["lastFault"]; connections: ConnectionsView | null }
+> {
   const { keys, settings, missing, keyProblem } = await keysAndSettings(def, deps);
   if (def.account && deps.providerAppMissing) missing.push(...(await deps.providerAppMissing(def)));
   for (const name of def.uses ?? []) {
     const used = deps.services().find((s) => s.name === name);
     if (used && (await keysAndSettings(used, deps)).missing.length > 0) missing.push(used.title);
   }
-  const health = await deps.serviceHealth(def.name);
+  const health = await deps.serviceHealth(def.name, { connectionsApart: Boolean(def.connections) });
   const on = await deps.enabledMachines(def.name);
+  const connections = await connectionsView(def, deps);
+  if (connections && connections.items.length === 0) missing.push(connections.label);
+  const failingConnections = (connections?.items ?? []).filter((c) => c.state === "failing").map((c) => c.name);
   const state: ServiceState =
-    missing.length > 0 ? "not_set_up" : keyProblem || health.failing ? "failing" : "ready";
+    missing.length > 0 ? "not_set_up" : keyProblem || health.failing || failingConnections.length > 0 ? "failing" : "ready";
   return {
     name: def.name,
     title: def.title,
@@ -194,9 +268,11 @@ export async function summarize(
     lastUsedAt: health.lastUsedAt,
     machinesOn: machines.filter((m) => on.has(m.machineId)).length,
     machinesTotal: machines.length,
+    failingConnections,
     keys,
     settings,
     lastFault: health.lastFault,
+    connections,
   };
 }
 
@@ -215,6 +291,7 @@ export async function listServices(services: readonly ServiceDefinition[], deps:
       lastUsedAt: s.lastUsedAt,
       machinesOn: s.machinesOn,
       machinesTotal: s.machinesTotal,
+      failingConnections: s.failingConnections,
     });
   }
   return out;

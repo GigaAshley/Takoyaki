@@ -54,6 +54,8 @@ import { misconfiguredKeyStore } from "./choose-store.js";
 import { defaultServicesRouteDeps, registerServicesAdminRoutes, type ServicesRouteDeps } from "./routes.js";
 type ServicesRouteDepsKeyStore = ServicesRouteDeps["keyStore"];
 import { currentCredential, identifyMachine } from "../machine-credentials/store.js";
+import { carryOverSingleKey, connectionsForMachine, keyNameFor, listConnections, removeConnection } from "./named-connections.js";
+import { setKeyStore } from "./key-store.js";
 import { STT_SECRETS, STT_SETTINGS, loadSttEnv } from "../services/stt/setup.js";
 
 const DDL = `
@@ -89,7 +91,16 @@ const DDL = `
   CREATE TABLE agent_service_usage (
     id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, service TEXT NOT NULL,
     machine_id TEXT NOT NULL, host_id INTEGER NOT NULL, ok INTEGER NOT NULL,
-    code TEXT, fault INTEGER NOT NULL DEFAULT 0
+    code TEXT, fault INTEGER NOT NULL DEFAULT 0, connection_id INTEGER
+  );
+  CREATE TABLE agent_service_named_connections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, service TEXT NOT NULL, name TEXT NOT NULL, note TEXT,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT
+  );
+  CREATE UNIQUE INDEX agent_service_named_connections_name ON agent_service_named_connections (service, lower(name));
+  CREATE TABLE agent_service_named_connection_grants (
+    connection_id INTEGER NOT NULL, machine_id TEXT NOT NULL,
+    updated_at TEXT NOT NULL, updated_by TEXT, PRIMARY KEY (connection_id, machine_id)
   );
 `;
 
@@ -244,7 +255,7 @@ describe("usage records", () => {
       { at: expect.any(String), machineId: "5", code: "content_blocked", fault: false },
     ]);
     const columns = Object.keys(sqlite.prepare("SELECT * FROM agent_service_usage").get() as object);
-    expect(columns.sort()).toEqual(["at", "code", "fault", "host_id", "id", "machine_id", "ok", "service"]);
+    expect(columns.sort()).toEqual(["at", "code", "connection_id", "fault", "host_id", "id", "machine_id", "ok", "service"]);
   });
 
   it("clears records past the retention window", async () => {
@@ -619,3 +630,175 @@ describe("Admin → Services with keys in AWS Parameter Store", () => {
     expect(await databaseKeyStore.get("image-gen", "OPENAI_API_KEY")).toBeNull();
   });
 });
+
+describe("Admin → Services: named connections (databases)", () => {
+  const pg = defineService({
+    name: "pg",
+    title: "Postgres database",
+    description: "Read-only queries",
+    input: z.strictObject({}),
+    connections: {
+      noun: "database",
+      label: "Databases",
+      description: "Each database",
+      valueLabel: "Connection string",
+      valueDescription: "postgres://…",
+      carryOverKey: "POSTGRES_URL",
+      nameFor: (v) => new URL(v).pathname.slice(1) || null,
+    },
+    faultCodes: ["connection_failed"],
+    ttlMs: 1000,
+    handle: async () => ok({}),
+  });
+  let server: http.Server;
+  let base: string;
+  const resweep = vi.fn();
+
+  beforeEach(async () => {
+    setKeyStore(databaseKeyStore);
+    sqlite.prepare("INSERT INTO users (id, username) VALUES ('u-admin', 'pat')").run();
+    machine(1, "t1000");
+    machine(2, "thenasty");
+    machine(3, "joe-agents");
+    const app = express();
+    app.use(express.json());
+    const router = express.Router();
+    const requireAdmin: express.RequestHandler = (req, res, next) => {
+      if (req.header("x-test-user") !== "u-admin") return res.status(403).json({ error: "Not authorized" });
+      (req as unknown as { userId: string }).userId = "u-admin";
+      next();
+    };
+    registerServicesAdminRoutes(router, requireAdmin, { ...defaultServicesRouteDeps, services: () => [pg], resweep });
+    app.use("/users", router);
+    server = app.listen(0);
+    await new Promise<void>((r) => server.once("listening", () => r()));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/users`;
+  });
+  afterEach(async () => {
+    setKeyStore(null);
+    await new Promise<void>((r) => server.close(() => r()));
+  });
+
+  async function call(method: string, path: string, body?: unknown) {
+    const res = await fetch(`${base}${path}`, {
+      method,
+      headers: { "x-test-user": "u-admin", "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await res.text();
+    return { status: res.status, body: text ? JSON.parse(text) : null, text };
+  }
+  const detail = async () => (await call("GET", "/admin/services/pg")).body.service;
+
+  it("isn't set up until it has a database; connection strings never come back", async () => {
+    expect((await detail()).state).toBe("not_set_up");
+    expect((await detail()).missing).toContain("Databases");
+    const added = await call("POST", "/admin/services/pg/connections", { name: "P328", note: " production,  the live data ", value: "postgres://u:SECRET@h/p328" });
+    expect(added.status).toBe(200);
+    const d = await detail();
+    expect(d.state).toBe("ready");
+    expect(d.connections).toMatchObject({ noun: "database", label: "Databases", valueLabel: "Connection string" });
+    expect(d.connections.items).toEqual([
+      expect.objectContaining({ name: "P328", note: "production, the live data", isSet: true, machineIds: [], state: "unused" }),
+    ]);
+    const everything = (await call("GET", "/admin/services")).text + JSON.stringify(d);
+    expect(everything).not.toContain("SECRET");
+  });
+
+  it("refuses bad or clashing names (any letter case) and overlong notes", async () => {
+    await call("POST", "/admin/services/pg/connections", { name: "P328", value: "postgres://a" });
+    for (const name of ["p328", "has space", "-dash", "x".repeat(41), ""]) {
+      expect((await call("POST", "/admin/services/pg/connections", { name, value: "postgres://b" })).status).toBe(400);
+    }
+    expect((await call("POST", "/admin/services/pg/connections", { name: "T328", note: "n".repeat(201), value: "postgres://b" })).status).toBe(400);
+    expect((await listConnections("pg")).map((c) => c.name)).toEqual(["P328"]);
+  });
+
+  it("ticks per machine; renaming and replacing keep the ticks; removing takes it off everywhere and deletes it", async () => {
+    const id = (await call("POST", "/admin/services/pg/connections", { name: "p328", value: "postgres://old" })).body.id;
+    await call("POST", "/admin/services/pg/connections", { name: "T328", value: "postgres://t" });
+    await setEnabled("pg", "1", true, null);
+    expect((await call("PUT", `/admin/services/pg/connections/${id}/machines/1`, { on: true })).body.changed).toBe(true);
+    expect((await connectionsForMachine("pg", "1")).map((c) => c.name)).toEqual(["p328"]);
+    expect((await connectionsForMachine("pg", "2")).map((c) => c.name)).toEqual([]);
+    expect((await call("PATCH", `/admin/services/pg/connections/${id}`, { name: "P328", note: "production", value: "postgres://new" })).status).toBe(200);
+    expect(await databaseKeyStore.get("pg", keyNameFor(id))).toBe("postgres://new");
+    expect((await connectionsForMachine("pg", "1")).map((c) => [c.name, c.note])).toEqual([["P328", "production"]]);
+    expect((await call("DELETE", `/admin/services/pg/connections/${id}`)).status).toBe(200);
+    expect(await connectionsForMachine("pg", "1")).toEqual([]);
+    expect(await databaseKeyStore.get("pg", keyNameFor(id))).toBeNull();
+    expect((sqlite.prepare("SELECT COUNT(*) AS n FROM agent_service_named_connection_grants").get() as { n: number }).n).toBe(0);
+    expect((await call("PUT", `/admin/services/pg/connections/${id}/machines/1`, { on: true })).status).toBe(404);
+  });
+
+  it("a machine switched on starts with nothing ticked, unless there's only one database", async () => {
+    await call("POST", "/admin/services/pg/connections", { name: "P328", value: "postgres://p" });
+    await call("PUT", "/admin/services/pg/machines/1", { enabled: true });
+    expect((await connectionsForMachine("pg", "1")).map((c) => c.name)).toEqual(["P328"]);
+    await call("POST", "/admin/services/pg/connections", { name: "T328", value: "postgres://t" });
+    await call("PUT", "/admin/services/pg/machines/2", { enabled: true });
+    expect(await connectionsForMachine("pg", "2")).toEqual([]);
+    // Switched off, a machine loses its ticks: back on, it starts from nothing again.
+    const t = (await listConnections("pg")).find((c) => c.name === "T328")!.id;
+    await call("PUT", `/admin/services/pg/connections/${t}/machines/1`, { on: true });
+    await call("PUT", "/admin/services/pg/machines/1", { enabled: false });
+    expect(await connectionsForMachine("pg", "1")).toEqual([]);
+    await call("PUT", "/admin/services/pg/machines/1", { enabled: true });
+    expect(await connectionsForMachine("pg", "1")).toEqual([]);
+  });
+
+  it("shows each database's own state, and names the failing one on the service", async () => {
+    const p = (await call("POST", "/admin/services/pg/connections", { name: "P328", value: "postgres://p" })).body.id;
+    const t = (await call("POST", "/admin/services/pg/connections", { name: "T328", value: "postgres://t" })).body.id;
+    await recordUsage({ service: "pg", machineId: "1", hostId: 1, ok: false, code: "connection_failed", fault: true, connectionId: t });
+    await recordUsage({ service: "pg", machineId: "1", hostId: 1, ok: true, code: null, fault: false, connectionId: p });
+    const d = await detail();
+    expect(d.state).toBe("failing");
+    expect(d.failingConnections).toEqual(["T328"]);
+    expect(d.connections.items.map((c: { name: string; state: string }) => [c.name, c.state])).toEqual([
+      ["P328", "working"],
+      ["T328", "failing"],
+    ]);
+    expect(d.connections.items[1].lastFault).toMatchObject({ code: "connection_failed" });
+    const listed = (await call("GET", "/admin/services")).body.services[0];
+    expect(listed).toMatchObject({ state: "failing", failingConnections: ["T328"] });
+  });
+
+  it("carries the old single key over: named after its database, ticked where the service was on, the old key gone", async () => {
+    await databaseKeyStore.set("pg", "POSTGRES_URL", "postgres://j328:pw@jv:5328/p328?sslmode=require", null);
+    await setEnabled("pg", "1", true, null);
+    await setEnabled("pg", "3", true, null);
+    // Asked for at once (requests while the start-up one runs): one carry-over, one database.
+    await Promise.all([carryOverSingleKey(databaseKeyStore, pg), carryOverSingleKey(databaseKeyStore, pg)]);
+    const [c, ...more] = await listConnections("pg");
+    expect(more).toEqual([]);
+    expect(c.name).toBe("p328");
+    expect(await databaseKeyStore.get("pg", keyNameFor(c.id))).toBe("postgres://j328:pw@jv:5328/p328?sslmode=require");
+    expect((await connectionsForMachine("pg", "1")).map((x) => x.name)).toEqual(["p328"]);
+    expect((await connectionsForMachine("pg", "3")).map((x) => x.name)).toEqual(["p328"]);
+    expect(await connectionsForMachine("pg", "2")).toEqual([]);
+    // The old key stays until a later start finds the database already there.
+    expect(await databaseKeyStore.get("pg", "POSTGRES_URL")).not.toBeNull();
+    await carryOverSingleKey(databaseKeyStore, pg);
+    expect(await databaseKeyStore.get("pg", "POSTGRES_URL")).toBeNull();
+    expect(await listConnections("pg")).toHaveLength(1);
+  });
+
+  it("a removal the key store refuses leaves the database listed, to retry", async () => {
+    const id = (await call("POST", "/admin/services/pg/connections", { name: "P328", value: "postgres://p" })).body.id;
+    const refusing = { ...databaseKeyStore, remove: async () => { throw new Error("AccessDenied"); } };
+    await expect(removeConnection(refusing, "pg", id)).rejects.toThrow("AccessDenied");
+    expect((await listConnections("pg")).map((c) => c.name)).toEqual(["P328"]);
+  });
+
+  it("ticks only hosts the service is on for; a removed database's old failure doesn't keep the service failing", async () => {
+    const t = (await call("POST", "/admin/services/pg/connections", { name: "T328", value: "postgres://t" })).body.id;
+    expect((await call("PUT", `/admin/services/pg/connections/${t}/machines/2`, { on: true })).status).toBe(409);
+    await recordUsage({ service: "pg", machineId: "1", hostId: 1, ok: false, code: "connection_failed", fault: true, connectionId: t });
+    expect((await detail()).failingConnections).toEqual(["T328"]);
+    await call("DELETE", `/admin/services/pg/connections/${t}`);
+    await call("POST", "/admin/services/pg/connections", { name: "P328", value: "postgres://p" });
+    expect((await detail()).state).toBe("ready");
+  });
+});
+

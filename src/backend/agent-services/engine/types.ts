@@ -52,6 +52,51 @@ export interface InstanceKeySpec {
   neededWhen?: (settings: Record<string, string>) => boolean;
 }
 
+/**
+ * A service that reaches several things of one kind (e.g. databases), each
+ * an admin names and gives its own connection, ticked per machine. The
+ * engine hands the handler the ones the request's machine may use
+ * (ctx.connections); agents name the one they want.
+ */
+export interface NamedConnectionsSpec {
+  /** One of them, singular lower-case, e.g. "database". Also names the failure codes. */
+  noun: string;
+  /** The list in Admin → Services, e.g. "Databases". */
+  label: string;
+  /** One line on what they are. */
+  description: string;
+  /** The connection itself, e.g. "Connection string". */
+  valueLabel: string;
+  /** One line on what to enter. */
+  valueDescription: string;
+  /**
+   * The single key the service used to take instead (no longer in
+   * `secrets`): when it's still stored and there are no connections yet, it
+   * becomes the first one (named by `nameFor`), ticked for every machine the
+   * service is on for, and the key is removed.
+   */
+  carryOverKey?: string;
+  /** A name for a carried-over connection, from its value (e.g. the database it points at). */
+  nameFor?(value: string): string | null;
+}
+
+/** A named connection's name: letters, numbers and dashes, easy for an agent to type back exactly. */
+export const CONNECTION_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,39}$/;
+
+/** The named connections the request's machine may use. */
+export interface ConnectionsContext {
+  /** Names and notes, as agents may see them. */
+  available: ReadonlyArray<{ name: string; note: string | null }>;
+  /**
+   * The one named (any letter case), or the only one when none is named.
+   * Refused with the list when it isn't one the machine may use, when none
+   * is named and there are several, or when the machine has none.
+   */
+  open(
+    name: string | undefined,
+  ): Promise<{ ok: true; name: string; value: string } | { ok: false; result: ServiceResult<never> }>;
+}
+
 /** One choice an admin makes for a service, e.g. which provider it uses. */
 export interface ServiceSettingSpec {
   label: string;
@@ -189,6 +234,8 @@ export interface ServiceContext {
   userSecrets: Record<string, string>;
   /** `user`'s connected account, for services that declare `account`. */
   account?: ConnectedAccount;
+  /** For services that declare `connections`. */
+  connections?: ConnectionsContext;
   log: ServiceLogger;
   now(): number;
 }
@@ -268,6 +315,11 @@ export interface ServiceDefinition<
    * The handler checks the level an action needs with ctx.account.require().
    */
   account?: AccountSpec;
+  /**
+   * Named connections an admin adds and ticks per machine (e.g. databases).
+   * The engine answers `not_configured` while there are none at all.
+   */
+  connections?: NamedConnectionsSpec;
   /**
    * How long a request stays worth answering, measured from the envelope's
    * `requested_at`. Requests dequeued after this get `expired`. Keep it at or
