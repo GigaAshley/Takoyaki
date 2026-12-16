@@ -622,6 +622,7 @@ export function AppShell({
   // Seeded from this page's saved state (not the initial state, which is
   // forced closed on a narrow load) so widening the window restores it.
   const sidebarOpenBeforeMobile = useRef(readSidebarOpenPref());
+  const wasMobileRef = useRef<boolean | null>(null);
   useEffect(() => {
     // Plan 06-03: gate this legacy narrow-window sidebar auto-close effect
     // on `!isTouchDevice`. On touchscreens the sidebar IS the list screen
@@ -630,8 +631,12 @@ export function AppShell({
     // a narrow desktop window (mouse-based, `pointer: fine`) transitioning
     // through the isMobile width breakpoint.
     if (isTouchDevice) return;
+    const wasMobile = wasMobileRef.current;
+    wasMobileRef.current = isMobile;
     if (isMobile) {
-      sidebarOpenBeforeMobile.current = sidebarOpen;
+      // Only a desktop → narrow change captures the live state; a narrow
+      // load keeps the saved one (its initial state is forced closed).
+      if (wasMobile === false) sidebarOpenBeforeMobile.current = sidebarOpen;
       setSidebarOpen(false);
     } else {
       setSidebarOpen(sidebarOpenBeforeMobile.current);

@@ -21,6 +21,7 @@ import type { FontSizeId } from "@/types/ui-types";
 import { useServiceWorker } from "@/hooks/use-service-worker";
 import { useTranslation } from "react-i18next";
 import { snapshotPendingTab } from "@/lib/tab-url";
+import { clearInheritedSidebarState } from "@/shell/sidebar-open-pref";
 import { initConsoleForwarder } from "@/lib/console-forwarder";
 import { startDiagEmitter } from "@/lib/diag-emitter";
 import { startFreezeDiag } from "@/lib/freeze-diag";
@@ -81,6 +82,7 @@ installScrollbarReveal();
 // several branches that would otherwise strip the query string before
 // AppShell mounts.
 snapshotPendingTab();
+clearInheritedSidebarState();
 console.info(`[pwa] snapshot-tab-restore result=no-pending`);
 
 const AppShell = lazy(() =>

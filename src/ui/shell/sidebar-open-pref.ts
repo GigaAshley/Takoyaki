@@ -7,6 +7,21 @@
 
 const STORAGE_KEY = "skynet_sidebarOpen";
 
+// Open/Move-to-new-window opens without `noopener`, so the child inherits the
+// opener's sessionStorage; its URL carries `only=1`. Start that window fresh
+// (same guard as the conversation store's active set). Called from main.tsx
+// at startup, beside snapshotPendingTab, before anything rewrites the URL.
+export function clearInheritedSidebarState(): void {
+  try {
+    const hash = window.location.hash.replace(/^#/, "");
+    if (new URLSearchParams(hash).get("only") === "1") {
+      sessionStorage.removeItem(STORAGE_KEY);
+    }
+  } catch {
+    // No window/storage — nothing inherited to clear.
+  }
+}
+
 /** This page's last state; open when nothing (or something unreadable) is saved. */
 export function readSidebarOpenPref(): boolean {
   try {
