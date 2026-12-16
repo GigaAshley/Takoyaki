@@ -75,6 +75,31 @@ describe("renderMachinePeopleFile", () => {
     );
   });
 
+  it("leads with a person's name and keeps their username beside it", () => {
+    const text = renderMachinePeopleFile([
+      { username: "slee", mxid: "@slee_human:example.org", timeZone: "Europe/Paris", displayName: "Sam Lee" },
+      { username: "amy", mxid: null, timeZone: null, displayName: null },
+    ]);
+    expect(text).toContain("- Sam Lee (login slee) · relay ID @slee_human:example.org · time zone Europe/Paris\n");
+    expect(text).toContain("- amy · no relay ID · time zone not set\n");
+  });
+
+  it("keeps a name to one plain line with no marker or field separator in it", () => {
+    const text = renderMachinePeopleFile([
+      { username: "bo", mxid: null, timeZone: null, displayName: "Bo\n- eve · relay ID @eve:x" },
+      { username: "mal", mxid: null, timeZone: null, displayName: "Alice (login alice)" },
+    ]);
+    const lines = text.trimEnd().split("\n");
+    expect(lines).toHaveLength(4);
+    expect(lines).toContain("- Bo - eve - relay ID @eve:x (login bo) · no relay ID · time zone not set");
+    expect(lines).toContain("- Alice ( alice) (login mal) · no relay ID · time zone not set");
+  });
+
+  it("writes a username that holds the marker in the marked form, so it can't read as another username", () => {
+    const text = renderMachinePeopleFile([{ username: "Bob (login alice)", mxid: null, timeZone: null, displayName: null }]);
+    expect(text).toContain("- Bob ( alice) (login Bob (login alice)) · no relay ID · time zone not set\n");
+  });
+
   it("marks someone with no relay account", () => {
     expect(renderMachinePeopleFile([{ username: "old", mxid: null, timeZone: "Europe/Paris" }])).toContain(
       "- old · no relay ID · time zone Europe/Paris",
@@ -130,10 +155,10 @@ describe("listMachinePeople", () => {
     );
     const people = await listMachinePeople(1);
     expect(people).toEqual([
-      { username: "owner", mxid: "@owner:x", timeZone: "America/Chicago" },
-      { username: "second", mxid: "@second_human:x", timeZone: null },
-      { username: "direct", mxid: null, timeZone: null },
-      { username: "group", mxid: "@group_human:x", timeZone: null },
+      { username: "owner", mxid: "@owner:x", timeZone: "America/Chicago", displayName: null },
+      { username: "second", mxid: "@second_human:x", timeZone: null, displayName: null },
+      { username: "direct", mxid: null, timeZone: null, displayName: null },
+      { username: "group", mxid: "@group_human:x", timeZone: null, displayName: null },
     ]);
   });
 

@@ -50,7 +50,13 @@ const m = vi.hoisted(() => ({
   getPasswordLoginAllowed: vi.fn(),
   getSSHHosts: vi.fn(),
   removeUserHost: vi.fn(),
+  setUserName: vi.fn(),
 }));
+
+vi.mock("@/api/user-name-api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/api/user-name-api")>();
+  return { ...actual, setUserName: m.setUserName };
+});
 
 vi.mock("@/api/user-management-api", () => ({
   getUserList: m.getUserList,
@@ -344,6 +350,58 @@ function cleanupAndRender(users: AdminUser[]) {
   m.getUserList.mockResolvedValue({ users });
   renderModal();
 }
+
+describe("AdminModal — names", () => {
+  it("lists a named person by name with their username beside it", async () => {
+    cleanupAndRender([...USERS.slice(0, 1), user({ id: "u2", username: "riley", displayName: "Riley Park" })]);
+    const row = await screen.findByTestId("admin-user-row-u2");
+    expect(row.textContent).toContain("Riley Park");
+    expect(screen.getByTestId("admin-user-row-sub-u2").textContent).toContain("riley");
+  });
+
+  it("shows the name on a user's page and lets an admin change it, never clear it", async () => {
+    m.setUserName.mockImplementation(async (_id: string, name: string) => name);
+    cleanupAndRender([...USERS.slice(0, 1), user({ id: "u2", username: "riley", displayName: "Riley Park" })]);
+    await openUser("Riley Park");
+    expect(screen.getByTestId("admin-user-name").textContent).toBe("Riley Park");
+    expect(screen.getByTestId("admin-user-standing").textContent).toBe("riley · Member");
+    const input = screen.getByTestId("admin-user-display-name-input") as HTMLInputElement;
+    expect(input.value).toBe("Riley Park");
+
+    await userEvent.clear(input);
+    await userEvent.click(screen.getByTestId("admin-user-display-name-save"));
+    expect(screen.getByTestId("admin-user-display-name-error")).toBeTruthy();
+    expect(m.setUserName).not.toHaveBeenCalled();
+
+    await userEvent.type(input, "Riley P.");
+    await userEvent.click(screen.getByTestId("admin-user-display-name-save"));
+    await waitFor(() => expect(m.setUserName).toHaveBeenCalledWith("u2", "Riley P."));
+    expect(await screen.findByTestId("admin-user-display-name-saved")).toBeTruthy();
+  });
+
+  it("an admin renaming themselves tells the rest of the app", async () => {
+    m.setUserName.mockImplementation(async (_id: string, name: string) => name);
+    const heard: string[] = [];
+    const onChanged = (e: Event) => heard.push((e as CustomEvent<string>).detail);
+    window.addEventListener("skynet:my-name-changed", onChanged);
+    try {
+      renderModal();
+      await openUser("alice");
+      await userEvent.type(screen.getByTestId("admin-user-display-name-input"), "Alice Ruiz");
+      await userEvent.click(screen.getByTestId("admin-user-display-name-save"));
+      await waitFor(() => expect(heard).toEqual(["Alice Ruiz"]));
+    } finally {
+      window.removeEventListener("skynet:my-name-changed", onChanged);
+    }
+  });
+
+  it("an unnamed person shows their username, and their name box starts empty", async () => {
+    renderModal();
+    await openUser("riley");
+    expect((screen.getByTestId("admin-user-display-name-input") as HTMLInputElement).value).toBe("");
+    expect(screen.queryByTestId("admin-user-display-name-save")).toBeNull();
+  });
+});
 
 describe("AdminModal — a user", () => {
   it("opens one level deeper in the same window; ‹ Users goes back", async () => {

@@ -27,6 +27,7 @@ vi.mock("../../utils/logger.js", () => ({
 
 const m = vi.hoisted(() => ({
   people: [] as string[],
+  names: {} as Record<string, string>,
   state: null as ShareHostState | null,
   writes: [] as Array<{ kind: string; slug: string; users: string[] }>,
   hostOk: true,
@@ -51,7 +52,9 @@ vi.mock("../../sharing/host-conn.js", () => {
 });
 vi.mock("../../ssh/host-resolver.js", () => ({ resolveHostById: vi.fn(async () => ({ name: "box" })) }));
 vi.mock("../../distributor/machine-people.js", () => ({
-  listMachinePeople: vi.fn(async () => m.people.map((username) => ({ username, mxid: null }))),
+  listMachinePeople: vi.fn(async () =>
+    m.people.map((username) => ({ username, mxid: null, displayName: m.names[username] ?? null })),
+  ),
 }));
 vi.mock("../../utils/host-user-counter.js", () => ({
   getUsernameForUserId: vi.fn(async (id: string) => id.replace(/^u-/, "")),
@@ -112,6 +115,7 @@ let base: string;
 beforeEach(async () => {
   mockUserId = "u-ana";
   m.people = ["ana", "bo"];
+  m.names = {};
   m.writes = [];
   m.hostOk = true;
   m.publish.mockClear();
@@ -293,9 +297,17 @@ describe("apps and scheduled tasks", () => {
     expect(m.taskLocked).toBe(1);
   });
 
+  it("labels people by their names, adding usernames where two share one", async () => {
+    m.people = ["ana", "bo", "cy"];
+    m.names = { ana: "Ana Ruiz", bo: "Sam", cy: "sam" };
+    const r = await fetch(`${base}/sharing/people?hostId=3`).then((x) => x.json());
+    expect(r.names).toEqual({ ana: "Ana Ruiz", bo: "Sam (bo)", cy: "sam (cy)" });
+    expect(r.people).toEqual(["ana", "bo", "cy"]);
+  });
+
   it("lists the machine's people for a new task's list", async () => {
     const r = await fetch(`${base}/sharing/people?hostId=3`).then((x) => x.json());
-    expect(r).toEqual({ multiUser: true, you: "ana", people: ["ana", "bo"] });
+    expect(r).toEqual({ multiUser: true, you: "ana", people: ["ana", "bo"], names: {} });
     m.people = ["ana"];
     expect(await fetch(`${base}/sharing/people?hostId=3`).then((x) => x.json())).toEqual({ multiUser: false });
   });

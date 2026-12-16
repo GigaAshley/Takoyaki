@@ -23,7 +23,7 @@ let database: ReturnType<typeof drizzle<typeof schema>>;
 beforeEach(() => {
   sqlite = new Database(":memory:");
   sqlite.exec(`
-    CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL, mxid TEXT, time_zone TEXT);
+    CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL, mxid TEXT, time_zone TEXT, display_name TEXT);
     CREATE TABLE ssh_data (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, ip TEXT NOT NULL, port INTEGER NOT NULL, username TEXT NOT NULL, machine_id INTEGER);
     CREATE TABLE host_access (id INTEGER PRIMARY KEY, host_id INTEGER NOT NULL, user_id TEXT, role_id INTEGER, expires_at TEXT);
     CREATE TABLE user_roles (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, role_id INTEGER NOT NULL);

@@ -1968,6 +1968,14 @@ if (process.env.VITEST !== "true") {
       await startAgentServices();
     }
 
+    // People's relay display names follow their names; a name saved while
+    // the relay was down reaches it here. Delayed so the relay homeserver has
+    // come up; never blocks boot.
+    {
+      const { reconcileRelayDisplayNames } = await import("./utils/person-name.js");
+      setTimeout(() => void reconcileRelayDisplayNames(), 60_000).unref();
+    }
+
     // Initialize log level from database settings
     const { getDb: getDbForSettings } = await import("./database/db/index.js");
     const settingsDb = getDbForSettings();

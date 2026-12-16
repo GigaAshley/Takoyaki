@@ -564,11 +564,14 @@ WRAPPER_RE = re.compile(r"</?pasted_content[^>]*>")
 RELAY_RE = re.compile(r"\[room (\S+)\] \[(@[^\]\s]+)\]")
 WAKEUP_RE = re.compile(r"⏰ \[scheduled: (.+?) @ ")
 SENSOR_RE = re.compile(r"📡 \[sensor(?: broken| tripped)?: (.+?) @ ")
-PERSON_RE = re.compile(r"^- (\S+) · relay ID (@\S+)", re.M)
+# `- <username> · relay ID @…`, or `- <name> (login <username>) · relay ID @…`
+# for a person with a name — the app never writes the marker inside a name,
+# so the username follows the first `(login `.
+PERSON_RE = re.compile(r"^- (?:.*? \(login (\S+)\)|(\S+)) · relay ID (@\S+)", re.M)
 
 
 def people_by_mxid():
-    return {mxid: user for user, mxid in PERSON_RE.findall(read_text(PEOPLE) or "")}
+    return {mxid: login or user for login, user, mxid in PERSON_RE.findall(read_text(PEOPLE) or "")}
 
 
 def classify_event(summary, event):

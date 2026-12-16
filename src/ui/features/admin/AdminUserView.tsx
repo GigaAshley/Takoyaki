@@ -18,6 +18,8 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { announceMyNameChanged, personLabel, setUserName } from "@/api/user-name-api";
+import { PersonNameGroup } from "@/features/pretty-view/PersonNameGroup";
 import {
   KitAvatar,
   KitBanner,
@@ -107,17 +109,36 @@ export function AdminUserView({
     <div data-testid="admin-user-view">
       <AdminBack label="Users" onBack={onBack} testId="admin-user-back" />
       <div className="flex flex-col items-center text-center gap-1 pt-1 pb-6">
-        <KitAvatar src={userAvatarUrl(user.id, user.avatarPath)} fallback={userInitial(user.username)} size={84} />
+        <KitAvatar
+          src={userAvatarUrl(user.id, user.avatarPath)}
+          fallback={userInitial(personLabel(user.username, user.displayName))}
+          size={84}
+        />
         <h2 className="m-0 mt-2 text-[22px] font-bold tracking-[-0.02em] text-[var(--k-t1)]" data-testid="admin-user-name">
-          {user.username}
+          {personLabel(user.username, user.displayName)}
         </h2>
         <p className="m-0 text-[13.5px] text-[var(--k-t2)]" data-testid="admin-user-standing">
-          {[user.isAdmin ? "Administrator" : "Member", isSelf ? "You" : null, oidcInUse && user.isOidc ? "Signs in with OIDC" : null]
+          {[
+            user.displayName?.trim() ? user.username : null,
+            user.isAdmin ? "Administrator" : "Member",
+            isSelf ? "You" : null,
+            oidcInUse && user.isOidc ? "Signs in with OIDC" : null,
+          ]
             .filter(Boolean)
             .join(" · ")}
         </p>
       </div>
       <div className="flex flex-col gap-5">
+        <PersonNameGroup
+          displayName={user.displayName ?? null}
+          onSave={(name) => setUserName(user.id, name)}
+          onSaved={(name) => {
+            if (isSelf) announceMyNameChanged(name);
+            void onUserChanged();
+          }}
+          hint="Shown in place of their username across the app and to agents. They still sign in with their username."
+          testIdPrefix="admin-user-display-name"
+        />
         <AccessGroup user={user} isSelf={isSelf} onUserChanged={onUserChanged} />
         <PhoneGroup user={user} onUserChanged={onUserChanged} onDirtyChange={setPhoneDirty} />
         <SessionsGroup user={user} isSelf={isSelf} />

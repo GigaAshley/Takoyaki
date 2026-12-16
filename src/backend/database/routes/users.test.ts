@@ -651,6 +651,7 @@ function bootstrapDb(): void {
       totp_backup_codes TEXT,
       mxid TEXT,
       avatar_path TEXT,
+      display_name TEXT,
       queue_slots INTEGER NOT NULL DEFAULT 5
     )
   `);
@@ -828,7 +829,7 @@ describe("POST /users/create (Phase 85 — multipart with mandatory avatar)", ()
   it("POST /users/create — happy path (multipart with valid avatar) creates user + file", async () => {
     const res = await multipartRequestMixed(server, {
       path: "/users/create",
-      textFields: { username: "user", password: "s3cret123" },
+      textFields: { username: "user", password: "s3cret123", name: "Sam Lee" },
       file: {
         fieldName: "avatar",
         filename: "avatar.png",
@@ -924,7 +925,7 @@ describe("POST /users/create (Phase 85 — multipart with mandatory avatar)", ()
 
     const res = await multipartRequestMixed(server, {
       path: "/users/create",
-      textFields: { username: "user", password: "s3cret123" },
+      textFields: { username: "user", password: "s3cret123", name: "Sam Lee" },
       file: {
         fieldName: "avatar",
         filename: "big.png",
@@ -951,7 +952,7 @@ describe("POST /users/create (Phase 85 — multipart with mandatory avatar)", ()
   it("POST /users/create — image/gif returns 400 with mime error", async () => {
     const res = await multipartRequestMixed(server, {
       path: "/users/create",
-      textFields: { username: "user", password: "s3cret123" },
+      textFields: { username: "user", password: "s3cret123", name: "Sam Lee" },
       file: {
         fieldName: "avatar",
         filename: "anim.gif",
@@ -981,7 +982,7 @@ describe("POST /users/create (Phase 85 — multipart with mandatory avatar)", ()
 
     const res = await multipartRequestMixed(server, {
       path: "/users/create",
-      textFields: { username: "user", password: "s3cret123" },
+      textFields: { username: "user", password: "s3cret123", name: "Sam Lee" },
       file: {
         fieldName: "avatar",
         filename: "avatar.png",
@@ -1007,7 +1008,7 @@ describe("POST /users/create (Phase 85 — multipart with mandatory avatar)", ()
   it("POST /users/create — happy path invokes DatabaseSaveTrigger.forceSave with correct label", async () => {
     const res = await multipartRequestMixed(server, {
       path: "/users/create",
-      textFields: { username: "user", password: "s3cret123" },
+      textFields: { username: "user", password: "s3cret123", name: "Sam Lee" },
       file: {
         fieldName: "avatar",
         filename: "avatar.png",
@@ -1033,7 +1034,7 @@ describe("POST /users/create (Phase 85 — multipart with mandatory avatar)", ()
 
     const res = await multipartRequestMixed(server, {
       path: "/users/create",
-      textFields: { username: "user", password: "s3cret123" },
+      textFields: { username: "user", password: "s3cret123", name: "Sam Lee" },
       file: {
         fieldName: "avatar",
         filename: "avatar.png",
@@ -1066,7 +1067,7 @@ describe("POST /users/create (Phase 85 — multipart with mandatory avatar)", ()
   async function createAs(username: string) {
     return multipartRequestMixed(server, {
       path: "/users/create",
-      textFields: { username, password: "s3cret123" },
+      textFields: { username, password: "s3cret123", name: "Sam Lee" },
       file: {
         fieldName: "avatar",
         filename: "avatar.png",
@@ -1116,7 +1117,7 @@ describe("POST /users/create (Phase 85 — multipart with mandatory avatar)", ()
   it("POST /users/create — refuses a password shorter than 6 characters", async () => {
     const res = await multipartRequestMixed(server, {
       path: "/users/create",
-      textFields: { username: "first", password: "short" },
+      textFields: { username: "first", password: "short", name: "Sam Lee" },
       file: {
         fieldName: "avatar",
         filename: "avatar.png",
@@ -1149,7 +1150,7 @@ describe("POST /users/create (Phase 85 — multipart with mandatory avatar)", ()
   it("POST /users/create — (88-03-B) mint-success: createOrUpdateUser called once and mxid stored in users row", async () => {
     const res = await multipartRequestMixed(server, {
       path: "/users/create",
-      textFields: { username: "user", password: "s3cret123" },
+      textFields: { username: "user", password: "s3cret123", name: "Sam Lee" },
       file: {
         fieldName: "avatar",
         filename: "avatar.png",
@@ -1176,6 +1177,38 @@ describe("POST /users/create (Phase 85 — multipart with mandatory avatar)", ()
     expect(mockDeactivateUser).not.toHaveBeenCalled();
   });
 
+  it("POST /users/create — the person's name is stored and becomes their relay display name", async () => {
+    const res = await multipartRequestMixed(server, {
+      path: "/users/create",
+      textFields: { username: "user", password: "s3cret123", name: "  Sam   Lee " },
+      file: { fieldName: "avatar", filename: "avatar.png", contentType: "image/png", bytes: MINIMAL_PNG_BYTES },
+    });
+    expect(res.status).toBe(200);
+    expect(mockCreateOrUpdateUser.mock.calls[0][2]).toBe("Sam Lee");
+    const row = sqliteDb.prepare("SELECT display_name FROM users WHERE username = 'user'").get() as {
+      display_name: string | null;
+    };
+    expect(row.display_name).toBe("Sam Lee");
+  });
+
+  it("POST /users/create — refuses an account without a name, with no side effects", async () => {
+    for (const textFields of [
+      { username: "user", password: "s3cret123" },
+      { username: "user", password: "s3cret123", name: "   " },
+    ]) {
+      const res = await multipartRequestMixed(server, {
+        path: "/users/create",
+        textFields,
+        file: { fieldName: "avatar", filename: "avatar.png", contentType: "image/png", bytes: MINIMAL_PNG_BYTES },
+      });
+      expect(res.status).toBe(400);
+      expect((res.body as { error: string }).error).toBe("A name is required (up to 100 characters)");
+    }
+    expect(mockCreateOrUpdateUser).not.toHaveBeenCalled();
+    const count = sqliteDb.prepare("SELECT COUNT(*) as c FROM users").get() as { c: number };
+    expect(count.c).toBe(0);
+  });
+
   // -------------------------------------------------------------------------
   // Test C (88-03): mint-failure refuses create with zero side effects (D-04)
   // -------------------------------------------------------------------------
@@ -1190,7 +1223,7 @@ describe("POST /users/create (Phase 85 — multipart with mandatory avatar)", ()
 
     const res = await multipartRequestMixed(server, {
       path: "/users/create",
-      textFields: { username: "user", password: "s3cret123" },
+      textFields: { username: "user", password: "s3cret123", name: "Sam Lee" },
       file: {
         fieldName: "avatar",
         filename: "avatar.png",
@@ -1227,7 +1260,7 @@ describe("POST /users/create (Phase 85 — multipart with mandatory avatar)", ()
 
     const res = await multipartRequestMixed(server, {
       path: "/users/create",
-      textFields: { username: "user", password: "s3cret123" },
+      textFields: { username: "user", password: "s3cret123", name: "Sam Lee" },
       file: {
         fieldName: "avatar",
         filename: "avatar.png",
@@ -1263,7 +1296,7 @@ describe("POST /users/create (Phase 85 — multipart with mandatory avatar)", ()
 
     const res = await multipartRequestMixed(server, {
       path: "/users/create",
-      textFields: { username: "user", password: "s3cret123" },
+      textFields: { username: "user", password: "s3cret123", name: "Sam Lee" },
       file: {
         fieldName: "avatar",
         filename: "avatar.png",
@@ -1290,7 +1323,7 @@ describe("POST /users/create (Phase 85 — multipart with mandatory avatar)", ()
     // Leave default happy-path mocks in place.
     const res = await multipartRequestMixed(server, {
       path: "/users/create",
-      textFields: { username: "user", password: "s3cret123" },
+      textFields: { username: "user", password: "s3cret123", name: "Sam Lee" },
       file: {
         fieldName: "avatar",
         filename: "avatar.png",
@@ -1315,7 +1348,7 @@ describe("POST /users/create (Phase 85 — multipart with mandatory avatar)", ()
 
     const res = await multipartRequestMixed(server, {
       path: "/users/create",
-      textFields: { username: "user", password: "s3cret123" },
+      textFields: { username: "user", password: "s3cret123", name: "Sam Lee" },
       file: {
         fieldName: "avatar",
         filename: "avatar.png",
@@ -1341,7 +1374,7 @@ describe("POST /users/create (Phase 85 — multipart with mandatory avatar)", ()
 
     const res = await multipartRequestMixed(server, {
       path: "/users/create",
-      textFields: { username: "user", password: "s3cret123" },
+      textFields: { username: "user", password: "s3cret123", name: "Sam Lee" },
       file: {
         fieldName: "avatar",
         filename: "avatar.png",

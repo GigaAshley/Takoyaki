@@ -3745,6 +3745,30 @@ describe("PrettyConversationsPanel: header strip + footer manage buttons", () =>
     expect(gear.getAttribute("title")).toBe("Preferences");
   });
 
+  it("Test 2b: the footer shows the person's name, or their username without one", () => {
+    const { container, rerender } = render(
+      <PrettyConversationsPanel
+        variant="desktop"
+        onNewConversation={vi.fn()}
+        onDeactivateRow={() => {}}
+        username="robin"
+        displayName="Robin Hart"
+      />,
+    );
+    expect(container.querySelector('[data-testid="pv-footer-username"]')!.textContent).toBe("Robin Hart");
+    expect(container.querySelector('[data-testid="pv-footer-initials"]')!.textContent).toBe("R");
+    rerender(
+      <PrettyConversationsPanel
+        variant="desktop"
+        onNewConversation={vi.fn()}
+        onDeactivateRow={() => {}}
+        username="robin"
+        displayName={null}
+      />,
+    );
+    expect(container.querySelector('[data-testid="pv-footer-username"]')!.textContent).toBe("robin");
+  });
+
   it("Test 3: footer Skills button opens the Skills editor", async () => {
     const { container } = renderPanel();
     const btn = container.querySelector('[data-testid="pv-footer-skills-button"]') as HTMLButtonElement;

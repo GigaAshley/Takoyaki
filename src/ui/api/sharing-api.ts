@@ -28,6 +28,8 @@ export type ShareState =
       you: string;
       /** Everyone with access to the machine. */
       people: string[];
+      /** username → how to show them (their name); absent = show the username. */
+      names?: Record<string, string>;
       /** The thing's own list; null = it has none. */
       users: string[] | null;
       /** Who shows ticked: its own list, or who can see it without one. */
@@ -50,6 +52,8 @@ export interface SharePlanSummary {
   keptHidden: number;
   disappearing: string[];
   disappearingHidden: number;
+  /** username → how to show them (their name); absent = show the username. */
+  names?: Record<string, string>;
 }
 
 export interface ShareTarget {
@@ -66,7 +70,9 @@ export interface ShareChange {
   shareRolesFor?: string[];
 }
 
-export type MachinePeople = { multiUser: false } | { multiUser: true; you: string; people: string[] };
+export type MachinePeople =
+  | { multiUser: false }
+  | { multiUser: true; you: string; people: string[]; names?: Record<string, string> };
 
 export async function getMachinePeople(hostId: number): Promise<MachinePeople> {
   try {

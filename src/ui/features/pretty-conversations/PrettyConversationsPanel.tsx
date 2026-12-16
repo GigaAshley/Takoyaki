@@ -610,6 +610,8 @@ export function PrettyConversationsPanel({
   userId = "",
   avatarPath = null,
   onAvatarChanged,
+  displayName = null,
+  onDisplayNameChanged,
   userPrefs,
   onUserPrefsChanged,
 }: {
@@ -756,6 +758,10 @@ export function PrettyConversationsPanel({
    * a page refresh.
    */
   onAvatarChanged?: (path: string | null) => void;
+  /** The person's own name; the footer shows it, else the username. */
+  displayName?: string | null;
+  /** Called with the new name after the account card saves one. */
+  onDisplayNameChanged?: (name: string) => void;
   /**
    * Phase 137 D-14: current user preferences from AppShell.
    * Threaded into PreferencesModal → PreferencesVoicePane as initial value.
@@ -4292,7 +4298,7 @@ export function PrettyConversationsPanel({
             // Spread-index the first character so astral/emoji-first
             // usernames get a full code point in the circle, not a lone
             // UTF-16 surrogate half.
-            const name = username?.trim();
+            const name = displayName?.trim() || username?.trim();
             if (!name) return null;
             const initial = [...name][0]?.toUpperCase() ?? "";
             return (
@@ -4438,6 +4444,8 @@ export function PrettyConversationsPanel({
         userPrefs={userPrefs ?? {}}
         onUserPrefsChanged={onUserPrefsChanged}
         username={username}
+        displayName={displayName}
+        onDisplayNameChanged={onDisplayNameChanged ?? (() => {})}
         isAdmin={isAdmin}
         hostTree={hostTree ?? null}
         defaultHostId={null}

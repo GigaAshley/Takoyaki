@@ -8,6 +8,8 @@ import { authApi, handleApiError } from "@/main-axios";
 export interface AdminUser {
   id: string;
   username: string;
+  /** The person's own name; null = not set (the username shows). */
+  displayName?: string | null;
   isAdmin: boolean;
   isOidc: boolean;
   totpEnabled: boolean;

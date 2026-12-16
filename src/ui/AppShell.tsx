@@ -169,6 +169,7 @@ import { onScreenConversationIds, useSeenTracker, type SeenTarget } from "@/stat
 import { RELAY_ROOM_ATTENTION_HOST } from "@/state/attention-store";
 import { askFirstAnsweringHost } from "@/lib/ask-first-answering-host";
 import { readMeCache, writeMeCache } from "@/state/me-cache";
+import { MY_NAME_CHANGED_EVENT } from "@/api/user-name-api";
 // Cold-boot paint hint for the host tree — seeds hostsFlat so
 // projectForRow() resolves identity carriers on first render and
 // sidebar project sections + RDP rows paint immediately. See module
@@ -500,6 +501,14 @@ export function AppShell({
   // isAdmin) from the prop (passed from the Auth wrapper at mount time) —
   // renamed rather than merged to avoid touching the outer prop shape.
   const [meUsername, setMeUsername] = useState<string | null>(() => cachedMe?.username ?? null);
+  // The person's own name from /users/me (null = not set; the footer shows
+  // the username). Live-synced when the account card saves a new one.
+  const [meDisplayName, setMeDisplayName] = useState<string | null>(() => cachedMe?.displayName ?? null);
+  useEffect(() => {
+    const onChanged = (e: Event) => setMeDisplayName((e as CustomEvent<string>).detail);
+    window.addEventListener(MY_NAME_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(MY_NAME_CHANGED_EVENT, onChanged);
+  }, []);
   // Phase 137 D-30: userId from /users/me, threaded to PrettyConversationsPanel →
   // PreferencesModal → PreferencesAccountPane for avatar PUT/DELETE endpoints.
   const [meUserId, setMeUserId] = useState<string | null>(() => cachedMe?.userId ?? null);
@@ -656,6 +665,7 @@ export function AppShell({
         setIsAdmin(info.is_admin);
         setAdminKnown(true);
         setMeUsername(info.username || null);
+        setMeDisplayName(info.displayName ?? null);
         setMeUserId(info.userId ?? null);           // Phase 137 D-30
         setMeAvatarPath(info.avatarPath ?? null);   // Phase 137 D-30
       })
@@ -672,8 +682,8 @@ export function AppShell({
   // when the picture changes in Preferences) for the next first paint.
   useEffect(() => {
     if (!adminKnown || meUsername === null) return;
-    writeMeCache({ username: meUsername, userId: meUserId, avatarPath: meAvatarPath, isAdmin });
-  }, [adminKnown, meUsername, meUserId, meAvatarPath, isAdmin]);
+    writeMeCache({ username: meUsername, userId: meUserId, avatarPath: meAvatarPath, isAdmin, displayName: meDisplayName });
+  }, [adminKnown, meUsername, meUserId, meAvatarPath, isAdmin, meDisplayName]);
 
   // Phase 126 Plan 02 (D-18): install first-gesture AudioContext unlock so
   // playTink() from mounted PrettyView instances fires post-user-interaction.
@@ -4585,6 +4595,8 @@ export function AppShell({
           userId={meUserId ?? ""}
           avatarPath={meAvatarPath}
           onAvatarChanged={setMeAvatarPath}
+          displayName={meDisplayName}
+          onDisplayNameChanged={setMeDisplayName}
           // Phase 137 D-14: userPrefs threaded so PreferencesModal can forward
           // the current fallbackVoice to PreferencesVoicePane as initial value.
           userPrefs={userPrefs}

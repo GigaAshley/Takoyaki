@@ -9,6 +9,7 @@
 
 import { useMemo } from "react";
 import type { AdminUser } from "@/api/user-management-api";
+import { personLabel } from "@/api/user-name-api";
 import {
   KitAvatar,
   KitBanner,
@@ -47,10 +48,14 @@ export function AdminUsersPane({
     const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const sorted = [...(users ?? [])]
       .filter((u) => {
-        const hay = `${u.username} ${u.mxid ?? ""}`.toLowerCase();
+        const hay = `${u.displayName ?? ""} ${u.username} ${u.mxid ?? ""}`.toLowerCase();
         return words.every((w) => hay.includes(w));
       })
-      .sort((a, b) => a.username.localeCompare(b.username, undefined, { sensitivity: "base" }));
+      .sort((a, b) =>
+        personLabel(a.username, a.displayName).localeCompare(personLabel(b.username, b.displayName), undefined, {
+          sensitivity: "base",
+        }),
+      );
     return [
       { title: "Admins", rows: sorted.filter((u) => u.isAdmin) },
       { title: "Members", rows: sorted.filter((u) => !u.isAdmin) },
@@ -86,9 +91,23 @@ export function AdminUsersPane({
             <KitSettingsRow
               key={u.id}
               data-testid={`admin-user-row-${u.id}`}
-              leading={<KitAvatar src={userAvatarUrl(u.id, u.avatarPath)} fallback={userInitial(u.username)} size={34} />}
-              label={u.username}
-              description={u.mxid ? <span className="font-mono text-[12px]">{u.mxid}</span> : undefined}
+              leading={
+                <KitAvatar
+                  src={userAvatarUrl(u.id, u.avatarPath)}
+                  fallback={userInitial(personLabel(u.username, u.displayName))}
+                  size={34}
+                />
+              }
+              label={personLabel(u.username, u.displayName)}
+              description={
+                u.displayName?.trim() || u.mxid ? (
+                  <span data-testid={`admin-user-row-sub-${u.id}`}>
+                    {u.displayName?.trim() ? u.username : null}
+                    {u.displayName?.trim() && u.mxid ? " · " : null}
+                    {u.mxid ? <span className="font-mono text-[12px]">{u.mxid}</span> : null}
+                  </span>
+                ) : undefined
+              }
               truncate
               value={
                 [u.id === currentUserId ? "You" : null, oidcInUse && u.isOidc ? "OIDC" : null]

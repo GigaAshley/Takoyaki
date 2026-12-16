@@ -39,6 +39,7 @@ import { machineLockKey, withScheduledAgentLock } from "./scheduled-agents-write
 import { ROLE_NAME_PATTERN } from "./identity-birth-orchestrator.js";
 import { getUsernameForUserId } from "../../utils/host-user-counter.js";
 import { listMachinePeople } from "../../distributor/machine-people.js";
+import { personLabels } from "../../utils/person-name.js";
 import { getInstanceWide, syncedMachineForHostRow } from "../../instance-wide/production.js";
 import { getSubscriptionRegistry } from "../../fleet-status/subscription-registry.js";
 import { enrichForWire } from "./project-list.js";
@@ -223,9 +224,14 @@ interface Loaded {
   you: string;
 }
 
-/** Everyone on the machine — no SSH; fewer than two means nothing to show. */
-async function peopleOn(hostId: number): Promise<string[]> {
-  return ((await listMachinePeople(hostId)) ?? []).map((p) => p.username);
+/**
+ * Everyone on the machine — no SSH; fewer than two means nothing to show —
+ * and how to show them: username → name (with the username added when two
+ * share a name). People without a name aren't in `names`; show the username.
+ */
+async function peopleOn(hostId: number): Promise<{ people: string[]; names: Record<string, string> }> {
+  const listed = (await listMachinePeople(hostId)) ?? [];
+  return { people: listed.map((p) => p.username), names: personLabels(listed) };
 }
 
 /** Read everything for `t`. Throws 404 when the thing isn't there or the caller can't see it. */
@@ -306,7 +312,7 @@ router.get("/", authenticateJWT, async (req: Request, res: Response) => {
     return;
   }
   try {
-    const people = await peopleOn(t.hostId);
+    const { people, names } = await peopleOn(t.hostId);
     if (people.length < 2) {
       // Still only for the caller's own hosts.
       if (!(await resolveHostById(t.hostId, userId))) throw new HttpError(404, "Host not found");
@@ -315,7 +321,7 @@ router.get("/", authenticateJWT, async (req: Request, res: Response) => {
     }
     const out = await withHost(t.hostId, userId, async (conn) => {
       const loaded = await load(conn, t, userId, people);
-      return describe(loaded.state, t, loaded.you);
+      return { ...describe(loaded.state, t, loaded.you), names };
     });
     res.json(out);
   } catch (err) {
@@ -332,13 +338,13 @@ router.get("/people", authenticateJWT, async (req: Request, res: Response) => {
   }
   try {
     if (!(await resolveHostById(hostId, userId))) throw new HttpError(404, "Host not found");
-    const people = await peopleOn(hostId);
+    const { people, names } = await peopleOn(hostId);
     const you = await getUsernameForUserId(userId);
     if (people.length < 2 || !you) {
       res.json({ multiUser: false });
       return;
     }
-    res.json({ multiUser: true, you, people });
+    res.json({ multiUser: true, you, people, names });
   } catch (err) {
     sendError(res, err, { userId, hostId, op: "people" });
   }
@@ -354,11 +360,11 @@ router.post("/plan", authenticateJWT, async (req: Request, res: Response) => {
     return;
   }
   try {
-    const people = await peopleOn(t.hostId);
+    const { people, names } = await peopleOn(t.hostId);
     if (people.length < 2) throw new HttpError(409, "Only one person uses this host");
     const out = await withHost(t.hostId, userId, async (conn) => {
       const loaded = await load(conn, t, userId, people);
-      return planSummary(planShareChange(loaded.state, t.kind, t.slug, change, change), loaded.state, loaded.you);
+      return { ...planSummary(planShareChange(loaded.state, t.kind, t.slug, change, change), loaded.state, loaded.you), names };
     });
     res.json(out);
   } catch (err) {
@@ -376,7 +382,7 @@ router.put("/", authenticateJWT, async (req: Request, res: Response) => {
     return;
   }
   try {
-    const people = await peopleOn(t.hostId);
+    const { people, names } = await peopleOn(t.hostId);
     if (people.length < 2) throw new HttpError(409, "Only one person uses this host");
     const key = await machineKey(t.hostId, userId);
     // A task's own edits serialize on it too, so a Save never lands between
@@ -437,7 +443,7 @@ router.put("/", authenticateJWT, async (req: Request, res: Response) => {
           throw err;
         });
         if (after === "gone") return { gone: true as const };
-        return describe(after.state, t, after.you);
+        return { ...describe(after.state, t, after.you), names };
       })),
     );
     res.json(out);

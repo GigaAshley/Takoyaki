@@ -22,6 +22,7 @@ import {
   type SharePlanSummary,
   type ShareState,
 } from "@/api/sharing-api";
+import { shownPerson } from "./shown-person";
 
 type Loaded = Extract<ShareState, { multiUser: true }>;
 
@@ -54,7 +55,7 @@ export function joinAnd(items: readonly string[]): string {
 export function sharedWithLabel(s: Loaded): string {
   const onMachine = s.ticked.filter((u) => s.people.includes(u));
   if (s.users === null && onMachine.length === s.people.length) return "Everyone on this host";
-  const others = onMachine.filter((u) => u !== s.you);
+  const others = onMachine.filter((u) => u !== s.you).map((u) => shownPerson(s.names, u));
   const names = onMachine.includes(s.you) ? ["You", ...others] : others;
   if (names.length === 0) return "Nobody on this host";
   if (names.length === 1) return names[0] === "You" ? "Only you" : names[0];
@@ -91,7 +92,7 @@ const hasReach = (r: { projects: string[]; agents: string[]; roles?: string[]; h
 
 function keptLine(plan: SharePlanSummary): string {
   const lines = plan.keptShared.map(
-    (k) => `${atStart(k.agent)} stays shared with ${joinAnd(k.people)}, since nobody else is on its list, and shows in their Conversations.`,
+    (k) => `${atStart(k.agent)} stays shared with ${joinAnd(k.people.map((u) => shownPerson(plan.names, u)))}, since nobody else is on its list, and shows in their Conversations.`,
   );
   if (plan.keptHidden > 0) {
     lines.push(
@@ -108,11 +109,12 @@ function keptLine(plan: SharePlanSummary): string {
 async function confirmChange(
   kind: ShareKind,
   itemLabel: string,
-  person: string,
+  username: string,
   you: string,
   adding: boolean,
   plan: SharePlanSummary,
 ): Promise<{ go: boolean; shareRoles: boolean }> {
+  const person = shownPerson(plan.names, username);
   if (adding) {
     if ((kind === "agent" || kind === "task") && plan.rolesToShare.length > 0) {
       const roles = plan.rolesToShare.map((r) => r.label);
@@ -152,7 +154,7 @@ async function confirmChange(
         ])
       : "";
 
-  if (person === you) {
+  if (username === you) {
     const extra = [
       reachLine ? `It also takes you off ${reachLine}.` : "",
       gone ? `${atStart(gone)} ${goneCount === 1 ? "disappears" : "disappear"} for you too.` : "",
@@ -340,7 +342,8 @@ export function SharedWithButton({
 
   const ticked = (u: string) => state.ticked.includes(u);
   const tickedCount = state.ticked.length;
-  const people = [state.you, ...state.people.filter((u) => u !== state.you).sort((a, b) => a.localeCompare(b))].filter(
+  const shownOf = (u: string) => shownPerson(state.names, u);
+  const people = [state.you, ...state.people.filter((u) => u !== state.you).sort((a, b) => shownOf(a).localeCompare(shownOf(b)))].filter(
     (u) => state.people.includes(u),
   );
 
@@ -362,10 +365,10 @@ export function SharedWithButton({
             checked={on}
             disabled={disabled || busy !== null || last}
             onCheckedChange={(v) => toggle(person, v)}
-            aria-label={person === state.you ? `${person} (you)` : person}
+            aria-label={person === state.you ? `${shownPerson(state.names, person)} (you)` : shownPerson(state.names, person)}
           />
           <span className={former ? "text-[var(--k-t3)]" : "text-[var(--k-t1)]"}>
-            {person}
+            {shownPerson(state.names, person)}
             {person === state.you && <span className="text-[var(--k-t3)]"> · you</span>}
           </span>
         </label>

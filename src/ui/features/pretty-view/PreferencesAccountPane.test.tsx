@@ -27,6 +27,12 @@ vi.mock("@/api/user-time-zone-api", () => ({
   unpinMyTimeZone: vi.fn(),
 }));
 
+const { setMyName } = vi.hoisted(() => ({ setMyName: vi.fn() }));
+vi.mock("@/api/user-name-api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/api/user-name-api")>();
+  return { ...actual, setMyName };
+});
+
 vi.mock("@/main-axios", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/main-axios")>();
   return { ...actual, logoutUser: vi.fn().mockResolvedValue(undefined) };
@@ -319,8 +325,100 @@ describe("PreferencesAccountPane", () => {
   });
 });
 
+describe("PreferencesAccountPane — name", () => {
+  afterEach(() => {
+    __resetKitDialogsForTests();
+  });
+
+  it("shows the name over the username, and the username in the line under it", () => {
+    render(
+      <PreferencesAccountPane
+        userId="user-123"
+        username="robin"
+        displayName="Robin Hart"
+        isAdmin={false}
+        avatarPath={null}
+        onAvatarChanged={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("heading", { name: "Robin Hart" })).toBeTruthy();
+    expect(screen.getByTestId("preferences-account-meta").textContent).toContain("robin · Member");
+    expect((screen.getByTestId("preferences-account-name-input") as HTMLInputElement).value).toBe("Robin Hart");
+  });
+
+  it("saves a new name and hands it back", async () => {
+    setMyName.mockReset();
+    setMyName.mockImplementation(async (name: string) => name);
+    const onDisplayNameChanged = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <PreferencesAccountPane
+        userId="user-123"
+        username="robin"
+        displayName={null}
+        onDisplayNameChanged={onDisplayNameChanged}
+        isAdmin={false}
+        avatarPath={null}
+        onAvatarChanged={vi.fn()}
+      />,
+    );
+    const input = screen.getByTestId("preferences-account-name-input") as HTMLInputElement;
+    expect(input.value).toBe("");
+    expect(screen.queryByTestId("preferences-account-name-save")).toBeNull();
+
+    // Spaces alone aren't a name, so there's nothing to save yet.
+    await user.type(input, "   ");
+    expect(screen.queryByTestId("preferences-account-name-save")).toBeNull();
+
+    await user.clear(input);
+    await user.type(input, "  Robin   Hart ");
+    await user.click(screen.getByTestId("preferences-account-name-save"));
+    await waitFor(() => expect(setMyName).toHaveBeenCalledWith("Robin Hart"));
+    await waitFor(() => expect(onDisplayNameChanged).toHaveBeenCalledWith("Robin Hart"));
+    expect(screen.getByTestId("preferences-account-name-saved")).toBeTruthy();
+  });
+
+  it("says so when the save fails, and keeps what was typed", async () => {
+    setMyName.mockReset();
+    setMyName.mockRejectedValue(new Error("A name is needed (up to 100 characters)"));
+    const user = userEvent.setup();
+    render(
+      <PreferencesAccountPane
+        userId="user-123"
+        username="robin"
+        displayName="Robin"
+        isAdmin={false}
+        avatarPath={null}
+        onAvatarChanged={vi.fn()}
+      />,
+    );
+    const input = screen.getByTestId("preferences-account-name-input") as HTMLInputElement;
+    await user.type(input, " H");
+    await user.click(screen.getByTestId("preferences-account-name-save"));
+    expect((await screen.findByTestId("preferences-account-name-error")).textContent).toContain("A name is needed");
+    expect(input.value).toBe("Robin H");
+  });
+});
+
 describe("PreferencesAccountCard", () => {
-  it("shows the name, the picture and 'Picture, time zone, log out'; click selects", async () => {
+  it("shows the person's name when they have one", () => {
+    render(
+      <PreferencesAccountCard
+        userId="user-123"
+        username="robin"
+        displayName="Robin Hart"
+        avatarPath={null}
+        selected={false}
+        drill={false}
+        onSelect={vi.fn()}
+      />,
+    );
+    const card = screen.getByTestId("preferences-nav-account");
+    expect(card.textContent).toContain("Robin Hart");
+    expect(card.textContent).not.toContain("robin");
+  });
+
+  it("shows the name, the picture and 'Name, picture, time zone, log out'; click selects", async () => {
     const onSelect = vi.fn();
     const user = userEvent.setup();
     render(
@@ -335,7 +433,7 @@ describe("PreferencesAccountCard", () => {
     );
     const card = screen.getByTestId("preferences-nav-account");
     expect(card.textContent).toContain("robin");
-    expect(card.textContent).toContain("Picture, time zone, log out");
+    expect(card.textContent).toContain("Name, picture, time zone, log out");
     expect(card.getAttribute("aria-current")).toBe("true");
     expect(card.querySelector("img")?.getAttribute("src")).toContain("abc.png");
     await user.click(card);

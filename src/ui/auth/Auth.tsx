@@ -218,6 +218,7 @@ export function Auth({ onLogin }: AuthProps) {
   const [oidcLoading, setOidcLoading] = useState(false);
 
   const [username, setUsername] = useState("");
+  const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
 
@@ -347,6 +348,7 @@ export function Auth({ onLogin }: AuthProps) {
 
   function resetAll() {
     setUsername("");
+    setName("");
     setPassword("");
     setConfirmPassword("");
     setTotpCode("");
@@ -409,7 +411,7 @@ export function Auth({ onLogin }: AuthProps) {
 
   async function handleRegister(e: React.FormEvent) {
     e.preventDefault();
-    if (!username.trim()) {
+    if (!name.trim() || !username.trim()) {
       toast.error(t("errors.requiredField"));
       return;
     }
@@ -427,6 +429,7 @@ export function Auth({ onLogin }: AuthProps) {
         username.trim(),
         password,
         await makeInitialAvatar(username.trim()),
+        name.trim(),
       );
       const res = await loginUser(username.trim(), password);
       if (res.requires_totp) {
@@ -736,6 +739,18 @@ export function Auth({ onLogin }: AuthProps) {
                     onSubmit={handleRegister}
                     className="flex flex-col gap-4"
                   >
+                    <Field label={t("common.name", { defaultValue: "Name" })} htmlFor="reg-name">
+                      <Input
+                        id="reg-name"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder={t("auth.yourNamePlaceholder", { defaultValue: "Your name" })}
+                        maxLength={100}
+                        disabled={loading}
+                        autoFocus
+                        autoComplete="name"
+                      />
+                    </Field>
                     <Field label={t("common.username")} htmlFor="reg-user">
                       <div className="relative">
                         <User className="absolute left-2.5 top-1/2 -translate-y-1/2 size-4 text-[color:var(--color-pv-fg-muted)] pointer-events-none" />
@@ -746,7 +761,6 @@ export function Auth({ onLogin }: AuthProps) {
                           placeholder="choose_a_username"
                           className="pl-8"
                           disabled={loading}
-                          autoFocus
                           autoComplete="username"
                           autoCorrect="off"
                           autoCapitalize="none"

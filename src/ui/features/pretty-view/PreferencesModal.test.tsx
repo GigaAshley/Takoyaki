@@ -529,7 +529,7 @@ describe("PreferencesModal", () => {
     const card = screen.getByTestId("preferences-nav-account");
     expect(buttons[0]).toBe(card);
     expect(card.textContent).toContain("robin");
-    expect(card.textContent).toContain("Picture, time zone, log out");
+    expect(card.textContent).toContain("Name, picture, time zone, log out");
     expect(screen.queryByTestId("preferences-nav-general")).toBeNull();
     expect(screen.queryByTestId("preferences-nav-logout")).toBeNull();
     expect(nav.textContent).not.toMatch(/General|Log out/);

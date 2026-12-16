@@ -88,6 +88,9 @@ export interface PreferencesModalProps {
   /** Shown on the account card; its first letter stands in for a missing
    *  picture (same letter as the sidebar footer's circle). */
   username?: string | null;
+  /** The person's own name; shown in place of the username when set. */
+  displayName?: string | null;
+  onDisplayNameChanged?: (name: string) => void;
   isAdmin?: boolean;
   avatarPath: string | null;
   onAvatarChanged: (path: string | null) => void;
@@ -106,6 +109,8 @@ export default function PreferencesModal({
   onOpenChange,
   userId,
   username,
+  displayName = null,
+  onDisplayNameChanged,
   isAdmin = false,
   avatarPath,
   onAvatarChanged,
@@ -230,6 +235,7 @@ export default function PreferencesModal({
     <PreferencesAccountCard
       userId={userId}
       username={username ?? null}
+      displayName={displayName}
       avatarPath={avatarPath}
       selected={activeSection === "account"}
       drill={fullscreen}
@@ -253,6 +259,8 @@ export default function PreferencesModal({
             <PreferencesAccountPane
               userId={userId}
               username={username ?? null}
+              displayName={displayName}
+              onDisplayNameChanged={onDisplayNameChanged}
               isAdmin={isAdmin}
               avatarPath={avatarPath}
               onAvatarChanged={onAvatarChanged}

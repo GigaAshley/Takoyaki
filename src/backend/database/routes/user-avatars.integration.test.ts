@@ -637,6 +637,7 @@ function bootstrapDb(): void {
       totp_backup_codes TEXT,
       mxid TEXT,
       avatar_path TEXT,
+      display_name TEXT,
       queue_slots INTEGER NOT NULL DEFAULT 5
     )
   `);
@@ -789,7 +790,7 @@ describe("Phase 85 end-to-end lifecycle", () => {
     // -------------------------------------------------------------------------
 
     const createRes = await postMultipartCreate(globalServer, {
-      textFields: { username: "user", password: "s3cret" },
+      textFields: { username: "user", password: "s3cret", name: "Sam Lee" },
       file: {
         filename: "avatar.png",
         contentType: "image/png",

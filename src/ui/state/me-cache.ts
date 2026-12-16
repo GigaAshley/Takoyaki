@@ -11,6 +11,8 @@ export type CachedMe = {
   userId: string | null;
   avatarPath: string | null;
   isAdmin: boolean;
+  /** The person's own name; absent in caches written before names existed. */
+  displayName?: string | null;
 };
 
 const optString = (v: unknown): v is string | null => v === null || typeof v === "string";
@@ -21,7 +23,8 @@ export function readMeCache(): CachedMe | null {
   const r = p as Record<string, unknown>;
   if (!optString(r.username) || !optString(r.userId) || !optString(r.avatarPath)) return null;
   if (typeof r.isAdmin !== "boolean") return null;
-  return { username: r.username, userId: r.userId, avatarPath: r.avatarPath, isAdmin: r.isAdmin };
+  const displayName = optString(r.displayName) ? r.displayName : null;
+  return { username: r.username, userId: r.userId, avatarPath: r.avatarPath, isAdmin: r.isAdmin, displayName };
 }
 
 export function writeMeCache(me: CachedMe): void {

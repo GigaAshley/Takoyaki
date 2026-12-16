@@ -75,6 +75,11 @@ export const users = sqliteTable("users", {
     .notNull()
     .default(false),
 
+  // The person's own name, shown wherever the app presents them (login stays
+  // the username). Null = not set yet: everything shows the username.
+  // utils/person-name.ts reads and writes it.
+  displayName: text("display_name"),
+
   // The person's time zone (IANA name), or null when it isn't known yet. It
   // follows the browser they use the app from (never plain UTC) unless they
   // pinned one in Preferences; see utils/person-time-zone.ts.

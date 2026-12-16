@@ -16,6 +16,13 @@
  *
  * Each person's line also carries their time zone (utils/person-time-zone.ts),
  * so a zone change reaches their machines with the next people-list refresh.
+ * A person with a name (utils/person-name.ts) is listed as
+ * `<name> (login <username>)`; without one, as their username alone. A name
+ * is written without `(login` or `·`, so the first ` (login ` on a line is
+ * always the marker: scripts reading the list (person-files.py,
+ * fleet-activity) take the username from there, and a name can't pass for
+ * someone else's username. A username that itself holds the marker is always
+ * written in the marked form, so it can't be read as a different username.
  *
  * The file states facts only: no instructions, and no product name. Every
  * field is reduced to one plain line before it's written — usernames are
@@ -32,7 +39,28 @@ export { MACHINE_PEOPLE_REL_PATH } from "./run-bootstrap.js";
 export const MACHINE_PEOPLE_HEADING =
   "People on this machine — this list of everyone with access to this machine is updated automatically.";
 
-export type MachinePerson = { username: string; mxid: string | null; timeZone: string | null };
+export type MachinePerson = {
+  username: string;
+  mxid: string | null;
+  timeZone: string | null;
+  displayName?: string | null;
+};
+
+const LOGIN_MARK = " (login ";
+
+/** A name as it can appear on the list: no marker, no field separator. */
+function safeName(name: string): string {
+  return plainField(name).replace(/\(login\b/gi, "(").replace(/·/g, "-").trim();
+}
+
+/** How a person leads their line: `<name> (login <username>)`, or the username. */
+function personHead(p: MachinePerson): string {
+  const username = plainField(p.username);
+  const name = p.displayName ? safeName(p.displayName) : "";
+  if (name) return `${name}${LOGIN_MARK}${username})`;
+  if (username.includes(LOGIN_MARK)) return `${safeName(username)}${LOGIN_MARK}${username})`;
+  return username;
+}
 
 export function renderMachinePeopleFile(people: readonly MachinePerson[]): string {
   const lines = [...people]
@@ -41,7 +69,7 @@ export function renderMachinePeopleFile(people: readonly MachinePerson[]): strin
       const mxid = p.mxid ? plainField(p.mxid) : "";
       const zone = p.timeZone ? plainField(p.timeZone) : "";
       return (
-        `- ${plainField(p.username)} · ${mxid ? `relay ID ${mxid}` : "no relay ID"}` +
+        `- ${personHead(p)} · ${mxid ? `relay ID ${mxid}` : "no relay ID"}` +
         ` · ${zone ? `time zone ${zone}` : "time zone not set"}`
       );
     });
@@ -108,10 +136,15 @@ export async function listMachinePeople(
 
   if (userIds.size === 0) return [];
   const people = await database
-    .select({ username: users.username, mxid: users.mxid, timeZone: users.timeZone })
+    .select({ username: users.username, mxid: users.mxid, timeZone: users.timeZone, displayName: users.displayName })
     .from(users)
     .where(inArray(users.id, [...userIds]));
-  return people.map((p) => ({ username: p.username, mxid: p.mxid ?? null, timeZone: p.timeZone ?? null }));
+  return people.map((p) => ({
+    username: p.username,
+    mxid: p.mxid ?? null,
+    timeZone: p.timeZone ?? null,
+    displayName: p.displayName ?? null,
+  }));
 }
 
 /**

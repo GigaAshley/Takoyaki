@@ -231,6 +231,15 @@ test_hook_relay_names_person_or_agent_and_room() {
     "$(entries "$s" 'e["from"]')" "person, then agent"
 }
 
+test_hook_relay_names_a_person_listed_with_their_name() {
+  local s; s=$(setup)
+  printf 'People on this machine\n\n- Riley Park (login riley) · relay ID @riley:example.net · time zone America/New_York\n- Sam ( x) (login sam) · relay ID @sam:example.net · time zone not set\n' \
+    > "$s/fleet/host/people.md"
+  hook "$s" finch UserPromptSubmit "$(relay_event @riley:example.net '!r1:example.net')"
+  hook "$s" finch UserPromptSubmit "$(relay_event @sam:example.net '!r1:example.net')"
+  assert_eq $'riley\nsam' "$(entries "$s" 'e["from"]["user"]')" "the username, not the name"
+}
+
 test_hook_wakeups_and_sensors() {
   local s; s=$(setup)
   local env='<task-notification>\n<summary>Ambient watcher event (finch) — delivered by agent-supervisor</summary>\n<event>%s</event>\n</task-notification>'

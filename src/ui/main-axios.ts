@@ -137,6 +137,8 @@ export interface UserInfo {
    * uploaded avatar surface here as null.
    */
   avatarPath?: string | null;
+  /** The person's own name; null = not set (show the username). */
+  displayName?: string | null;
 }
 
 interface UserCount {
@@ -1414,11 +1416,13 @@ export async function registerUser(
   username: string,
   password: string,
   avatar: Blob,
+  name: string,
 ): Promise<Record<string, unknown>> {
   try {
     const form = new FormData();
     form.append("username", username);
     form.append("password", password);
+    form.append("name", name);
     form.append("avatar", avatar, "avatar.png");
     const response = await authApi.post("/users/create", form, {
       headers: { "Content-Type": "multipart/form-data" },

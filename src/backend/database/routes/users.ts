@@ -39,6 +39,8 @@ import { registerUserAdminRoutes } from "./user-admin-routes.js";
 import { registerAdminHostsRoutes } from "../../admin-hosts/routes.js";
 import { registerUserPhoneRoutes } from "./user-phone-routes.js";
 import { registerUserTimeZoneRoutes } from "./user-time-zone-routes.js";
+import { registerUserNameRoutes } from "./user-name-routes.js";
+import { normalizePersonName } from "../../utils/person-name.js";
 import { getSessionTimeoutHours } from "../../utils/session-timeout.js";
 import { registerServicesAdminRoutes } from "../../agent-services/admin/routes.js";
 import { registerModelsAdminRoutes } from "../../models/routes.js";
@@ -90,17 +92,6 @@ router.use((req, res, next) => {
   next();
 });
 
-/**
- * Derive a human-friendly displayname from a Skynet username (D-11).
- * For simple usernames: title-case the whole string.
- * For email-form usernames: take the pre-@ local part and title-case it.
- * Examples: "user" → "user", "user@example.com" → "user"
- */
-function deriveDisplayname(username: string): string {
-  const localPart = username.includes("@") ? username.split("@")[0] : username;
-  return localPart.charAt(0).toUpperCase() + localPart.slice(1);
-}
-
 function isNonEmptyString(val: unknown): val is string {
   return typeof val === "string" && val.trim().length > 0;
 }
@@ -116,7 +107,8 @@ class SetupAlreadyDoneError extends Error {}
  *   post:
  *     summary: Create a new user
  *     description: |
- *       Multipart form with username, password and a required avatar file.
+ *       Multipart form with username, password, the person's name and a
+ *       required avatar file.
  *       On a brand-new instance with no users, anyone may create the first
  *       account, which becomes the admin. After that only an admin whose
  *       session confirmed it's them in the last 10 minutes may create
@@ -134,11 +126,14 @@ class SetupAlreadyDoneError extends Error {}
  *                 type: string
  *               password:
  *                 type: string
+ *               name:
+ *                 type: string
+ *                 description: The person's name, shown wherever the app presents them.
  *     responses:
  *       200:
  *         description: User created successfully.
  *       400:
- *         description: Username and password are required.
+ *         description: Username, password and name are required.
  *       401:
  *         description: Not signed in (once the instance has users).
  *       403:
@@ -190,6 +185,7 @@ router.post("/create", multipartOriginGuard, requireFirstUserOrConfirmedAdmin, u
   }
 
   const { username, password } = req.body;
+  const displayName = normalizePersonName(req.body?.name);
   authLogger.info("User registration attempt", {
     operation: "user_register_attempt",
     username,
@@ -207,6 +203,14 @@ router.post("/create", multipartOriginGuard, requireFirstUserOrConfirmedAdmin, u
     return res
       .status(400)
       .json({ error: "Username and password are required" });
+  }
+
+  if (displayName === null) {
+    authLogger.warn("Invalid user creation attempt - missing name", {
+      operation: "user_create",
+      username,
+    });
+    return res.status(400).json({ error: "A name is required (up to 100 characters)" });
   }
 
   if (password.length < MIN_PASSWORD_LENGTH) {
@@ -251,9 +255,8 @@ router.post("/create", multipartOriginGuard, requireFirstUserOrConfirmedAdmin, u
     const serverName =
       adminCreds.serverName ?? extractServerName(adminCreds.homeserverBase);
     const mintedMxid = buildHumanMxid(username, serverName);
-    const displayname = deriveDisplayname(username);
     const relayPassword = generateHumanRelayPassword();
-    const mintResult = await createOrUpdateUser(mintedMxid, relayPassword, displayname);
+    const mintResult = await createOrUpdateUser(mintedMxid, relayPassword, displayName);
     if (mintResult.ok === false) {
       authLogger.error("Matrix account mint failed during user create", {
         operation: "user_create_matrix_mint_failed",
@@ -322,7 +325,7 @@ router.post("/create", multipartOriginGuard, requireFirstUserOrConfirmedAdmin, u
         }
         db.$client
           .prepare(
-            "INSERT INTO users (id, username, password_hash, is_admin, is_oidc, client_id, client_secret, issuer_url, authorization_url, token_url, identifier_path, name_path, scopes, totp_secret, totp_enabled, totp_backup_codes, avatar_path, mxid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO users (id, username, password_hash, is_admin, is_oidc, client_id, client_secret, issuer_url, authorization_url, token_url, identifier_path, name_path, scopes, totp_secret, totp_enabled, totp_backup_codes, avatar_path, mxid, display_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
           )
           .run(
             id,
@@ -343,6 +346,7 @@ router.post("/create", multipartOriginGuard, requireFirstUserOrConfirmedAdmin, u
             null,
             avatarFilename,
             mintedMxid,
+            displayName,
           );
         const whatsNewErr = countNewAccount(db.$client, id, WHATS_NEW_NOTES);
         if (whatsNewErr) {
@@ -1508,11 +1512,15 @@ router.get("/oidc/callback", async (req, res) => {
       userInfo.email ||
       userInfo.preferred_username) as string;
 
-    const name = (getNestedValue(userInfo, config.name_path) ||
+    const sentName =
+      getNestedValue(userInfo, config.name_path) ||
       userInfo[config.name_path] ||
       userInfo.name ||
-      userInfo.given_name ||
-      identifier) as string;
+      userInfo.given_name;
+    const name = (sentName || identifier) as string;
+    // The provider's name for the person, when it sent one — it becomes
+    // their name on a new account (null = none; the username shows).
+    const providerName = normalizePersonName(sentName);
 
     if (!identifier) {
       authLogger.error(
@@ -1596,7 +1604,7 @@ router.get("/oidc/callback", async (req, res) => {
         }
         db.$client
           .prepare(
-            "INSERT INTO users (id, username, password_hash, is_admin, is_oidc, oidc_identifier, client_id, client_secret, issuer_url, authorization_url, token_url, identifier_path, name_path, scopes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO users (id, username, password_hash, is_admin, is_oidc, oidc_identifier, client_id, client_secret, issuer_url, authorization_url, token_url, identifier_path, name_path, scopes, display_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
           )
           .run(
             id,
@@ -1613,6 +1621,7 @@ router.get("/oidc/callback", async (req, res) => {
             String(config.identifier_path),
             String(config.name_path),
             String(config.scopes),
+            providerName,
           );
         const whatsNewErr = countNewAccount(db.$client, id, WHATS_NEW_NOTES);
         if (whatsNewErr) {
@@ -2126,6 +2135,8 @@ router.get("/me", authenticateJWT, async (req: Request, res: Response) => {
       // backfill — pre-existing users keep null until they upload). Frontend
       // UserInfo type declares `avatarPath?: string | null`.
       avatarPath: user[0].avatarPath ?? null,
+      // The person's own name (null = not set; show the username).
+      displayName: user[0].displayName ?? null,
     });
   } catch (err) {
     authLogger.error("Failed to get username", err);
@@ -2806,6 +2817,7 @@ registerUserSettingsRoutes(router, authenticateJWT);
 registerUserPhoneRoutes(router, authenticateJWT);
 
 registerUserTimeZoneRoutes(router, authenticateJWT);
+registerUserNameRoutes(router, authenticateJWT);
 
 registerUserApiKeyRoutes(router, requireAdmin);
 

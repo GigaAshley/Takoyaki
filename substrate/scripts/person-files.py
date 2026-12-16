@@ -215,12 +215,27 @@ _TIME_ZONE_FIELD = "time zone "
 _TIME_ZONE_NOT_SET = "not set"
 
 
+_LOGIN_MARK = " (login "
+
+
+def _username_of(head):
+    """The username from a line's lead: `<name> (login <username>)` for a
+    person with a name, else the username itself. The app never writes the
+    marker inside a name, so the first ` (login ` is the marker and
+    everything after it is the username — a name can't pass for someone's
+    username."""
+    if head.endswith(")") and _LOGIN_MARK in head:
+        return head.partition(_LOGIN_MARK)[2][:-1].strip()
+    return head
+
+
 def _parse_people_line(line):
     """(username, time zone or None) from one people-list line, or None when
     the line isn't a person. A person is `- <username> · relay ID …` (or
-    `· no relay ID`), then `· time zone <IANA name>` / `· time zone not set`
-    on lists written since the app learned time zones. Fields are taken off
-    from the right, so a username containing ` · ` survives."""
+    `· no relay ID`) — `- <name> (login <username>) · …` once they have a
+    name — then `· time zone <IANA name>` / `· time zone not set` on lists
+    written since the app learned time zones. Fields are taken off from the
+    right, so a username containing ` · ` survives."""
     if not line.startswith("- "):
         return None
     rest = line[2:]
@@ -230,7 +245,7 @@ def _parse_people_line(line):
         value = last[len(_TIME_ZONE_FIELD):].strip()
         zone = None if value == _TIME_ZONE_NOT_SET or not value else value
         rest = head
-    name = rest.rsplit(" · ", 1)[0].strip()
+    name = _username_of(rest.rsplit(" · ", 1)[0].strip())
     return (name, zone) if name else None
 
 

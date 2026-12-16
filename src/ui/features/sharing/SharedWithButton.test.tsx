@@ -131,6 +131,28 @@ describe("SharedWithButton", () => {
     expect(await screen.findByText("You and bo")).toBeTruthy();
   });
 
+  it("shows people by their names, and confirms in those names, while changes still go by username", async () => {
+    const names = { bo: "Bo Diaz", cy: "Cy" };
+    api.getSharing.mockResolvedValue({ ...state(), names });
+    api.planSharing.mockResolvedValue({
+      ...emptyPlan({ added: ["bo"], rolesToShare: [{ name: "painter", label: "Painter", people: ["bo"] }] }),
+      names,
+    });
+    api.applySharing.mockResolvedValue({ ...state({ users: ["ana", "bo"] }), names });
+    const dialogs = autoAnswerKitDialogs({ confirm: true });
+    render(<SharedWithButton {...props} />);
+    fireEvent.click(await screen.findByTestId("shared-with-button"));
+    expect(screen.getByTestId("shared-with-row-bo").textContent).toContain("Bo Diaz");
+    fireEvent.click(await screen.findByLabelText("Bo Diaz"));
+    await waitFor(() => expect(api.applySharing).toHaveBeenCalled());
+    expect(dialogs.calls[0].opts.title).toBe("Share the Painter role with Bo Diaz too?");
+    expect(api.applySharing).toHaveBeenCalledWith(
+      { hostId: 3, kind: "agent", slug: "scout" },
+      { add: ["bo"], shareRoles: true },
+    );
+    expect(await screen.findByText("You and Bo Diaz")).toBeTruthy();
+  });
+
   it("does nothing when the role offer is turned down", async () => {
     api.getSharing.mockResolvedValue(state());
     api.planSharing.mockResolvedValue(

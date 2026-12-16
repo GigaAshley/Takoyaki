@@ -85,6 +85,7 @@ export function registerUserAdminRoutes(
         .select({
           id: users.id,
           username: users.username,
+          displayName: users.displayName,
           isAdmin: users.isAdmin,
           isOidc: users.isOidc,
           totpEnabled: users.totpEnabled,

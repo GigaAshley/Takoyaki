@@ -95,7 +95,8 @@
     "maximize": "Maximize",
     "restore": "Restore",
     "of": "of",
-    "open": "Open"
+    "open": "Open",
+    "name": "Name"
   },
   "nav": {
     "home": "Home",
@@ -931,7 +932,8 @@
     "dataLossWarning": "Resetting your password this way will delete all your saved SSH hosts, credentials, and other encrypted data. This action cannot be undone. Only use this if you have forgotten your password and are not logged in.",
     "authenticationDisabled": "Authentication Disabled",
     "authenticationDisabledDesc": "All authentication methods are currently disabled. Please contact your administrator.",
-    "attemptsRemaining": "{{count}} attempts remaining"
+    "attemptsRemaining": "{{count}} attempts remaining",
+    "yourNamePlaceholder": "Your name"
   },
   "hostKey": {
     "verifyNewHost": "Verify SSH Host Key",

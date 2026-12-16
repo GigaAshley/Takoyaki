@@ -154,6 +154,21 @@ want="amy|zed|a · b|old
 [('a · b', 'Europe/Paris'), ('amy', 'America/Denver'), ('old', None), ('zed', None)]"
 [ "$got" = "$want" ] && pass "people list with time zones" || fail "people list with time zones: $got"
 
+# --- people list lines for people with a name: the username is the last (login …) ---
+printf 'People on this machine — x\n\n- Amy Ng (login amy) · relay ID @amy:x · time zone America/Denver\n- zed · no relay ID · time zone not set\n- Bob ( amy) (login bob) · relay ID @b:x · time zone not set\n- A - B (login ab) · relay ID @ab:x · time zone Europe/Paris\n- Cy ( dee) (login Cy (login dee)) · no relay ID · time zone not set\n' \
+  > "$T/fleet/host/people.md"
+got="$(HOME="$T" python3 - "$HOOK" <<'PY'
+import importlib.machinery, importlib.util, sys
+l = importlib.machinery.SourceFileLoader("pf", sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("pf", l)); l.exec_module(m)
+print("|".join(m.machine_people()))
+print(sorted(m.machine_people_time_zones().items()))
+PY
+)"
+want="amy|zed|bob|ab|Cy (login dee)
+[('Cy (login dee)', None), ('ab', 'Europe/Paris'), ('amy', 'America/Denver'), ('bob', None), ('zed', None)]"
+[ "$got" = "$want" ] && pass "people list with names" || fail "people list with names: $got"
+
 # --- file names: every unsafe character percent-encoded ---
 got="$(python3 - "$HOOK" <<'PY'
 import importlib.machinery, importlib.util, sys

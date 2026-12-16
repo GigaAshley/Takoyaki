@@ -9,7 +9,7 @@ beforeEach(() => {
 describe("me-cache", () => {
   it("round-trips the user's own sidebar details", () => {
     writeMeCache({ username: "alice", userId: "u1", avatarPath: "a.webp", isAdmin: true });
-    expect(readMeCache()).toEqual({ username: "alice", userId: "u1", avatarPath: "a.webp", isAdmin: true });
+    expect(readMeCache()).toEqual({ username: "alice", userId: "u1", avatarPath: "a.webp", isAdmin: true, displayName: null });
   });
 
   it("never paints another user's details", () => {

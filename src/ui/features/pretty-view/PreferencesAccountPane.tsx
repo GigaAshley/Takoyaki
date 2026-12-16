@@ -1,6 +1,7 @@
 /**
  * Preferences → the account: the user's picture, name, time zone and Log
- * out, plus the account card that leads the side list.
+ * out, plus the account card that leads the side list. Both show the
+ * person's own name, or their username when they haven't set one.
  *
  * Load-bearing invariants (picture):
  *   - Local preview via URL.createObjectURL + revokeObjectURL cleanup (no leaks)
@@ -15,6 +16,8 @@ import { ChevronRight, Pencil } from "lucide-react";
 import { uploadUserAvatar, removeUserAvatar } from "@/api/user-preferences-api";
 import { logoutUser } from "@/main-axios";
 import { PreferencesTimeZoneGroup } from "./PreferencesTimeZoneGroup";
+import { PersonNameGroup } from "./PersonNameGroup";
+import { setMyName } from "@/api/user-name-api";
 import {
   KitAvatar,
   KitBanner,
@@ -31,11 +34,16 @@ function avatarSrc(userId: string, avatarPath: string | null): string | null {
     : null;
 }
 
-/** First letter of the trimmed username (a whole code point, so an emoji-first
+/** First letter of the trimmed name shown (a whole code point, so an emoji-first
  *  name isn't cut in half) — the same letter as the sidebar footer's circle. */
-function initialOf(username: string | null): string {
-  const trimmed = (username ?? "").trim();
+function initialOf(shown: string | null): string {
+  const trimmed = (shown ?? "").trim();
   return trimmed ? ([...trimmed][0]?.toUpperCase() ?? "?") : "?";
+}
+
+/** The person's name, else their username. */
+function shownName(username: string | null, displayName: string | null): string | null {
+  return displayName?.trim() || username?.trim() || null;
 }
 
 async function confirmLogout(): Promise<void> {
@@ -57,6 +65,7 @@ async function confirmLogout(): Promise<void> {
 export function PreferencesAccountCard({
   userId,
   username,
+  displayName = null,
   avatarPath,
   selected,
   drill,
@@ -64,6 +73,7 @@ export function PreferencesAccountCard({
 }: {
   userId: string;
   username: string | null;
+  displayName?: string | null;
   avatarPath: string | null;
   selected: boolean;
   /** Phone list: a card in its own group with an arrow. */
@@ -81,12 +91,12 @@ export function PreferencesAccountCard({
     >
       <KitAvatar
         src={avatarSrc(userId, avatarPath)}
-        fallback={initialOf(username)}
+        fallback={initialOf(shownName(username, displayName))}
         size={drill ? 52 : 38}
       />
       <span className="flex flex-col min-w-0 text-left">
-        <span className="k-account-name truncate">{username?.trim() || "Your account"}</span>
-        <span className="k-account-sub truncate">Picture, time zone, log out</span>
+        <span className="k-account-name truncate">{shownName(username, displayName) || "Your account"}</span>
+        <span className="k-account-sub truncate">Name, picture, time zone, log out</span>
       </span>
       {drill ? (
         <ChevronRight size={16} aria-hidden="true" className="ml-auto shrink-0 opacity-45" />
@@ -100,6 +110,9 @@ export function PreferencesAccountCard({
 export interface PreferencesAccountPaneProps {
   userId: string;
   username: string | null;
+  /** The person's own name; null = not set yet. */
+  displayName?: string | null;
+  onDisplayNameChanged?: (name: string) => void;
   isAdmin: boolean;
   avatarPath: string | null;
   onAvatarChanged: (path: string | null) => void;
@@ -108,6 +121,8 @@ export interface PreferencesAccountPaneProps {
 export function PreferencesAccountPane({
   userId,
   username,
+  displayName = null,
+  onDisplayNameChanged,
   isAdmin,
   avatarPath,
   onAvatarChanged,
@@ -186,18 +201,28 @@ export function PreferencesAccountPane({
           className="relative rounded-full cursor-pointer disabled:cursor-default"
           data-testid="preferences-account-avatar"
         >
-          <KitAvatar src={pictureSrc} fallback={initialOf(username)} size={96} />
+          <KitAvatar src={pictureSrc} fallback={initialOf(shownName(username, displayName))} size={96} />
           <span className="absolute right-0 bottom-0 size-7 rounded-full bg-[var(--k-s3)] border-2 border-[var(--k-bg)] grid place-items-center text-[var(--k-t1)]">
             <Pencil size={13} aria-hidden="true" />
           </span>
         </button>
         <h2 className="m-0 mt-2 text-[24px] font-bold tracking-[-0.025em] text-[var(--k-t1)]">
-          {username?.trim() || "Your account"}
+          {shownName(username, displayName) || "Your account"}
         </h2>
         <p className="m-0 text-[13.5px] text-[var(--k-t2)]" data-testid="preferences-account-meta">
+          {displayName?.trim() && username?.trim() ? `${username.trim()} · ` : ""}
           {isAdmin ? "Administrator" : "Member"} · {window.location.host}
         </p>
       </div>
+
+      <PersonNameGroup
+        displayName={displayName}
+        onSave={setMyName}
+        onSaved={onDisplayNameChanged}
+        hint="Shown in the sidebar and to your agents. You still sign in with your username."
+        testIdPrefix="preferences-account-name"
+        className="mb-[22px]"
+      />
 
       <KitSettingsGroup title="Picture">
         <KitSettingsRow
