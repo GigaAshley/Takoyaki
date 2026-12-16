@@ -44,6 +44,27 @@ type Raw = Record<string, unknown>;
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : typeof v === "number" ? String(v) : null);
 const arr = (v: unknown): Raw[] => (Array.isArray(v) ? v.filter((x): x is Raw => !!x && typeof x === "object") : []);
+/**
+ * The real events in an answer. Zoho answers an empty range with one
+ * {"message": "No events found."} entry, and lists a repeating event's
+ * cancelled occurrences as stubs with no times.
+ */
+const eventsOf = (v: unknown): Raw[] => arr(v).filter((e) => typeof e.uid === "string" && e.uid !== "" && e.dateandtime !== undefined);
+
+/**
+ * The one event a single-event answer is about. For a repeating event Zoho
+ * sends the series, its changed occurrences and its cancelled ones, in no
+ * set order: the occurrence asked for, else the series (or plain event).
+ */
+function pickEvent(v: unknown, occurrence?: string): Raw | null {
+  const all = eventsOf(v);
+  if (occurrence) {
+    const one = all.find((e) => str(e.recurrenceid) === occurrence);
+    if (one) return one;
+  }
+  return all.find((e) => str(e.rrule)) ?? all.find((e) => !str(e.recurrenceid)) ?? all[0] ?? null;
+}
+
 const note = (m: CalCtx) => (m.zoneNote ? { time_zone_note: m.zoneNote } : {});
 
 // ── Zoho's times ────────────────────────────────────────────────────────
@@ -55,6 +76,8 @@ export function zohoUtc(ms: number): string {
   return `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}Z`;
 }
 const zohoDate = (day: string) => day.replace(/-/g, "");
+/** A yyyy-mm-dd day moved by whole days. */
+const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
 /** A time Zoho wrote: yyyyMMddTHHmmss with Z or ±hhmm (an instant), or yyyyMMdd (a day). */
 export function readZohoTime(v: unknown): { ms: number } | { day: string } | null {
@@ -68,6 +91,11 @@ export function readZohoTime(v: unknown): { ms: number } | { day: string } | nul
   if (t[7] === "Z") return { ms: base };
   const off = (t[8] === "-" ? -1 : 1) * (+t[9] * 60 + +t[10]) * 60_000;
   return { ms: base - off };
+}
+
+function lastDay(v: unknown): string | null {
+  const t = readZohoTime(v);
+  return t && "day" in t ? addDays(t.day, -1) : null;
 }
 
 function shown(v: unknown, zone: string): string | null {
@@ -117,7 +145,8 @@ function eventView(e: Raw, zone: string): Record<string, unknown> {
     calendar: str(e.caluid),
     title: str(e.title),
     start: shown(dt.start, zone),
-    end: shown(dt.end, zone),
+    // Zoho keeps an all-day event's end as the day after its last: shown as the last day itself.
+    end: e.isallday === true ? lastDay(dt.end) : shown(dt.end, zone),
     all_day: e.isallday === true,
     ...(str(e.rrule) ? { repeat: str(e.rrule) } : {}),
     ...(str(e.recurrenceid) ? { occurrence: str(e.recurrenceid) } : {}),
@@ -172,7 +201,7 @@ async function getEvent(m: CalCtx, calendar: string, event: string, occurrence?:
     query: { recurrenceid: occurrence },
     headers: { Accept: "application/json+large" },
   });
-  return arr(body.events)[0] ?? null;
+  return pickEvent(body.events, occurrence);
 }
 
 function rangeOf(input: { from: string; to: string; time_zone?: string }, maxDays: number): { ok: true; from: number; to: number } | { ok: false; out: Outcome } {
@@ -216,7 +245,7 @@ export async function readAction(m: CalCtx, input: ZohoCalendarInput, level: str
           query: { range: JSON.stringify({ start: zohoUtc(start), end: zohoUtc(end) }), byinstance: true },
           headers: input.details ? { Accept: "application/json+large" } : undefined,
         });
-        for (const e of arr(body.events)) {
+        for (const e of eventsOf(body.events)) {
           const v = eventView(e, m.zone);
           // An occurrence's id is its start in UTC (a day for all-day ones), as Zoho names it.
           if (!v.occurrence && (e.isrep === true || str(e.rrule))) {
@@ -246,7 +275,7 @@ export async function readAction(m: CalCtx, input: ZohoCalendarInput, level: str
         path: `/calendars/${encodeURIComponent(input.calendar)}/events/${encodeURIComponent(input.event)}/byinstance`,
         query: { range: JSON.stringify({ start: zohoUtc(r.from), end: zohoUtc(r.to) }) },
       });
-      return done({ occurrences: arr(body.events).map((e) => eventView(e, m.zone)), ...note(m) });
+      return done({ occurrences: eventsOf(body.events).map((e) => eventView(e, m.zone)), ...note(m) });
     }
     case "search": {
       const r = rangeOf(input, 92);
@@ -257,7 +286,7 @@ export async function readAction(m: CalCtx, input: ZohoCalendarInput, level: str
         path: `/calendars/${encodeURIComponent(calendar)}/search`,
         query: { searchtext: input.text, start: zohoUtc(r.from), end: zohoUtc(r.to) },
       });
-      return done({ calendar, events: arr(body.search).map((e) => eventView(e, m.zone)), ...note(m) });
+      return done({ calendar, events: eventsOf(body.search).map((e) => eventView(e, m.zone)), ...note(m) });
     }
     case "free_busy": {
       const r = rangeOf(input, 92);
@@ -329,7 +358,8 @@ function timesFrom(f: EventFields): { ok: true; value: Raw | null } | { ok: fals
     if (!f.start_date) return { ok: false, out: fail("invalid_request", "an all-day event needs start_date") };
     const end = f.end_date ?? f.start_date;
     if (end < f.start_date) return { ok: false, out: fail("bad_time", "end_date must not be before start_date") };
-    return { ok: true, value: { isallday: true, dateandtime: { start: zohoDate(f.start_date), end: zohoDate(end), ...(f.time_zone ? { timezone: f.time_zone } : {}) } } };
+    // end_date is the last day; Zoho wants the day after it.
+    return { ok: true, value: { isallday: true, dateandtime: { start: zohoDate(f.start_date), end: zohoDate(addDays(end, 1)), ...(f.time_zone ? { timezone: f.time_zone } : {}) } } };
   }
   return { ok: true, value: null };
 }
@@ -402,6 +432,8 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
       const calendar = input.calendar ?? (await defaultCalendar(m));
       const eventdata: Raw = {
         ...times.value,
+        // Busy unless asked otherwise: Zoho's own default shows the person as free.
+        transparency: 0,
         ...fieldsFrom(input),
         ...(people.length ? { attendees: (input.attendees ?? []).map((a) => ({ email: plainAddress(a.address)!, permission: 1, attendance: a.optional ? 2 : 1 })) } : {}),
         ...(input.groups?.length ? { group_attendees: input.groups.map((g) => ({ zid: Number(g) })) } : {}),
@@ -417,7 +449,7 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
         eventdata.attach = { fileId: f };
       }
       const body = await m.api.call({ method: "POST", path: `/calendars/${encodeURIComponent(calendar)}/events`, query: { eventdata: JSON.stringify(eventdata) } });
-      const e = arr(body.events)[0];
+      const e = pickEvent(body.events);
       return done({ created: e ? eventView(e, m.zone) : null, ...note(m) });
     }
     case "update_event": {
@@ -513,7 +545,7 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
           path: `/calendars/${encodeURIComponent(input.calendar)}/events/${encodeURIComponent(input.event)}`,
           query: { eventdata: JSON.stringify(eventdata) },
         });
-        const e = arr(body.events)[0];
+        const e = pickEvent(body.events);
         return done({ updated: e ? eventView(e, m.zone) : { id: input.event }, ...note(m) });
       } catch (err) {
         if (err instanceof ZohoError && err.kind === "conflict") {

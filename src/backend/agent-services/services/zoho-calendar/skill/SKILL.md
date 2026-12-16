@@ -50,7 +50,7 @@ An event: `id, calendar, title, start, end, all_day, repeat, occurrence, locatio
 
 | Action | Fields |
 | --- | --- |
-| `create_event` | `title`, `start` + `end` (or `start_date` [+ `end_date`] for all day), `time_zone`, `calendar`, `repeat`, `location`, `description`, `link`, `reminders`, `free`, `private`, `color`, `meeting` (add a Zoho Meeting link), `attendees`, `groups`, `notify` |
+| `create_event` | `title`, `start` + `end` (or `start_date` [+ `end_date`, the last day] for all day), `time_zone`, `calendar`, `repeat`, `location`, `description`, `link`, `reminders`, `free` (default: busy), `private`, `color`, `meeting` (add a Zoho Meeting link), `attendees`, `groups`, `notify` |
 | `update_event` | `calendar`, `event`, any of the above, `add_attendees`, `remove_attendees`, `add_groups`, `remove_groups`; for a repeating event `occurrence` and `apply_to` (`this`, `this_and_following`, `all`) |
 | `move_event` | `calendar`, `event`, `to_calendar` (one of their own calendars) |
 | `delete_event` | `calendar`, `event`, `occurrence`, `apply_to` — only events the person organised, and only when deleting is on |
@@ -68,7 +68,7 @@ An event: `id, calendar, title, start, end, all_day, repeat, occurrence, locatio
 
 ## Times
 
-Times you get back are in the person's own time zone with the offset. If they haven't set one yet, times are UTC and the answer says so in `time_zone_note`; tell them they can set it in Preferences → Account → Time zone. All-day dates come back as `2026-12-18`.
+Times you get back are in the person's own time zone with the offset. If they haven't set one yet, times are UTC and the answer says so in `time_zone_note`; tell them they can set it in Preferences → Account → Time zone. All-day dates come back as `2026-12-18`; an all-day `end` is its last day.
 
 Times you give need an offset (`2026-12-18T15:00:00-05:00`, or `Z`) or a plain `2026-12-18T15:00:00` plus `"time_zone": "America/New_York"`. The event's own `time_zone` also sets the zone it lives in.
 

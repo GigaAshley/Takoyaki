@@ -117,7 +117,7 @@ export const zohoCalendarInput = z.discriminatedUnion("action", [
     work_week_end: z.enum(["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]).optional(),
     work_hours_start: z.number().int().min(0).max(23).optional(),
     work_hours_end: z.number().int().min(1).max(24).optional(),
-    default_event_minutes: z.enum(["15", "30", "45", "60", "90", "120"]).optional(),
+    default_event_minutes: z.preprocess((v) => (typeof v === "number" ? String(v) : v), z.enum(["15", "30", "45", "60", "90", "120"])).optional(),
     accept_invites: z.enum(["allow", "dont_allow", "allow_iffree"]).optional(),
   }),
 ]);

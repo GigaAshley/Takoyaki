@@ -403,3 +403,39 @@ describe("zoho-calendar: regions, failures and the log", () => {
     for (const s of ["Biopsy", "Planning", "Agenda", "sam@", "ann@"]) expect(logged).not.toContain(s);
   });
 });
+
+describe("zoho-calendar: fixes from live testing", () => {
+  it("finds the event among the stubs, changed occurrences and series Zoho sends back", async () => {
+    const series = event(EV, { rrule: "FREQ=WEEKLY;COUNT=10", title: "Series" });
+    const changed = event(EV, { recurrenceid: "20261225T200000Z", title: "Moved one" });
+    const cancelled = { uid: EV, estatus: "cancelled", caluid: CAL, recurrenceid: "20261218T200000Z" };
+    const t = setup({ routes: { [`GET /api/v1/calendars/${CAL}/events/${EV}`]: () => ({ json: { events: [cancelled, changed, series] } }) } });
+    expect(okResult(await t.call({ action: "event", calendar: CAL, event: EV })).result.event).toMatchObject({ id: EV, title: "Series" });
+    expect(okResult(await t.call({ action: "event", calendar: CAL, event: EV, occurrence: "20261225T200000Z" })).result.event).toMatchObject({ title: "Moved one" });
+  });
+
+  it("lists no events for an empty range, not Zoho's message", async () => {
+    const t = setup({ routes: { [`GET /api/v1/calendars/${CAL}/events`]: () => ({ json: { events: [{ message: "No events found." }] } }) } });
+    expect(okResult(await t.call({ action: "events", calendar: CAL, from: "2026-12-01T00:00:00Z", to: "2026-12-02T00:00:00Z" })).result.events).toEqual([]);
+  });
+
+  it("takes end_date as the last day, and shows it that way", async () => {
+    const t = setup({ level: "work_inside" });
+    const r = okResult(await t.call({ action: "create_event", title: "Off", start_date: "2026-12-23", end_date: "2026-12-24" }));
+    expect(sentData(t.z.calls.at(-1)!).dateandtime).toMatchObject({ start: "20261223", end: "20261225" });
+    expect(r.result.created).toMatchObject({ all_day: true, start: "2026-12-23", end: "2026-12-24" });
+  });
+
+  it("makes new events busy unless told they're free", async () => {
+    const t = setup({ level: "work_inside" });
+    okResult(await t.call({ action: "create_event", title: "Busy", start: "2026-12-18T15:00:00Z", end: "2026-12-18T16:00:00Z" }));
+    expect(sentData(t.z.calls.at(-1)!).transparency).toBe(0);
+    okResult(await t.call({ action: "create_event", title: "Free", start: "2026-12-18T15:00:00Z", end: "2026-12-18T16:00:00Z", free: true }));
+    expect(sentData(t.z.calls.at(-1)!).transparency).toBe(1);
+  });
+
+  it("takes the default event length as a number too", () => {
+    expect(zohoCalendarInput.parse({ action: "update_settings", default_event_minutes: 45 })).toMatchObject({ default_event_minutes: "45" });
+  });
+});
+
