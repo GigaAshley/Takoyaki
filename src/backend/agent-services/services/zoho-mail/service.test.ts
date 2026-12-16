@@ -391,7 +391,8 @@ describe("zoho-mail: tidying", () => {
       },
     });
     const r = okResult(await t.call({ action: "account" }));
-    expect(r.result.out_of_office).toMatchObject({ on: true, from: "2026-12-19T21:00:00-08:00", to: "2027-01-02T06:00:00-08:00" });
+    // A day alone (how Zoho reads back what it was given) stays a day.
+    expect(r.result.out_of_office).toMatchObject({ on: true, from: "2026-12-20", to: "2027-01-02T06:00:00-08:00" });
   });
 
   it("adds a signature only for the person", async () => {
@@ -403,13 +404,17 @@ describe("zoho-mail: tidying", () => {
 });
 
 describe("zoho-mail: which address mail goes from", () => {
-  it("a reply goes from the one address of theirs it was sent to, quoting the original", async () => {
+  it("a reply goes from the one address of theirs it was sent to; Zoho quotes a sent one, the service a draft", async () => {
     const t = setup();
     const r = okResult(await t.call({ action: "send", kind: "reply", message: MSG, folder: INBOX, text: "Thanks!" }));
     expect(r.result).toMatchObject({ sent: true, from: "pat@org.example", to: ["sam@client.example"], subject: "Re: Invoice" });
     const post = bodyOf(t.z.calls.find((c) => c.method === "POST" && c.url.pathname.endsWith(`/messages/${MSG}`))!);
     expect(post).toMatchObject({ action: "reply", fromAddress: "pat@org.example", toAddress: "sam@client.example", mailFormat: "plaintext" });
-    expect(post.content).toMatch(/^Thanks!\n\nOn 2026-11-27T09:30:00-05:00, Sam <sam@client.example> wrote:\n> Hello Pat/);
+    expect(post.content).toBe("Thanks!");
+    okResult(await t.call({ action: "draft", kind: "reply", message: MSG, folder: INBOX, text: "Thanks!" }));
+    const draft = bodyOf(t.z.calls.filter((c) => c.method === "POST" && c.url.pathname.endsWith("/messages")).at(-1)!);
+    expect(draft.mode).toBe("draft");
+    expect(draft.content).toMatch(/^Thanks!\n\nOn Fri, Nov 27, 2026, 9:30\sAM, Sam <sam@client.example> wrote:\n> Hello Pat/);
   });
 
   it("stops the agent when the message reached them through a group, until it names an address", async () => {
@@ -568,7 +573,7 @@ describe("zoho-mail: composing", () => {
     const r = okResult(await t.call({ action: "send", kind: "new", to: ["a@org.example"], text: "x", send_at: "2026-11-30T08:00:00", time_zone: "America/New_York" }));
     expect(r.result).toMatchObject({ scheduled: true, send_at: "2026-11-30T08:00:00-05:00" });
     const post = bodyOf(t.z.calls.find((c) => c.method === "POST" && c.url.pathname.endsWith("/messages"))!);
-    expect(post).toMatchObject({ isSchedule: true, scheduleType: 6, scheduleTime: "11/30/2026 08:00:00", timeZone: "GMT -5:00 (Eastern Standard Time - America/New_York)" });
+    expect(post).toMatchObject({ isSchedule: true, scheduleType: 6, scheduleTime: "30/11/2026 08:00:00", timeZone: "America/New_York" });
     expect(failed(await t.call({ action: "send", kind: "new", to: ["a@org.example"], text: "x", send_at: "tomorrow" })).code).toBe("bad_time");
     expect(failed(await t.call({ action: "send", kind: "new", to: ["a@org.example"], text: "x", send_at: "2026-11-01T08:00:00Z" })).code).toBe("bad_time");
   });

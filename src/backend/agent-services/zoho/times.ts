@@ -102,29 +102,36 @@ export function parseTimeIn(value: string, zone: string | undefined, field: stri
   return { ok: true, ms: [...hits][0] };
 }
 
-/** MM/DD/YYYY HH:MM:SS on a clock in `zone`: how Zoho takes schedule and out-of-office times. */
+/** MM/DD/YYYY HH:MM:SS on a clock in `zone`: how Zoho takes out-of-office times. */
 export function zohoClock(ms: number, zone: string): string {
   const p = parts(ms, zone);
   return `${p.month}/${p.day}/${p.year} ${p.hour}:${p.minute}:${p.second}`;
 }
 
 /**
- * Zoho's schedule time zone label, as its docs write one:
- * "GMT 5:30 (India Standard Time - Asia/Calcutta)", "GMT -5:00 (Eastern Standard Time - America/New_York)".
+ * DD/MM/YYYY HH:MM:SS on a clock in `zone`: how Zoho Mail really takes a
+ * scheduled send's time, day first, though its docs say month first.
  */
-export function zohoZoneLabel(ms: number, zone: string): string {
-  const off = offsetMinutes(ms, zone);
-  const abs = Math.abs(off);
-  let name = zone;
+export function zohoScheduleClock(ms: number, zone: string): string {
+  const p = parts(ms, zone);
+  return `${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}:${p.second}`;
+}
+
+/** A time as people read it in mail, e.g. "Tue, Dec 15, 2026, 8:54 PM". */
+export function humanTime(ms: number, zone: string): string {
   try {
-    name =
-      new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "long" })
-        .formatToParts(new Date(ms))
-        .find((p) => p.type === "timeZoneName")?.value ?? zone;
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      weekday: "short",
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(new Date(ms));
   } catch {
-    // keep the zone's own name
+    return formatTime(ms, zone);
   }
-  return `GMT ${off < 0 ? "-" : ""}${Math.floor(abs / 60)}:${pad(abs % 60)} (${name} - ${zone})`;
 }
 
 /**

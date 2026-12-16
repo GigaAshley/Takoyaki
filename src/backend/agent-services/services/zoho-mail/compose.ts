@@ -29,7 +29,7 @@ import {
   type Mailbox,
 } from "./mail-text.js";
 import { addressesOf, done, extOf, fetchMessage, rawAddresses, type MailCtx, type MessageFacts, type Outcome } from "./mailbox.js";
-import { formatTime, parseTimeIn, zohoClock, zohoTime, zohoZoneLabel } from "../../zoho/times.js";
+import { formatTime, humanTime, parseTimeIn, zohoScheduleClock, zohoTime } from "../../zoho/times.js";
 import { insideDomains } from "../../zoho/domains.js";
 import { SendLog } from "../../zoho/send-log.js";
 import { zid, ZohoError } from "./zoho-api.js";
@@ -199,7 +199,7 @@ export async function compose(m: MailCtx, input: ComposeInput, env: ComposeEnv, 
   let subject = input.subject;
   if (orig) {
     const when = zohoTime(orig.details.receivedTime ?? orig.details.sentDateInGMT);
-    const whenText = when ? formatTime(when, m.zone) : "an earlier date";
+    const whenText = when ? humanTime(when, m.zone) : "an earlier date";
     const sender = addressesOf(orig, "from")[0];
     const who = sender ? formatMailbox(sender) : "someone";
     const origSubject = typeof orig.details.subject === "string" ? htmlToText(orig.details.subject) : "";
@@ -218,8 +218,12 @@ export async function compose(m: MailCtx, input: ComposeInput, env: ComposeEnv, 
         : `${content}\n\n${lines.join("\n")}\n\n${earlierText}`;
       subject = subject ?? prefixSubject("Fwd:", origSubject);
     } else {
-      const intro = `On ${whenText}, ${who} wrote:`;
-      content = asHtml ? `${content}<br><br>${quoteHtml(intro, earlierHtml)}` : `${content}\n\n${quoteText(intro, earlierText)}`;
+      // A sent reply goes through Zoho's reply, which quotes the original
+      // itself; only a draft needs the quote added here.
+      if (!sending) {
+        const intro = `On ${whenText}, ${who} wrote:`;
+        content = asHtml ? `${content}<br><br>${quoteHtml(intro, earlierHtml)}` : `${content}\n\n${quoteText(intro, earlierText)}`;
+      }
       subject = subject ?? prefixSubject("Re:", origSubject);
     }
   }
@@ -293,7 +297,7 @@ export async function compose(m: MailCtx, input: ComposeInput, env: ComposeEnv, 
       ...(uploaded.length ? { attachments: uploaded } : {}),
     };
     if (sendAt !== null) {
-      Object.assign(body, { isSchedule: true, scheduleType: 6, timeZone: zohoZoneLabel(sendAt, m.zone), scheduleTime: zohoClock(sendAt, m.zone) });
+      Object.assign(body, { isSchedule: true, scheduleType: 6, timeZone: m.zone, scheduleTime: zohoScheduleClock(sendAt, m.zone) });
     }
 
     let data: Record<string, unknown> | undefined;

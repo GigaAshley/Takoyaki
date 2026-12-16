@@ -35,7 +35,7 @@ zoho-mail send '<json>' --attach report.pdf --attach photo.jpg
 
 | Action | Fields | Gives |
 | --- | --- | --- |
-| `account` | — | main address, all their addresses, level, out-of-office, signatures |
+| `account` | — | main address, all their addresses, level, out-of-office (its dates can come back as days only: Zoho keeps no time for them), signatures |
 | `folders` | — | id, name, path, type (Inbox, Sent, Drafts, Trash, Spam, …) |
 | `labels` | — | id, name, color |
 | `list` | `folder` (id, path or name; default Inbox), `unread`, `flagged`, `with_attachments`, `label`, `thread`, `include_archived`, `since`, `limit` (≤200, default 20), `start` | messages newest first; `next_start` when there are more |

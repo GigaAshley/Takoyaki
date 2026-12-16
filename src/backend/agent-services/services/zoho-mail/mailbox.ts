@@ -133,6 +133,9 @@ const timesNote = (m: MailCtx) => ({ time_zone: m.zone, ...(m.zoneNote ? { time_
 type In<A extends ZohoMailInput["action"]> = Extract<ZohoMailInput, { action: A }>;
 
 function outOfOfficeTime(v: unknown, m: MailCtx): string | null {
+  // Zoho reads back only the day (MM/DD/YYYY), not the time it was given.
+  const day = typeof v === "string" ? /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(v.trim()) : null;
+  if (day) return `${day[3]}-${day[1]}-${day[2]}`;
   const zz = m.acct.zohoTimeZone && zoneOk(m.acct.zohoTimeZone) ? m.acct.zohoTimeZone : "UTC";
   const ms = fromZohoClock(v, zz);
   return ms === null ? null : formatTime(ms, m.zone);
