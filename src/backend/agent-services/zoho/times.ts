@@ -102,19 +102,13 @@ export function parseTimeIn(value: string, zone: string | undefined, field: stri
   return { ok: true, ms: [...hits][0] };
 }
 
-/** MM/DD/YYYY HH:MM:SS on a clock in `zone`: how Zoho takes out-of-office times. */
+/**
+ * MM/DD/YYYY HH:MM:SS on a clock in `zone`: how Zoho Mail takes out-of-office
+ * and scheduled-send times (a scheduled send also names the zone, by its IANA name).
+ */
 export function zohoClock(ms: number, zone: string): string {
   const p = parts(ms, zone);
   return `${p.month}/${p.day}/${p.year} ${p.hour}:${p.minute}:${p.second}`;
-}
-
-/**
- * DD/MM/YYYY HH:MM:SS on a clock in `zone`: how Zoho Mail really takes a
- * scheduled send's time, day first, though its docs say month first.
- */
-export function zohoScheduleClock(ms: number, zone: string): string {
-  const p = parts(ms, zone);
-  return `${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}:${p.second}`;
 }
 
 /** A time as people read it in mail, e.g. "Tue, Dec 15, 2026, 8:54 PM". */

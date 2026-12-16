@@ -525,12 +525,13 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
         ...(str(current.color) ? { color: str(current.color) } : {}),
         isprivate: current.isprivate === true,
         transparency: Number(current.transparency) === 1 ? 1 : 0,
-        // Zoho's own reminder values, passed through unchanged.
-        reminders: arr(current.reminders).map((r) => ({ action: str(r.action), minutes: Number(r.minutes) || 0 })),
+        // Zoho's own reminder values, passed through unchanged. Zoho refuses an
+        // empty list (ARRAY_SIZE_OUT_OF_RANGE), so none is left out.
+        ...(arr(current.reminders).length ? { reminders: arr(current.reminders).map((r) => ({ action: str(r.action), minutes: Number(r.minutes) || 0 })) } : {}),
         ...(typeof current.calendar_alarm === "boolean" ? { calendar_alarm: current.calendar_alarm } : {}),
         ...(str(current.conference) ? { conference: str(current.conference) } : {}),
         ...fieldsFrom(input),
-        attendees,
+        ...(attendees.length ? { attendees } : {}),
         ...(groups.length ? { group_attendees: groups.map((zid) => ({ zid })) } : {}),
         allowForwarding: m.anywhere ? current.allowForwarding === true : false,
         etag: version,

@@ -290,11 +290,15 @@ describe("zoho-calendar: fixes from review", () => {
     // Zoho leaves the list out of the person's own event with no guests: theirs alone, so it can change.
     const own = setup({
       routes: {
-        [`GET /api/v1/calendars/${CAL}/events/${EV}`]: () => ({ json: { events: [{ ...event(EV), attendees: undefined }] } }),
+        [`GET /api/v1/calendars/${CAL}/events/${EV}`]: () => ({ json: { events: [{ ...event(EV), attendees: undefined, reminders: undefined }] } }),
         [`POST /api/v1/calendars/${CAL}/events/${EV}`]: () => ({ json: { events: [event(EV)] } }),
       },
     });
     okResult(await own.call({ action: "update_event", calendar: CAL, event: EV, title: "x" }));
+    // Zoho refuses empty lists (ARRAY_SIZE_OUT_OF_RANGE): none are sent.
+    const sent = sentData(own.z.calls.find((c) => c.method === "PUT")!);
+    expect(sent).not.toHaveProperty("attendees");
+    expect(sent).not.toHaveProperty("reminders");
     okResult(await own.call({ action: "move_event", calendar: CAL, event: EV, to_calendar: CAL }));
     // ...but not when groups are invited.
     const grouped = setup({

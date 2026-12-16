@@ -240,7 +240,7 @@ describe("zoho-cliq: nothing reaches outside the organisation", () => {
     const t = setup();
     const r = okResult(await t.call({ action: "post", chat: CHAT, text: "On it", reply_to: "1795789800000_1" }));
     expect(r.result).toMatchObject({ posted: true, chat: CHAT });
-    expect(bodyOf(t.z.calls.at(-1)!)).toEqual({ text: "On it", reply_to: "1795789800000_1" });
+    expect(bodyOf(t.z.calls.at(-1)!)).toEqual({ text: "On it", sync_message: true, reply_to: "1795789800000_1" });
   });
 
   it("posts and sends files into a channel through the channel itself, as Cliq requires", async () => {
@@ -259,8 +259,10 @@ describe("zoho-cliq: nothing reaches outside the organisation", () => {
     okResult(await t.call({ action: "post", chat: CH_CHAT, text: "Hello" }));
     expect(t.z.calls.at(-1)!.url.pathname).toBe("/api/v2/channels/P256/message");
     const file = { file: { filename: "file.pdf", ext: "pdf", bytes: Buffer.from("PDF") } };
-    okResult(await t.call({ action: "send_file", chat: CH_CHAT, file: { slot: "file", name: "a.pdf" } }, file));
+    okResult(await t.call({ action: "send_file", chat: CH_CHAT, file: { slot: "file", name: "a.pdf" }, comment: "Here" }, file));
     expect(t.z.calls.at(-1)!.url.pathname).toBe("/api/v2/channelsbyname/launchroom/files");
+    // Cliq takes comments as a list.
+    expect((t.z.calls.at(-1)!.body as FormData).get("comments")).toBe('["Here"]');
   });
 
   it("refuses a chat with anyone outside, a thread whose channel has outsiders, and bot chats", async () => {

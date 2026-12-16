@@ -344,6 +344,12 @@ async function joinedChannels(m: CliqCtx): Promise<Map<string, { id: string | nu
   return out;
 }
 
+/** The id Cliq gives a new message, wherever in its answer it puts it. */
+function newMessageId(body: Raw): string | null {
+  const data = (body.data ?? {}) as Raw;
+  return str(body.message_id) ?? str(body.id) ?? str(data.message_id) ?? str(data.id);
+}
+
 /** Where a post or file goes in Cliq for a checked chat or a person. */
 async function postPath(m: CliqCtx, target: { chat: string | null; address: string | null }, what: "message" | "files"): Promise<string> {
   if (!target.chat) return `/buddies/${encodeURIComponent(target.address!)}/${what}`;
@@ -496,9 +502,10 @@ export async function workAction(m: CliqCtx, input: ZohoCliqInput, sentName: str
           v: 2,
           method: "POST",
           path: await postPath(m, target, "message"),
-          json: { text: input.text, ...(input.reply_to ? { reply_to: input.reply_to } : {}) },
+          // sync_message: Cliq answers with the new message's id.
+          json: { text: input.text, sync_message: true, ...(input.reply_to ? { reply_to: input.reply_to } : {}) },
         });
-        return { posted: true, message: str(body.message_id), ...(target.chat ? { chat: target.chat } : { to: target.address }) };
+        return { posted: true, message: newMessageId(body), ...(target.chat ? { chat: target.chat } : { to: target.address }) };
       });
     }
     case "forward": {
@@ -528,7 +535,8 @@ export async function workAction(m: CliqCtx, input: ZohoCliqInput, sentName: str
       }
       const form = new FormData();
       form.append("files", new Blob([m.sentFile.bytes as Uint8Array<ArrayBuffer>]), sentName);
-      if (input.comment) form.append("comments", input.comment);
+      // Cliq takes the comments as a list, one per file.
+      if (input.comment) form.append("comments", JSON.stringify([input.comment]));
       return posting(m, 1, async () => {
         const body = await m.api.call({
           v: 2,
@@ -537,7 +545,7 @@ export async function workAction(m: CliqCtx, input: ZohoCliqInput, sentName: str
           form,
           transfer: true,
         });
-        return { sent: true, name: sentName, message: str(body.message_id), ...(target.chat ? { chat: target.chat } : { to: target.address }) };
+        return { sent: true, name: sentName, message: newMessageId(body), ...(target.chat ? { chat: target.chat } : { to: target.address }) };
       });
     }
     case "edit": {

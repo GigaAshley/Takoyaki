@@ -29,7 +29,7 @@ import {
   type Mailbox,
 } from "./mail-text.js";
 import { addressesOf, done, extOf, fetchMessage, rawAddresses, type MailCtx, type MessageFacts, type Outcome } from "./mailbox.js";
-import { formatTime, humanTime, parseTimeIn, zohoScheduleClock, zohoTime } from "../../zoho/times.js";
+import { formatTime, humanTime, parseTimeIn, zohoClock, zohoTime } from "../../zoho/times.js";
 import { insideDomains } from "../../zoho/domains.js";
 import { SendLog } from "../../zoho/send-log.js";
 import { zid, ZohoError } from "./zoho-api.js";
@@ -297,7 +297,7 @@ export async function compose(m: MailCtx, input: ComposeInput, env: ComposeEnv, 
       ...(uploaded.length ? { attachments: uploaded } : {}),
     };
     if (sendAt !== null) {
-      Object.assign(body, { isSchedule: true, scheduleType: 6, timeZone: m.zone, scheduleTime: zohoScheduleClock(sendAt, m.zone) });
+      Object.assign(body, { isSchedule: true, scheduleType: 6, timeZone: m.zone, scheduleTime: zohoClock(sendAt, m.zone) });
     }
 
     let data: Record<string, unknown> | undefined;

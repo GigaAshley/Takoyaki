@@ -372,12 +372,18 @@ async function downloadAction(m: DriveCtx, input: In<"download">, level: string)
     let why: string | null = null;
     try {
       const got = await m.api.bytes(
-        { method: "POST", path: `${m.api.hosts.sheet}/api/v2/${input.item}`, query: { method: "workbook.download", format } },
+        { method: "POST", path: `${m.api.hosts.sheet}/api/v2/${input.item}`, fields: { method: "workbook.download", format } },
         MAX_FILE_BYTES,
       );
       // Sheet answers a failed export with a JSON error and a 200.
       if (!/json/i.test(got.type ?? "")) return saved(m, item, got.bytes, format, { exported_as: format });
-      why = got.bytes.toString("utf8").slice(0, 300);
+      let said: { error_code?: unknown; error_message?: unknown } = {};
+      try {
+        said = JSON.parse(got.bytes.toString("utf8"));
+      } catch {
+        // not JSON
+      }
+      why = typeof said.error_message === "string" ? `${said.error_code ?? ""}: ${said.error_message}`.slice(0, 300) : got.bytes.toString("utf8").slice(0, 300);
     } catch (err) {
       if (!(err instanceof ZohoError) || err.kind === "refused" || err.kind === "rate_limited") throw err;
       why = err.detail ?? `${err.kind}${err.status ? ` (HTTP ${err.status})` : ""}`;

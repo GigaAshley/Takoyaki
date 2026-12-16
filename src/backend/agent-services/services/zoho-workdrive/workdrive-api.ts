@@ -83,6 +83,8 @@ export interface Call {
   query?: Record<string, string | number | boolean | undefined>;
   json?: unknown;
   form?: FormData;
+  /** Fields sent as an ordinary web form (Sheet's API takes its method and options this way). */
+  fields?: Record<string, string>;
   /** Moving a whole file: the long timeout. */
   transfer?: boolean;
 }
@@ -176,6 +178,9 @@ export class WorkDriveApi {
       body = JSON.stringify(c.json);
     } else if (c.form) {
       body = c.form;
+    } else if (c.fields) {
+      headers["Content-Type"] = "application/x-www-form-urlencoded";
+      body = new URLSearchParams(c.fields).toString();
     }
     try {
       return await this.fetch(url, {
@@ -221,8 +226,10 @@ function isResource(r: unknown): r is Resource {
 
 function errorFor(status: number, body: unknown): ZohoError {
   const first = (body as { errors?: Array<{ id?: unknown; title?: unknown }> })?.errors?.[0];
-  const code = typeof first?.id === "string" ? first.id : null;
-  const title = typeof first?.title === "string" ? first.title : null;
+  // Sheet's API answers with its own shape: {error_code, error_message}.
+  const sheet = body as { error_code?: unknown; error_message?: unknown } | null;
+  const code = typeof first?.id === "string" ? first.id : sheet?.error_code !== undefined && sheet?.error_code !== null ? String(sheet.error_code) : null;
+  const title = typeof first?.title === "string" ? first.title : typeof sheet?.error_message === "string" ? sheet.error_message : null;
   const detail = [code, title].filter(Boolean).join(": ").slice(0, 300) || null;
   if (code === "R008") return new ZohoError("no_access", detail, status);
   if (code === "F7004") return new ZohoError("forbidden", detail, status);

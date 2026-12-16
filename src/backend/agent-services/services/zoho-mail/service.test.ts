@@ -576,7 +576,7 @@ describe("zoho-mail: composing", () => {
     const r = okResult(await t.call({ action: "send", kind: "new", to: ["a@org.example"], text: "x", send_at: "2026-11-30T08:00:00", time_zone: "America/New_York" }));
     expect(r.result).toMatchObject({ scheduled: true, send_at: "2026-11-30T08:00:00-05:00" });
     const post = bodyOf(t.z.calls.find((c) => c.method === "POST" && c.url.pathname.endsWith("/messages"))!);
-    expect(post).toMatchObject({ isSchedule: true, scheduleType: 6, scheduleTime: "30/11/2026 08:00:00", timeZone: "America/New_York" });
+    expect(post).toMatchObject({ isSchedule: true, scheduleType: 6, scheduleTime: "11/30/2026 08:00:00", timeZone: "America/New_York" });
     expect(failed(await t.call({ action: "send", kind: "new", to: ["a@org.example"], text: "x", send_at: "tomorrow" })).code).toBe("bad_time");
     expect(failed(await t.call({ action: "send", kind: "new", to: ["a@org.example"], text: "x", send_at: "2026-11-01T08:00:00Z" })).code).toBe("bad_time");
   });
