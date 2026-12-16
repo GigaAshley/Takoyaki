@@ -581,7 +581,7 @@ describe("Phase 50 optimistic bubbles — integration (D-22 scenarios a-g)", () 
     // Regression: transitionToActiveNew (session-file change) previously reset
     // buffered per-session state (harnessTasks, backgroundedAgents, plan
     // pending, tail-state, etc.) but did NOT clear:
-    //   • awaitingPickup Map    (stale hashes suppress fresh-session frames)
+    //   • awaitingPickup Map    (stale entries mark fresh-session messages as pickups)
     //   • pv-send-watchdog pending (armed against OLD sessionId — full-resend
     //                               retypes OLD body into NEW composebox)
     //   • pendingMqidsForThisConnection Set (stale mqid bookkeeping)
@@ -593,7 +593,7 @@ describe("Phase 50 optimistic bubbles — integration (D-22 scenarios a-g)", () 
     //
     // This scenario:
     //   1. Fires split-send under OLD sessionId ("sess-OLD") → watchdog armed.
-    //   2. Populates awaitingPickup with an OLD-session hash + adds mqid
+    //   2. Populates awaitingPickup with an OLD-session pair key + adds mqid
     //      to a mock pendingMqidsForThisConnection Set.
     //   3. Simulates transitionToActiveNew via the extracted cleanup helper
     //      __applyTransitionToActiveNewCleanupForTests(oldSessionId, ...).
@@ -637,11 +637,11 @@ describe("Phase 50 optimistic bubbles — integration (D-22 scenarios a-g)", () 
     expect(exec).toHaveBeenCalledTimes(2);
     expect(pendingMqidsForThisConnection.has("m1")).toBe(true);
 
-    // 2. Populate awaitingPickup with an OLD-session hash to prove the
+    // 2. Populate awaitingPickup with an OLD-session pair key to prove the
     //    session-change cleanup wipes it. Real production sets these hashes via
     //    __applyQueueDedupForTests when an enqueue frame parses; we insert
     //    directly to keep the test focused on the cleanup step under test.
-    awaitingPickup.set(computeContentHash("secret-old-body"), Date.now());
+    awaitingPickup.set(computeContentHash("secret-old-body"), 1);
     expect(awaitingPickup.size).toBe(1);
 
     // 3. Simulate transitionToActiveNew mid-arm (before any signal arrives).

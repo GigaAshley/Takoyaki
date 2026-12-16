@@ -3474,10 +3474,10 @@ export function PrettyView({
           // echo of the oldest pending send, so it settles that pending
           // bubble exactly like a user message frame — otherwise the pending
           // bubble lingers beside the confirmed one (duplicate bubble).
+          if (parsed.role === "user") noteOptimisticWipDelivered("user-image");
           if (parsed.role === "user" && parsed.pickup) {
             holdPositionForMove();
           } else if (parsed.role === "user") {
-            noteOptimisticWipDelivered("user-image");
             settleOldestPendingSend(
               parsed.eventId,
               parsed.line,
@@ -3522,13 +3522,14 @@ export function PrettyView({
         }
         case "relay_inbound": {
           // RELAYBUB-02: inbound relay frame → RelayInboundBubble (sender-hue tinted, left-aligned — multi-user chat convention).
-          if (
-            !parsed.queued &&
-            messagesRef.current.some(
-              (m) => m.type === "relay_inbound" && m.queued && m.matrixEventId === parsed.matrixEventId,
-            )
-          ) {
-            holdPositionForMove();
+          // Only the first read copy moves the bubble; later copies are dropped.
+          if (!parsed.queued) {
+            const sameEvent = messagesRef.current.filter(
+              (m) => m.type === "relay_inbound" && m.matrixEventId === parsed.matrixEventId,
+            );
+            if (sameEvent.length > 0 && sameEvent.every((m) => "queued" in m && m.queued)) {
+              holdPositionForMove();
+            }
           }
           // Phase 43 Plan 43-07b — drop-oldest cap enforcement on live-append.
           setMessages((prev) =>

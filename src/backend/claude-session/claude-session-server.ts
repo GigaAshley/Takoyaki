@@ -46,7 +46,7 @@ import {
 // (Plan 01 output). Used by handleFetchOlderRange below AND by
 // startActiveSessionFlow's Hunk B totalLines probe.
 import { readSessionFileRange } from "./session-file-range-reader.js";
-import { markQueuePickup, queuePairKey } from "./queue-dedup.js";
+import { markQueuePickup, queuePairKey, type QueuePickupState } from "./queue-dedup.js";
 import {
   performDormantWakeGate,
   MARKER_FALLBACK_MS,
@@ -4810,10 +4810,9 @@ wss.on("connection", async (ws: WebSocket, req) => {
   let backgroundedShellsLastSerialized = "[]";
   const taskIdToToolUseId = new Map<string, string>();
   const pendingStops = new Map<string, string>();
-  // Queued messages not yet picked up, by pair key → how many are waiting
-  // (identical messages pair in the order sent). Per connection; the tail
-  // replays the file from line 1, so it is rebuilt on every reconnect.
-  const awaitingPickup = new Map<string, number>();
+  // Queued messages not yet picked up (identical ones pair in the order
+  // sent). Per connection, rebuilt from whatever window the tail replays.
+  const awaitingPickup: QueuePickupState = { waiting: new Map(), turnOver: false };
   // Phase 50 Plan 02 D-15 cleanup — per-connection tracking of every mqid
   // armed via armPvSendWatchdog on this WS. Iterated on ws.on("close") to
   // fire clearPvSendWatchdog for each pending mqid — prevents orphan
@@ -5558,9 +5557,10 @@ wss.on("connection", async (ws: WebSocket, req) => {
     // (applyTransitionToActiveNewCleanup at ~L1470) — re-exported for
     // integration test scenario (h) in optimistic-bubbles.integration.test.ts.
     if (oldSessionIdFromFile !== null) {
+      awaitingPickup.turnOver = false;
       applyTransitionToActiveNewCleanup({
         oldSessionId: oldSessionIdFromFile,
-        awaitingPickup,
+        awaitingPickup: awaitingPickup.waiting,
         pendingMqidsForThisConnection,
       });
     }

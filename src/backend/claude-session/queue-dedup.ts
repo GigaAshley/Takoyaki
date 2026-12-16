@@ -106,7 +106,7 @@ export function queuePairKey(text: string): string {
   let basis: string;
   const name = /<command-name>([^<]*)<\/command-name>/.exec(text)?.[1]?.trim();
   if (name) {
-    const args = /<command-args>([^<]*)<\/command-args>/.exec(text)?.[1] ?? "";
+    const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1] ?? "";
     basis = `cmd:${name} ${args}`;
   } else if (/^\/[A-Za-z][\w:-]*(?:\s|$)/.test(text.trimStart())) {
     basis = `cmd:${text}`;
@@ -119,29 +119,45 @@ export function queuePairKey(text: string): string {
     .slice(0, 32);
 }
 
+/** Live tail: queued messages not yet picked up, per connection. */
+export interface QueuePickupState {
+  /** Pair key → how many queued copies are waiting (identical ones FIFO). */
+  waiting: Map<string, number>;
+  /** The agent's last output ended its turn. */
+  turnOver: boolean;
+}
+
 /**
  * Live tail: note a queued user message, or mark a later user message as the
- * pickup of one (`pickup: true`). `awaiting` counts queued messages not yet
- * picked up, by pair key; identical ones pair in the order sent. The oldest
- * key goes once more than `cap` keys are waiting.
+ * pickup of one (`pickup: true`). A queued message is picked up during its
+ * turn or first thing after it ends; once the agent's next turn is under way,
+ * or it was interrupted (which hands queued messages back to the input),
+ * whatever is still waiting was never read, so a later identical send is a
+ * fresh send. The oldest key goes once more than `cap` keys are waiting.
  */
 export function markQueuePickup(
-  frame: { role: string; pairKey?: string; queued?: true; pickup?: true },
-  awaiting: Map<string, number>,
+  frame: { role: string; pairKey?: string; queued?: true; pickup?: true; turnEnd?: true; interrupted?: true },
+  state: QueuePickupState,
   cap: number,
 ): void {
-  const key = frame.pairKey;
-  if (key === undefined || frame.role !== "user") return;
-  const waiting = awaiting.get(key) ?? 0;
-  if (frame.queued) {
-    awaiting.delete(key);
-    awaiting.set(key, waiting + 1);
-    if (awaiting.size > cap) awaiting.delete(awaiting.keys().next().value!);
+  const { waiting } = state;
+  if (frame.role === "assistant") {
+    if (state.turnOver || frame.interrupted) waiting.clear();
+    state.turnOver = frame.turnEnd === true || frame.interrupted === true;
     return;
   }
-  if (waiting === 0) return;
-  if (waiting === 1) awaiting.delete(key);
-  else awaiting.set(key, waiting - 1);
+  const key = frame.pairKey;
+  if (key === undefined || frame.role !== "user") return;
+  const count = waiting.get(key) ?? 0;
+  if (frame.queued) {
+    waiting.delete(key);
+    waiting.set(key, count + 1);
+    if (waiting.size > cap) waiting.delete(waiting.keys().next().value!);
+    return;
+  }
+  if (count === 0) return;
+  if (count === 1) waiting.delete(key);
+  else waiting.set(key, count - 1);
   frame.pickup = true;
 }
 

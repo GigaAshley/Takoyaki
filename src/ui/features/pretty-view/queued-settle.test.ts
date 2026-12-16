@@ -74,6 +74,13 @@ describe("notReadYetIds", () => {
     expect(notReadYetIds(list, true).size).toBe(0);
   });
 
+  it("a message whose turn ended without reading it stops saying so", () => {
+    const list = [agent("a1"), user("q1", "k", true), agent("a2", true), user("u2", "b"), agent("a3")];
+    expect(notReadYetIds(list, true).size).toBe(0);
+    const interrupted = [agent("a1"), user("q1", "k", true), { type: "message", role: "assistant", eventId: "i", interrupted: true as const }];
+    expect(notReadYetIds(interrupted, true).size).toBe(0);
+  });
+
   it("a new message after a finished turn starts a turn again", () => {
     const list = [agent("a1", true), user("u2", "b"), user("q1", "k", true)];
     expect([...notReadYetIds(list, true)]).toEqual(["q1"]);

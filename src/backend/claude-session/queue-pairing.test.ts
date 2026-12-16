@@ -5,7 +5,7 @@
 
 import { describe, it, expect } from "vitest";
 import { parseSessionLine } from "./session-file-parser.js";
-import { markQueuePickup, queuePairKey } from "./queue-dedup.js";
+import { markQueuePickup, queuePairKey, type QueuePickupState } from "./queue-dedup.js";
 import { reshapeParsedLineToWireFrame } from "./claude-session-server.js";
 
 const line = (obj: Record<string, unknown>) => JSON.stringify(obj);
@@ -26,6 +26,12 @@ describe("queuePairKey", () => {
       "<command-message>build</command-message>\n<command-name>/build</command-name>\n<command-args>a thing</command-args>";
     expect(queuePairKey("/build a thing")).toBe(queuePairKey(expanded));
     expect(queuePairKey("/build other")).not.toBe(queuePairKey(expanded));
+  });
+
+  it("matches a slash command whose arguments contain angle brackets", () => {
+    const expanded =
+      "<command-message>build</command-message>\n<command-name>/build</command-name>\n<command-args>fix the <div> layout</command-args>";
+    expect(queuePairKey("/build fix the <div> layout")).toBe(queuePairKey(expanded));
   });
 
   it("matches pasted image paths with their [Image #N] pickup", () => {
@@ -77,38 +83,71 @@ describe("wire frames for queued messages", () => {
 describe("markQueuePickup (live tail)", () => {
   const q = (pairKey: string) => ({ role: "user", pairKey, queued: true as const });
   const u = (pairKey: string): { role: string; pairKey: string; pickup?: true } => ({ role: "user", pairKey });
+  const agent = (extra: { turnEnd?: true; interrupted?: true } = {}) => ({ role: "assistant", ...extra });
+  const fresh = (): QueuePickupState => ({ waiting: new Map(), turnOver: false });
 
   it("marks the later copy of a queued message as its pickup, once", () => {
-    const awaiting = new Map<string, number>();
-    markQueuePickup(q("k"), awaiting, 10);
+    const st = fresh();
+    markQueuePickup(q("k"), st, 10);
     const pickup = u("k");
-    markQueuePickup(pickup, awaiting, 10);
+    markQueuePickup(pickup, st, 10);
     expect(pickup.pickup).toBe(true);
-    const fresh = u("k");
-    markQueuePickup(fresh, awaiting, 10);
-    expect(fresh.pickup).toBeUndefined();
+    const again = u("k");
+    markQueuePickup(again, st, 10);
+    expect(again.pickup).toBeUndefined();
   });
 
   it("pairs identical queued messages one pickup each", () => {
-    const awaiting = new Map<string, number>();
-    markQueuePickup(q("k"), awaiting, 10);
-    markQueuePickup(q("k"), awaiting, 10);
+    const st = fresh();
+    markQueuePickup(q("k"), st, 10);
+    markQueuePickup(q("k"), st, 10);
     const [p1, p2, p3] = [u("k"), u("k"), u("k")];
-    for (const p of [p1, p2, p3]) markQueuePickup(p, awaiting, 10);
+    for (const p of [p1, p2, p3]) markQueuePickup(p, st, 10);
     expect([p1.pickup, p2.pickup, p3.pickup]).toEqual([true, true, undefined]);
   });
 
   it("a message sent while idle is not a pickup", () => {
     const p = u("k");
-    markQueuePickup(p, new Map(), 10);
+    markQueuePickup(p, fresh(), 10);
     expect(p.pickup).toBeUndefined();
   });
 
+  it("a pickup right after the turn ends still counts", () => {
+    const st = fresh();
+    markQueuePickup(agent(), st, 10);
+    markQueuePickup(q("k"), st, 10);
+    markQueuePickup(agent({ turnEnd: true }), st, 10);
+    const p = u("k");
+    markQueuePickup(p, st, 10);
+    expect(p.pickup).toBe(true);
+  });
+
+  it("once the next turn is under way, an unread queued message no longer waits", () => {
+    const st = fresh();
+    markQueuePickup(q("yes"), st, 10);
+    markQueuePickup(agent({ turnEnd: true }), st, 10);
+    markQueuePickup(u("other"), st, 10);
+    markQueuePickup(agent(), st, 10);
+    const later = u("yes");
+    markQueuePickup(later, st, 10);
+    expect(later.pickup).toBeUndefined();
+  });
+
+  it("an interrupt hands queued messages back, so a re-send is fresh", () => {
+    const st = fresh();
+    markQueuePickup(agent(), st, 10);
+    markQueuePickup(q("yes"), st, 10);
+    markQueuePickup(agent({ interrupted: true }), st, 10);
+    const resend = u("yes");
+    markQueuePickup(resend, st, 10);
+    expect(resend.pickup).toBeUndefined();
+  });
+
   it("drops the oldest waiting key past the cap", () => {
-    const awaiting = new Map<string, number>();
-    markQueuePickup(q("a"), awaiting, 2);
-    markQueuePickup(q("b"), awaiting, 2);
-    markQueuePickup(q("c"), awaiting, 2);
-    expect([...awaiting.keys()]).toEqual(["b", "c"]);
+    const st = fresh();
+    markQueuePickup(q("a"), st, 2);
+    markQueuePickup(q("b"), st, 2);
+    markQueuePickup(q("c"), st, 2);
+    expect([...st.waiting.keys()]).toEqual(["b", "c"]);
   });
 });

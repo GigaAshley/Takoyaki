@@ -78,13 +78,15 @@ export function isRelayDuplicate(
   );
 }
 
-type Turnable = Settleable & { turnEnd?: true };
+type Turnable = Settleable & { turnEnd?: true; interrupted?: true };
 
 /**
  * Queued messages to mark "Not read yet": still waiting (no pickup yet),
- * while the agent is working, and queued during a turn. A message that waited
- * because the agent was asleep was queued after its last turn had ended, so
- * it never gets the note. `messages` is the settled list, oldest first.
+ * while the agent is working, queued during a turn, and with no turn ended
+ * since. A message that waited because the agent was asleep was queued after
+ * its last turn had ended; one whose turn ended without reading it (pulled
+ * back, interrupted) is past waiting. Neither gets the note. `messages` is the
+ * settled list, oldest first.
  */
 export function notReadYetIds(messages: readonly Turnable[], working: boolean): Set<string> {
   const ids = new Set<string>();
@@ -95,8 +97,10 @@ export function notReadYetIds(messages: readonly Turnable[], working: boolean): 
       if (!turnEnded) ids.add(m.eventId);
       continue;
     }
-    if (m.type === "message" && m.role === "assistant") turnEnded = m.turnEnd === true;
-    else if (pairingKey(m) !== null) turnEnded = false;
+    if (m.type === "message" && m.role === "assistant") {
+      turnEnded = m.turnEnd === true || m.interrupted === true;
+      if (turnEnded) ids.clear();
+    } else if (pairingKey(m) !== null) turnEnded = false;
   }
   return ids;
 }
