@@ -201,6 +201,7 @@ import type { TabSpec } from "@/lib/tab-url";
 import { systemLogger } from "@/lib/frontend-logger";
 import { moveNodeInto } from "@/shell/move-node";
 import { useSidebarPeek, PEEK_SLIDE_MS, PEEK_EDGE_PX, EDGE_STRIP_ATTR } from "@/shell/use-sidebar-peek";
+import { readSidebarOpenPref, writeSidebarOpenPref } from "@/shell/sidebar-open-pref";
 import { useSwipeToList } from "@/shell/use-swipe-to-list";
 import { isSplittableActiveTab, resolveOuterDrop } from "@/shell/outer-drop-resolve";
 // Phase 56 Plan 02 — split-tree state (retires the prior mode-enum + slot-
@@ -514,10 +515,11 @@ export function AppShell({
   // Patch #153: desktop sidebar is open by default on load. Gated on
   // viewport width (768 = useIsMobile breakpoint) so narrow/mobile
   // start closed and the mobile-flow list-view takes over — avoids
-  // an open→close flicker from the L256 mobile-auto-close effect.
+  // an open→close flicker from the L256 mobile-auto-close effect. On a
+  // refresh, wide windows come back the way this page left the sidebar.
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     if (typeof window === "undefined") return false;
-    return window.innerWidth >= 768;
+    return window.innerWidth >= 768 && readSidebarOpenPref();
   });
   // Phase 11 Plan 03: railView state RETIRED (rail is gone; pretty-conversations
   // is the only sidebar-panel content). profileDropdownOpen also retired —
@@ -617,7 +619,9 @@ export function AppShell({
   // `isTouchDevice` so desktop is untouched.
   const mobileScreen = useMobileScreen();
 
-  const sidebarOpenBeforeMobile = useRef(sidebarOpen);
+  // Seeded from this page's saved state (not the initial state, which is
+  // forced closed on a narrow load) so widening the window restores it.
+  const sidebarOpenBeforeMobile = useRef(readSidebarOpenPref());
   useEffect(() => {
     // Plan 06-03: gate this legacy narrow-window sidebar auto-close effect
     // on `!isTouchDevice`. On touchscreens the sidebar IS the list screen
@@ -633,6 +637,13 @@ export function AppShell({
       setSidebarOpen(sidebarOpenBeforeMobile.current);
     }
   }, [isMobile, isTouchDevice]);
+
+  // Keep this page's desktop open/collapse across a refresh. Skipped while narrow or
+  // on touch, where the sidebar is opened and closed for the user.
+  useEffect(() => {
+    if (isTouchDevice || isMobile) return;
+    writeSidebarOpenPref(sidebarOpen);
+  }, [sidebarOpen, isMobile, isTouchDevice]);
 
   useEffect(() => {
     getUserInfo()
