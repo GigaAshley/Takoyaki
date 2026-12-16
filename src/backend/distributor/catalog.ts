@@ -671,6 +671,23 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     restartHook: null,
   },
 
+  // safety-check-answer: PermissionRequest hook. allow-all-tools can't
+  // approve Claude Code's own safety-check asks (a delete it can't prove
+  // safe, a command it can't read reliably); this answers them with a deny
+  // carrying rewrite advice, so the agent fixes the command itself instead of
+  // the user getting a permission bubble. Steps aside for asks raised by
+  // someone's own PreToolUse "ask" rule, non-Bash tools and sessions not in
+  // bypass mode. Logs every call to ~/fleet/safety-checks/log.jsonl. Wired
+  // via the run-bootstrap.ts settings.json patch. No restart hook — new
+  // bytes picked up on next fire.
+  {
+    slug: "safety-check-answer",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/scripts/safety-check-answer.py",
+    installPath: "~/.local/bin/safety-check-answer",
+    restartHook: null,
+  },
+
   // self-edit-baseline-sync: PostToolUse hook that suppresses file-watch
   // events on the agent's own edits. After every Write/Edit/MultiEdit/
   // NotebookEdit/Bash tool call, refreshes any drifted baselines under

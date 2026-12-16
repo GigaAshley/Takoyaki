@@ -741,6 +741,17 @@ describe("BR2 — bootstrap patches settings.json + runs gsd-context-monitor cle
     );
     expect(allowAllGroup).toBeDefined();
     expect(allowAllGroup?.matcher).toBeUndefined();
+    // safety-check-answer PermissionRequest hook — no matcher, so it sees
+    // every ask Claude Code is about to show.
+    const permissionRequestGroups = parsed.hooks.PermissionRequest as Array<{
+      matcher?: string;
+      hooks?: Array<{ command?: string }>;
+    }>;
+    const safetyGroup = permissionRequestGroups.find((g) =>
+      (g.hooks ?? []).some((h) => h.command === "$HOME/.local/bin/safety-check-answer"),
+    );
+    expect(safetyGroup).toBeDefined();
+    expect(safetyGroup?.matcher).toBeUndefined();
     // Re-ground after compaction: id-load-context also answers the agent's
     // own id-skill invocation, and precompact-reground runs on every
     // compaction.

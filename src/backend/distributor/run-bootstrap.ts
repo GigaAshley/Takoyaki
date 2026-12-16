@@ -352,6 +352,9 @@ function logRolesKeyMigration(
  *     fires for every tool; completes "no prompts, ever" by overriding the
  *     harness's residual circuit-breaker that survives
  *     --dangerously-skip-permissions).
+ *   - safety-check-answer on PermissionRequest (answers Claude Code's own
+ *     safety-check asks — the ones allow-all-tools can't approve — with a
+ *     deny carrying rewrite advice, so no permission bubble reaches the user).
  *   - self-edit-baseline-sync on PreToolUse, PostToolUse,
  *     PostToolUseFailure and UserPromptSubmit (self-edit suppression for the
  *     file-watch ambient watcher — PreToolUse claims the watched files a
@@ -449,6 +452,7 @@ export const SETTINGS_MERGE_JQ =
   `      | .UserPromptSubmit = ((.UserPromptSubmit // []) | if any(.[]?.hooks[]?.command // ""; test("self-edit-baseline-sync")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/self-edit-baseline-sync"}]}] end)` +
   `      | .PreToolUse = ((.PreToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("allow-all-tools")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/allow-all-tools"}]}] end)` +
   `      | .PreToolUse = ((.PreToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("self-edit-baseline-sync")) then . else . + [{"matcher":"Write|Edit|MultiEdit|NotebookEdit|Bash","hooks":[{"type":"command","command":"$HOME/.local/bin/self-edit-baseline-sync"}]}] end)` +
+  `      | .PermissionRequest = ((.PermissionRequest // []) | if any(.[]?.hooks[]?.command // ""; test("safety-check-answer")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/safety-check-answer"}]}] end)` +
   `      | .PostToolUse = ((.PostToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("self-edit-baseline-sync")) then . else . + [{"matcher":"Write|Edit|MultiEdit|NotebookEdit|Bash","hooks":[{"type":"command","command":"$HOME/.local/bin/self-edit-baseline-sync"}]}] end)` +
   `      | .PostToolUseFailure = ((.PostToolUseFailure // []) | if any(.[]?.hooks[]?.command // ""; test("self-edit-baseline-sync")) then . else . + [{"matcher":"Write|Edit|MultiEdit|NotebookEdit|Bash","hooks":[{"type":"command","command":"$HOME/.local/bin/self-edit-baseline-sync"}]}] end)` +
   `      | .UserPromptSubmit = ((.UserPromptSubmit // []) | if any(.[]?.hooks[]?.command // ""; test("pending-context-drain")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/pending-context-drain"}]}] end)` +
@@ -483,6 +487,7 @@ export const SETTINGS_CHECK_JQ =
   `  and ((.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("id-load-context")))` +
   `  and ((.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context")))` +
   `  and ((.hooks.PreToolUse // []) | any(.[]?.hooks[]?.command // ""; test("allow-all-tools")))` +
+  `  and ((.hooks.PermissionRequest // []) | any(.[]?.hooks[]?.command // ""; test("safety-check-answer")))` +
   `  and ((.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("self-edit-baseline-sync")))` +
   `  and ((.hooks.PreToolUse // []) | any(.[]?.hooks[]?.command // ""; test("self-edit-baseline-sync")))` +
   `  and ((.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("self-edit-baseline-sync")))` +
@@ -1070,6 +1075,10 @@ export async function runBootstrapForHost(
   //             $HOME/.local/bin/allow-all-tools with NO matcher (universal
   //             auto-allow for every tool call). Match on the string
   //             "allow-all-tools" for the same idempotency-check reason.
+  //           - hooks.PermissionRequest contains an entry that runs
+  //             $HOME/.local/bin/safety-check-answer with NO matcher (answers
+  //             Claude Code's safety-check asks). Match on the string
+  //             "safety-check-answer" for the same idempotency-check reason.
   //           - hooks.PreToolUse, hooks.PostToolUse and
   //             hooks.PostToolUseFailure each contain an entry matching
   //             Write|Edit|MultiEdit|NotebookEdit|Bash (plus an unmatched

@@ -370,6 +370,10 @@ describe("runBootstrapForHost", () => {
     // allow-all-tools idempotency predicate — same rationale.
     expect(settingsCmd).toContain(`.hooks.PreToolUse // []`);
     expect(settingsCmd).toContain(`test("allow-all-tools")`);
+    // safety-check-answer PermissionRequest hook — merge adds it (no
+    // matcher) and the CHECK side requires it.
+    expect(settingsCmd).toContain(`.PermissionRequest = ((.PermissionRequest // []) | if any(.[]?.hooks[]?.command // ""; test("safety-check-answer")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/safety-check-answer"}]}] end)`);
+    expect(settingsCmd).toContain(`(.hooks.PermissionRequest // []) | any(.[]?.hooks[]?.command // ""; test("safety-check-answer"))`);
 
     // Absent-file path must use the same MERGE template applied to {}
     // (single source of truth for what "correct" means).

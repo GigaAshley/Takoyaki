@@ -152,7 +152,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // +8 skill stand-ins (one per shipped skill) + skill-standins — 84 → 93.
     // +2 for the recurring-checks skill and its stand-in — 93 → 95.
     // +1 fleet-activity (the machine's activity log) — 95 → 96.
-    expect(FLEET_SUBSTRATE_CATALOG.length).toBe(96);
+    // +1 safety-check-answer (PermissionRequest hook) — 96 → 97.
+    expect(FLEET_SUBSTRATE_CATALOG.length).toBe(97);
   });
 
   it("Test 2: every bundled row's bundledPath starts with /app/fleet-substrate/skills/, /app/fleet-substrate/scripts/, or /app/fleet-substrate/user-onboarding/", () => {
@@ -352,7 +353,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // + fleet-change (the front door for changes to projects and apps) — 23 → 24.
     // + skill-standins (keeps skill stand-ins in step) — 24 → 25.
     // + fleet-activity (the machine's activity log) — 25 → 26.
-    expect(scriptRows.length).toBe(26);
+    // + safety-check-answer (PermissionRequest hook) — 26 → 27.
+    expect(scriptRows.length).toBe(27);
     // user-onboarding files: agent-supervisor.service
     // + scheduled-agents-scheduler.service (this ship: move
     // scheduled-agents scheduler from in-process agent-supervisor child
@@ -522,7 +524,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // +8 skill stand-ins + skill-standins — 83 → 92.
     // +2 for recurring-checks and its stand-in — 92 → 94.
     // +1 for fleet-activity — 94 → 95.
-    expect(bundled.length).toBe(95);
+    // +1 for safety-check-answer — 95 → 96.
+    expect(bundled.length).toBe(96);
     expect(runtime.length).toBe(1);
 
     // Every bundled row retains bundledPath under /app/fleet-substrate/
