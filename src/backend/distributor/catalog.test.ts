@@ -150,7 +150,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // +2 for the front door (fleet-change + fleet-changes.service) — 81 → 83.
     // +1 for try-app.sh (throwaway app copies for trying changes) — 83 → 84.
     // +8 skill stand-ins (one per shipped skill) + skill-standins — 84 → 93.
-    expect(FLEET_SUBSTRATE_CATALOG.length).toBe(93);
+    // +2 for the recurring-checks skill and its stand-in — 93 → 95.
+    expect(FLEET_SUBSTRATE_CATALOG.length).toBe(95);
   });
 
   it("Test 2: every bundled row's bundledPath starts with /app/fleet-substrate/skills/, /app/fleet-substrate/scripts/, or /app/fleet-substrate/user-onboarding/", () => {
@@ -311,7 +312,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // -3 for the service skills, now in their service folders — 54 → 51.
     // +1 for try-app.sh — 51 → 52.
     // +8 skill stand-ins — 52 → 60.
-    expect(skillRows.length).toBe(60);
+    // +2 for recurring-checks and its stand-in — 60 → 62.
+    expect(skillRows.length).toBe(62);
     // 18 helper scripts: agent-supervisor + wakeup-scheduler +
     // file-watch (4th ambient monitor) + fleet-status-sweep (Phase 92
     // batch sweep) + (usage-reporter / usage-report / claude-usage-collector
@@ -376,7 +378,7 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // Single-file skills each contribute one entry (backlog, bounty,
     // next-bounty, promote-to-coordinator all retired 2026-09-20; role
     // retired 2026-10-09).
-    const singleFileSkillSlugs = ["notify-me", "call-me", "cleanup"];
+    const singleFileSkillSlugs = ["notify-me", "call-me", "cleanup", "recurring-checks"];
     for (const slug of singleFileSkillSlugs) {
       const rows = skillRows.filter((e) =>
         e.bundledPath.startsWith(`/app/fleet-substrate/skills/${slug}/`),
@@ -516,7 +518,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // +2 for the front door (fleet-change + fleet-changes.service) — 80 → 82.
     // +1 for try-app.sh — 82 → 83.
     // +8 skill stand-ins + skill-standins — 83 → 92.
-    expect(bundled.length).toBe(92);
+    // +2 for recurring-checks and its stand-in — 92 → 94.
+    expect(bundled.length).toBe(94);
     expect(runtime.length).toBe(1);
 
     // Every bundled row retains bundledPath under /app/fleet-substrate/
@@ -599,7 +602,7 @@ describe("skill stand-ins", () => {
 
   it("every shipped skill lands in ~/fleet/skills and nothing else lands in ~/.claude/skills but stand-ins", () => {
     expect(skillNames.sort()).toEqual(
-      ["agent-relay", "app-development", "call-me", "cleanup", "desktop", "id", "notify-me", "sensor-development"],
+      ["agent-relay", "app-development", "call-me", "cleanup", "desktop", "id", "notify-me", "recurring-checks", "sensor-development"],
     );
     for (const e of bundled.filter((r) => r.installPath.startsWith("~/.claude/skills/"))) {
       expect(e.standin, `${e.slug} installs into ~/.claude/skills but isn't a stand-in`).toBeDefined();

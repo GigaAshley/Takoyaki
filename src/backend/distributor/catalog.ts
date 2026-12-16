@@ -356,6 +356,23 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     standin: "sensor-development",
     restartHook: null,
   },
+  // recurring-checks: how to set up and run a check on a schedule, including
+  // the per-check memory of findings. On-demand-loaded — no restart hook.
+  {
+    slug: "recurring-checks-skill",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/skills/recurring-checks/SKILL.md",
+    installPath: "~/fleet/skills/recurring-checks/SKILL.md",
+    restartHook: null,
+  },
+  {
+    slug: "recurring-checks-skill-standin",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/skills/recurring-checks/SKILL.md",
+    installPath: "~/.claude/skills/recurring-checks/SKILL.md",
+    standin: "recurring-checks",
+    restartHook: null,
+  },
   // cleanup: reviews a role or identity file and proposes tidy-ups for the
   // user to approve. For people (Skills menu) and agents alike.
   {
