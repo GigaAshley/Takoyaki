@@ -532,9 +532,6 @@ export async function organizeAction(m: MailCtx, input: ZohoMailInput): Promise<
       });
       return done({ signature: { id: str(data?.id) ?? input.id ?? null, name: input.name }, [input.id ? "updated" : "added"]: true });
     }
-    case "delete_signature":
-      await m.api.call({ method: "DELETE", path: "/accounts/signature", query: { id: input.id } });
-      return done({ signature: { id: input.id }, deleted: true });
     default:
       return fail("invalid_request", "unknown action");
   }

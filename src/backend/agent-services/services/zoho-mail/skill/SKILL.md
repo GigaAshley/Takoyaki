@@ -68,7 +68,6 @@ zoho-mail send '<json>' --attach report.pdf --attach photo.jpg
 | `out_of_office` | `from`, `to`, `subject`, `text`, `audience` (`everyone`, `inside`, `outside`, `outside_contacts`, `outside_non_contacts`) |
 | `clear_out_of_office` | — |
 | `set_signature` | `name`, `text` or `html`, `position` (`below_quote` / `above_quote`), `id` to change an existing one |
-| `delete_signature` | `id` |
 
 Out-of-office `audience`: below Send anywhere it can only be `inside` (the default there); any other audience gets `not_allowed`. At Send anywhere the default is `everyone`.
 

@@ -129,7 +129,6 @@ export const zohoMailInput = z.discriminatedUnion("action", [
     html: z.string().max(100_000).optional(),
     position: z.enum(["below_quote", "above_quote"]).optional(),
   }),
-  z.strictObject({ action: z.literal("delete_signature"), id }),
   z.strictObject({ action: z.literal("draft"), ...compose }),
 
   // ── send ──
@@ -168,7 +167,6 @@ export const ACTION_LEVEL: Record<Action, Level> = {
   out_of_office: "organize",
   clear_out_of_office: "organize",
   set_signature: "organize",
-  delete_signature: "organize",
   draft: "organize",
   send: "send_inside",
 };

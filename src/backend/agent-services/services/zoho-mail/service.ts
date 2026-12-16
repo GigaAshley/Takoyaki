@@ -50,7 +50,6 @@ const ORGANIZE_SCOPES = [
   ...READ_SCOPES,
   "ZohoMail.messages.CREATE",
   "ZohoMail.messages.UPDATE",
-  "ZohoMail.messages.DELETE",
   "ZohoMail.folders.CREATE",
   "ZohoMail.folders.UPDATE",
   "ZohoMail.tags.CREATE",
@@ -58,7 +57,6 @@ const ORGANIZE_SCOPES = [
   "ZohoMail.tags.DELETE",
   "ZohoMail.accounts.CREATE",
   "ZohoMail.accounts.UPDATE",
-  "ZohoMail.accounts.DELETE",
 ];
 
 export interface ZohoMailDeps {

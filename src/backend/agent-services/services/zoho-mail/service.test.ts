@@ -217,6 +217,9 @@ describe("zoho-mail: levels", () => {
     expect([...levels[3].scopes].sort()).toEqual([...levels[1].scopes].sort());
     // Never asked for: deleting folders.
     expect(levels[1].scopes).not.toContain("ZohoMail.folders.DELETE");
+    // Nothing deletes mail or account settings: Zoho shows these as "Delete mail" and "Delete mail account".
+    expect(levels[1].scopes).not.toContain("ZohoMail.messages.DELETE");
+    expect(levels[1].scopes).not.toContain("ZohoMail.accounts.DELETE");
   });
 
   it("refuses an action above the person's level without asking Zoho", async () => {
