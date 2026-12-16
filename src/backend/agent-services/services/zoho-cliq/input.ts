@@ -9,7 +9,11 @@ export const LEVELS = ["read", "work"] as const;
 export type Level = (typeof LEVELS)[number];
 
 /** Cliq's ids: digits, or letters, digits and "_" (chats "CT_…", channels "O…"/"T…"/"P…"). */
-const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,120}$/, "must be a Cliq id");
+const id = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,120}$/, "must be a Cliq id")
+  // An empty value written out as a word ("null") is no id.
+  .refine((v) => !/^(null|undefined|none|nan)$/i.test(v), "must be a Cliq id, not an empty value");
 /** A person: their Cliq id (digits) or one plain address. */
 const userRef = z.string().regex(/^(\d{1,30}|[^\s@,;<>"'{}]{1,64}@[A-Za-z0-9.-]{1,253})$/, "must be a person's Cliq id or one email address");
 /** Cliq's file ids are long hex strings. */

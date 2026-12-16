@@ -397,9 +397,16 @@ const EDIT_TYPE = { this: "only", this_and_following: "following", all: "all" } 
  * when an occurrence doesn't list them) and members Zoho shows in its groups.
  * Null when Zoho gave no attendee list at all, so nobody can be vouched for.
  */
-function knownPeople(series: Raw, current: Raw): Array<string | null> | null {
+function knownPeople(series: Raw, current: Raw, me: string | null): Array<string | null> | null {
   const withList = [current, series].find((e) => Array.isArray(e.attendees));
-  if (!withList) return null;
+  if (!withList) {
+    // Zoho leaves the list out of an event with no guests. Only one the person
+    // organised, with no groups invited, counts as theirs alone; anything else stays unknown.
+    const organizer = (str(series.organizer) ?? "").toLowerCase();
+    const theirs = str(series.role) === "organizer" || (!!me && organizer === me.toLowerCase());
+    const groups = [series, current].some((e) => e.group_attendees !== undefined || e.group_list !== undefined);
+    return theirs && !groups ? [str(series.organizer) ?? me] : null;
+  }
   return [str(series.organizer), str(current.organizer), ...peopleOn(withList), ...groupMemberAddresses(series), ...groupMemberAddresses(current)];
 }
 
@@ -463,7 +470,7 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
       if (!series) return fail("not_found", "no such event");
       const current = scope === "all" ? series : await getEvent(m, input.calendar, input.event, input.occurrence);
       if (!current) return fail("not_found", "no such occurrence");
-      const known = knownPeople(series, current);
+      const known = knownPeople(series, current, m.address);
       if (known === null && !m.anywhere) {
         return fail("outside_recipients", "Zoho didn't say who's on this event, so it can't be checked that everyone is inside; that needs the Work anywhere level");
       }
@@ -561,7 +568,7 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
       if (!mine.some((c) => str(c.uid) === input.to_calendar)) return fail("not_allowed", "events can only be moved into the person's own calendars");
       const current = await getEvent(m, input.calendar, input.event);
       if (!current) return fail("not_found", "no such event");
-      const known = knownPeople(current, current);
+      const known = knownPeople(current, current, m.address);
       if (known === null && !m.anywhere) return fail("outside_recipients", "Zoho didn't say who's on this event, so it can't be checked; that needs the Work anywhere level");
       const out = insideOnly(m, known ?? [], "this event has people outside the organisation, and Zoho emails them on every change");
       if (out) return out;
@@ -586,7 +593,7 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
       if (str(series.role) !== "organizer" && (!m.address || organizer !== m.address.toLowerCase())) {
         return fail("not_allowed", "only events the person organised can be deleted");
       }
-      const known = knownPeople(series, current);
+      const known = knownPeople(series, current, m.address);
       if (known === null && !m.anywhere) return fail("outside_recipients", "Zoho didn't say who's on this event, so it can't be checked; that needs the Work anywhere level");
       const out = insideOnly(m, known ?? [], "this event has people outside the organisation, and deleting it emails them");
       if (out) return out;

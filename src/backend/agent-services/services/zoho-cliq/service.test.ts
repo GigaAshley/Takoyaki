@@ -56,7 +56,11 @@ function standIn(overrides: Record<string, (c: Call) => Answer> = {}) {
               ].filter((x) => c.url.searchParams.get("type") !== "dm" || x.chat_type === "direct_message"),
             },
           },
-    "GET /api/v3/channels": (c) => ({ json: { data: c.url.searchParams.get("level") === "external" ? EXTERNAL_CHANNELS : [] } }),
+    // Like Cliq: a level filter on the list fails; each channel says its own level.
+    "GET /api/v3/channels": (c) =>
+      c.url.searchParams.has("level")
+        ? { status: 400, json: { code: "operation_failed", message: "Sorry, we couldn't process your request due to a technical error." } }
+        : { json: { data: EXTERNAL_CHANNELS.map((x) => ({ ...x, level: "external" })) } },
     "GET /api/v2/chats": () => ({
       json: {
         chats: [
@@ -246,7 +250,7 @@ describe("zoho-cliq: nothing reaches outside the organisation", () => {
         [`GET /api/v3/chats/${CH_CHAT}`]: () => ({ json: { data: { chat_id: CH_CHAT, chat_type: "channel" } } }),
         [`GET /api/v3/chats/${CH_CHAT}/members`]: () => ({ json: members("pat@org.example") }),
         "GET /api/v3/channels": (c) => ({
-          json: { data: c.url.searchParams.get("level") === "external" ? [] : [{ channel_id: "P256", chat_id: CH_CHAT, unique_name: "launchroom" }] },
+          json: c.url.searchParams.has("level") ? { code: "operation_failed" } : { data: [{ channel_id: "P256", chat_id: CH_CHAT, unique_name: "launchroom", level: "private" }] },
         }),
         "POST /api/v2/channels/P256/message": () => ({ json: { message_id: "m1" } }),
         "POST /api/v2/channelsbyname/launchroom/files": () => ({ json: { message_id: "m2" } }),
@@ -467,3 +471,11 @@ describe("zoho-cliq: regions, failures and the log", () => {
     for (const s of ["secret", "diagnosis", "confidential", "Lunch", "sam@", "Ann"]) expect(logged).not.toContain(s);
   });
 });
+
+describe("zoho-cliq: ids", () => {
+  it("refuses an empty value written as a word", () => {
+    expect(() => zohoCliqInput.parse({ action: "mark_read", chat: "CT_1_2", up_to: "null" })).toThrow();
+    expect(() => zohoCliqInput.parse({ action: "unreact", chat: "CT_1_2", message: "undefined", emoji: "👍" })).toThrow();
+  });
+});
+

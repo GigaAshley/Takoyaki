@@ -380,7 +380,7 @@ async function downloadAction(m: DriveCtx, input: In<"download">, level: string)
       why = got.bytes.toString("utf8").slice(0, 300);
     } catch (err) {
       if (!(err instanceof ZohoError) || err.kind === "refused" || err.kind === "rate_limited") throw err;
-      why = err.detail;
+      why = err.detail ?? `${err.kind}${err.status ? ` (HTTP ${err.status})` : ""}`;
     }
     // WorkDrive's own download gives the spreadsheet as it is (xlsx): only
     // a fallback when that's what was asked for.

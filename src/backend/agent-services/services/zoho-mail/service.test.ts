@@ -659,3 +659,13 @@ describe("zoho-mail: pieces", () => {
     expect(htmlToText("<style>x{}</style><p>One</p><ul><li>a</li><li>b &amp; c</li></ul>")).toBe("One\n\n- a\n- b & c");
   });
 });
+
+describe("zoho-mail: folders by name", () => {
+  it("reads a message whose folder is given by name, and says when there's no such folder", async () => {
+    const t = setup();
+    okResult(await t.call({ action: "read", message: MSG, folder: "Inbox" }));
+    expect(t.z.calls.some((c) => c.url.pathname.includes(`/folders/${INBOX}/messages/${MSG}`))).toBe(true);
+    expect(failed(await t.call({ action: "read", message: MSG, folder: "Nowhere" })).code).toBe("unknown_folder");
+  });
+});
+

@@ -95,6 +95,13 @@ export function findFolder(folders: Folder[], ref: string): Folder | null {
 const noFolder = (ref: string) =>
   fail("unknown_folder", `there's no folder "${ref}" in this mailbox; the folders action lists them`);
 
+/** A folder given by id, path or name, as its id; or the refusal. */
+export async function folderIdOf(m: MailCtx, ref: string): Promise<{ ok: true; id: string } | { ok: false; out: Outcome }> {
+  if (/^\d{1,30}$/.test(ref)) return { ok: true, id: ref };
+  const f = findFolder(await listFolders(m), ref);
+  return f ? { ok: true, id: f.id } : { ok: false, out: noFolder(ref) };
+}
+
 // ── message summaries ───────────────────────────────────────────────────
 
 const FLAGS: Record<string, string> = { "0": "none", "1": "info", "2": "important", "3": "follow_up", flag_not_set: "none", info: "info", important: "important", followup: "follow_up" };

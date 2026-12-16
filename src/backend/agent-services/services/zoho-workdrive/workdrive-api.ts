@@ -21,22 +21,26 @@ export interface RegionHosts {
   download: string;
   /** Sheet exports. */
   sheet: string;
+  /** Where Zoho points finished zips. */
+  fastDownload: string;
 }
 
 /**
  * Each Zoho region's hosts. UK's aren't in WorkDrive's documentation yet;
- * they follow Zoho's pattern for the region.
+ * they follow Zoho's pattern for the region. `fastDownload` is where Zoho
+ * points finished zips (seen live for the US); the others follow its
+ * download host's pattern.
  */
 export const REGION_HOSTS: Record<string, RegionHosts> = {
-  us: { api: "https://www.zohoapis.com", download: "https://download.zoho.com", sheet: "https://sheet.zoho.com" },
-  eu: { api: "https://www.zohoapis.eu", download: "https://download.zoho.eu", sheet: "https://sheet.zoho.eu" },
-  in: { api: "https://www.zohoapis.in", download: "https://download.zoho.in", sheet: "https://sheet.zoho.in" },
-  au: { api: "https://www.zohoapis.com.au", download: "https://download.zoho.com.au", sheet: "https://sheet.zoho.com.au" },
-  jp: { api: "https://www.zohoapis.jp", download: "https://download.zoho.jp", sheet: "https://sheet.zoho.jp" },
-  ca: { api: "https://www.zohoapis.ca", download: "https://download.zohocloud.ca", sheet: "https://sheet.zohocloud.ca" },
-  sa: { api: "https://www.zohoapis.sa", download: "https://files.zoho.sa", sheet: "https://sheet.zoho.sa" },
-  ae: { api: "https://www.zohoapis.ae", download: "https://files.zoho.ae", sheet: "https://sheet.zoho.ae" },
-  uk: { api: "https://www.zohoapis.uk", download: "https://download.zoho.uk", sheet: "https://sheet.zoho.uk" },
+  us: { api: "https://www.zohoapis.com", download: "https://download.zoho.com", sheet: "https://sheet.zoho.com", fastDownload: "https://download-accl.zoho.com" },
+  eu: { api: "https://www.zohoapis.eu", download: "https://download.zoho.eu", sheet: "https://sheet.zoho.eu", fastDownload: "https://download-accl.zoho.eu" },
+  in: { api: "https://www.zohoapis.in", download: "https://download.zoho.in", sheet: "https://sheet.zoho.in", fastDownload: "https://download-accl.zoho.in" },
+  au: { api: "https://www.zohoapis.com.au", download: "https://download.zoho.com.au", sheet: "https://sheet.zoho.com.au", fastDownload: "https://download-accl.zoho.com.au" },
+  jp: { api: "https://www.zohoapis.jp", download: "https://download.zoho.jp", sheet: "https://sheet.zoho.jp", fastDownload: "https://download-accl.zoho.jp" },
+  ca: { api: "https://www.zohoapis.ca", download: "https://download.zohocloud.ca", sheet: "https://sheet.zohocloud.ca", fastDownload: "https://download-accl.zohocloud.ca" },
+  sa: { api: "https://www.zohoapis.sa", download: "https://files.zoho.sa", sheet: "https://sheet.zoho.sa", fastDownload: "https://files.zoho.sa" },
+  ae: { api: "https://www.zohoapis.ae", download: "https://files.zoho.ae", sheet: "https://sheet.zoho.ae", fastDownload: "https://files.zoho.ae" },
+  uk: { api: "https://www.zohoapis.uk", download: "https://download.zoho.uk", sheet: "https://sheet.zoho.uk", fastDownload: "https://download-accl.zoho.uk" },
 };
 
 export type ZohoErrorKind =

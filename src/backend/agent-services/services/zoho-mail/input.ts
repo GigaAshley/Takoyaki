@@ -27,7 +27,7 @@ const compose = {
   kind: z.enum(["new", "reply", "reply_all", "forward"]),
   /** Reply / reply_all / forward: the message and its folder. */
   message: id.optional(),
-  folder: id.optional(),
+  folder: folderRef.optional(),
   to: addresses.optional(),
   cc: addresses.optional(),
   bcc: addresses.optional(),
@@ -69,11 +69,11 @@ export const zohoMailInput = z.discriminatedUnion("action", [
     start: z.number().int().min(1).max(100_000).optional(),
     time_zone: zone,
   }),
-  z.strictObject({ action: z.literal("read"), message: id, folder: id, time_zone: zone }),
+  z.strictObject({ action: z.literal("read"), message: id, folder: folderRef, time_zone: zone }),
   z.strictObject({
     action: z.literal("attachments"),
     message: id,
-    folder: id,
+    folder: folderRef,
     /** Only these attachment ids (default: every attachment and inline picture). */
     only: z.array(z.string().min(1).max(200)).max(50).optional(),
   }),

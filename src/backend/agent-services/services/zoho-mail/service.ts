@@ -38,6 +38,7 @@ import {
   originalAction,
   pickAccount,
   readAction,
+  folderIdOf,
   searchAction,
   type MailAccount,
   type MailCtx,
@@ -219,6 +220,12 @@ export function createZohoMailService(
   });
 
   async function run(m: MailCtx, input: ZohoMailInput, ctx: ServiceContext, level: string): Promise<Outcome> {
+    // A message's folder may be given by name or path, like list's: Zoho wants its id.
+    if ((input.action === "read" || input.action === "attachments" || input.action === "draft" || input.action === "send") && input.folder !== undefined) {
+      const f = await folderIdOf(m, input.folder);
+      if (f.ok === false) return f.out;
+      input = { ...input, folder: f.id };
+    }
     switch (input.action) {
       case "account":
         return accountAction(m, level);

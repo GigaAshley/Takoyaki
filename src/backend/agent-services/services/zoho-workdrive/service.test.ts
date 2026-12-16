@@ -338,6 +338,10 @@ describe("zoho-workdrive: downloads and exports", () => {
     const r = okResult(await t.call({ action: "download", item: FOLDER }));
     expect(r.files?.[0]).toMatchObject({ ext: "zip" });
     expect(t.z.calls.find((c) => c.url.pathname === "/workdrive/downloadprogress")!.url.searchParams.get("progressid")).toBe("747938014_TD_DLD_1");
+    // Zoho's accelerated download host is the region's own.
+    const fast = setup({ routes: { "GET /workdrive/downloadprogress": () => ({ json: { download_link: "https://download-accl.zoho.com/v1/workdrive/download/zipfile1" } }), "GET /v1/workdrive/download/zipfile1": () => ({ bytes: Buffer.from("PK") }) } });
+    okResult(await fast.call({ action: "download", item: FOLDER }));
+    expect(fast.z.calls.at(-1)!.url.hostname).toBe("download-accl.zoho.com");
     const t2 = setup({ routes: { "GET /workdrive/downloadprogress": () => ({ json: { download_link: "https://evil.example/zip" } }) } });
     const z2 = failed(await t2.call({ action: "download", item: FOLDER }));
     expect(z2.code).toBe("zoho_unavailable");

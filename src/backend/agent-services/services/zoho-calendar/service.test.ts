@@ -281,11 +281,26 @@ describe("zoho-calendar: fixes from review", () => {
       },
     });
     expect(failed(await t.call({ action: "update_event", calendar: CAL, event: OUTEV, occurrence: OCC, title: "x" })).code).toBe("outside_recipients");
+    // No list on someone else's event: nobody can vouch for who's on it.
     const u = setup({
-      routes: { [`GET /api/v1/calendars/${CAL}/events/${EV}`]: () => ({ json: { events: [{ ...event(EV), attendees: undefined }] } }) },
+      routes: { [`GET /api/v1/calendars/${CAL}/events/${EV}`]: () => ({ json: { events: [{ ...event(EV), attendees: undefined, organizer: "ann@org.example", role: "participant" }] } }) },
     });
     expect(failed(await u.call({ action: "update_event", calendar: CAL, event: EV, title: "x" })).code).toBe("outside_recipients");
     expect(writes([...t.z.calls, ...u.z.calls])).toEqual([]);
+    // Zoho leaves the list out of the person's own event with no guests: theirs alone, so it can change.
+    const own = setup({
+      routes: {
+        [`GET /api/v1/calendars/${CAL}/events/${EV}`]: () => ({ json: { events: [{ ...event(EV), attendees: undefined }] } }),
+        [`POST /api/v1/calendars/${CAL}/events/${EV}`]: () => ({ json: { events: [event(EV)] } }),
+      },
+    });
+    okResult(await own.call({ action: "update_event", calendar: CAL, event: EV, title: "x" }));
+    okResult(await own.call({ action: "move_event", calendar: CAL, event: EV, to_calendar: CAL }));
+    // ...but not when groups are invited.
+    const grouped = setup({
+      routes: { [`GET /api/v1/calendars/${CAL}/events/${EV}`]: () => ({ json: { events: [{ ...event(EV), attendees: undefined, group_list: [{ id: "77" }] }] } }) },
+    });
+    expect(failed(await grouped.call({ action: "update_event", calendar: CAL, event: EV, title: "x" })).code).toBe("outside_recipients");
   });
 
   it("needs an occurrence for this / this-and-following, and edits the series for all", async () => {
