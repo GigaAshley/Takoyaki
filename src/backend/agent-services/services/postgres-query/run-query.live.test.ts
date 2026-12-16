@@ -5,6 +5,10 @@
  * e.g. two throwaway `postgres:17` containers, one started with
  * `-c ssl=on -c ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem
  *  -c ssl_key_file=/etc/ssl/private/ssl-cert-snakeoil.key`.
+ *
+ * Also, when set:
+ *   POSTGRES_QUERY_TEST_POOLER_URL  an ordinary login through a pooler (e.g.
+ *     PgBouncer) that takes TLS from clients but talks plain to Postgres
  */
 
 import { describe, it, expect, beforeAll } from "vitest";
@@ -287,5 +291,18 @@ describe.skipIf(!live)("postgres-query against a real Postgres", () => {
       "query_rejected",
     );
     expect(o.details).toMatchObject({ position: 32 });
+  });
+});
+
+const POOLER = process.env.POSTGRES_QUERY_TEST_POOLER_URL ?? "";
+
+describe.skipIf(!POOLER)("postgres-query through a pooler", () => {
+  it("counts our own encrypted connection, not the pooler's plain one to Postgres", async () => {
+    const o = await run(
+      POOLER,
+      "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()",
+    );
+    expect(o.ok).toBe(true);
+    if (o.ok) expect(o.rows).toEqual([{ ssl: false }]);
   });
 });

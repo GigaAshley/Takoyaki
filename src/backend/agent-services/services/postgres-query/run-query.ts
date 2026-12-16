@@ -9,13 +9,16 @@
  *     read-write; the transaction is always rolled back;
  *   - a login that is a superuser, or may read/write server files or run
  *     server programs, is refused before the query runs;
- *   - encrypted unless the connection string says sslmode=disable;
+ *   - encrypted unless the connection string says sslmode=disable (judged
+ *     by this end's own socket: behind a pooler such as PgBouncer, Postgres
+ *     only sees the pooler's connection, not ours);
  *   - statement_timeout from the admin's time limit.
  *
  * Nothing here logs or returns the connection string, and nothing returns
  * Postgres's text except the agent's own query error (see QueryOutcome).
  */
 
+import { TLSSocket } from "node:tls";
 import pg from "pg";
 
 export type FailureCode =
@@ -297,6 +300,13 @@ const NOT_ENCRYPTED = (what: string): QueryOutcome => ({
   message: `${what}, and this service won't use a plain one; an admin can change the connection in Admin → Services`,
 });
 
+/** Whether this end's connection to the server is TLS. */
+function socketEncrypted(client: pg.Client): boolean {
+  const stream = (client as unknown as { connection?: { stream?: unknown } })
+    .connection?.stream;
+  return stream instanceof TLSSocket && stream.encrypted === true;
+}
+
 /** Kill the socket: the only way out when the network has gone silent. */
 function destroy(client: pg.Client): void {
   (
@@ -394,6 +404,8 @@ async function session(
       },
     };
   }
+  if (encrypted && !socketEncrypted(client))
+    return NOT_ENCRYPTED("the database connection isn't encrypted");
 
   await client.query("BEGIN READ ONLY");
   await client.query(
@@ -407,7 +419,6 @@ async function session(
   const who = await client.query<{
     su: boolean;
     files: boolean;
-    ssl: boolean | null;
   }>(
     `SELECT pg_catalog.current_setting('is_superuser') = 'on'
               OR EXISTS (SELECT 1 FROM pg_catalog.pg_roles r
@@ -418,13 +429,10 @@ async function session(
               OR EXISTS (SELECT 1 FROM pg_catalog.pg_proc p
                           WHERE p.pronamespace = 'pg_catalog'::pg_catalog.regnamespace
                             AND p.proname = ANY($1::text[])
-                            AND pg_catalog.has_function_privilege(p.oid, 'EXECUTE')) AS files,
-            (SELECT ssl FROM pg_catalog.pg_stat_ssl WHERE pid = pg_catalog.pg_backend_pid()) AS ssl`,
+                            AND pg_catalog.has_function_privilege(p.oid, 'EXECUTE')) AS files`,
     [FILE_FUNCTIONS],
   );
   const me = who.rows[0];
-  if (encrypted && me?.ssl !== true)
-    return NOT_ENCRYPTED("the database connection isn't encrypted");
   if (me?.su || me?.files) {
     return {
       ok: false,
