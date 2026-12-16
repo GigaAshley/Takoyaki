@@ -372,7 +372,7 @@ async function downloadAction(m: DriveCtx, input: In<"download">, level: string)
     let why: string | null = null;
     try {
       const got = await m.api.bytes(
-        { method: "POST", path: `${m.api.hosts.sheet}/api/v2/${input.item}`, fields: { method: "workbook.download", format } },
+        { method: "POST", path: `${m.api.hosts.sheet}/api/v2/download/${input.item}`, fields: { method: "workbook.download", format } },
         MAX_FILE_BYTES,
       );
       // Sheet answers a failed export with a JSON error and a 200.

@@ -227,6 +227,8 @@ export async function readAction(m: CalCtx, input: ZohoCalendarInput, level: str
           yours: str(c.privilege) === "owner",
           default: c.isdefault === true,
           color: str(c.color),
+          // A calendar left out of free/busy shows all its events as free there.
+          ...(typeof c.include_infreebusy === "boolean" ? { in_free_busy: c.include_infreebusy } : {}),
           time_zone: str(c.timezone),
         })),
       });
@@ -392,6 +394,47 @@ async function uploadFile(m: CalCtx): Promise<string | Outcome> {
 
 const EDIT_TYPE = { this: "only", this_and_following: "following", all: "all" } as const;
 
+/** An occurrence id (yyyyMMddTHHmmssZ, or yyyyMMdd) as an instant. */
+function occurrenceStart(occ: string): number | null {
+  const t = readZohoTime(occ);
+  if (!t) return null;
+  return "day" in t ? Date.parse(`${t.day}T00:00:00Z`) : t.ms;
+}
+
+/**
+ * A series' rule for the part from `occurrence` on. Zoho starts the split-off
+ * part over with the whole rule, so a COUNT would run past where the series
+ * ended: it becomes what's left after the occurrences before this one.
+ */
+async function ruleFromOccurrence(m: CalCtx, calendar: string, event: string, series: Raw, occurrence: string): Promise<string | null | { error: Outcome }> {
+  const rule = str(series.rrule);
+  if (!rule) return null;
+  const count = /(?:^|;)COUNT=(\d+)/.exec(rule);
+  if (!count) return rule;
+  const first = readZohoTime(((series.dateandtime ?? {}) as Raw).start);
+  const firstAt = first ? ("day" in first ? Date.parse(`${first.day}T00:00:00Z`) : first.ms) : null;
+  const splitAt = occurrenceStart(occurrence);
+  if (firstAt === null || splitAt === null) return { error: fail("zoho_unavailable", "Zoho didn't give the series' start, so its remaining occurrences can't be worked out") };
+  let before = 0;
+  const windowMs = 90 * DAY;
+  for (let from = firstAt, i = 0; from < splitAt && i < 40; from += windowMs, i++) {
+    const to = Math.min(splitAt, from + windowMs);
+    const body = await m.api.call({
+      method: "GET",
+      path: `/calendars/${encodeURIComponent(calendar)}/events/${encodeURIComponent(event)}/byinstance`,
+      query: { range: JSON.stringify({ start: zohoUtc(from), end: zohoUtc(to) }) },
+    });
+    for (const e of eventsOf(body.events)) {
+      const st = readZohoTime(((e.dateandtime ?? {}) as Raw).start);
+      const at = st ? ("day" in st ? Date.parse(`${st.day}T00:00:00Z`) : st.ms) : null;
+      if (at !== null && at >= from && at < to) before++;
+    }
+  }
+  const left = Number(count[1]) - before;
+  if (left < 1) return { error: fail("invalid_request", "that occurrence is past the end of the series") };
+  return rule.replace(/(^|;)COUNT=\d+/, `$1COUNT=${left}`);
+}
+
 /**
  * Everyone known to be on an event: organiser, attendees (from the series
  * when an occurrence doesn't list them) and members Zoho shows in its groups.
@@ -514,11 +557,18 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
       const groups = [...new Set([...groupIds(current), ...groupIds(series), ...(input.add_groups ?? []).map(Number)])].filter((g) => !dropped.has(g));
       // Whichever description Zoho holds, never both.
       const description = input.description !== undefined ? {} : str(current.richtext_description) ? { richtext_description: str(current.richtext_description) } : str(current.description) ? { description: str(current.description) } : {};
+      let rule: string | null = null;
+      if (scope === "all") rule = str(current.rrule);
+      else if (scope === "this_and_following") {
+        const r = await ruleFromOccurrence(m, input.calendar, input.event, series, input.occurrence!);
+        if (r !== null && typeof r === "object") return r.error;
+        rule = r as string | null;
+      }
       let fileId: string | null = null;
       const eventdata: Raw = {
         title: str(current.title) ?? "",
         ...when,
-        ...(str(current.rrule) && scope !== "this" ? { rrule: str(current.rrule) } : {}),
+        ...(rule ? { rrule: rule } : {}),
         ...(str(current.location) ? { location: str(current.location) } : {}),
         ...description,
         ...(str(current.url) ? { url: str(current.url) } : {}),

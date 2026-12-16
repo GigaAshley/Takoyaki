@@ -252,11 +252,12 @@ describe("zoho-cliq: nothing reaches outside the organisation", () => {
         "GET /api/v3/channels": (c) => ({
           json: c.url.searchParams.has("level") ? { code: "operation_failed" } : { data: [{ channel_id: "P256", chat_id: CH_CHAT, unique_name: "launchroom", level: "private" }] },
         }),
-        "POST /api/v2/channels/P256/message": () => ({ json: { message_id: "m1" } }),
+        "POST /api/v2/channels/P256/message": () => ({ json: { message_id: "1797393110289%2032161551633" } }),
         "POST /api/v2/channelsbyname/launchroom/files": () => ({ json: { message_id: "m2" } }),
       },
     });
-    okResult(await t.call({ action: "post", chat: CH_CHAT, text: "Hello" }));
+    // Cliq hands the new id back address-encoded with a space; the agent gets the real one.
+    expect(okResult(await t.call({ action: "post", chat: CH_CHAT, text: "Hello" })).result.message).toBe("1797393110289_32161551633");
     expect(t.z.calls.at(-1)!.url.pathname).toBe("/api/v2/channels/P256/message");
     const file = { file: { filename: "file.pdf", ext: "pdf", bytes: Buffer.from("PDF") } };
     okResult(await t.call({ action: "send_file", chat: CH_CHAT, file: { slot: "file", name: "a.pdf" }, comment: "Here" }, file));

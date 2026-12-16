@@ -458,3 +458,25 @@ describe("zoho-calendar: fixes from live testing", () => {
   });
 });
 
+describe("zoho-calendar: splitting a counted series", () => {
+  it("gives the part from an occurrence on only the occurrences left", async () => {
+    const OCC = "20270111T150000Z";
+    const series = event(EV, {
+      rrule: "FREQ=WEEKLY;BYDAY=MO;COUNT=3",
+      dateandtime: { timezone: "UTC", start: "20261228T150000Z", end: "20261228T153000Z" },
+    });
+    const t = setup({
+      routes: {
+        [`GET /api/v1/calendars/${CAL}/events/${EV}`]: () => ({ json: { events: [series] } }),
+        [`GET /api/v1/calendars/${CAL}/events/${EV}/byinstance`]: () => ({
+          json: {
+            events: ["20261228", "20270104"].map((d) => event(EV, { dateandtime: { start: `${d}T150000Z`, end: `${d}T153000Z` } })),
+          },
+        }),
+      },
+    });
+    okResult(await t.call({ action: "update_event", calendar: CAL, event: EV, occurrence: OCC, apply_to: "this_and_following", title: "Later" }));
+    expect(sentData(t.z.calls.find((c) => c.method === "PUT")!)).toMatchObject({ rrule: "FREQ=WEEKLY;BYDAY=MO;COUNT=1", recurrence_edittype: "following" });
+  });
+});
+

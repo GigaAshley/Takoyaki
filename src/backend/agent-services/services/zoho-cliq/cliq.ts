@@ -347,7 +347,16 @@ async function joinedChannels(m: CliqCtx): Promise<Map<string, { id: string | nu
 /** The id Cliq gives a new message, wherever in its answer it puts it. */
 function newMessageId(body: Raw): string | null {
   const data = (body.data ?? {}) as Raw;
-  return str(body.message_id) ?? str(body.id) ?? str(data.message_id) ?? str(data.id);
+  const raw = str(body.message_id) ?? str(body.id) ?? str(data.message_id) ?? str(data.id);
+  if (!raw) return null;
+  // Cliq hands it back address-encoded with a space ("1797…%2032161…"); the id is "1797…_32161…".
+  let id = raw;
+  try {
+    id = decodeURIComponent(raw);
+  } catch {
+    // keep it as given
+  }
+  return id.trim().replace(/\s+/g, "_");
 }
 
 /** Where a post or file goes in Cliq for a checked chat or a person. */

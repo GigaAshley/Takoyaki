@@ -35,7 +35,7 @@ zoho-calendar create_event '{"title":"Review","start":"2026-12-18T15:00:00","end
 | Action | Fields | Gives |
 | --- | --- | --- |
 | `me` | — | their address, level, whether deleting is on |
-| `calendars` | `which` (`own`, `group`, `others`, `all`) | id, name, yours, default |
+| `calendars` | `which` (`own`, `group`, `others`, `all`) | id, name, yours, default, in_free_busy (false: its events show as free to others) |
 | `events` | `calendar` (default: their main one), `from`, `to` (up to a year), `details` | events, repeats shown occurrence by occurrence (each with its `occurrence` id) |
 | `event` | `calendar`, `event`, `occurrence` | one event, with attendees and their replies, and its `version` |
 | `occurrences` | `calendar`, `event`, `from`, `to` (≤90 days) | each occurrence of a repeating event (with its `occurrence` id) |

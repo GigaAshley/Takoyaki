@@ -79,7 +79,7 @@ function standIn(overrides: Record<string, (c: Call) => Answer> = {}) {
     [`GET /workdrive/api/v1/teams/${TEAM}/records`]: () => ({ json: { data: [file(FILE, "Report.pdf")] } }),
     [`GET /v1/workdrive/download/${FILE}`]: () => ({ bytes: Buffer.from("PDF!!"), headers: { "content-type": "application/pdf" } }),
     [`GET /writer/api/v1/download/${DOC}`]: () => ({ bytes: Buffer.from("DOCX"), headers: { "content-type": "application/octet-stream" } }),
-    [`POST /api/v2/${SHEET}`]: () => ({ bytes: Buffer.from("XLSX"), headers: { "content-type": "application/octet-stream" } }),
+    [`POST /api/v2/download/${SHEET}`]: () => ({ bytes: Buffer.from("XLSX"), headers: { "content-type": "application/octet-stream" } }),
     "POST /workdrive/api/v1/upload": () => ({ json: { data: [{ attributes: { resource_id: "newfile0000000000000000000000000000001", FileName: "Report.pdf" } }] } }),
     "PATCH /workdrive/api/v1/files": () => ({ json: { data: [] } }),
     "POST /workdrive/api/v1/permissions": (c) => ({
@@ -310,7 +310,7 @@ describe("zoho-workdrive: downloads and exports", () => {
     expect(t.z.calls.at(-1)!.url.origin).toBe("https://sheet.zoho.com");
     const t2 = setup({
       routes: {
-        [`POST /api/v2/${SHEET}`]: () => ({ status: 400, json: { error_message: "no" } }),
+        [`POST /api/v2/download/${SHEET}`]: () => ({ status: 400, json: { error_message: "no" } }),
         [`GET /v1/workdrive/download/${SHEET}`]: () => ({ bytes: Buffer.from("RAW"), headers: { "content-disposition": 'attachment; filename="Budget.xlsx"' } }),
       },
     });

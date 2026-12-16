@@ -46,7 +46,7 @@ zoho-mail send '<json>' --attach report.pdf --attach photo.jpg
 
 - `list` with `thread` (and no folder) gives a whole conversation.
 - `search` uses Zoho's search terms: `entire:`, `sender:`, `to:`, `cc:`, `subject:`, `content:`, `fileName:`, `has:attachment`, `fromDate:12-Nov-2026`, `toDate:`, joined with `::` (AND) or `::or:`. Plain words search everything. It always searches **all** mail: `in:<folder>` doesn't limit it. To look inside one folder, use `list`.
-- A message summary: `id, folder, thread, from, to, cc, subject, received, sent, unread, flag, has_attachments, summary`.
+- A message summary: `id, folder, thread, from, to, cc, subject, received, unread, flag, has_attachments, summary`. `received` is when it reached the mailbox (for sent mail, when it went out).
 - `read` gives `body.text` (plain text; a very long one comes as `body.text_file`) and, for a formatted message, `body.html_file` with the original. `attachments` lists `id, name, size, inline`.
 
 ## Tidying (Organize and up)

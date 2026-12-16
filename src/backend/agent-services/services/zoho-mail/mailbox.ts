@@ -111,7 +111,6 @@ const mailbox = (m: Mailbox) => (m.name ? { name: m.name, address: m.address } :
 /** One message as list and search answers show it. */
 export function summarize(raw: Raw, zone: string): Record<string, unknown> {
   const received = zohoTime(raw.receivedTime ?? raw.receivedtime);
-  const sent = zohoTime(raw.sentDateInGMT);
   const status = str(raw.status);
   const from = parseAddressList(raw.fromAddress)[0];
   const senderName = typeof raw.sender === "string" ? decodeEntities(raw.sender).trim() : "";
@@ -122,7 +121,6 @@ export function summarize(raw: Raw, zone: string): Record<string, unknown> {
     from: from ? mailbox({ name: from.name ?? (senderName || null), address: from.address }) : null,
     subject: typeof raw.subject === "string" ? decodeEntities(raw.subject) : "",
     received: received ? formatTime(received, zone) : null,
-    sent: sent ? formatTime(sent, zone) : null,
     unread: status === "0" || status === "unread",
     flag: FLAGS[str(raw.flagid) ?? ""] ?? "none",
     has_attachments: str(raw.hasAttachment) === "1" || raw.hasAttachment === true,
