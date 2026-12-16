@@ -5,6 +5,7 @@ import { Dialog as DialogPrimitive } from "radix-ui";
 import { Modal } from "@/components/modal";
 import { KitButton } from "./buttons";
 import { KitField, KitInput } from "./fields";
+import { useBrandingConfig } from "@/branding/branding-store";
 
 // Skynet's own confirm / "name it" / notice dialogs — the replacement for the
 // browser's window.confirm / prompt / alert. Promise-based so a handler that
@@ -59,7 +60,7 @@ export interface KitAlertOptions {
 export interface KitConfirmIdentityOptions {
   /** Defaults to "Confirm it's you". */
   title?: React.ReactNode;
-  /** Defaults to a line saying what to enter. */
+  /** Defaults to a line saying which password (this app's, by its name) and code to enter. */
   body?: React.ReactNode;
   /** Also ask for a two-step code (the account has two-step codes on). */
   needsCode: boolean;
@@ -262,6 +263,8 @@ function IdentityDialogView({
   const [busy, setBusy] = React.useState(false);
   const done = React.useRef(false);
   const { needsCode, title, body } = req.opts;
+  // Which password: the app's own, by its name.
+  const app = useBrandingConfig().appName || "Takoyaki";
 
   const finish = (ok: boolean) => {
     if (done.current) return;
@@ -273,7 +276,7 @@ function IdentityDialogView({
   const submit = async () => {
     if (busy) return;
     if (!password) {
-      setError("Enter your password.");
+      setError(`Enter your ${app} password.`);
       return;
     }
     if (needsCode && !code.trim()) {
@@ -314,10 +317,10 @@ function IdentityDialogView({
         <DialogPrimitive.Description className="k-dialog-text">
           {body ??
             (needsCode
-              ? "This changes who can get into your account. Enter your password and the code from your authenticator app."
-              : "This changes who can get into your account. Enter your password.")}
+              ? `Enter your ${app} password and the code from your authenticator app.`
+              : `Enter your ${app} password.`)}
         </DialogPrimitive.Description>
-        <KitField className="k-dialog-field" label="Password" error={needsCode ? undefined : error}>
+        <KitField className="k-dialog-field" label={`${app} password`} error={needsCode ? undefined : error}>
           <KitInput
             type="password"
             autoComplete="current-password"

@@ -227,13 +227,18 @@ describe("kit Confirm it's you", () => {
       p = kitConfirmIdentity({ needsCode: true, submit });
     });
     expect(await screen.findByText("Confirm it's you")).toBeInTheDocument();
+    // Names which password: the app's own.
+    expect(
+      screen.getByText("Enter your Takoyaki password and the code from your authenticator app."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Takoyaki password")).toBeInTheDocument();
     const pw = screen.getByTestId("kit-identity-password") as HTMLInputElement;
     const code = screen.getByTestId("kit-identity-code") as HTMLInputElement;
     expect(pw.type).toBe("password");
 
     // Nothing typed: blocked before asking the server.
     fireEvent.click(screen.getByTestId("kit-dialog-confirm"));
-    expect(await screen.findByText("Enter your password.")).toBeInTheDocument();
+    expect(await screen.findByText("Enter your Takoyaki password.")).toBeInTheDocument();
     expect(submit).not.toHaveBeenCalled();
 
     fireEvent.change(pw, { target: { value: "wrong" } });
