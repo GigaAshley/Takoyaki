@@ -2407,18 +2407,16 @@ describe("getUserAccountStatus", () => {
       exists: false,
       deactivated: false,
       admin: false,
-      creationTs: null,
     });
   });
 
   it("deactivated:true, admin:false → exists, deactivated, not admin", async () => {
-    stubFetchOk(200, { name: "@ace:server", deactivated: true, admin: false, creation_ts: 1796953889 });
+    stubFetchOk(200, { name: "@ace:server", deactivated: true, admin: false });
     expect(await getUserAccountStatus("@ace:server")).toEqual({
       ok: true,
       exists: true,
       deactivated: true,
       admin: false,
-      creationTs: 1796953889,
     });
   });
 
@@ -2445,7 +2443,6 @@ describe("getUserAccountStatus", () => {
       exists: true,
       deactivated: false,
       admin: false,
-      creationTs: null,
     });
   });
 

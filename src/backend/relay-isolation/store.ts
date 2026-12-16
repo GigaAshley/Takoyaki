@@ -14,7 +14,6 @@ import {
   relayAgentConflicts,
   relayAgentMachines,
   relayOpenings,
-  settings,
 } from "../database/db/schema.js";
 import { DatabaseSaveTrigger } from "../utils/database-save-trigger.js";
 import { databaseLogger } from "../utils/logger.js";
@@ -159,17 +158,4 @@ export async function listOpenings(): Promise<Opening[]> {
     else if (r.kind === "agent-machine" && r.a && r.b) out.push({ kind: "agent-machine", agent: r.a, machine: r.b });
   }
   return out;
-}
-
-export async function getSetting(key: string): Promise<string | null> {
-  const rows = await db.select().from(settings).where(eq(settings.key, key)).limit(1);
-  return rows[0]?.value ?? null;
-}
-
-export async function setSetting(key: string, value: string): Promise<void> {
-  await db
-    .insert(settings)
-    .values({ key, value })
-    .onConflictDoUpdate({ target: settings.key, set: { value } });
-  save(`relay-isolation-setting-${key}`);
 }

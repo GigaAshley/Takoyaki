@@ -1802,8 +1802,6 @@ export type GetUserAccountStatusOk = AdminOk<{
   exists: boolean;
   deactivated: boolean;
   admin: boolean;
-  /** When the account was created, in seconds since the epoch; null if unknown. */
-  creationTs?: number | null;
 }>;
 
 export async function getUserAccountStatus(
@@ -1829,7 +1827,7 @@ export async function getUserAccountStatus(
     });
     clearTimeout(timeoutId);
     if (response.status === 404) {
-      return { ok: true, exists: false, deactivated: false, admin: false, creationTs: null };
+      return { ok: true, exists: false, deactivated: false, admin: false };
     }
     if (!response.ok) {
       return { ok: false, status: response.status, error: ERR_NON_2XX };
@@ -1837,7 +1835,6 @@ export async function getUserAccountStatus(
     const parsed = (await response.json()) as {
       deactivated?: unknown;
       admin?: unknown;
-      creation_ts?: unknown;
     };
     return {
       ok: true,
@@ -1845,7 +1842,6 @@ export async function getUserAccountStatus(
       deactivated: parsed.deactivated === true,
       // Synapse has reported admin as both boolean and 0/1 across versions.
       admin: parsed.admin === true || parsed.admin === 1,
-      creationTs: typeof parsed.creation_ts === "number" ? parsed.creation_ts : null,
     };
   } catch (err: unknown) {
     clearTimeout(timeoutId);
