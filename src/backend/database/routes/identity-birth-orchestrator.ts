@@ -75,6 +75,7 @@ import { writeIdentityFile } from "../../claude-session/per-identity-file.js";
 // Best-effort — a failed join does NOT fail the birth; there is no
 // in-process backfill safety net (backfill is fully manual, SSH-based).
 import { joinAgentToAgentsRegistry } from "../../relay-sessions/registry-rooms.js";
+import { machineIdForHostRow, recordAgentCreatedFor, recordedMachineOf } from "../../relay-isolation/index.js";
 import { databaseLogger } from "../../utils/logger.js";
 import { submitFrontDoor } from "../../fleet-change/front-door.js";
 import { getSubscriptionRegistry } from "../../fleet-status/subscription-registry.js";
@@ -1199,6 +1200,15 @@ export async function runRelayMintAndWrite(
   // (still an admin-mint concern from the caller's POV).
   // -------------------------------------------------------------------------
   await runStep(6, async () => {
+    // Relay isolation: an account on record for another machine is never
+    // re-issued here (this path updates an existing account's password).
+    const recordedMachine = await recordedMachineOf(mxid);
+    if (recordedMachine !== null) {
+      const thisMachine = await machineIdForHostRow(opts.hostId);
+      if (thisMachine !== recordedMachine) {
+        throw new Error(`relay_account_other_machine: ${mxid} lives on another machine`);
+      }
+    }
     agentPassword = generateAgentPassword();
     const mintResult = await deps.matrixCreateOrUpdateUser(
       mxid,
@@ -1214,6 +1224,8 @@ export async function runRelayMintAndWrite(
         `admin_mint_failed: ${mintResult.error} (${mintResult.status})`,
       );
     }
+    await recordAgentCreatedFor({ mxid, hostId: opts.hostId, identityName: opts.identityFolderName, source: "birth" });
+
     // D-OQ6: mint a real access_token so relay.json carries it from birth-time.
     const loginResult = await deps.matrixLoginAsUser(mxid);
     if (loginResult.ok === false) {
@@ -1772,6 +1784,7 @@ export async function birthIdentity(
         );
       }
       mintedForRollback = true;
+      await recordAgentCreatedFor({ mxid, hostId: opts.hostId, identityName: identityFolderName, source: "birth" });
 
       const loginResult = await deps.matrixLoginAsUser(mxid);
       if (loginResult.ok === false) {

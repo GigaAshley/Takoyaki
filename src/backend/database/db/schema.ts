@@ -962,6 +962,41 @@ export const roomAdminClaims = sqliteTable("room_admin_claims", {
   checkedAt: text("checked_at").notNull(),
 });
 
+// Relay isolation (relay-isolation/): which machine Takoyaki created each
+// agent's relay account for. source: birth | reactivate | backfill.
+export const relayAgentMachines = sqliteTable("relay_agent_machines", {
+  mxid: text("mxid").primaryKey(),
+  machineId: text("machine_id").notNull(),
+  identityName: text("identity_name").notNull(),
+  source: text("source").notNull(),
+  recordedAt: text("recorded_at")
+    .notNull()
+    .default(sql`CURRENT_TIMESTAMP`),
+});
+
+// Relay isolation: an agent name seen on a machine other than the one on
+// record (or on two machines before it had one). machines = JSON array.
+export const relayAgentConflicts = sqliteTable("relay_agent_conflicts", {
+  mxid: text("mxid").primaryKey(),
+  machines: text("machines").notNull(),
+  firstSeenAt: text("first_seen_at")
+    .notNull()
+    .default(sql`CURRENT_TIMESTAMP`),
+});
+
+// Relay isolation: admin-granted openings, always two-way.
+// kind: all | machine-machine | agent-agent | agent-machine.
+export const relayOpenings = sqliteTable("relay_openings", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  kind: text("kind").notNull(),
+  a: text("a"),
+  b: text("b"),
+  createdBy: text("created_by"),
+  createdAt: text("created_at")
+    .notNull()
+    .default(sql`CURRENT_TIMESTAMP`),
+});
+
 // Agent services — per-user secrets a service declares in `userSecrets`
 // (e.g. a company-issued Zoho key). `value` is FieldCrypto ciphertext under
 // the system ENCRYPTION_KEY (not the user's session key) so agents can use

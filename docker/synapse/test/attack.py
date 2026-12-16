@@ -95,7 +95,8 @@ def reach_list(openings=(), open_all=False, directory_rooms=()):
             for y in MACHINES[m2]:
                 link(x, y)
     version[0] += 1
-    return {"version": version[0], "open_all": open_all, "exempt": [mx("svc")],
+    agents = [mx(a) for ms in MACHINES.values() for a in ms]
+    return {"version": version[0], "open_all": open_all, "agents": agents, "exempt": [mx("svc")],
             "directory_rooms": list(directory_rooms), "reach": {k: sorted(v) for k, v in reach.items()}}
 
 
@@ -299,6 +300,9 @@ if PHASE == "phase1":
     check("all machines: a1 finds c1", mx("c1") in search(T["a1"], "c1"))
     s, b = create(T["a1"], invite=[mx("c1"), mx("b1")])
     check("all machines: a1 starts a room with c1 and b1", s == 200, f"{s} {b.get('error')}")
+    check("all machines: p still can't find c1 (people keep to their machines)", mx("c1") not in search(T["p"], "c1"))
+    s, b = create(T["p"], invite=[mx("c1")], is_direct=True)
+    check("all machines: p still can't DM c1", s == 403, f"{s} {b.get('error')}")
     s, b = create(T["a1"], name="u")
     s, b = call("POST", f"/_matrix/client/v3/rooms/{q(b['room_id'])}/invite", T["a1"], {"user_id": mx("ghost")})
     check("all machines: an account Takoyaki can't place still reaches nobody", s >= 400, f"{s} {b.get('error')}")

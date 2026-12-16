@@ -670,6 +670,39 @@ async function initializeCompleteDatabase(): Promise<void> {
         checked_at TEXT NOT NULL
     );
 
+    -- Relay isolation (relay-isolation/): which machine Takoyaki created each
+    -- agent's relay account for. Written at birth (source "birth"), at
+    -- un-archive ("reactivate"), or once for agents that predate isolation
+    -- ("backfill"). What a machine reports never overrides a row.
+    CREATE TABLE IF NOT EXISTS relay_agent_machines (
+        mxid TEXT PRIMARY KEY,
+        machine_id TEXT NOT NULL,
+        identity_name TEXT NOT NULL,
+        source TEXT NOT NULL,
+        recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    -- Relay isolation: an agent name reported by a machine other than the
+    -- one on record, or by two machines at once before it had a record.
+    -- machines is a JSON array of machine ids. Shown to admins.
+    CREATE TABLE IF NOT EXISTS relay_agent_conflicts (
+        mxid TEXT PRIMARY KEY,
+        machines TEXT NOT NULL,
+        first_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    -- Relay isolation: openings an admin has granted. Always two-way.
+    -- kind: all (a, b null) | machine-machine (machine ids) |
+    -- agent-agent (mxids) | agent-machine (a = mxid, b = machine id).
+    CREATE TABLE IF NOT EXISTS relay_openings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL,
+        a TEXT,
+        b TEXT,
+        created_by TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
     -- Agent services: per-user secrets a service declares (e.g. a
     -- company-issued Zoho key). value is FieldCrypto ciphertext under the
     -- system ENCRYPTION_KEY so agents can use it while the user is logged

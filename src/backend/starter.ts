@@ -424,6 +424,16 @@ if (process.env.VITEST !== "true") {
         });
       });
 
+    // Relay isolation — keep the relay's reach list current (relay-isolation/).
+    // Until the first hand-off lands the relay treats everyone as isolated.
+    void import("./relay-isolation/index.js")
+      .then((m) => m.startRelayIsolation())
+      .catch((err) => {
+        systemLogger.error("relay isolation failed to start; the relay keeps its last reach list", err, {
+          operation: "relay_isolation_start_failed",
+        });
+      });
+
     // Phase 128 (updated Phase 144) — start the push-trigger loop that
     // dispatches Telegram notifications on new DM messages. Fire-and-forget
     // mirroring the observation-loop-starter block above (S3 discipline in

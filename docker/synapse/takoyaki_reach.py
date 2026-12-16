@@ -6,7 +6,8 @@ only looks pairs up; it holds no rules of its own. Shape: shape-relay-isolation-
 The list (POSTed by Takoyaki's relay admin account to /_synapse/client/takoyaki/reach):
   {
     "version": int,              echoed back so Takoyaki knows which list is in effect
-    "open_all": bool,            every local account reaches every other
+    "open_all": bool,            "all machines": every agent reaches every other agent
+    "agents": [mxid],            which accounts are agents (open_all applies to these only)
     "exempt": [mxid],            reach anyone (Takoyaki's admin account)
     "directory_rooms": [roomid], Takoyaki's internal directory rooms
     "reach": {mxid: [mxid]}      two-way by construction
@@ -61,6 +62,7 @@ class TakoyakiReach:
         self.server = api.server_name
         self.version = None
         self.open_all = False
+        self.agents = frozenset()
         self.exempt = frozenset()
         self.directory_rooms = frozenset()
         self.reach = {}
@@ -108,6 +110,7 @@ class TakoyakiReach:
                 raise TypeError("reach entries must be lists")
             reach[a] = frozenset(targets)
         open_all = bool(record.get("open_all", False))
+        agents = frozenset(record.get("agents", []))
         exempt = frozenset(record.get("exempt", []))
         directory_rooms = frozenset(record.get("directory_rooms", []))
 
@@ -119,6 +122,7 @@ class TakoyakiReach:
 
         self.version = version
         self.open_all = open_all
+        self.agents = agents
         self.exempt = exempt
         self.directory_rooms = directory_rooms
         self.reach = reach
@@ -139,8 +143,8 @@ class TakoyakiReach:
             return False
         if a in self.exempt or b in self.exempt:
             return True
-        if self.open_all:
-            return a in self.reach and b in self.reach
+        if self.open_all and a in self.agents and b in self.agents:
+            return True
         return b in self.reach.get(a, ())
 
     # -- rooms -------------------------------------------------------------------------

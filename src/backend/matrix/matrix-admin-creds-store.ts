@@ -57,6 +57,19 @@ export interface MatrixAdminCreds {
 }
 
 /**
+ * The relay is part of Takoyaki: it always runs beside it as the compose
+ * `synapse` service, reached on the `matrix` network alias. Takoyaki never talks
+ * to any other relay, so this address is fixed rather than configured; the
+ * stored homeserver_base column is no longer read.
+ */
+export const RELAY_BASE = "http://matrix:8008";
+
+/** The relay's server name: the domain of its admin account, `@name:<domain>`. */
+export function serverNameOfMxid(mxid: string): string {
+  return mxid.slice(mxid.indexOf(":") + 1);
+}
+
+/**
  * Singleton row id — the table holds exactly one row per Skynet instance.
  * Written as a string when passed to FieldCrypto (recordId in the HKDF
  * context is a string per field-crypto.ts:57).
@@ -104,11 +117,11 @@ export async function getMatrixAdminCreds(): Promise<MatrixAdminCreds | null> {
   );
 
   return {
-    homeserverBase: row.homeserverBase,
+    homeserverBase: RELAY_BASE,
     userId: row.userId,
     accessToken,
     password,
-    serverName: row.serverName ?? null,
+    serverName: row.serverName ?? serverNameOfMxid(row.userId),
     hostSideBase: row.hostSideBase ?? null,
   };
 }

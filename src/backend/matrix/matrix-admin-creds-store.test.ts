@@ -100,11 +100,17 @@ describe("matrix-admin-creds-store", () => {
     const readBack = await getMatrixAdminCreds();
 
     expect(readBack).not.toBeNull();
-    // serverName is nullable and defaults to null on a fresh row (an operator
-    // seeds it separately via PATCH /matrix-admin/creds/server-name).
-    // hostSideBase (2026-09-11) is also nullable with the same seeded-later
-    // discipline via PATCH /matrix-admin/creds/host-side-base.
-    expect(readBack).toEqual({ ...creds, serverName: null, hostSideBase: null });
+    // The relay address is always Takoyaki's own relay, whatever was stored.
+    // serverName falls back to the admin account's domain until an operator
+    // overrides it via PATCH /matrix-admin/creds/server-name. hostSideBase
+    // (2026-09-11) is nullable, seeded later via PATCH
+    // /matrix-admin/creds/host-side-base.
+    expect(readBack).toEqual({
+      ...creds,
+      homeserverBase: "http://matrix:8008",
+      serverName: "boreal.example-tailnet.ts.net",
+      hostSideBase: null,
+    });
     expect(readBack!.hostSideBase).toBeNull();
   });
 
@@ -221,11 +227,11 @@ describe("matrix-admin-creds-store", () => {
     // getMatrixAdminCreds returns the NEW values.
     const readBack = await getMatrixAdminCreds();
     expect(readBack).toEqual({
-      homeserverBase: "http://new-base:8008",
+      homeserverBase: "http://matrix:8008",
       userId: "@new-admin:example.com",
       accessToken: "syt_new_token",
       password: "new-password",
-      serverName: null,
+      serverName: "example.com",
       hostSideBase: null,
     });
   });
@@ -247,7 +253,7 @@ describe("matrix-admin-creds-store", () => {
 
     const readBack = await getMatrixAdminCreds();
     expect(readBack).toEqual({
-      homeserverBase: "http://100.70.0.4:8008",
+      homeserverBase: "http://matrix:8008",
       userId: "@skynet-admin:boreal.example-tailnet.ts.net",
       accessToken: "syt_original_token",
       password: "original-password",
@@ -272,7 +278,8 @@ describe("matrix-admin-creds-store", () => {
 
     const cleared = await setMatrixAdminServerName(null);
     expect(cleared).toBe(true);
-    expect((await getMatrixAdminCreds())?.serverName).toBeNull();
+    // Cleared override falls back to the admin account's domain.
+    expect((await getMatrixAdminCreds())?.serverName).toBe("example.com");
   });
 
   it("Test 7: setMatrixAdminServerName returns false when no singleton row exists", async () => {
@@ -335,7 +342,7 @@ describe("matrix-admin-creds-store", () => {
 
     const readBack = await getMatrixAdminCreds();
     expect(readBack).toEqual({
-      homeserverBase: "http://synapse:8008",
+      homeserverBase: "http://matrix:8008",
       userId: "@skynet-admin:boreal.example-tailnet.ts.net",
       accessToken: "syt_original_token",
       password: "original-password",

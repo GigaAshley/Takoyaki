@@ -21,6 +21,7 @@ import {
   getMatrixAdminCreds,
   setMatrixAdminServerName,
   setMatrixAdminHostSideBase,
+  RELAY_BASE,
 } from "./matrix-admin-creds-store.js";
 
 const MXID_RE = /^@[a-z0-9._=/+-]{1,255}:[a-z0-9.-]{1,255}$/;
@@ -42,11 +43,12 @@ router.post(
       accessToken,
     } = (req.body ?? {}) as Record<string, unknown>;
 
-    if (
-      typeof homeserverBase !== "string" ||
-      !/^https?:\/\/[^\s]+$/.test(homeserverBase)
-    ) {
-      res.status(400).json({ error: "homeserverBase must be an http(s) URL" });
+    // The relay is part of Takoyaki (RELAY_BASE); there is no other relay to
+    // point it at.
+    if (homeserverBase !== undefined && homeserverBase !== RELAY_BASE) {
+      res.status(400).json({
+        error: `Takoyaki only uses its own relay (${RELAY_BASE}); homeserverBase can't point elsewhere`,
+      });
       return;
     }
     if (typeof mxid !== "string" || !MXID_RE.test(mxid)) {
@@ -67,7 +69,7 @@ router.post(
       const isRotation = existing !== null;
 
       await setMatrixAdminCreds({
-        homeserverBase,
+        homeserverBase: RELAY_BASE,
         userId: mxid,
         password,
         accessToken,
@@ -92,7 +94,6 @@ router.post(
           : "matrix_admin_creds_ingest",
         adminId: adminUserId,
         mxid,
-        homeserverBase,
       });
 
       res.json({ ok: true, mxid, rotation: isRotation });

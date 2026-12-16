@@ -1,0 +1,120 @@
+/**
+ * relay-isolation/reach.ts — who can reach whom on the relay.
+ *
+ * Takoyaki owns every reach rule; the relay's add-on (docker/synapse/
+ * takoyaki_reach.py) only looks pairs up in the list this builds. Rules:
+ *
+ *   - An agent reaches the other agents on its machine and the people with
+ *     access to that machine.
+ *   - A person reaches the agents on machines they have access to, and every
+ *     other person.
+ *   - Openings add agent reach, always two-way: machine↔machine, agent↔agent,
+ *     agent↔machine, and "all machines" (every agent reaches every agent).
+ *     Openings never give a person reach to a machine they lack access to.
+ *   - The relay admin account is exempt. Any account not listed reaches nobody.
+ *
+ * Pure: no DB, no network. Inputs come from inputs.ts.
+ */
+
+export type Opening =
+  | { kind: "all" }
+  | { kind: "machine-machine"; a: string; b: string }
+  | { kind: "agent-agent"; a: string; b: string }
+  | { kind: "agent-machine"; agent: string; machine: string };
+
+export interface ReachInputs {
+  /** Every agent account Takoyaki has placed, with the machine it lives on. */
+  agents: ReadonlyArray<{ mxid: string; machineId: string }>;
+  /** Every person's relay account with the machines they have access to. */
+  people: ReadonlyArray<{ mxid: string; machineIds: readonly string[] }>;
+  openings: readonly Opening[];
+  /** The relay admin account (exempt), or null when not set up. */
+  adminMxid: string | null;
+  /** Takoyaki's internal directory rooms (joins unchecked, admin-only posts). */
+  directoryRooms: readonly string[];
+}
+
+/** The list handed to the relay, minus the version stamped at hand-off. */
+export interface ReachList {
+  open_all: boolean;
+  agents: string[];
+  exempt: string[];
+  directory_rooms: string[];
+  reach: Record<string, string[]>;
+}
+
+export function computeReachList(inputs: ReachInputs): ReachList {
+  const reach = new Map<string, Set<string>>();
+  const touch = (x: string): Set<string> => {
+    let set = reach.get(x);
+    if (!set) {
+      set = new Set();
+      reach.set(x, set);
+    }
+    return set;
+  };
+  const link = (x: string, y: string): void => {
+    if (x === y) return;
+    touch(x).add(y);
+    touch(y).add(x);
+  };
+
+  const agentsByMachine = new Map<string, string[]>();
+  const agentMxids = new Set<string>();
+  for (const { mxid, machineId } of inputs.agents) {
+    agentMxids.add(mxid);
+    touch(mxid);
+    const list = agentsByMachine.get(machineId) ?? [];
+    list.push(mxid);
+    agentsByMachine.set(machineId, list);
+  }
+  const onMachine = (machineId: string): readonly string[] => agentsByMachine.get(machineId) ?? [];
+
+  for (const agents of agentsByMachine.values()) {
+    for (let i = 0; i < agents.length; i++) {
+      for (let j = i + 1; j < agents.length; j++) link(agents[i], agents[j]);
+    }
+  }
+
+  // An account placed as an agent gets agent reach only, never a person's too.
+  const people = inputs.people.filter((p) => !agentMxids.has(p.mxid));
+  for (const person of people) {
+    touch(person.mxid);
+    for (const machineId of person.machineIds) {
+      for (const agent of onMachine(machineId)) link(person.mxid, agent);
+    }
+  }
+  for (let i = 0; i < people.length; i++) {
+    for (let j = i + 1; j < people.length; j++) link(people[i].mxid, people[j].mxid);
+  }
+
+  let openAll = false;
+  for (const opening of inputs.openings) {
+    switch (opening.kind) {
+      case "all":
+        openAll = true;
+        break;
+      case "machine-machine":
+        for (const x of onMachine(opening.a)) for (const y of onMachine(opening.b)) link(x, y);
+        break;
+      case "agent-agent":
+        if (agentMxids.has(opening.a) && agentMxids.has(opening.b)) link(opening.a, opening.b);
+        break;
+      case "agent-machine":
+        if (agentMxids.has(opening.agent)) {
+          for (const y of onMachine(opening.machine)) link(opening.agent, y);
+        }
+        break;
+    }
+  }
+
+  const sortedReach: Record<string, string[]> = {};
+  for (const key of [...reach.keys()].sort()) sortedReach[key] = [...reach.get(key)!].sort();
+  return {
+    open_all: openAll,
+    agents: [...agentMxids].sort(),
+    exempt: inputs.adminMxid ? [inputs.adminMxid] : [],
+    directory_rooms: [...inputs.directoryRooms].sort(),
+    reach: sortedReach,
+  };
+}

@@ -11,7 +11,7 @@
  *     1. 401 — no admin cookie/token
  *     2. 403 — token belongs to a non-admin user (isAdmin mock returns false)
  *   Body validation:
- *     3. 400 — invalid homeserverBase (not a URL)
+ *     3. 400 — homeserverBase pointing anywhere but Takoyaki's own relay
  *     4. 400 — invalid userId (not @localpart:server_name shape)
  *     5. 400 — missing password
  *     6. 400 — missing accessToken
@@ -73,6 +73,7 @@ vi.mock("./matrix-admin-creds-store.js", () => ({
   getMatrixAdminCreds: getMatrixAdminCredsMock,
   setMatrixAdminServerName: setMatrixAdminServerNameMock,
   setMatrixAdminHostSideBase: setMatrixAdminHostSideBaseMock,
+  RELAY_BASE: "http://matrix:8008",
 }));
 
 const { saveMemoryDatabaseToFileMock, dbPrepareRunMock } = vi.hoisted(() => ({
@@ -176,7 +177,6 @@ function request(
 // ---------------------------------------------------------------------------
 
 const VALID_BODY = {
-  homeserverBase: "http://100.70.0.4:8008",
   userId: "@skynet-admin:boreal.example-tailnet.ts.net",
   password: "test-password-abc-123",
   accessToken: "syt_test-token-abc-456",
@@ -209,13 +209,22 @@ describe("POST /matrix-admin/creds", () => {
     expect(res.status).toBe(403);
   });
 
-  it("400 when homeserverBase is not a URL", async () => {
+  it("400 when homeserverBase points anywhere but Takoyaki's own relay", async () => {
     const res = await request(server.port, "POST", "/matrix-admin/creds", {
       ...VALID_BODY,
-      homeserverBase: "not-a-url",
+      homeserverBase: "https://matrix.example.org",
     });
     expect(res.status).toBe(400);
-    expect(JSON.parse(res.body).error).toMatch(/homeserverBase/);
+    expect(JSON.parse(res.body).error).toMatch(/own relay/);
+    expect(setMatrixAdminCredsMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts homeserverBase when it names Takoyaki's own relay", async () => {
+    const res = await request(server.port, "POST", "/matrix-admin/creds", {
+      ...VALID_BODY,
+      homeserverBase: "http://matrix:8008",
+    });
+    expect(res.status).toBe(200);
   });
 
   it("400 when userId is not a valid mxid", async () => {
@@ -249,7 +258,7 @@ describe("POST /matrix-admin/creds", () => {
     expect(parsed.ok).toBe(true);
     expect(parsed.rotation).toBe(false);
     expect(parsed.mxid).toBe(VALID_BODY.userId);
-    expect(setMatrixAdminCredsMock).toHaveBeenCalledWith(VALID_BODY);
+    expect(setMatrixAdminCredsMock).toHaveBeenCalledWith({ ...VALID_BODY, homeserverBase: "http://matrix:8008" });
     expect(saveMemoryDatabaseToFileMock).toHaveBeenCalledOnce();
   });
 
