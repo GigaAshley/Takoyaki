@@ -251,6 +251,7 @@ export function createZohoMailService(
           sendCap: Number(ctx.settings.send_cap) || 20,
           sends,
           attachments: ctx.attachments,
+          log: ctx.log,
         }, ctx.user!.id);
       default:
         return organizeAction(m, input);

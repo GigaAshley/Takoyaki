@@ -132,6 +132,7 @@ Failure: non-zero exit, `{reason, message?, ...}` on **stderr**.
 | rate_limited | Wait a minute and retry. |
 | zoho_refused | Retry once shortly; if it repeats, they reconnect in Preferences → Services. |
 | send_outcome_unknown | A send may or may not have gone out. Never resend: `list` the Sent folder first, and only send again if it isn't there. |
+| sending_blocked | Zoho has stopped this account sending (unusual activity). Nothing was sent. Tell the person: they or their Zoho admin unblock it in Zoho Mail. Offer to save it as a draft meanwhile. Don't retry. |
 | unreadable_recipients | The earlier message has recipients that couldn't be read, so a reply can't include them. Write a new message to the addresses you want. |
 | zoho_unavailable / account_unavailable | Zoho is down or not answering. Retry later (for a send that was refused this way, nothing was sent). |
 | zoho_forbidden | Their Zoho plan or admin policy doesn't allow it. Tell the user. |

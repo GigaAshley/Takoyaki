@@ -11,7 +11,7 @@
  * - Each person has an hourly cap on sends. Drafts don't count.
  */
 
-import { fail, type ServiceAttachment } from "../../engine/types.js";
+import { fail, type ServiceAttachment, type ServiceLogger } from "../../engine/types.js";
 import type { ComposeInput } from "./input.js";
 import {
   domainOf,
@@ -49,7 +49,11 @@ export interface ComposeEnv {
   /** The person's send log, kept per person across requests. */
   sends: SendLog;
   attachments: Record<string, ServiceAttachment>;
+  log?: ServiceLogger;
 }
+
+/** Zoho's answer when it has stopped the account sending ("550 5.4.6 Unusual sending activity detected"). */
+const SENDING_BLOCKED = /5\.4\.6|unusual sending activity|sending (has been |is )?(blocked|restricted|suspended)/i;
 
 
 const uniqByAddress = (list: Mailbox[]) => {
@@ -334,10 +338,26 @@ export async function compose(m: MailCtx, input: ComposeInput, env: ComposeEnv, 
       ...(m.zoneNote ? { time_zone_note: m.zoneNote } : {}),
     });
   } catch (err) {
+    // Zoho stopped the account sending: surely nothing went out, and resending won't help.
+    if (sending && err instanceof ZohoError && SENDING_BLOCKED.test(err.detail ?? "")) {
+      env.sends.release(userId, reservedAt);
+      env.log?.warn("zoho blocked the account's sending", { status: err.status, kind: err.kind });
+      return fail(
+        "sending_blocked",
+        "Zoho has stopped this account sending mail (it saw unusual sending activity), so nothing was sent. The person, or their Zoho admin, unblocks it in Zoho Mail; until then, save it as a draft.",
+        { zoho_says: err.detail },
+      );
+    }
     // A send that may have gone out keeps its place under the cap, and the
     // agent is told not to resend; anything that surely sent nothing gives it back.
     const maybeSent = sending && finalPost && !(err instanceof ZohoError && SURELY_NOT_SENT.has(err.kind));
     if (maybeSent) {
+      // Zoho's status and error code only: never the message.
+      env.log?.warn("send outcome unknown", {
+        status: err instanceof ZohoError ? err.status : null,
+        kind: err instanceof ZohoError ? err.kind : err instanceof Error ? err.name : "unknown",
+        zohoCode: err instanceof ZohoError ? (err.detail?.match(/\b[A-Z][A-Z0-9_]{3,}\b/)?.[0] ?? null) : null,
+      });
       return fail(
         "send_outcome_unknown",
         "Zoho didn't answer clearly, so this may or may not have been sent. Don't send it again: look in the Sent folder (list with folder Sent) first.",

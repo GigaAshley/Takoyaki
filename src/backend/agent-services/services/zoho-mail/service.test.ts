@@ -669,3 +669,16 @@ describe("zoho-mail: folders by name", () => {
   });
 });
 
+describe("zoho-mail: Zoho blocking the account's sending", () => {
+  it("says nothing was sent, and gives the place back under the cap", async () => {
+    const blocked = { status: 500, json: { status: { code: 500, description: "Unable to send message: Reason: 550 5.4.6 Unusual sending activity detected" } } };
+    const t = setup({ settings: { send_cap: "1" }, routes: { [`POST /api/accounts/${ACCT}/messages`]: () => blocked } });
+    const r = failed(await t.call({ action: "send", kind: "new", to: ["a@org.example"], text: "x" }));
+    expect(r.code).toBe("sending_blocked");
+    expect(r.message).toContain("nothing was sent");
+    // The cap of one is still free: the blocked send didn't use it.
+    const t2 = failed(await t.call({ action: "send", kind: "new", to: ["a@org.example"], text: "y" }));
+    expect(t2.code).toBe("sending_blocked");
+  });
+});
+
