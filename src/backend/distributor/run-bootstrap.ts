@@ -355,6 +355,8 @@ function logRolesKeyMigration(
  *   - safety-check-answer on PermissionRequest (answers Claude Code's own
  *     safety-check asks — the ones allow-all-tools can't approve — with a
  *     deny carrying rewrite advice, so no permission bubble reaches the user).
+ *     Appended beside any PermissionRequest hook a host already has; if that
+ *     one answers too, Claude Code decides which answer wins.
  *   - self-edit-baseline-sync on PreToolUse, PostToolUse,
  *     PostToolUseFailure and UserPromptSubmit (self-edit suppression for the
  *     file-watch ambient watcher — PreToolUse claims the watched files a

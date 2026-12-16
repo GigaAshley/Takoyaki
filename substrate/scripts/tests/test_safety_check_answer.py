@@ -64,10 +64,10 @@ def decision(stdout):
 def test(fn):
     try:
         fn()
-        RESULTS.append((fn.__name__, None))
+        RESULTS.append((fn.__name__, True))
         print("PASS: %s" % fn.__name__)
     except AssertionError as exc:
-        RESULTS.append((fn.__name__, str(exc)))
+        RESULTS.append((fn.__name__, False))
         print("FAIL: %s — %s" % (fn.__name__, exc))
     return fn
 
@@ -114,7 +114,7 @@ def test_parent_dir_gets_full_path_advice():
 
 @test
 def test_several_problems_get_several_pieces_of_advice():
-    _, log = run(safety_payload('cd "$W" && rm -rf "$(ls -d build*)" ../tmp'))
+    _, log = run(safety_payload('cd "$W" && rm -rf "$(ls -d $W/build*)" ../tmp'))
     assert log[0]["advice"] == ["substitution", "variable", "relative"]
 
 
@@ -135,6 +135,70 @@ def test_rm_inside_a_word_is_not_a_delete():
 def test_delete_with_nothing_recognisable_gets_all_delete_advice():
     _, log = run(safety_payload("rm -rf /"))
     assert log[0]["advice"] == ["variable", "substitution", "relative", "unreadable"]
+
+
+@test
+def test_advice_judges_the_delete_not_the_rest_of_the_command():
+    cases = {
+        'rm -rf node_modules && npm ci; echo "exit $?"': None,
+        "cd /abs/x && rm -rf /abs/x/out": None,
+        'echo "$(false || (echo a))" && rm -f /tmp/x': ["unreadable"],
+        "git rm -r --cached build": ["unreadable"],
+        'rm -rf "${D:?}"/x': None,
+        'find "$D" -name "*.tmp" -delete': ["variable"],
+        '\\rm -rf "$D"': ["variable"],
+        'bash -c "rm -rf $X/y"': ["variable"],
+        "ls build | xargs rm -f": ["substitution"],
+        "cd /some/project && rm -rf out/menu/*": ["relative"],
+    }
+    all_delete = ["variable", "substitution", "relative", "unreadable"]
+    for command, want in cases.items():
+        _, log = run(safety_payload(command))
+        assert log[0]["advice"] == (want or all_delete), (command, log[0]["advice"])
+
+
+@test
+def test_normal_mode_command_is_not_logged():
+    _, log = run(safety_payload("cat ~/.netrc", permission_mode="default"))
+    assert log[0]["command"] is None
+
+
+@test
+def test_log_files_are_private():
+    with tempfile.TemporaryDirectory() as parent:
+        log_dir = os.path.join(parent, "logs")
+        env = dict(os.environ, SAFETY_CHECK_LOG_DIR=log_dir)
+        subprocess.run(
+            [sys.executable, HOOK],
+            input=json.dumps(safety_payload('rm -f "$X"/a')),
+            capture_output=True,
+            text=True,
+            env=env,
+            check=True,
+        )
+        assert os.stat(log_dir).st_mode & 0o077 == 0
+        assert os.stat(os.path.join(log_dir, "log.jsonl")).st_mode & 0o077 == 0
+
+
+@test
+def test_concurrent_writers_keep_the_rotated_copy():
+    with tempfile.TemporaryDirectory() as log_dir:
+        log_path = os.path.join(log_dir, "log.jsonl")
+        with open(log_path, "w") as f:
+            f.write("x" * (1024 * 1024 - 10) + "\n")
+        env = dict(os.environ, SAFETY_CHECK_LOG_DIR=log_dir)
+        payload = json.dumps(safety_payload('rm -f "$X"/a'))
+        procs = [
+            subprocess.Popen(
+                [sys.executable, HOOK], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, env=env, text=True
+            )
+            for _ in range(12)
+        ]
+        for p in procs:
+            p.communicate(payload)
+        assert os.path.getsize(log_path + ".1") >= 1024 * 1024 - 10
+        with open(log_path) as f:
+            assert len(f.read().splitlines()) == 12
 
 
 @test
@@ -211,6 +275,6 @@ def test_long_command_is_truncated_in_log():
     assert len(log[0]["command"]) == 2000
 
 
-failed = [name for name, err in RESULTS if err]
+failed = [name for name, ok in RESULTS if not ok]
 print("PASS: %d  FAIL: %d" % (len(RESULTS) - len(failed), len(failed)))
 sys.exit(1 if failed else 0)
