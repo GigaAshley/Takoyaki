@@ -1,42 +1,26 @@
 /**
  * relay-isolation — the relay refuses every connection Takoyaki's reach rules
  * don't allow. Takoyaki keeps the records and works out the reach list
- * (reach.ts, inputs.ts, store.ts), hands it to the relay's add-on
- * (handoff.ts, docker/synapse/takoyaki_reach.py), and places agents that
- * predate isolation once (backfill.ts).
+ * (reach.ts, inputs.ts, store.ts) and hands it to the relay's add-on
+ * (handoff.ts, docker/synapse/takoyaki_reach.py). Agents that predate
+ * isolation are placed once by an admin (initial-placement.ts).
  *
  * Shape: shape-relay-isolation-enforcement (campaign relay-isolation).
  */
 import { getMatrixAdminCreds } from "../matrix/matrix-admin-creds-store.js";
-import { getSubscriptionRegistry } from "../fleet-status/subscription-registry.js";
+import { acquireMachineChannel, getMachines } from "../instance-wide/production.js";
 import { databaseLogger } from "../utils/logger.js";
-import { productionBackfillAccountCreatedAt, runBackfill } from "./backfill.js";
 import { createHandoff, sendToRelay, type Handoff, type RelayIsolationStatus } from "./handoff.js";
 import { gatherReachInputs, peopleWithMachineAccess } from "./inputs.js";
+import { placeExistingAgents, type PlacementReport } from "./initial-placement.js";
 import { getAgentRecord, machineIdForHostRow, recordAgentMachine } from "./store.js";
 
 let handoff: Handoff | null = null;
-
-async function notAgentAccounts(): Promise<ReadonlySet<string>> {
-  const accounts = new Set((await peopleWithMachineAccess()).map((p) => p.mxid));
-  const admin = (await getMatrixAdminCreds())?.userId;
-  if (admin) accounts.add(admin);
-  return accounts;
-}
 
 export function startRelayIsolation(): void {
   if (handoff) return;
   handoff = createHandoff({
     gatherInputs: () => gatherReachInputs(),
-    backfill: () =>
-      runBackfill({
-        sessions: () => getSubscriptionRegistry()?.getSnapshot() ?? [],
-        machineIdForHostRow,
-        serverName: async () => (await getMatrixAdminCreds())?.serverName ?? null,
-        notAgentAccounts,
-        accountCreatedAt: productionBackfillAccountCreatedAt,
-        now: () => Date.now(),
-      }),
     send: sendToRelay,
     now: () => Date.now(),
   });
@@ -52,16 +36,41 @@ export function requestReachHandoff(): void {
   handoff?.requestSoon();
 }
 
+async function notAgentAccounts(): Promise<ReadonlySet<string>> {
+  const accounts = new Set((await peopleWithMachineAccess()).map((p) => p.mxid));
+  const admin = (await getMatrixAdminCreds())?.userId;
+  if (admin) accounts.add(admin);
+  return accounts;
+}
+
+/** The admin's one-time placement of agents that predate isolation. */
+export async function runInitialPlacement(): Promise<PlacementReport> {
+  const report = await placeExistingAgents({
+    machines: async () =>
+      (await getMachines()).map((m) => ({
+        machineId: m.machineId,
+        name: m.hostName,
+        exec: async (command: string) => {
+          const channel = await acquireMachineChannel(m);
+          return channel ? channel.exec(command) : null;
+        },
+      })),
+    serverName: async () => (await getMatrixAdminCreds())?.serverName ?? null,
+    notAgentAccounts,
+  });
+  requestReachHandoff();
+  return report;
+}
+
 /**
- * Takoyaki just created (or recreated) an agent's relay account for the
- * machine behind `hostId`: that is the agent's machine from now on.
+ * Takoyaki just created an agent's relay account at birth for the machine
+ * behind `hostId`: that is the agent's machine from now on.
  * Never throws — a failure leaves the agent unplaced (isolated) and logged.
  */
 export async function recordAgentCreatedFor(opts: {
   mxid: string;
   hostId: number;
   identityName: string;
-  source: "birth" | "reactivate";
 }): Promise<void> {
   try {
     const machineId = await machineIdForHostRow(opts.hostId);
@@ -73,7 +82,7 @@ export async function recordAgentCreatedFor(opts: {
       });
       return;
     }
-    await recordAgentMachine({ mxid: opts.mxid, machineId, identityName: opts.identityName, source: opts.source });
+    await recordAgentMachine({ mxid: opts.mxid, machineId, identityName: opts.identityName, source: "birth" });
     requestReachHandoff();
   } catch (err) {
     databaseLogger.error("relay isolation: recording the agent's machine failed; agent left unplaced", err, {

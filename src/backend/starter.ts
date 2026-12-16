@@ -1769,6 +1769,10 @@ if (process.env.VITEST !== "true") {
       const { reservedNameCheck } = await import("./instance-wide/production.js");
       const { FULL_SUBSTRATE_CATALOG: iwCatalog } = await import("./distributor/full-catalog.js");
       const { RETIRED_SUBSTRATE_DIRS } = await import("./distributor/run-bootstrap.js");
+      const acquireIwChannel = async (pm: IwMachine) => {
+        if (pm.local) return instanceWideLocalChannel();
+        return substrateAcquireChannel(pm.record);
+      };
       const instanceWide = new InstanceWideEngine({
         store: new InstanceWideStore(),
         listMachines: listIwMachines,
@@ -1776,13 +1780,9 @@ if (process.env.VITEST !== "true") {
           iwCatalog.map((row) => row.installPath),
           RETIRED_SUBSTRATE_DIRS,
         ),
-        acquireChannel: async (m) => {
-          const pm = m as IwMachine;
-          if (pm.local) return instanceWideLocalChannel();
-          return substrateAcquireChannel(pm.record);
-        },
+        acquireChannel: async (m) => acquireIwChannel(m as IwMachine),
       });
-      setInstanceWide(instanceWide, listIwMachines);
+      setInstanceWide(instanceWide, listIwMachines, acquireIwChannel);
       instanceWide.start();
       systemLogger.info("Instance-wide sync started", {
         operation: "instance_wide_started",

@@ -1,7 +1,7 @@
 /**
  * Relay isolation records against an in-memory database: who has access to
- * which machine, placing agents at birth and once from their machines, and
- * conflicts. The relay's own side is tested by docker/synapse/test/run.sh.
+ * which machine, placing agents at birth and by the admin's one-time step,
+ * and conflicts. The relay's own side is tested by docker/synapse/test/run.sh.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
@@ -25,11 +25,10 @@ vi.mock("../relay-sessions/registry-rooms.js", () => ({
   getAgentsRegistryRoomId: vi.fn(async () => "!agents:s"),
   getHumansRegistryRoomId: vi.fn(async () => "!humans:s"),
 }));
-vi.mock("../matrix/matrix-admin-client.js", () => ({ getUserAccountStatus: vi.fn() }));
-vi.mock("../fleet-status/subscription-registry.js", () => ({ getSubscriptionRegistry: () => null }));
+vi.mock("../instance-wide/production.js", () => ({ getMachines: vi.fn(async () => []), acquireMachineChannel: vi.fn() }));
 
 import { gatherReachInputs, peopleWithMachineAccess } from "./inputs.js";
-import { __resetBackfillForTests, runBackfill, type BackfillDeps } from "./backfill.js";
+import { placeExistingAgents, type PlacementDeps } from "./initial-placement.js";
 import { listAgentConflicts, listAgentRecords, recordAgentMachine } from "./store.js";
 import { recordAgentCreatedFor, recordedMachineOf } from "./index.js";
 import { computeReachList } from "./reach.js";
@@ -53,7 +52,6 @@ beforeEach(() => {
   sqlite = new Database(":memory:");
   sqlite.exec(SCHEMA);
   drizzleDb = drizzle(sqlite);
-  __resetBackfillForTests();
   // Machines: 10 is a box ann and ben both registered (rows 10 and 11), 20 is
   // cara's (row 20), 30 is the CEO's (row 30).
   sqlite.exec(`
@@ -92,19 +90,19 @@ describe("peopleWithMachineAccess", () => {
 describe("recording where agents live", () => {
   it("birth records the machine behind the host row and settles an earlier conflict", async () => {
     sqlite.exec(`INSERT INTO relay_agent_conflicts (mxid, machines) VALUES ('@ace:s', '["10","30"]')`);
-    await recordAgentCreatedFor({ mxid: "@ace:s", hostId: 11, identityName: "ace", source: "birth" });
+    await recordAgentCreatedFor({ mxid: "@ace:s", hostId: 11, identityName: "ace" });
     expect(await recordedMachineOf("@ace:s")).toBe("10");
     expect(await listAgentConflicts()).toEqual([]);
   });
 
   it("an unknown host row leaves the agent unplaced, without throwing", async () => {
-    await recordAgentCreatedFor({ mxid: "@ace:s", hostId: 999, identityName: "ace", source: "birth" });
+    await recordAgentCreatedFor({ mxid: "@ace:s", hostId: 999, identityName: "ace" });
     expect(await recordedMachineOf("@ace:s")).toBeNull();
   });
 
   it("gathered inputs feed the reach list: agents, people, admin, directory rooms", async () => {
-    await recordAgentCreatedFor({ mxid: "@ace:s", hostId: 10, identityName: "ace", source: "birth" });
-    await recordAgentCreatedFor({ mxid: "@ceo-agent:s", hostId: 30, identityName: "ceo-agent", source: "birth" });
+    await recordAgentCreatedFor({ mxid: "@ace:s", hostId: 10, identityName: "ace" });
+    await recordAgentCreatedFor({ mxid: "@ceo-agent:s", hostId: 30, identityName: "ceo-agent" });
     const list = computeReachList(await gatherReachInputs(async () => new Set()));
     expect(list.reach["@ace:s"]).toEqual(["@ann_human:s", "@ben_human:s"]);
     expect(list.reach["@ceo-agent:s"]).toEqual(["@ceo_human:s"]);
@@ -113,8 +111,8 @@ describe("recording where agents live", () => {
   });
 
   it("openings stored by admins reach the list", async () => {
-    await recordAgentCreatedFor({ mxid: "@ace:s", hostId: 10, identityName: "ace", source: "birth" });
-    await recordAgentCreatedFor({ mxid: "@ceo-agent:s", hostId: 30, identityName: "ceo-agent", source: "birth" });
+    await recordAgentCreatedFor({ mxid: "@ace:s", hostId: 10, identityName: "ace" });
+    await recordAgentCreatedFor({ mxid: "@ceo-agent:s", hostId: 30, identityName: "ceo-agent" });
     sqlite.exec(`INSERT INTO relay_openings (kind, a, b) VALUES ('machine-machine', '10', '30')`);
     const list = computeReachList(await gatherReachInputs(async () => new Set()));
     expect(list.reach["@ace:s"]).toContain("@ceo-agent:s");
@@ -123,8 +121,8 @@ describe("recording where agents live", () => {
   });
 
   it("an archived (switched-off) agent keeps its record but is left off the list and reaches nobody", async () => {
-    await recordAgentCreatedFor({ mxid: "@ace:s", hostId: 10, identityName: "ace", source: "birth" });
-    await recordAgentCreatedFor({ mxid: "@old:s", hostId: 10, identityName: "old", source: "birth" });
+    await recordAgentCreatedFor({ mxid: "@ace:s", hostId: 10, identityName: "ace" });
+    await recordAgentCreatedFor({ mxid: "@old:s", hostId: 10, identityName: "old" });
     const list = computeReachList(await gatherReachInputs(async () => new Set(["@old:s"])));
     expect(list.reach["@old:s"]).toBeUndefined();
     expect(list.agents).not.toContain("@old:s");
@@ -133,104 +131,65 @@ describe("recording where agents live", () => {
   });
 });
 
-describe("runBackfill — placing agents that predate isolation", () => {
-  const CUTOFF = 1_800_000_000;
-  function deps(
-    sessions: Array<{ hostId: string; tmuxSession: string | null }>,
-    created: Record<string, number | null> = {},
-  ): BackfillDeps & { lookups: string[] } {
-    const lookups: string[] = [];
+describe("placeExistingAgents — the admin's one-time placement", () => {
+  type Listing = Record<string, string | null>; // machine id -> folder listing, null = unreachable
+  function deps(listing: Listing): PlacementDeps {
     return {
-      lookups,
-      sessions: () => sessions,
-      machineIdForHostRow: async (id) => (({ 10: "10", 11: "10", 20: "20", 30: "30" }) as Record<number, string>)[id] ?? null,
+      machines: async () =>
+        Object.keys(listing).map((machineId) => ({
+          machineId,
+          name: `box-${machineId}`,
+          exec: async () => listing[machineId],
+        })),
       serverName: async () => "s",
       notAgentAccounts: async () => new Set(["@ann_human:s", "@skynet-admin:s"]),
-      accountCreatedAt: async (mxid) => {
-        lookups.push(mxid);
-        return { ok: true, createdAt: mxid in created ? created[mxid] : CUTOFF - 100 };
-      },
-      now: () => CUTOFF * 1000,
     };
   }
+  const folders = (...names: string[]) => [...names, "__done__"].join("\n");
 
-  it("places an existing agent on the machine that reports it", async () => {
-    expect(await runBackfill(deps([{ hostId: "11", tmuxSession: "ace" }]))).toBe(true);
-    expect(await listAgentRecords()).toEqual([{ mxid: "@ace:s", machineId: "10", identityName: "ace", source: "backfill" }]);
+  it("records every live and archived agent folder on its machine", async () => {
+    const report = await placeExistingAgents(deps({ "10": folders("ace", "old-archived"), "30": folders("ceo-agent") }));
+    expect(report.placed).toEqual([
+      { mxid: "@ace:s", machineId: "10" },
+      { mxid: "@ceo-agent:s", machineId: "30" },
+      { mxid: "@old-archived:s", machineId: "10" },
+    ]);
+    expect((await listAgentRecords()).every((r) => r.source === "initial")).toBe(true);
   });
 
-  it("one machine reported through two users' rows is still one machine", async () => {
-    await runBackfill(deps([{ hostId: "10", tmuxSession: "ace" }, { hostId: "11", tmuxSession: "ace" }]));
-    expect(await recordedMachineOf("@ace:s")).toBe("10");
-    expect(await listAgentConflicts()).toEqual([]);
-  });
-
-  it("only accounts created before isolation can be placed this way", async () => {
-    const d = deps([{ hostId: "10", tmuxSession: "newbie" }], { "@newbie:s": CUTOFF + 5 });
-    expect(await runBackfill(d)).toBe(false);
-    expect(await recordedMachineOf("@newbie:s")).toBeNull();
-    // ...and it isn't asked about again.
-    await runBackfill(d);
-    expect(d.lookups).toEqual(["@newbie:s"]);
-  });
-
-  it("accounts that don't exist (or are switched off) stay unplaced", async () => {
-    await runBackfill(deps([{ hostId: "10", tmuxSession: "ghost" }], { "@ghost:s": null }));
-    expect(await recordedMachineOf("@ghost:s")).toBeNull();
-  });
-
-  it("a name two machines report before it's placed stays unplaced and is flagged", async () => {
-    await runBackfill(deps([{ hostId: "10", tmuxSession: "ace" }, { hostId: "30", tmuxSession: "ace" }]));
-    expect(await recordedMachineOf("@ace:s")).toBeNull();
-    expect(await listAgentConflicts()).toMatchObject([{ mxid: "@ace:s", machineIds: ["10", "30"] }]);
-    // Even once only one machine reports it, it stays unplaced for an admin.
-    await runBackfill(deps([{ hostId: "30", tmuxSession: "ace" }]));
-    expect(await recordedMachineOf("@ace:s")).toBeNull();
-  });
-
-  it("a machine claiming an agent placed elsewhere changes nothing, and is flagged", async () => {
+  it("never moves an agent that already has a record, and flags the other machine", async () => {
     await recordAgentMachine({ mxid: "@ceo-agent:s", machineId: "30", identityName: "ceo-agent", source: "birth" });
-    const d = deps([{ hostId: "20", tmuxSession: "ceo-agent" }]);
-    expect(await runBackfill(d)).toBe(false);
+    const report = await placeExistingAgents(deps({ "20": folders("ceo-agent") }));
+    expect(report.placed).toEqual([]);
+    expect(report.alreadyRecorded).toBe(1);
     expect(await recordedMachineOf("@ceo-agent:s")).toBe("30");
     expect(await listAgentConflicts()).toMatchObject([{ mxid: "@ceo-agent:s", machineIds: ["20", "30"] }]);
-    expect(d.lookups).toEqual([]);
+  });
+
+  it("a name on two machines is left unplaced and flagged", async () => {
+    const report = await placeExistingAgents(deps({ "10": folders("ace"), "30": folders("ace") }));
+    expect(report.placed).toEqual([]);
+    expect(report.conflicts).toEqual([{ mxid: "@ace:s", machineIds: ["10", "30"] }]);
+    expect(await recordedMachineOf("@ace:s")).toBeNull();
   });
 
   it("never places a person's or the admin's account as an agent", async () => {
-    const d = deps([
-      { hostId: "20", tmuxSession: "ann_human" },
-      { hostId: "20", tmuxSession: "skynet-admin" },
-    ]);
-    expect(await runBackfill(d)).toBe(false);
-    expect(await listAgentRecords()).toEqual([]);
-    expect(d.lookups).toEqual([]);
+    const report = await placeExistingAgents(deps({ "20": folders("ann_human", "skynet-admin") }));
+    expect(report.placed).toEqual([]);
+    expect(report.ignored).toEqual(["@ann_human:s", "@skynet-admin:s"]);
   });
 
-  it("an unreachable relay places nothing and tries again next pass", async () => {
-    const d = deps([{ hostId: "10", tmuxSession: "ace" }]);
-    d.accountCreatedAt = async () => ({ ok: false });
-    expect(await runBackfill(d)).toBe(false);
-    expect(await runBackfill(deps([{ hostId: "10", tmuxSession: "ace" }]))).toBe(true);
+  it("reports unreachable machines; running again fills in only what's missing", async () => {
+    const first = await placeExistingAgents(deps({ "10": folders("ace"), "30": null }));
+    expect(first.unreachableMachines).toEqual([{ machineId: "30", name: "box-30" }]);
+    const second = await placeExistingAgents(deps({ "10": folders("ace"), "30": folders("ceo-agent") }));
+    expect(second.placed).toEqual([{ mxid: "@ceo-agent:s", machineId: "30" }]);
+    expect(second.alreadyRecorded).toBe(1);
   });
 
-  it("stops placing agents seven days after the cutoff", async () => {
-    await runBackfill(deps([])); // fixes the cutoff
-    const late = { ...deps([{ hostId: "10", tmuxSession: "ace" }]), now: () => (CUTOFF + 7 * 86_400 + 1) * 1000 };
-    expect(await runBackfill(late)).toBe(false);
-    expect(late.lookups).toEqual([]);
-    const inTime = { ...deps([{ hostId: "10", tmuxSession: "ace" }]), now: () => (CUTOFF + 7 * 86_400 - 60) * 1000 };
-    expect(await runBackfill(inTime)).toBe(true);
-  });
-
-  it("the cutoff is fixed the first time and kept", async () => {
-    await runBackfill(deps([]));
-    await runBackfill({ ...deps([{ hostId: "10", tmuxSession: "ace" }]), now: () => (CUTOFF + 10_000) * 1000 });
-    const row = sqlite.prepare("SELECT value FROM settings WHERE key = 'relay_isolation_backfill_cutoff'").get() as
-      | { value: string }
-      | undefined;
-    // Fixed on the very first pass (the moment isolation started), even with
-    // nothing reported yet; later passes keep it.
-    expect(row?.value).toBe(String(CUTOFF));
+  it("a cut-off listing counts as unreachable, and odd folder names are skipped", async () => {
+    const report = await placeExistingAgents(deps({ "10": "ace\nbe", "20": folders("Bad Name", ".hidden", "fine") }));
+    expect(report.unreachableMachines).toEqual([{ machineId: "10", name: "box-10" }]);
+    expect(report.placed).toEqual([{ mxid: "@fine:s", machineId: "20" }]);
   });
 });

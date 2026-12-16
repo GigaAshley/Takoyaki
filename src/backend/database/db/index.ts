@@ -671,9 +671,9 @@ async function initializeCompleteDatabase(): Promise<void> {
     );
 
     -- Relay isolation (relay-isolation/): which machine Takoyaki created each
-    -- agent's relay account for. Written at birth (source "birth"), at
-    -- un-archive ("reactivate"), or once for agents that predate isolation
-    -- ("backfill"). What a machine reports never overrides a row.
+    -- agent's relay account for. Written at birth (source "birth"), or by the
+    -- admin's one-time placement of agents that predate isolation
+    -- ("initial"). What a machine reports never overrides a row.
     CREATE TABLE IF NOT EXISTS relay_agent_machines (
         mxid TEXT PRIMARY KEY,
         machine_id TEXT NOT NULL,

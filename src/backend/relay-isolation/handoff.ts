@@ -5,7 +5,7 @@
  * hands it to the relay when it differs from what the relay last confirmed;
  * it also hands the whole list over at start and every few minutes regardless,
  * so a missed change catches up on its own. Changes Takoyaki makes itself
- * (an agent born) ask for an immediate pass.
+ * (an agent born, the admin placing existing agents) ask for an immediate pass.
  *
  * The relay keeps the last list through restarts and treats everyone as
  * isolated before its first one. Only the relay admin account can hand a
@@ -24,8 +24,6 @@ const REQUEST_TIMEOUT_MS = 15_000;
 
 export interface HandoffDeps {
   gatherInputs(): Promise<Parameters<typeof computeReachList>[0]>;
-  /** Places pre-isolation agents; true when something was placed. */
-  backfill(): Promise<boolean>;
   send(list: ReachList & { version: number }): Promise<{ ok: true; version: number } | { ok: false; error: string }>;
   now(): number;
 }
@@ -59,14 +57,6 @@ export function createHandoff(deps: HandoffDeps) {
   let soon: ReturnType<typeof setTimeout> | null = null;
 
   async function pass(): Promise<void> {
-    try {
-      await deps.backfill();
-    } catch (err) {
-      systemLogger.warn("relay isolation: backfill pass failed", {
-        operation: "relay_isolation_backfill_failed",
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
     const list = computeReachList(await deps.gatherInputs());
     const hash = hashList(list);
     state.currentHash = hash;

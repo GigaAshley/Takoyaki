@@ -41,7 +41,7 @@ import {
 } from "./matrix-admin-client.js";
 import { getMatrixAdminCreds } from "./matrix-admin-creds-store.js";
 import { extractServerName } from "./username-to-mxid.js";
-import { machineIdForHostRow, recordAgentCreatedFor, recordedMachineOf } from "../relay-isolation/index.js";
+import { machineIdForHostRow, recordedMachineOf } from "../relay-isolation/index.js";
 import {
   getAgentsRegistryRoomId,
   getHumansRegistryRoomId,
@@ -80,8 +80,6 @@ export interface IdentityReactivateDeps {
   generatePassword(): string;
   /** Relay isolation: the machine on record for an agent account, or null. */
   recordedMachineOf(mxid: string): Promise<string | null>;
-  /** Relay isolation: record that this account now lives on the requesting machine. */
-  recordAgentCreatedFor: typeof recordAgentCreatedFor;
   machineIdForHostRow(hostId: number): Promise<string | null>;
 }
 
@@ -100,7 +98,6 @@ const productionDeps: IdentityReactivateDeps = {
   joinAgentToAgentsRegistry,
   generatePassword: () => randomBytes(32).toString("base64url"),
   recordedMachineOf,
-  recordAgentCreatedFor,
   machineIdForHostRow,
 };
 
@@ -163,10 +160,14 @@ export function createIdentityReactivateService(
       }
 
       // Relay isolation: an archived agent's account comes back only on the
-      // machine it lived on. One with no record (archived before isolation)
-      // is placed on the machine bringing it back.
+      // machine on record for it. Every agent has one (birth, or the admin's
+      // one-time placement at upgrade); one without a record isn't brought back.
       const recorded = await deps.recordedMachineOf(account);
-      if (recorded !== null && recorded !== (await deps.machineIdForHostRow(ctx.host.idNum))) {
+      if (recorded === null) {
+        ctx.log.warn("identity-reactivate: no machine on record for the account", logCtx);
+        return fail("not_placed", "this agent's chat account has no machine on record; an admin needs to place it first");
+      }
+      if (recorded !== (await deps.machineIdForHostRow(ctx.host.idNum))) {
         ctx.log.warn("identity-reactivate: account lives on another machine", { ...logCtx, recordedMachine: recorded });
         return fail("other_machine", "this agent's chat account belongs to another machine");
       }
@@ -192,13 +193,6 @@ export function createIdentityReactivateService(
       if (joined.ok === false) {
         ctx.log.warn("identity-reactivate: agents-directory re-join failed (best-effort)", { ...logCtx, status: joined.status, error: joined.error });
       }
-
-      await deps.recordAgentCreatedFor({
-        mxid: account,
-        hostId: ctx.host.idNum,
-        identityName: account.slice(1, account.indexOf(":")),
-        source: "reactivate",
-      });
 
       ctx.log.info("identity-reactivate: account reactivated", logCtx);
       return ok<IdentityReactivateResult>({ user_id: account, password });

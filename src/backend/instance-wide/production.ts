@@ -121,10 +121,26 @@ export function localChannel(): SshChannel {
 
 let engine: InstanceWideEngine | null = null;
 let machinesFn: (() => Promise<ProductionMachine[]>) | null = null;
+let channelFn: ((m: ProductionMachine) => Promise<SshChannel | null>) | null = null;
 
-export function setInstanceWide(e: InstanceWideEngine, listFn: () => Promise<ProductionMachine[]>): void {
+export function setInstanceWide(
+  e: InstanceWideEngine,
+  listFn: () => Promise<ProductionMachine[]>,
+  acquireFn?: (m: ProductionMachine) => Promise<SshChannel | null>,
+): void {
   engine = e;
   machinesFn = listFn;
+  channelFn = acquireFn ?? null;
+}
+
+/** A channel to run commands on a machine (bind-mounted home for the local one), or null. */
+export async function acquireMachineChannel(m: ProductionMachine): Promise<SshChannel | null> {
+  if (!channelFn) return null;
+  try {
+    return await channelFn(m);
+  } catch {
+    return null;
+  }
 }
 
 export function getInstanceWide(): InstanceWideEngine | null {

@@ -21,7 +21,6 @@ function harness() {
   let relayUp = true;
   const deps: HandoffDeps = {
     gatherInputs: async () => inputs,
-    backfill: vi.fn(async () => false),
     send: async (list) => {
       if (!relayUp) return { ok: false, error: "relay answered 502" };
       sent.push({ version: list.version, open_all: list.open_all });
@@ -89,16 +88,6 @@ describe("reach list hand-off", () => {
     await h.handoff.runOnce();
     expect(h.handoff.status().inEffect).toBe(false);
     expect(h.handoff.status().lastError).toMatch(/expected/);
-  });
-
-  it("places pre-isolation agents before working the list out, and survives a failed placement", async () => {
-    const h = harness();
-    h.deps.backfill = vi.fn(async () => {
-      throw new Error("db busy");
-    });
-    await h.handoff.runOnce();
-    expect(h.deps.backfill).toHaveBeenCalled();
-    expect(h.sent).toHaveLength(1);
   });
 
   it("overlapping requests run one pass at a time and pick up the latest change", async () => {

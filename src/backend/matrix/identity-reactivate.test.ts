@@ -18,7 +18,6 @@ vi.mock("../relay-sessions/registry-rooms.js", () => ({
 }));
 vi.mock("../relay-isolation/index.js", () => ({
   recordedMachineOf: vi.fn(),
-  recordAgentCreatedFor: vi.fn(),
   machineIdForHostRow: vi.fn(),
 }));
 
@@ -73,8 +72,7 @@ function deps(overrides: Partial<IdentityReactivateDeps> = {}): IdentityReactiva
     setUserDisplayName: vi.fn(async () => ({ ok: true as const })),
     joinAgentToAgentsRegistry: vi.fn(async () => ({ ok: true as const, roomId: AGENTS_ROOM })),
     generatePassword: vi.fn(() => "generated-pw"),
-    recordedMachineOf: vi.fn(async () => null),
-    recordAgentCreatedFor: vi.fn(async () => undefined),
+    recordedMachineOf: vi.fn(async () => "3"),
     machineIdForHostRow: vi.fn(async () => "3"),
     ...overrides,
   } as IdentityReactivateDeps;
@@ -108,21 +106,15 @@ describe("identity-reactivate input", () => {
 });
 
 describe("identity-reactivate service — relay isolation", () => {
-  it("records the account on the machine bringing it back", async () => {
-    const d = deps();
-    const r = await run(d);
-    expect(r.ok).toBe(true);
-    expect(d.recordAgentCreatedFor).toHaveBeenCalledWith({
-      mxid: ACCOUNT,
-      hostId: 3,
-      identityName: "ace",
-      source: "reactivate",
-    });
+  it("brings it back on the machine it lives on", async () => {
+    expect((await run(deps())).ok).toBe(true);
   });
 
-  it("brings it back on the machine it lives on", async () => {
-    const d = deps({ recordedMachineOf: vi.fn(async () => "3") });
-    expect((await run(d)).ok).toBe(true);
+  it("refuses an account with no machine on record, before touching it", async () => {
+    const d = deps({ recordedMachineOf: vi.fn(async () => null) });
+    const r = await run(d);
+    expect(failCode(r)).toBe("not_placed");
+    expect(d.createOrUpdateUser).not.toHaveBeenCalled();
   });
 
   it("refuses an account on record for another machine, before touching it", async () => {
@@ -130,7 +122,6 @@ describe("identity-reactivate service — relay isolation", () => {
     const r = await run(d);
     expect(failCode(r)).toBe("other_machine");
     expect(d.createOrUpdateUser).not.toHaveBeenCalled();
-    expect(d.recordAgentCreatedFor).not.toHaveBeenCalled();
   });
 });
 

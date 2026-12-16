@@ -963,7 +963,8 @@ export const roomAdminClaims = sqliteTable("room_admin_claims", {
 });
 
 // Relay isolation (relay-isolation/): which machine Takoyaki created each
-// agent's relay account for. source: birth | reactivate | backfill.
+// agent's relay account for. source: birth | initial (the admin's one-time
+// placement of agents that predate isolation).
 export const relayAgentMachines = sqliteTable("relay_agent_machines", {
   mxid: text("mxid").primaryKey(),
   machineId: text("machine_id").notNull(),

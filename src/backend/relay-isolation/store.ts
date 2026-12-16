@@ -3,8 +3,9 @@
  * which machine each agent's relay account was created for, agent names seen
  * on a machine other than their own (for admins), and the openings.
  *
- * The agent record is the only source of "where does this agent live". A
- * machine reporting an agent never overrides it (see backfill.ts).
+ * The agent record is the only source of "where does this agent live". It is
+ * written at birth, and once for agents that predate isolation by an admin
+ * (initial-placement.ts). A machine reporting an agent never overrides it.
  */
 import { eq } from "drizzle-orm";
 import { db } from "../database/db/index.js";
@@ -19,7 +20,7 @@ import { DatabaseSaveTrigger } from "../utils/database-save-trigger.js";
 import { databaseLogger } from "../utils/logger.js";
 import type { Opening } from "./reach.js";
 
-export type AgentRecordSource = "birth" | "reactivate" | "backfill";
+export type AgentRecordSource = "birth" | "initial";
 
 export interface AgentMachineRecord {
   mxid: string;
@@ -67,9 +68,8 @@ export async function getAgentRecord(mxid: string): Promise<AgentMachineRecord |
 }
 
 /**
- * Record (or move) an agent's machine. Only Takoyaki's own account creation
- * paths call this with "birth"/"reactivate": those are the moments Takoyaki
- * itself decides where an account lives.
+ * Record (or move) an agent's machine. Only agent birth calls this: that is
+ * the moment Takoyaki itself decides where an account lives.
  */
 export async function recordAgentMachine(rec: AgentMachineRecord): Promise<void> {
   await db
@@ -95,22 +95,15 @@ export async function recordAgentMachine(rec: AgentMachineRecord): Promise<void>
   save("relay-isolation-agent-record");
 }
 
-/** Insert a backfill record only if the agent has none (first claim wins). */
-export async function recordBackfilledAgent(rec: Omit<AgentMachineRecord, "source">): Promise<boolean> {
+/** The admin's one-time placement: insert only if the agent has no record. */
+export async function recordInitialPlacement(rec: Omit<AgentMachineRecord, "source">): Promise<boolean> {
   const result = await db
     .insert(relayAgentMachines)
-    .values({ ...rec, source: "backfill", recordedAt: new Date().toISOString() })
+    .values({ ...rec, source: "initial", recordedAt: new Date().toISOString() })
     .onConflictDoNothing()
     .run();
   const inserted = result.changes > 0;
-  if (inserted) {
-    databaseLogger.info("relay isolation: existing agent recorded from its machine", {
-      operation: "relay_isolation_agent_backfilled",
-      mxid: rec.mxid,
-      machineId: rec.machineId,
-    });
-    save("relay-isolation-agent-backfill");
-  }
+  if (inserted) save("relay-isolation-initial-placement");
   return inserted;
 }
 

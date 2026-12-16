@@ -86,6 +86,7 @@ import sessionProjectWriteRoutes from "./routes/session-project-write.js";
 import identityBirthRoutes from "./routes/identity-birth.js";
 import identityBirthAttachmentRoutes, { BIRTH_ATTACHMENT_REQUEST_TIMEOUT_MS } from "./routes/identity-birth-attachment.js";
 import matrixAdminRoutes from "../matrix/matrix-admin-routes.js";
+import relayIsolationRoutes from "../relay-isolation/routes.js";
 // /push-subscriptions router — Telegram notification setup.
 // Backing route file: ./routes/push-subscriptions.ts.
 import pushSubscriptionsRoutes from "./routes/push-subscriptions.js";
@@ -2044,6 +2045,7 @@ app.use("/users", userRoutes);
 // (authenticateJWT + requireAdmin middleware). Same endpoint serves the one-shot
 // bootstrap AND future rotation calls (returns rotation:true when overwriting).
 app.use("/matrix-admin", matrixAdminRoutes);
+app.use("/relay-isolation", relayIsolationRoutes);
 // /push-subscriptions — Telegram notification setup.
 app.use("/push-subscriptions", pushSubscriptionsRoutes);
 app.use("/host", hostRoutes);

@@ -1224,7 +1224,7 @@ export async function runRelayMintAndWrite(
         `admin_mint_failed: ${mintResult.error} (${mintResult.status})`,
       );
     }
-    await recordAgentCreatedFor({ mxid, hostId: opts.hostId, identityName: opts.identityFolderName, source: "birth" });
+    await recordAgentCreatedFor({ mxid, hostId: opts.hostId, identityName: opts.identityFolderName });
 
     // D-OQ6: mint a real access_token so relay.json carries it from birth-time.
     const loginResult = await deps.matrixLoginAsUser(mxid);
@@ -1784,7 +1784,7 @@ export async function birthIdentity(
         );
       }
       mintedForRollback = true;
-      await recordAgentCreatedFor({ mxid, hostId: opts.hostId, identityName: identityFolderName, source: "birth" });
+      await recordAgentCreatedFor({ mxid, hostId: opts.hostId, identityName: identityFolderName });
 
       const loginResult = await deps.matrixLoginAsUser(mxid);
       if (loginResult.ok === false) {
