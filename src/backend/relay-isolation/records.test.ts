@@ -214,6 +214,15 @@ describe("runBackfill — placing agents that predate isolation", () => {
     expect(await runBackfill(deps([{ hostId: "10", tmuxSession: "ace" }]))).toBe(true);
   });
 
+  it("stops placing agents seven days after the cutoff", async () => {
+    await runBackfill(deps([])); // fixes the cutoff
+    const late = { ...deps([{ hostId: "10", tmuxSession: "ace" }]), now: () => (CUTOFF + 7 * 86_400 + 1) * 1000 };
+    expect(await runBackfill(late)).toBe(false);
+    expect(late.lookups).toEqual([]);
+    const inTime = { ...deps([{ hostId: "10", tmuxSession: "ace" }]), now: () => (CUTOFF + 7 * 86_400 - 60) * 1000 };
+    expect(await runBackfill(inTime)).toBe(true);
+  });
+
   it("the cutoff is fixed the first time and kept", async () => {
     await runBackfill(deps([]));
     await runBackfill({ ...deps([{ hostId: "10", tmuxSession: "ace" }]), now: () => (CUTOFF + 10_000) * 1000 });

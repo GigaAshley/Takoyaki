@@ -2,8 +2,13 @@
  * relay-isolation/backfill.ts — the one-time placement of agents that
  * existed before relay isolation, from where their machines report them.
  *
- * Only relay accounts created before the cutoff (the first time this code
- * ran on the instance) can be placed this way; anything newer was created by
+ * The fill runs for seven days from the cutoff — the first time this code
+ * ran on the instance, stored once — so machines that are off at upgrade
+ * time (power schedules, weekends) still check in; after that, anything still
+ * unplaced waits for an admin. On a new instance the cutoff comes before any
+ * agent exists, so there is never anything to fill.
+ *
+ * Only relay accounts created before the cutoff can be placed this way; anything newer was created by
  * Takoyaki at birth and recorded then, or wasn't created by Takoyaki at all
  * and stays unplaced (it reaches nobody). The first machine to report an
  * account keeps it. A name reported by two machines before it was placed is
@@ -23,6 +28,8 @@ import {
 } from "./store.js";
 
 export const SETTING_BACKFILL_CUTOFF = "relay_isolation_backfill_cutoff";
+/** How long after the cutoff existing agents can still be placed from their machines. */
+export const BACKFILL_WINDOW_S = 7 * 24 * 60 * 60;
 
 export interface BackfillDeps {
   sessions(): readonly Pick<SessionState, "hostId" | "tmuxSession">[];
@@ -56,6 +63,7 @@ export async function runBackfill(deps: BackfillDeps): Promise<boolean> {
   const serverName = await deps.serverName();
   if (!serverName) return false;
   const cutoff = await backfillCutoff(deps.now());
+  if (deps.now() / 1000 > cutoff + BACKFILL_WINDOW_S) return false;
 
   const seen = new Map<string, { name: string; machines: Set<string> }>();
   const machineCache = new Map<string, string | null>();
