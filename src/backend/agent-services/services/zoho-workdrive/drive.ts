@@ -364,6 +364,7 @@ async function downloadAction(m: DriveCtx, input: In<"download">): Promise<Outco
   if (item.kind === "sheet" && !input.version) {
     const format = input.as ?? "xlsx";
     if (!SHEET_FORMATS.has(format)) return fail("invalid_request", `a Sheet spreadsheet exports as ${[...SHEET_FORMATS].join(", ")}`);
+    let why: string | null = null;
     try {
       const got = await m.api.bytes(
         { method: "POST", path: `${m.api.hosts.sheet}/api/v2/${input.item}`, query: { method: "workbook.download", format } },
@@ -371,10 +372,14 @@ async function downloadAction(m: DriveCtx, input: In<"download">): Promise<Outco
       );
       // Sheet answers a failed export with a JSON error and a 200.
       if (!/json/i.test(got.type ?? "")) return saved(m, item, got.bytes, format, { exported_as: format });
+      why = got.bytes.toString("utf8").slice(0, 300);
     } catch (err) {
       if (!(err instanceof ZohoError) || err.kind === "refused" || err.kind === "rate_limited") throw err;
+      why = err.detail;
     }
-    // Fall back to WorkDrive's own download.
+    // WorkDrive's own download gives the spreadsheet as it is (xlsx): only
+    // a fallback when that's what was asked for.
+    if (format !== "xlsx") return fail("zoho_rejected", `Sheet didn't export the spreadsheet as ${format}`, { zoho_says: why });
   }
   const got = await m.api.bytes(
     { method: "GET", path: `${m.api.hosts.download}/v1/workdrive/download/${input.item}`, query: { version: input.version } },
@@ -403,6 +408,9 @@ function saved(m: DriveCtx, item: Record<string, unknown>, bytes: Buffer, ext: s
   return done({ file, name: item.name, kind: item.kind, size: bytes.byteLength, ...extra });
 }
 
+/** How far into one Trash restore looks for the items (newest first). */
+const RESTORE_SCAN_MAX = 2000;
+
 /** Leaves room to fetch the zip before the agent's command gives up (9 minutes). */
 const ZIP_WAIT_MS = 3 * 60_000;
 
@@ -430,7 +438,15 @@ async function zipFolder(m: DriveCtx, folder: string, name: string): Promise<Out
     if (m.now() - started > ZIP_WAIT_MS) return fail("zoho_unavailable", "Zoho took too long to make the zip; try again later");
     await new Promise((res) => setTimeout(res, Math.min(5000, 500 * 2 ** i)));
   }
-  if (!m.api.ownUrl(link)) return fail("zoho_unavailable", "Zoho pointed the zip somewhere that isn't this account's region");
+  if (!m.api.ownUrl(link)) {
+    let host = "an unreadable address";
+    try {
+      host = new URL(link).hostname;
+    } catch {
+      // keep the placeholder
+    }
+    return fail("zoho_unavailable", `Zoho pointed the zip at ${host}, which isn't one of this account's region's hosts`, { host });
+  }
   const got = await m.api.bytes({ method: "GET", path: link }, MAX_FILE_BYTES);
   return saved(m, { name: `${name}.zip`, kind: "zip" }, got.bytes, "zip", { folder });
 }
@@ -532,14 +548,27 @@ export async function workAction(m: DriveCtx, input: ZohoWorkDriveInput, sentNam
       await m.api.call({ method: "PATCH", path: "/files", json: files(input.items, { status: "51" }) });
       return done({ in_trash: input.items, note: "In Trash: restore brings them back." });
     case "restore": {
-      // Restoring puts each item back in its old folder: that folder mustn't reach outside.
-      const parents: string[] = [];
-      for (const id of input.items) {
-        const r = await m.api.one({ method: "GET", path: `/files/${id}` });
-        const parent = r ? str(r.attributes.parent_id) : null;
-        if (parent) parents.push(parent);
+      // Restoring puts each item back in its old folder: that folder mustn't
+      // reach outside. Zoho refuses every lookup of a trashed item, so the
+      // old folders come from the Trash listing it sits in.
+      const path = input.team_folder ? `/teamfolders/${input.team_folder}/trashedfiles` : `/privatespace/${m.acct.myFoldersId}/trashedfiles`;
+      const wanted = new Set(input.items);
+      const parentOf = new Map<string, string | null>();
+      for (let offset = 0; offset < RESTORE_SCAN_MAX && parentOf.size < wanted.size; offset += 50) {
+        const t = await m.api.list({ method: "GET", path, query: { "page[limit]": 50, "page[offset]": offset } });
+        for (const r of t.items) if (wanted.has(r.id)) parentOf.set(r.id, str(r.attributes.parent_id));
+        if (t.items.length < 50) break;
       }
-      const exposed = await sharedOutside(m, parents);
+      const missing = input.items.filter((id) => !parentOf.has(id));
+      if (missing.length > 0) {
+        return fail(
+          "not_found",
+          `not in ${input.team_folder ? "that team folder's" : "My Folders'"} Trash: ${missing.join(", ")}; for items trashed in a team folder, give its team_folder`,
+        );
+      }
+      const parents = [...parentOf.values()];
+      if (parents.some((p) => p === null)) return fail("zoho_unavailable", "Zoho didn't say where these go back to, so they weren't restored");
+      const exposed = await sharedOutside(m, parents as string[]);
       if (exposed) return exposed;
       await m.api.call({ method: "PATCH", path: "/files", json: files(input.items, { status: "1" }) });
       return done({ restored: input.items });
@@ -718,6 +747,9 @@ const roleError = (folder: boolean) =>
 const INSIDE_TYPES = new Set(["groupmembers", "teammembers", "workspace", "group", "team"]);
 
 function shareInside(m: DriveCtx, p: Resource): boolean {
+  // The person's own entry ("<folder>-<their user id>", e.g. on their My
+  // Folders top): it reaches no one else.
+  if (m.acct.zuid && p.id.endsWith(`-${m.acct.zuid}`)) return true;
   const type = str(p.attributes.shared_type);
   if (type === "personal") {
     const a = str(p.attributes.email_id);

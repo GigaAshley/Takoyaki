@@ -66,7 +66,7 @@ zoho-workdrive upload '{"folder":"<folder id>"}' --file report.pdf
 | `rename` | `item`, `name` |
 | `move`, `copy` | `items`, `to_folder` |
 | `trash_items` | `items` |
-| `restore` | `items` (from Trash) |
+| `restore` | `items` (from Trash), `team_folder` (the team folder whose Trash they are in; default My Folders) |
 | `restore_version` | `file`, `version` (makes it the top version; the others are kept) |
 | `favorite` | `items`, `on` |
 | `label` | `items`, `add` / `remove` (label ids) |

@@ -67,6 +67,7 @@ function standIn(overrides: Record<string, (c: Call) => Answer> = {}) {
       json: { data: [{ id: TF, type: "teamfolders", attributes: { name: "Clinic", role_id: 1, status: 1 } }] },
     }),
     [`GET /workdrive/api/v1/privatespace/${MYF}/files`]: () => ({ json: { data: [file(FILE, "notes.txt")] } }),
+    [`GET /workdrive/api/v1/privatespace/${MYF}/trashedfiles`]: () => ({ json: { data: [file(FILE, "Report.pdf", { status: 51 })] } }),
     [`GET /workdrive/api/v1/files/${FOLDER}/files`]: () => ({ json: { data: [file(FILE, "Report.pdf")] } }),
     [`GET /workdrive/api/v1/files/${FILE}`]: () => ({ json: { data: file(FILE, "Report.pdf") } }),
     [`GET /workdrive/api/v1/files/${DOC}`]: () => ({ json: { data: file(DOC, "Plan", { service_type: "zw", extn: "" }) } }),
@@ -110,7 +111,7 @@ function standIn(overrides: Record<string, (c: Call) => Answer> = {}) {
       },
     };
   };
-  return { fetch, calls };
+  return { fetch, calls, route: (key: string, answer: (c: Call) => Answer) => void (routes[key] = answer) };
 }
 
 function setup(opts: { level?: string; zone?: string | null; region?: string; settings?: Record<string, string>; routes?: Parameters<typeof standIn>[0] } = {}) {
@@ -306,6 +307,10 @@ describe("zoho-workdrive: downloads and exports", () => {
     });
     const r2 = okResult(await t2.call({ action: "download", item: SHEET }));
     expect(r2.files?.[0]).toMatchObject({ ext: "xlsx" });
+    // Another format Sheet won't make is refused, never handed over as xlsx.
+    const r3 = failed(await t2.call({ action: "download", item: SHEET, as: "csv" }));
+    expect(r3.code).toBe("zoho_rejected");
+    expect(t2.z.calls.filter((c) => c.url.pathname.startsWith("/v1/workdrive/download"))).toHaveLength(1);
   });
 
   it("refuses an export format for an ordinary file", async () => {
@@ -325,7 +330,9 @@ describe("zoho-workdrive: downloads and exports", () => {
     expect(r.files?.[0]).toMatchObject({ ext: "zip" });
     expect(t.z.calls.find((c) => c.url.pathname === "/workdrive/downloadprogress")!.url.searchParams.get("progressid")).toBe("747938014_TD_DLD_1");
     const t2 = setup({ routes: { "GET /workdrive/downloadprogress": () => ({ json: { download_link: "https://evil.example/zip" } }) } });
-    expect(failed(await t2.call({ action: "download", item: FOLDER })).code).toBe("zoho_unavailable");
+    const z2 = failed(await t2.call({ action: "download", item: FOLDER }));
+    expect(z2.code).toBe("zoho_unavailable");
+    expect(z2.details).toEqual({ host: "evil.example" });
     expect(t2.z.calls.some((c) => c.url.hostname === "evil.example")).toBe(false);
   });
 });
@@ -368,7 +375,10 @@ describe("zoho-workdrive: removing, and never for good", () => {
   it("trash moves to Trash; restore brings back; nothing ever sends 61", async () => {
     const t = setup();
     okResult(await t.call({ action: "trash_items", items: [FILE] }));
+    // Like Zoho: a trashed item can't be looked up, only found in its Trash.
+    t.z.route(`GET /workdrive/api/v1/files/${FILE}`, () => ({ status: 401, json: { errors: [{ id: "R008", title: "Unauthorized access" }] } }));
     okResult(await t.call({ action: "restore", items: [FILE] }));
+    expect(failed(await t.call({ action: "restore", items: ["not-in-trash"] })).code).toBe("not_found");
     const patches = t.z.calls.filter((c) => c.method === "PATCH").map(bodyOf);
     expect(patches[0].data[0].attributes).toEqual({ status: "51" });
     expect(patches[1].data[0].attributes).toEqual({ status: "1" });
@@ -497,6 +507,14 @@ describe("zoho-workdrive: fixes from review", () => {
       "destination_shared_outside",
     );
     expect(above.z.calls.some((c) => c.url.pathname.endsWith("/upload"))).toBe(false);
+    // The person's own entry on their My Folders top reaches no one.
+    const own = setup({
+      routes: {
+        [`GET /workdrive/api/v1/files/${MYF}/permissions`]: () => ({ json: { data: [{ id: `${MYF}-747938014`, type: "permissions", attributes: { shared_type: "15" } }] } }),
+        [`POST /workdrive/api/v1/files/${MYF}/copy`]: () => ({ json: { data: [file("copy-1", "notes.txt")] } }),
+      },
+    });
+    okResult(await own.call({ action: "copy", items: [FILE], to_folder: "my_folders" }));
     // Inside shares above are fine.
     const fine = setup({
       routes: {

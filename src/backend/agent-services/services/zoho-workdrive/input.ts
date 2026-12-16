@@ -101,7 +101,7 @@ export const zohoWorkDriveInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("move"), items: ids, to_folder: z.union([z.literal("my_folders"), id]) }),
   z.strictObject({ action: z.literal("copy"), items: ids, to_folder: z.union([z.literal("my_folders"), id]) }),
   z.strictObject({ action: z.literal("trash_items"), items: ids }),
-  z.strictObject({ action: z.literal("restore"), items: ids }),
+  z.strictObject({ action: z.literal("restore"), items: ids, team_folder: id.optional() }),
   z.strictObject({ action: z.literal("restore_version"), file: id, version: z.string().regex(/^\d+(\.\d+)?$/) }),
   z.strictObject({ action: z.literal("favorite"), items: ids, on: z.boolean() }),
   z.strictObject({ action: z.literal("label"), items: ids, add: z.array(id).max(20).optional(), remove: z.array(id).max(20).optional() }),
