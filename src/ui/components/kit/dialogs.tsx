@@ -263,8 +263,9 @@ function IdentityDialogView({
   const [busy, setBusy] = React.useState(false);
   const done = React.useRef(false);
   const { needsCode, title, body } = req.opts;
-  // Which password: the app's own, by its name.
-  const app = useBrandingConfig().appName || "Takoyaki";
+  // Which password: the app's own, by its name (no name when branding has none).
+  const app = useBrandingConfig().appName.trim();
+  const appPassword = app ? `${app} password` : "password";
 
   const finish = (ok: boolean) => {
     if (done.current) return;
@@ -276,7 +277,7 @@ function IdentityDialogView({
   const submit = async () => {
     if (busy) return;
     if (!password) {
-      setError(`Enter your ${app} password.`);
+      setError(`Enter your ${appPassword}.`);
       return;
     }
     if (needsCode && !code.trim()) {
@@ -317,10 +318,10 @@ function IdentityDialogView({
         <DialogPrimitive.Description className="k-dialog-text">
           {body ??
             (needsCode
-              ? `Enter your ${app} password and the code from your authenticator app.`
-              : `Enter your ${app} password.`)}
+              ? `Enter your ${appPassword} and the code from your authenticator app.`
+              : `Enter your ${appPassword}.`)}
         </DialogPrimitive.Description>
-        <KitField className="k-dialog-field" label={`${app} password`} error={needsCode ? undefined : error}>
+        <KitField className="k-dialog-field" label={app ? `${app} password` : "Password"} error={needsCode ? undefined : error}>
           <KitInput
             type="password"
             autoComplete="current-password"
