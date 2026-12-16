@@ -115,6 +115,9 @@ const DONE_WORDS: Record<FinishResult | "signed_out", { title: string; body: str
   signed_out: { title: "Not connected", body: "You're not signed in here. Sign in and start again from Preferences → Services." },
 };
 
+/** The app's Services list listens here, so it updates when an approval tab finishes. */
+export const SERVICES_CHANNEL = "takoyaki-services";
+
 const escapeHtml = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
@@ -143,8 +146,15 @@ async function donePage(result: keyof typeof DONE_WORDS, serviceTitle: string | 
 <body><main data-result="${escapeHtml(result)}">
 <h1>${escapeHtml(title)}</h1>
 <p>${escapeHtml(w.body)}</p>
-<a href="/">Back to ${escapeHtml(appName)}</a>
-</main></body></html>`;
+<p>You can close this tab and carry on in ${escapeHtml(appName)}.</p>
+<a href="/">Open ${escapeHtml(appName)}</a>
+</main>
+<script>
+  // Connect opens this in its own tab: tell the app's tab, then close this one when that's allowed.
+  try { new BroadcastChannel(${JSON.stringify(SERVICES_CHANNEL)}).postMessage({ type: "services-changed", result: ${JSON.stringify(result)} }); } catch (e) {}
+  ${result === "connected" ? "setTimeout(function () { window.close(); }, 1500);" : ""}
+</script>
+</body></html>`;
 }
 
 export function registerAccountRoutes(

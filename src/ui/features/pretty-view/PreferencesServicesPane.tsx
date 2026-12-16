@@ -4,13 +4,15 @@
  *
  * Only mounted when the person has been given a level somewhere —
  * PreferencesModal hides the entry otherwise. Connect goes through "confirm
- * it's you", then to the provider's own approval page, which asks only for
- * what the level needs; the provider sends the person back to a page saying
- * whether it worked. Disconnect cancels the connection at the provider.
+ * it's you" here, then opens the provider's own approval page in a new tab
+ * (so the app and its conversations stay put), which asks only for what the
+ * level needs; the provider sends the person back to a page saying whether
+ * it worked, which tells this tab to refresh the list. Disconnect cancels
+ * the connection at the provider.
  * Nobody here sees or types a key.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { disconnectService, startConnect, type MyService } from "@/api/user-services-api";
 import { KitBanner, KitButton, KitSettingsGroup, KitSettingsRow, kitConfirm } from "@/components/kit";
 
@@ -39,15 +41,58 @@ export interface PreferencesServicesPaneProps {
 export function PreferencesServicesPane({ services, onChanged }: PreferencesServicesPaneProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** An approval the browser wouldn't open by itself: the person opens it with a click. */
+  const [blocked, setBlocked] = useState<{ title: string; url: string } | null>(null);
+  /** An approval is open in another tab: refresh the list when the person comes back. */
+  const [waiting, setWaiting] = useState(false);
+
+  useEffect(() => {
+    // The approval tab's last page says when it's done.
+    let channel: BroadcastChannel | null = null;
+    try {
+      channel = new BroadcastChannel("takoyaki-services");
+      channel.onmessage = (e) => {
+        if ((e.data as { type?: unknown } | null)?.type === "services-changed") {
+          setWaiting(false);
+          void onChanged();
+        }
+      };
+    } catch {
+      // No BroadcastChannel: coming back to the tab refreshes instead.
+    }
+    return () => channel?.close();
+  }, [onChanged]);
+
+  useEffect(() => {
+    if (!waiting) return;
+    const back = () => {
+      if (document.visibilityState === "visible") void onChanged();
+    };
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      window.removeEventListener("focus", back);
+      document.removeEventListener("visibilitychange", back);
+    };
+  }, [waiting, onChanged]);
 
   const connect = async (s: MyService) => {
     setError(null);
+    setBlocked(null);
     setBusy(s.service);
     try {
-      // Leaves the app for the provider's approval page.
-      window.location.assign(await startConnect(s.service));
+      const url = await startConnect(s.service);
+      // A new tab, so this one and its conversations stay as they are.
+      const tab = window.open(url, "_blank");
+      if (tab) {
+        tab.opener = null;
+        setWaiting(true);
+      } else {
+        setBlocked({ title: s.title, url });
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't start connecting.");
+    } finally {
       setBusy(null);
     }
   };
@@ -79,7 +124,24 @@ export function PreferencesServicesPane({ services, onChanged }: PreferencesServ
           {error}
         </KitBanner>
       )}
-      <KitSettingsGroup footer="An admin decides what your agents may do with each one. Connecting asks you to approve exactly that, on the provider's own site.">
+      {blocked && (
+        <KitBanner tone="info" data-testid="preferences-services-continue">
+          Your browser didn't open a new tab.{" "}
+          <a
+            href={blocked.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline font-[550]"
+            onClick={() => {
+              setBlocked(null);
+              setWaiting(true);
+            }}
+          >
+            Continue to approve {blocked.title}
+          </a>
+        </KitBanner>
+      )}
+      <KitSettingsGroup footer="An admin decides what your agents may do with each one. Connecting opens the provider's own site in a new tab, where you approve exactly that.">
         {services.map((s) => {
           const connected = s.state === "connected" || s.state === "reconnect_for_more";
           const needsConnect = s.state !== "connected";

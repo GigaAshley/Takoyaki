@@ -340,7 +340,10 @@ describe("connecting", () => {
     expect(back.location).toBe("/users/services/connect/done?result=connected&service=zoho-mail");
     const done = await call("GET", back.location!, undefined, "");
     expect(done.body).toContain("Zoho Mail connected");
-    expect(done.body).toContain("Back to Takoyaki");
+    expect(done.body).toContain("You can close this tab and carry on in Takoyaki.");
+    // It tells the app's own tab, which refreshes its Services list, and closes itself.
+    expect(done.body).toContain('new BroadcastChannel("takoyaki-services").postMessage({ type: "services-changed", result: "connected" })');
+    expect(done.body).toContain("window.close()");
 
     expect(await myServices()).toEqual([
       expect.objectContaining({ state: "connected", address: "alice@example.eu" }),

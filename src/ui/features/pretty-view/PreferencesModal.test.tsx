@@ -359,12 +359,10 @@ describe("PreferencesModal", () => {
     ...over,
   });
 
-  it("(j) Connect sends the person to the provider's approval page", async () => {
+  it("(j) Connect opens the provider's approval page in a new tab, leaving this one", async () => {
     svc.list.mockResolvedValue([mail()]);
     svc.start.mockResolvedValue("https://accounts.zoho.com/oauth/v2/auth?state=x");
-    const assign = vi.fn();
-    const realLocation = window.location;
-    Object.defineProperty(window, "location", { configurable: true, value: { ...realLocation, assign } });
+    const open = vi.spyOn(window, "open").mockReturnValue({ opener: null } as unknown as Window);
     try {
       const user = userEvent.setup();
       render(<PreferencesModal {...defaultProps} open={true} />);
@@ -372,9 +370,9 @@ describe("PreferencesModal", () => {
       expect(screen.getByTestId("preferences-service-zoho-mail").textContent).toContain("Read · not connected");
       await user.click(screen.getByTestId("preferences-service-connect-zoho-mail"));
       expect(svc.start).toHaveBeenCalledWith("zoho-mail");
-      await waitFor(() => expect(assign).toHaveBeenCalledWith("https://accounts.zoho.com/oauth/v2/auth?state=x"));
+      await waitFor(() => expect(open).toHaveBeenCalledWith("https://accounts.zoho.com/oauth/v2/auth?state=x", "_blank"));
     } finally {
-      Object.defineProperty(window, "location", { configurable: true, value: realLocation });
+      open.mockRestore();
     }
   });
 
