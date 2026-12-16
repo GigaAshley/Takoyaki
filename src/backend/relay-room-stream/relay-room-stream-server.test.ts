@@ -1078,3 +1078,23 @@ describe("makeHistoryDeps (per-connection history through one pager)", () => {
     expect(fetchPage).toHaveBeenLastCalledWith(ROOM_ID, "older-1", expect.any(Number));
   });
 });
+
+describe("handleConnectToRoom — partial initial-load failure", () => {
+  it("seeds the live tick from a first page that landed before the failure", async () => {
+    const deps = makeConnectDeps({
+      fetchInitialHistory: async () => ({
+        ok: false,
+        status: 502,
+        error: "admin_api_non_2xx",
+        liveToken: "now-1",
+      }),
+    });
+    const outcome = await handleConnectToRoom(
+      makeAuth(OWNER_USER, OWNER_MXID),
+      { type: "connectToRoom", roomId: ROOM_ID },
+      deps,
+    );
+    expect(outcome.close).toBeUndefined();
+    expect(outcome.subscription?.initialSinceToken).toBe("now-1");
+  });
+});

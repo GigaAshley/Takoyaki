@@ -492,7 +492,13 @@ export interface HandleConnectToRoomDeps
         hasMore: boolean;
         liveToken: string | null;
       }
-    | { ok: false; status: number; error: string }
+    | {
+        ok: false;
+        status: number;
+        error: string;
+        /** Set when a first page landed before the failure. */
+        liveToken?: string | null;
+      }
   >;
 }
 
@@ -580,12 +586,13 @@ export async function handleConnectToRoom(
       type: "error",
       message: `history_fetch_failed:${history.error}`,
     });
-    // Register the subscription anyway (no cursor yet — the live-event
-    // tick short-circuits on null until a future connect seeds it, and
-    // the membership tick doesn't depend on the cursor).
+    // Register the subscription anyway. If a first page landed before the
+    // failure its cursor still seeds the live tick; otherwise the tick
+    // short-circuits on null until a future connect seeds it (the
+    // membership tick doesn't depend on the cursor).
     outcome.subscription = {
       initialMemberSet,
-      initialSinceToken: null,
+      initialSinceToken: history.liveToken ?? null,
     };
     return outcome;
   }
@@ -1196,7 +1203,6 @@ export function makeHistoryDeps(pager: RelayHistoryPager): Pick<
   return {
     fetchInitialHistory: async () => {
       const result = await pager.readOlder(INITIAL_HISTORY_COUNT);
-      if (result.ok === false) return result;
       return { ...result, liveToken: pager.liveToken };
     },
     fetchOlder: (_roomId, count) => pager.readOlder(count),
@@ -1279,6 +1285,14 @@ function startWebSocketServer(): void {
     let boundRoomId: string | null = null;
     // History reads for the bound room — set on connectToRoom.
     let historyDeps: ReturnType<typeof makeHistoryDeps> | null = null;
+    // Settles once the latest connectToRoom has sent its initial history.
+    // Messages are handled concurrently, so a load-older arriving early
+    // (a click right after a reconnect) would otherwise take the newest
+    // page off the pager before the initial load does.
+    let connecting: Promise<unknown> = Promise.resolve();
+    // One load-older read per connection; extras are dropped (the client
+    // sends one at a time), so a flood can't queue up admin reads.
+    let olderInFlight = false;
     // H1 wire-up: dispose closure from subscribeRoom. Called on ws close
     // to deregister this connection from the per-room tick driver and,
     // if it was the last subscriber, tear down the timers.
@@ -1332,10 +1346,12 @@ function startWebSocketServer(): void {
         historyDeps = makeHistoryDeps(
           new RelayHistoryPager(frame.roomId, fetchHistoryPage),
         );
-        const outcome = await handleConnectToRoom(auth, frame, {
+        const connected = handleConnectToRoom(auth, frame, {
           ...deps,
           ...historyDeps,
         });
+        connecting = connected.catch(() => undefined);
+        const outcome = await connected;
         for (const f of outcome.frames) {
           emit(f);
         }
@@ -1370,10 +1386,28 @@ function startWebSocketServer(): void {
 
       let outFrames: ServerFrame[] = [];
       if (frame.type === "fetch_older_range") {
-        outFrames = await handleFetchOlderRange(auth, boundRoomId, frame, {
-          ...deps,
-          ...historyDeps,
-        });
+        if (olderInFlight) {
+          databaseLogger.info("relay_room_stream fetch older dropped (in flight)", {
+            operation: "relay_room_stream_fetch_older_dropped",
+            userId,
+            roomId: boundRoomId,
+          });
+          return;
+        }
+        olderInFlight = true;
+        try {
+          await connecting;
+          // A connectToRoom for another room may have landed while waiting.
+          const roomId = boundRoomId;
+          const history = historyDeps;
+          if (roomId === null || history === null) return;
+          outFrames = await handleFetchOlderRange(auth, roomId, frame, {
+            ...deps,
+            ...history,
+          });
+        } finally {
+          olderInFlight = false;
+        }
       } else if (frame.type === "send_message") {
         outFrames = await handleSendMessage(auth, boundRoomId, frame, deps);
       }

@@ -44,7 +44,8 @@
  * - NO auth logic — matrix-admin-client owns admin creds.
  * - NO retry logic — the WS server's per-connection lifecycle handles that
  *   by opening a fresh WS on the frontend's reconnect discipline.
- * - NO cursor persistence — the WS server passes the cursor from the frame.
+ * - NO cursor persistence — the relay room stream's per-connection
+ *   history pager keeps the token between requests.
  */
 
 import { getRoomMessages, type MatrixEvent } from "../matrix/matrix-admin-client.js";
@@ -73,8 +74,9 @@ export type FetchRoomHistoryErr = {
  *
  * @param roomId - Matrix room id.
  * @param opts.dir - 'b' for backward (older), 'f' for forward (newer).
- * @param opts.beforeEventId - Optional event-id cursor from a prior response
- *   (`end` for dir=b, `start` for dir=f). Omit on the initial load.
+ * @param opts.beforeEventId - Optional Matrix pagination token from a prior
+ *   response (`end` to keep going the same way) — not an event id, despite
+ *   the name. Omit on the initial load.
  * @param opts.count - Batch size (matches pretty-view's D-14 initial load = 20).
  */
 export async function fetchRoomHistory(
@@ -129,7 +131,7 @@ export async function fetchRoomHistory(
   const passthrough: FetchRoomHistoryOk = {
     ok: true,
     events: messagesOnly,
-    rawCount: result.events.length,
+    rawCount: result.chunkLength ?? result.events.length,
   };
   if (result.end !== undefined) passthrough.end = result.end;
   if (result.start !== undefined) passthrough.start = result.start;

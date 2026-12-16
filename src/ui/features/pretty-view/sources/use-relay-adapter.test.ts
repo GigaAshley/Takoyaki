@@ -461,6 +461,53 @@ describe("useRelayAdapter (Phase 93 Slice 3)", () => {
     expect(instances[0].sent).toHaveLength(3);
   });
 
+  it("Test 10c2: an older_batch with nothing new doesn't record a scroll anchor", async () => {
+    const onPrepend = vi.fn();
+    const ref = { current: onPrepend as (() => void) | null };
+    const { result } = renderHook(() =>
+      useRelayAdapter(RELAY_SOURCE, true, { beforeOlderPrependRef: ref }),
+    );
+    const loaded = makeMatrixEvent({ event_id: "$loaded" });
+    act(() => {
+      instances[0].simulateOpen();
+      instances[0].simulateFrame({ type: "history_batch", events: [loaded], hasMore: true });
+    });
+    await act(async () => {
+      await result.current.fetchOlder!();
+    });
+    act(() => {
+      instances[0].simulateFrame({ type: "older_batch", events: [loaded], hasMore: false });
+    });
+    expect(onPrepend).not.toHaveBeenCalled();
+    expect(result.current.hasOlder).toBe(false);
+  });
+
+  it("Test 10c3: a request left on a socket the pane closed itself is cleared when the next socket opens", async () => {
+    const { result, rerender } = renderHook(
+      ({ isVisible }: { isVisible: boolean }) => useRelayAdapter(RELAY_SOURCE, isVisible),
+      { initialProps: { isVisible: true } },
+    );
+    act(() => {
+      instances[0].simulateOpen();
+      instances[0].simulateFrame({ type: "history_batch", events: [makeMatrixEvent()], hasMore: true });
+    });
+    await act(async () => {
+      await result.current.fetchOlder!();
+    });
+    expect(result.current.loadOlderStatus).toBe("loading");
+    act(() => rerender({ isVisible: false }));
+    act(() => rerender({ isVisible: true }));
+    act(() => {
+      instances[instances.length - 1].simulateOpen();
+    });
+    expect(result.current.loadOlderStatus).toBe("idle");
+    await act(async () => {
+      await result.current.fetchOlder!();
+    });
+    const sent = instances[instances.length - 1].sent.map((x) => JSON.parse(x).type);
+    expect(sent).toEqual(["connectToRoom", "fetch_older_range"]);
+  });
+
   it("Test 10d: older_error shows the button's retry state without a pane error", async () => {
     const { result } = renderHook(() => useRelayAdapter(RELAY_SOURCE, true));
     act(() => {
@@ -478,7 +525,7 @@ describe("useRelayAdapter (Phase 93 Slice 3)", () => {
       instances[0].simulateFrame({ type: "older_error", message: "admin_api_non_2xx" });
     });
     expect(result.current.loadOlderStatus).toBe("error");
-    expect(result.current.loadOlderError).toBe("admin_api_non_2xx");
+    expect(result.current.loadOlderError).toBe("the server didn't answer");
     expect(result.current.error).toBeNull();
     expect(result.current.hasOlder).toBe(true);
   });

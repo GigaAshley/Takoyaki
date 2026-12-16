@@ -11,9 +11,11 @@
  *   - reads pages until it holds one message more than asked for, keeping
  *     the extras for the next request — the extra one is how it knows,
  *     without lying, that something older is still there;
- *   - treats a page with no `end`, or an empty chunk, as the room's start
- *     (Synapse returns `end` on the last non-empty page and only drops it
- *     on the empty page after);
+ *   - treats a page with no `end`, or an empty chunk, as the room's start.
+ *     Synapse returns `end` on the last non-empty page and drops it on the
+ *     empty page after. The spec allows an empty chunk with `end` mid-room
+ *     (e.g. events the reader can't see); this pager reads as the server
+ *     admin, which sees everything, so an empty chunk is taken as the end;
  *   - stops after `maxPages` reads per request so a room with a huge run of
  *     non-message events can't stall a click — then it reports more only if
  *     the token is still live.

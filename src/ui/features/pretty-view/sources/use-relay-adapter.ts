@@ -305,7 +305,8 @@ export function useRelayAdapter(
   // history ref-mirror so fetchOlder (useCallback with [] deps) can read the
   // latest history without re-creating on every history change.
   const historyRef = useRef<MatrixEvent[]>([]);
-  // One load-older request at a time; cleared by its answer or a new socket.
+  // One load-older request at a time; cleared by its answer, the socket
+  // closing, or the next socket opening.
   const loadOlderInFlightRef = useRef<boolean>(false);
   const beforeOlderPrependRef = options.beforeOlderPrependRef;
   // Retry key that triggers the WS-setup effect to re-run on reconnect.
@@ -616,6 +617,12 @@ export function useRelayAdapter(
       // healthy WS that later drops hours in never reconnects. Bug was inherited
       // byte-for-behavior from the retired standalone hook via Slice 3 D-10 port.
       reconnectAttemptsRef.current = 0;
+      // A load-older request on an earlier socket (closed by a room switch
+      // or the pane hiding, which skip onclose) will never be answered.
+      if (loadOlderInFlightRef.current) {
+        loadOlderInFlightRef.current = false;
+        setLoadOlderStatus("idle");
+      }
       const payload: ConnectToRoomPayload = {
         type: "connectToRoom",
         roomId: roomIdRef.current,
@@ -683,7 +690,11 @@ export function useRelayAdapter(
             hasMore: parsed.hasMore,
             roomId: roomIdRef.current,
           });
-          if (older.length > 0) {
+          // Record the reading position only when something is added: a
+          // capture with no re-render after it would linger and yank the
+          // scroll on the next unrelated change.
+          const loaded = new Set(historyRef.current.map((e) => e.event_id));
+          if (older.some((e) => !loaded.has(e.event_id))) {
             beforeOlderPrependRef?.current?.();
             setHistory((prev) => {
               const have = new Set(prev.map((e) => e.event_id));
@@ -705,7 +716,8 @@ export function useRelayAdapter(
             roomId: roomIdRef.current,
           });
           setLoadOlderStatus("error");
-          setLoadOlderError(parsed.message);
+          // Shown on the button; the backend code is in the log above.
+          setLoadOlderError("the server didn't answer");
           break;
         case "live_event": {
           const evt = parsed.event;

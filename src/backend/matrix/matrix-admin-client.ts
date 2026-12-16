@@ -1042,6 +1042,8 @@ export interface MatrixEvent {
 
 export type GetRoomMessagesOk = AdminOk<{
   events: MatrixEvent[];
+  /** Length of the chunk Matrix returned, before any entry was dropped. */
+  chunkLength?: number;
   end?: string;
   start?: string;
 }>;
@@ -1146,7 +1148,11 @@ export async function getRoomMessages(
       }
       events.push(narrowed);
     }
-    const result: GetRoomMessagesOk = { ok: true, events };
+    const result: GetRoomMessagesOk = {
+      ok: true,
+      events,
+      chunkLength: parsed.chunk.length,
+    };
     if (typeof parsed.end === "string" && parsed.end.length > 0) {
       result.end = parsed.end;
     }

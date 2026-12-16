@@ -205,6 +205,19 @@ describe("fetchRoomHistory (Phase 90 Plan 04 Task 1)", () => {
     }
   });
 
+  it("rawCount prefers the chunk length Matrix returned (entries dropped as malformed still count)", async () => {
+    mockGetRoomMessages.mockResolvedValueOnce({
+      ok: true,
+      events: [SAMPLE_EVENT],
+      chunkLength: 50,
+    });
+    const result = await fetchRoomHistory("!room:server", { dir: "b", count: 50 });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.rawCount).toBe(50);
+    }
+  });
+
   it("M3-fixup: filters mixed state + reaction events; preserves m.room.message order", async () => {
     const secondMessage = {
       ...SAMPLE_EVENT,
