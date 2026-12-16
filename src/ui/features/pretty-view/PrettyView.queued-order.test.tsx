@@ -1,0 +1,351 @@
+/**
+ * shape-mid-turn-order — a message sent to a busy agent shows where it was
+ * sent until the agent picks it up, then shows at the pickup instead. Drives
+ * PrettyView through the WS frames the tail sends: the queued copy (queued,
+ * pairKey) and later the pickup (same pairKey, pickup on the live tail).
+ */
+
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, act, waitFor, fireEvent } from "@testing-library/react";
+
+type WsStub = {
+  readyState: number;
+  bufferedAmount: number;
+  send: ReturnType<typeof vi.fn>;
+  close: ReturnType<typeof vi.fn>;
+  onmessage: ((e: MessageEvent<string>) => void) | null;
+  onopen: (() => void) | null;
+  onerror: (() => void) | null;
+  onclose: (() => void) | null;
+  addEventListener: ReturnType<typeof vi.fn>;
+  removeEventListener: ReturnType<typeof vi.fn>;
+};
+const wsStubs: WsStub[] = [];
+function getCurrentWs(): WsStub {
+  return wsStubs[wsStubs.length - 1]!;
+}
+
+vi.mock("@/api/claude-session-api", () => ({
+  openClaudeSessionSocket: vi.fn(() => {
+    const ws: WsStub = {
+      readyState: 1, // OPEN
+      bufferedAmount: 0,
+      send: vi.fn(),
+      close: vi.fn(),
+      onmessage: null,
+      onopen: null,
+      onerror: null,
+      onclose: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    };
+    wsStubs.push(ws);
+    return ws;
+  }),
+}));
+
+vi.mock("@/api/compose-drafts-api", () => ({
+  getComposeDraft: vi.fn().mockResolvedValue({ body: "", queueSlots: [] }),
+  putComposeDraft: vi.fn().mockResolvedValue(undefined),
+  flushComposeDraftKeepalive: vi.fn(),
+}));
+
+const useSessionIdentityMock = vi.fn(() => ({
+  identity: null as unknown,
+  identityHue: null as number | null,
+}));
+vi.mock("@/features/terminal/session-hue", () => ({
+  sessionMatchKey: vi.fn(() => null),
+  useSessionIdentity: (name: string | null | undefined) =>
+    useSessionIdentityMock(name as unknown as never),
+}));
+
+vi.mock("@/features/terminal/IdentityBadge", () => ({
+  IdentityBadge: () => null,
+}));
+
+vi.mock("@/hooks/use-is-touch-device", () => ({
+  useIsTouchDevice: vi.fn(() => false),
+}));
+
+// Inert chat-surface adapter: the harness case renders from local state.
+const { adapterStateRef } = vi.hoisted(() => {
+  const sendMessageSpy = vi.fn(async (_b: string, _m: string) => true);
+  return {
+    sendMessageSpy,
+    adapterStateRef: {
+      value: {
+        messages: [] as Array<Record<string, unknown>>,
+        participants: {
+          humans: [] as Array<{ mxid: string; displayName: string; userId: string }>,
+          agents: [] as Array<{ mxid: string; identityKey: string }>,
+        } as {
+          humans: Array<{ mxid: string; displayName: string; userId: string }>;
+          agents: Array<{ mxid: string; identityKey: string }>;
+        } | null,
+        sendMessage: sendMessageSpy as unknown as (
+          b: string,
+          m: string,
+        ) => Promise<boolean>,
+        error: null as string | null,
+        isReady: false,
+      },
+    },
+  };
+});
+
+vi.mock("./sources/use-chat-surface-adapter", () => ({
+  useChatSurfaceAdapter: (..._args: unknown[]) => adapterStateRef.value,
+}));
+
+import { PrettyView } from "./PrettyView";
+import {
+  publishFleetStatusSessionState,
+  __resetForTest as resetWorkingStore,
+} from "@/state/session-working-store";
+import type { SessionState } from "@/api/fleet-status-types";
+
+function flipToStreaming(ws: WsStub) {
+  act(() => {
+    ws.onopen?.();
+    ws.onmessage?.(
+      new MessageEvent("message", {
+        data: JSON.stringify({ type: "session", sessionFile: "/tmp/x.jsonl" }),
+      }),
+    );
+  });
+}
+
+function sendWsFrame(ws: WsStub, frame: unknown) {
+  act(() => {
+    ws.onmessage?.(
+      new MessageEvent("message", { data: JSON.stringify(frame) }),
+    );
+  });
+}
+
+function bubbleIds(container: HTMLElement): string[] {
+  return Array.from(container.querySelectorAll("[data-pv-bubble][data-event-id]")).map(
+    (el) => el.getAttribute("data-event-id") ?? "",
+  );
+}
+
+function notReadYetIdsInDom(container: HTMLElement): string[] {
+  return Array.from(container.querySelectorAll("[data-pv-not-read-yet]")).map(
+    (el) => el.closest("[data-event-id]")?.getAttribute("data-event-id") ?? "",
+  );
+}
+
+const agent = (eventId: string, line: number, extra: Record<string, unknown> = {}) => ({
+  type: "message",
+  role: "assistant",
+  content: `agent ${eventId}`,
+  eventId,
+  ts: 1000 + line,
+  line,
+  ...extra,
+});
+const user = (eventId: string, line: number, content: string, pairKey: string, extra: Record<string, unknown> = {}) => ({
+  type: "message",
+  role: "user",
+  content,
+  eventId,
+  ts: 1000 + line,
+  line,
+  pairKey,
+  ...extra,
+});
+const relay = (eventId: string, line: number, extra: Record<string, unknown> = {}) => ({
+  type: "relay_inbound",
+  room: "!r:hs",
+  sender: "@peer:hs",
+  matrixEventId: "$m1",
+  body: "hello from a peer",
+  raw: "raw",
+  eventId,
+  ts: 1000 + line,
+  line,
+  ...extra,
+});
+
+describe("PrettyView — queued messages settle where the agent read them", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    wsStubs.length = 0;
+    resetWorkingStore();
+    useSessionIdentityMock.mockReturnValue({ identity: null, identityHue: null });
+    vi.stubGlobal(
+      "ResizeObserver",
+      vi.fn(function () {
+        return { observe: vi.fn(), unobserve: vi.fn(), disconnect: vi.fn() };
+      }),
+    );
+    vi.useRealTimers();
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    resetWorkingStore();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function publishWorking(working: boolean) {
+    const state: SessionState = {
+      hostId: "1",
+      tmuxSession: "s1",
+      sessionId: "sess-1",
+      pid: 1234,
+      status: working ? "busy" : "idle",
+      backgroundTasks: [],
+      updatedAt: Date.now(),
+      activityMtime: 2000,
+      stoppedMtime: working ? 1000 : 3000,
+    };
+    act(() => {
+      publishFleetStatusSessionState("1", state);
+    });
+  }
+
+  async function mountStreaming() {
+    const utils = render(
+      <PrettyView hostId={1} tmuxSession="s1" isVisible={true} onSend={() => true} />,
+    );
+    flipToStreaming(getCurrentWs());
+    await waitFor(() =>
+      expect(utils.container.querySelector('textarea[placeholder="Write a message…"]')).not.toBeNull(),
+    );
+    return utils;
+  }
+
+  it("shows a queued message where it was sent, then moves it to the pickup", async () => {
+    const { container } = await mountStreaming();
+    const ws = getCurrentWs();
+    sendWsFrame(ws, user("u1", 1, "start", "k-start"));
+    sendWsFrame(ws, agent("a1", 2));
+    sendWsFrame(ws, user("q1", 3, "also do X", "k-x", { queued: true }));
+    sendWsFrame(ws, agent("a2", 4));
+    await waitFor(() => expect(bubbleIds(container)).toEqual(["u1", "a1", "q1", "a2"]));
+    expect(container.querySelector('[data-event-id="q1"]')!.hasAttribute("data-pv-queued")).toBe(true);
+
+    sendWsFrame(ws, user("p1", 5, "also do X", "k-x", { pickup: true }));
+    sendWsFrame(ws, agent("a3", 6));
+    await waitFor(() => expect(bubbleIds(container)).toEqual(["u1", "a1", "a2", "p1", "a3"]));
+    expect(container.textContent!.match(/also do X/g)).toHaveLength(1);
+  });
+
+  it("pairs identical queued messages in the order sent", async () => {
+    const { container } = await mountStreaming();
+    const ws = getCurrentWs();
+    sendWsFrame(ws, agent("a1", 1));
+    sendWsFrame(ws, user("q1", 2, "yes", "k-yes", { queued: true }));
+    sendWsFrame(ws, user("q2", 3, "yes", "k-yes", { queued: true }));
+    sendWsFrame(ws, agent("a2", 4));
+    sendWsFrame(ws, user("p1", 5, "yes", "k-yes", { pickup: true }));
+    await waitFor(() => expect(bubbleIds(container)).toEqual(["a1", "q2", "a2", "p1"]));
+    sendWsFrame(ws, agent("a3", 6));
+    sendWsFrame(ws, user("p2", 7, "yes", "k-yes", { pickup: true }));
+    await waitFor(() => expect(bubbleIds(container)).toEqual(["a1", "a2", "p1", "a3", "p2"]));
+  });
+
+  it("a queued message that is never picked up stays where it was sent", async () => {
+    const { container } = await mountStreaming();
+    const ws = getCurrentWs();
+    sendWsFrame(ws, agent("a1", 1));
+    sendWsFrame(ws, user("q1", 2, "never read", "k-n", { queued: true }));
+    sendWsFrame(ws, agent("a2", 3, { turnEnd: true }));
+    await waitFor(() => expect(bubbleIds(container)).toEqual(["a1", "q1", "a2"]));
+  });
+
+  it("a message sent while idle neither moves nor gets the note", async () => {
+    const { container } = await mountStreaming();
+    const ws = getCurrentWs();
+    publishWorking(true);
+    sendWsFrame(ws, agent("a1", 1, { turnEnd: true }));
+    sendWsFrame(ws, user("u1", 2, "hi", "k-hi"));
+    await waitFor(() => expect(bubbleIds(container)).toEqual(["a1", "u1"]));
+    expect(notReadYetIdsInDom(container)).toEqual([]);
+  });
+
+  it("says Not read yet only while a busy agent hasn't got to it", async () => {
+    const { container } = await mountStreaming();
+    const ws = getCurrentWs();
+    publishWorking(true);
+    sendWsFrame(ws, user("u1", 1, "start", "k-start"));
+    sendWsFrame(ws, agent("a1", 2));
+    sendWsFrame(ws, user("q1", 3, "also", "k-also", { queued: true }));
+    await waitFor(() => expect(notReadYetIdsInDom(container)).toEqual(["q1"]));
+    expect(container.querySelector('[data-event-id="q1"]')!.textContent).toContain("Not read yet");
+
+    publishWorking(false);
+    await waitFor(() => expect(notReadYetIdsInDom(container)).toEqual([]));
+
+    publishWorking(true);
+    await waitFor(() => expect(notReadYetIdsInDom(container)).toEqual(["q1"]));
+    sendWsFrame(ws, user("p1", 4, "also", "k-also", { pickup: true }));
+    await waitFor(() => expect(bubbleIds(container)).toEqual(["u1", "a1", "p1"]));
+    expect(notReadYetIdsInDom(container)).toEqual([]);
+  });
+
+  it("a message waiting for a sleeping agent to wake never says Not read yet", async () => {
+    const { container } = await mountStreaming();
+    const ws = getCurrentWs();
+    sendWsFrame(ws, agent("a1", 1, { turnEnd: true }));
+    publishWorking(true);
+    sendWsFrame(ws, user("q1", 2, "wake up", "k-w", { queued: true }));
+    await waitFor(() => expect(bubbleIds(container)).toEqual(["a1", "q1"]));
+    expect(notReadYetIdsInDom(container)).toEqual([]);
+    sendWsFrame(ws, user("p1", 3, "wake up", "k-w", { pickup: true }));
+    await waitFor(() => expect(bubbleIds(container)).toEqual(["a1", "p1"]));
+  });
+
+  it("a pickup does not settle a newer pending send", async () => {
+    const { container } = await mountStreaming();
+    const ws = getCurrentWs();
+    sendWsFrame(ws, user("q1", 1, "first", "k-first", { queued: true }));
+    const textarea = container.querySelector('textarea[placeholder="Write a message…"]') as HTMLTextAreaElement;
+    act(() => {
+      fireEvent.change(textarea, { target: { value: "second" } });
+      fireEvent.keyDown(textarea, { key: "Enter" });
+    });
+    await waitFor(() =>
+      expect(container.querySelectorAll('[data-event-id^="pending-"]').length).toBe(1),
+    );
+    sendWsFrame(ws, user("p1", 2, "first", "k-first", { pickup: true }));
+    await waitFor(() => expect(bubbleIds(container)).toContain("p1"));
+    expect(container.querySelectorAll('[data-event-id^="pending-"]').length).toBe(1);
+    sendWsFrame(ws, user("q2", 3, "second", "k-second", { queued: true }));
+    await waitFor(() =>
+      expect(container.querySelectorAll('[data-event-id^="pending-"]').length).toBe(0),
+    );
+  });
+
+  it("another agent's queued message moves to where it was read", async () => {
+    const { container } = await mountStreaming();
+    const ws = getCurrentWs();
+    sendWsFrame(ws, agent("a1", 1));
+    sendWsFrame(ws, relay("r-q", 2, { queued: true }));
+    sendWsFrame(ws, agent("a2", 3));
+    await waitFor(() => expect(bubbleIds(container)).toEqual(["a1", "r-q", "a2"]));
+    sendWsFrame(ws, relay("r-p", 4));
+    sendWsFrame(ws, relay("r-p2", 5));
+    await waitFor(() => expect(bubbleIds(container)).toEqual(["a1", "a2", "r-p"]));
+  });
+
+  it("older history keeps the message at its pickup, never doubled", async () => {
+    const { container } = await mountStreaming();
+    const ws = getCurrentWs();
+    // On screen: the pickup. The queued copy lies in older history.
+    sendWsFrame(ws, agent("a2", 40));
+    sendWsFrame(ws, user("p1", 41, "later", "k-l"));
+    await waitFor(() => expect(bubbleIds(container)).toEqual(["a2", "p1"]));
+    sendWsFrame(ws, {
+      type: "fetch_older_range_batch",
+      messages: [agent("a1", 30), user("q1", 31, "later", "k-l", { queued: true })],
+      oldestLine: 30,
+      hasMore: false,
+    });
+    await waitFor(() => expect(bubbleIds(container)).toContain("a1"));
+    expect(bubbleIds(container)).toEqual(["a1", "a2", "p1"]);
+  });
+});

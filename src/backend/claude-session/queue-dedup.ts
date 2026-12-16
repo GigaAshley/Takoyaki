@@ -1,9 +1,8 @@
 // Queued-send dedup (Phase 50): a message sent while the agent is busy lands
 // in the session file twice — as a queue-operation enqueue and again at
-// dequeue — and the conversation shows it once. Shared by the live tail (one
-// Map per connection, wall-clock `now`) and conversation search (one Map per
-// transcript, each line's own timestamp as `now`). See the strategy notes
-// above the call site in claude-session-server.ts.
+// dequeue. Conversation search counts it once (one Map per transcript, each
+// line's own timestamp as `now`). The conversation itself pairs the two
+// copies by `queuePairKey` and shows the message at the pickup.
 
 import { createHash } from "node:crypto";
 import type { ParsedLine } from "./session-file-parser.js";
@@ -76,6 +75,12 @@ function enforceQueueDedupCap(dedupMap: Map<string, number>): void {
  *          from an earlier enqueue entry). `dedupMap` is the same Map
  *          reference passed in — returned for test ergonomics.
  */
+function stripImageRefs(content: string): string {
+  return content
+    .replace(/\[Image #\d+\]/g, " ")
+    .replace(/(?:^|\s)[`'"]?\/\S*\.(?:png|jpe?g|gif|webp)[`'"]?(?=\s|$)/gi, " ");
+}
+
 /**
  * Key for matching a dequeued user turn that Claude Code turned into inline
  * images against its earlier enqueue entry. The image turn's text gains
@@ -83,14 +88,61 @@ function enforceQueueDedupCap(dedupMap: Map<string, number>): void {
  * byte-comparable; drop both, collapse whitespace, and hash what is left.
  */
 function imageTurnDedupKey(content: string): string {
-  const normalized = content
-    .replace(/\[Image #\d+\]/g, " ")
-    .replace(/(?:^|\s)[`'"]?\/\S*\.(?:png|jpe?g|gif|webp)[`'"]?(?=\s|$)/gi, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  const normalized = stripImageRefs(content).replace(/\s+/g, " ").trim();
   return (
     "img:" + createHash("sha256").update(normalized).digest("hex").slice(0, 32)
   );
+}
+
+/**
+ * Pairing key for a user message the agent may have read later than it was
+ * sent. A message sent to a busy agent is written once when it is queued and
+ * again where the agent picks it up; both copies get the same key so the
+ * conversation can show the message once, at the pickup. The pickup copy can
+ * differ from the queued one: a slash command comes back expanded into its
+ * command tags, and pasted image paths come back as `[Image #N]` markers.
+ */
+export function queuePairKey(text: string): string {
+  let basis: string;
+  const name = /<command-name>([^<]*)<\/command-name>/.exec(text)?.[1]?.trim();
+  if (name) {
+    const args = /<command-args>([^<]*)<\/command-args>/.exec(text)?.[1] ?? "";
+    basis = `cmd:${name} ${args}`;
+  } else if (/^\/[A-Za-z][\w:-]*(?:\s|$)/.test(text.trimStart())) {
+    basis = `cmd:${text}`;
+  } else {
+    basis = stripImageRefs(text);
+  }
+  return createHash("sha256")
+    .update(basis.replace(/\s+/g, " ").trim())
+    .digest("hex")
+    .slice(0, 32);
+}
+
+/**
+ * Live tail: note a queued user message, or mark a later user message as the
+ * pickup of one (`pickup: true`). `awaiting` counts queued messages not yet
+ * picked up, by pair key; identical ones pair in the order sent. The oldest
+ * key goes once more than `cap` keys are waiting.
+ */
+export function markQueuePickup(
+  frame: { role: string; pairKey?: string; queued?: true; pickup?: true },
+  awaiting: Map<string, number>,
+  cap: number,
+): void {
+  const key = frame.pairKey;
+  if (key === undefined || frame.role !== "user") return;
+  const waiting = awaiting.get(key) ?? 0;
+  if (frame.queued) {
+    awaiting.delete(key);
+    awaiting.set(key, waiting + 1);
+    if (awaiting.size > cap) awaiting.delete(awaiting.keys().next().value!);
+    return;
+  }
+  if (waiting === 0) return;
+  if (waiting === 1) awaiting.delete(key);
+  else awaiting.set(key, waiting - 1);
+  frame.pickup = true;
 }
 
 export function __applyQueueDedupForTests(deps: {

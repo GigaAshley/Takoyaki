@@ -90,6 +90,7 @@ import {
   type RoleSummary,
 } from "@/api/identities-api";
 import { useAutoScroll } from "./use-auto-scroll";
+import { isRelayDuplicate, notReadYetIds, settleQueued } from "./queued-settle";
 import { ComposeBox } from "./ComposeBox";
 import { INTERRUPT_THROTTLE_MS, type InterruptFeedback } from "./interrupt-feedback";
 import { DropOverlay } from "./DropOverlay";
@@ -503,15 +504,11 @@ function appendDedup(
   // RelayInboundEvent is the recv.sh $EVENT_ID, stable across all three
   // envelopes for the same physical message; drop later arrivals for a
   // matrixEventId we've already accepted.
-  if (next.type === "relay_inbound" && next.matrixEventId) {
-    if (
-      prev.some(
-        (m) => m.type === "relay_inbound" && m.matrixEventId === next.matrixEventId,
-      )
-    ) {
-      console.info(`[diag-dormant-send] dedup-drop mqid=n/a path=inbound incoming_matrixEventId=${next.matrixEventId} incoming_eventId=${next.eventId} matched_existing=true`);
-      return prev;
-    }
+  // A queued copy and its read copy are both kept (queued-settle.ts shows
+  // the read one).
+  if (isRelayDuplicate(prev, next)) {
+    console.info(`[diag-dormant-send] dedup-drop mqid=n/a path=inbound incoming_matrixEventId=${(next as RelayInboundEvent).matrixEventId} incoming_eventId=${next.eventId} matched_existing=true`);
+    return prev;
   }
   const idx = findInsertIndex(prev, lineKey(next));
   // Fast path: insertion at end (arrival-order matches chronological, which
@@ -548,11 +545,12 @@ function appendDedupWithCap<T extends { eventId: string; line?: number; ts?: num
   const asRelay = next as unknown as { type?: unknown; matrixEventId?: unknown };
   if (asRelay.type === "relay_inbound" && typeof asRelay.matrixEventId === "string" && asRelay.matrixEventId.length > 0) {
     const mid = asRelay.matrixEventId;
+    // A queued copy and its read copy are both kept (queued-settle.ts).
     if (
-      prev.some((m) => {
-        const p = m as unknown as { type?: unknown; matrixEventId?: unknown };
-        return p.type === "relay_inbound" && p.matrixEventId === mid;
-      })
+      isRelayDuplicate(
+        prev as unknown as Parameters<typeof isRelayDuplicate>[0],
+        next as unknown as Parameters<typeof isRelayDuplicate>[1],
+      )
     ) {
       console.info(`[diag-dormant-send] dedup-drop mqid=n/a path=inbound-cap incoming_matrixEventId=${mid} incoming_eventId=${(next as unknown as { eventId?: string }).eventId ?? "?"} matched_existing=true`);
       return prev;
@@ -1005,11 +1003,14 @@ export function PrettyView({
   // in this case — this is intentional. Do NOT try to unify by making
   // `useHarnessAdapter` populate its own `messages` — that would double-write
   // and break Pitfall 2 (the adapter is inert by design).
+  // A queued message shows at its pickup once the agent has read it.
   const harnessVisibleMessages = useMemo(
     () =>
-      hiddenEventIds.size === 0
-        ? messages
-        : messages.filter((m) => !hiddenEventIds.has((m as { eventId?: string }).eventId ?? "")),
+      settleQueued(
+        hiddenEventIds.size === 0
+          ? messages
+          : messages.filter((m) => !hiddenEventIds.has((m as { eventId?: string }).eventId ?? "")),
+      ),
     [messages, hiddenEventIds],
   );
   const effectiveMessages: StreamEvent[] =
@@ -1822,6 +1823,8 @@ export function PrettyView({
   // paneKey is passed FOR LOGGING ONLY — the hook does not react to paneKey changes per
   // shape-file § Session re-entry. See use-auto-scroll.ts header + shape-pv-autoscroll-rewrite.md.
   const { scrollRef, jumpToBottom, onSendFired, noteScrolledAway, noteLayoutChanged, mode, revealed } = useAutoScroll(paneKey);
+  const scrollModeRef = useRef(mode);
+  scrollModeRef.current = mode;
 
   // ── Load-more scroll anchor (bounty load-more-scroll-and-order-corruption) ─
   // The container has overflow-anchor:none (useAutoScroll owns position), so
@@ -1909,13 +1912,16 @@ export function PrettyView({
   const prependAnchorRef = useRef<{ eventId: string; offset: number } | null>(
     null,
   );
-  const capturePrependAnchor = useCallback(() => {
+  // `skipQueued`: anchor past waiting bubbles — one is about to move.
+  const capturePrependAnchor = useCallback((skipQueued = false) => {
     prependAnchorRef.current = null;
     const container = scrollElRef.current;
     if (!container) return;
     const containerTop = container.getBoundingClientRect().top;
     const bubbles = container.querySelectorAll<HTMLElement>(
-      "[data-pv-bubble][data-event-id]",
+      skipQueued
+        ? "[data-pv-bubble][data-event-id]:not([data-pv-queued])"
+        : "[data-pv-bubble][data-event-id]",
     );
     for (const b of bubbles) {
       const rect = b.getBoundingClientRect();
@@ -3226,6 +3232,11 @@ export function PrettyView({
           console.info(`[diag-dormant-send] incoming-user-frame mqid=n/a matched_by=none frame=${frameType} pendingCountBefore=${list.length} incoming_eventId=${incomingEventId} incoming_line=${incomingLine ?? "?"} action=newBubble reason=no-sending-pending preview="${incomingPreview}"`);
         }
       };
+      // A queued message is about to move to where the agent read it: if the
+      // reader is scrolled up, keep what they're looking at still.
+      const holdPositionForMove = () => {
+        if (scrollModeRef.current === "not-at-bottom") capturePrependAnchor(true);
+      };
       switch (parsed.type) {
         case "archived_state": {
           console.info(`[archived-view] state=${parsed.state} noHistory=${parsed.noHistory === true} archivedView=${archivedRef.current !== undefined} hostId=${hostId} identity=${tmuxSession ?? "null"}`);
@@ -3420,7 +3431,11 @@ export function PrettyView({
           if (parsed.role === "user" || parsed.role === "assistant") {
             noteOptimisticWipDelivered(`${parsed.role}-message`);
           }
-          if (parsed.role === "user") {
+          // A pickup is the agent reading an earlier queued send, not the
+          // echo of a pending one.
+          if (parsed.role === "user" && parsed.pickup) {
+            holdPositionForMove();
+          } else if (parsed.role === "user") {
             settleOldestPendingSend(
               parsed.eventId,
               parsed.line,
@@ -3459,7 +3474,9 @@ export function PrettyView({
           // echo of the oldest pending send, so it settles that pending
           // bubble exactly like a user message frame — otherwise the pending
           // bubble lingers beside the confirmed one (duplicate bubble).
-          if (parsed.role === "user") {
+          if (parsed.role === "user" && parsed.pickup) {
+            holdPositionForMove();
+          } else if (parsed.role === "user") {
             noteOptimisticWipDelivered("user-image");
             settleOldestPendingSend(
               parsed.eventId,
@@ -3505,6 +3522,14 @@ export function PrettyView({
         }
         case "relay_inbound": {
           // RELAYBUB-02: inbound relay frame → RelayInboundBubble (sender-hue tinted, left-aligned — multi-user chat convention).
+          if (
+            !parsed.queued &&
+            messagesRef.current.some(
+              (m) => m.type === "relay_inbound" && m.queued && m.matrixEventId === parsed.matrixEventId,
+            )
+          ) {
+            holdPositionForMove();
+          }
           // Phase 43 Plan 43-07b — drop-oldest cap enforcement on live-append.
           setMessages((prev) =>
             capOffRef.current
@@ -3640,6 +3665,8 @@ export function PrettyView({
             // same guard so a "load more" click doesn't re-hydrate the same
             // duplicate bubbles. First-arrival-wins ordering is preserved
             // because parsed (older batch) sits BEFORE prev in `combined`.
+            // Keyed per queued/read copy: both are kept and queued-settle.ts
+            // shows the read one.
             const seenMatrixEventIds = new Set<string>();
             const result: typeof combined = [];
             const droppedByDedup: string[] = [];
@@ -3657,13 +3684,14 @@ export function PrettyView({
                 typeof asRelay.matrixEventId === "string" &&
                 asRelay.matrixEventId.length > 0
               ) {
-                if (seenMatrixEventIds.has(asRelay.matrixEventId)) {
+                const relayCopyKey = `${(m as { queued?: true }).queued ? "q" : "r"}:${asRelay.matrixEventId}`;
+                if (seenMatrixEventIds.has(relayCopyKey)) {
                   console.info(`[diag-dormant-send] dedup-drop mqid=n/a path=range-fetch incoming_matrixEventId=${asRelay.matrixEventId} incoming_eventId=${m.eventId} matched_existing=true`);
                   droppedByDedup.push(m.eventId);
                   continue;
                 }
                 console.info(`[diag-dormant-send] dedup-store mqid=n/a path=range-fetch incoming_matrixEventId=${asRelay.matrixEventId} incoming_eventId=${m.eventId}`);
-                seenMatrixEventIds.add(asRelay.matrixEventId);
+                seenMatrixEventIds.add(relayCopyKey);
               }
               seen.add(m.eventId);
               result.push(m);
@@ -4733,6 +4761,11 @@ export function PrettyView({
   }, [compactTail, turnWorking, sessionWorkingKey]);
   const compactingOnly = !turnWorking && (compacting || compactTail) && waitingFor === null;
   const agentWorking = turnWorking || compactingOnly;
+  // Queued messages a busy agent hasn't got to yet (shape-mid-turn-order).
+  const notReadYet = useMemo(
+    () => notReadYetIds(effectiveMessages, turnWorking),
+    [effectiveMessages, turnWorking],
+  );
   // Work narration: tell the backend whether this view is showing the work
   // indicator for a turn (narration only runs while some view is), and drop
   // the line when the indicator goes away so the next turn starts blank.
@@ -5139,6 +5172,7 @@ export function PrettyView({
               key={settledBubbleKeyRef.current.get(m.eventId) ?? m.eventId}
               data-pv-bubble
               data-event-id={m.eventId}
+              {...("queued" in m && m.queued ? { "data-pv-queued": "" } : {})}
               style={{ paddingBottom: 9 }}
             >
               {/* RELAYBUB-01/RELAYBUB-02/RELAYBUB-06: relay_* frames route to their own bubble variants;
@@ -5248,6 +5282,17 @@ export function PrettyView({
                   roomFile={m.roomFile}
                   attachments={m.pendingFile ? [m.pendingFile] : undefined}
                 />
+              )}
+              {notReadYet.has(m.eventId) && (
+                <div
+                  data-pv-not-read-yet
+                  className={cn(
+                    "mt-1 px-1 text-[11px] text-[var(--k-t3)]",
+                    m.type === "relay_inbound" ? "text-left" : "text-right",
+                  )}
+                >
+                  Not read yet
+                </div>
               )}
             </div>
           )),

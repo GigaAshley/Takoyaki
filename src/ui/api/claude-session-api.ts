@@ -199,6 +199,16 @@ export type MessageEvent = {
   eventId: string;
   ts: number;
   /**
+   * Queued for a busy agent, not yet read. The same message comes again,
+   * with the same `pairKey`, where the agent picks it up; the conversation
+   * then shows it there instead (see queued-settle.ts).
+   */
+  queued?: true;
+  /** User messages: shared by a queued copy and its pickup. */
+  pairKey?: string;
+  /** Live tail: this user message is the pickup of an earlier queued copy. */
+  pickup?: true;
+  /**
    * Phase 47 (load-more button): 1-indexed JSONL line-number this frame was
    * parsed from. Populated by Phase 47+ backends for both streaming-tail
    * hydration and range-fetch responses. The client tracks
@@ -286,6 +296,10 @@ export type ImageEvent = {
   text: string;
   eventId: string;
   ts: number;
+  /** User images: pairs with a queued copy (see MessageEvent). */
+  pairKey?: string;
+  /** Live tail: the pickup of an earlier queued copy. */
+  pickup?: true;
   /**
    * Phase 47 (load-more button): 1-indexed JSONL line-number this frame was
    * parsed from. Populated by Phase 47+ backends for both streaming-tail
@@ -450,6 +464,11 @@ export type RelayInboundEvent = {
   raw: string;
   eventId: string;
   ts: number;
+  /**
+   * Queued for a busy agent, not yet read. Its pickup carries the same
+   * `matrixEventId` and takes its place (see queued-settle.ts).
+   */
+  queued?: true;
   /** Relay rooms: this message is a file post. */
   roomFile?: RoomFileRef;
   /**

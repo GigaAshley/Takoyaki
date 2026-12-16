@@ -46,7 +46,7 @@ import {
 // (Plan 01 output). Used by handleFetchOlderRange below AND by
 // startActiveSessionFlow's Hunk B totalLines probe.
 import { readSessionFileRange } from "./session-file-range-reader.js";
-import { __applyQueueDedupForTests } from "./queue-dedup.js";
+import { markQueuePickup, queuePairKey } from "./queue-dedup.js";
 import {
   performDormantWakeGate,
   MARKER_FALLBACK_MS,
@@ -311,6 +311,9 @@ type StreamEvent =
       line: number;
       interrupted?: true;
       turnEnd?: true;
+      queued?: true;
+      pairKey?: string;
+      pickup?: true;
     }
   | {
       type: "image";
@@ -320,6 +323,8 @@ type StreamEvent =
       eventId: string;
       ts: number;
       line: number;
+      pairKey?: string;
+      pickup?: true;
     }
   | {
       type: "relay_outbound";
@@ -354,6 +359,7 @@ type StreamEvent =
       eventId: string;
       ts: number;
       line: number;
+      queued?: true;
     }
   | {
       type: "malformed_line";
@@ -393,6 +399,10 @@ export function reshapeParsedLineToWireFrame(
         line,
         ...(parsed.interrupted ? { interrupted: true as const } : {}),
         ...(parsed.turnEnd ? { turnEnd: true as const } : {}),
+        // A queued copy and its pickup share a pair key; the conversation
+        // shows the message once, where the agent picked it up.
+        ...(parsed.queued ? { queued: true as const } : {}),
+        ...(parsed.role === "user" ? { pairKey: queuePairKey(parsed.content) } : {}),
       };
     case "image":
       return {
@@ -403,6 +413,7 @@ export function reshapeParsedLineToWireFrame(
         eventId: parsed.eventId,
         ts: parsed.ts,
         line,
+        ...(parsed.role === "user" ? { pairKey: queuePairKey(parsed.text) } : {}),
       };
     case "relay_outbound":
       // Diagnostic drop pretty-view-outgoing-relay-render: body ?? null so JSON.stringify
@@ -443,6 +454,7 @@ export function reshapeParsedLineToWireFrame(
         eventId: parsed.eventId,
         ts: parsed.ts,
         line,
+        ...(parsed.queued ? { queued: true as const } : {}),
       };
     case "malformed":
       // pv-malformed-jsonl-placeholder-bubble: eventId is a content-hash of
@@ -2748,9 +2760,8 @@ export async function handleFetchOlderRange(
       // Phase 50 Plan 01 Task 2: sessionId threaded from connection scope
       // so the parser's queue-operation branch (Task 1) derives a
       // deterministic eventId matching the streaming-tail dispatch's shape.
-      // Note: dedup is NOT applied here — the range-fetch path emits older
-      // history whose enqueue → dequeue pairs already surfaced live; the
-      // frontend's per-eventId dedup Set handles collapse on the client.
+      // Queued copies and their pickups both go out, stamped by the shared
+      // helper; the conversation pairs them by pairKey, across batches too.
       const parsed = parseSessionLine(rawLine, deps.sessionIdFromFile ?? undefined);
       const frame = reshapeParsedLineToWireFrame(parsed, rawLine, lineNumber);
       if (frame !== null) {
@@ -3079,8 +3090,8 @@ export async function __applyDormantPollTickForTests(
  * Clears three per-connection state slots that previously survived a
  * session-file change and could leak OLD-session behavior into the NEW session:
  *
- *   1. queueEnqueueDedup Map — stale content-hash entries could suppress
- *      fresh-session type:"user" frames on content collision.
+ *   1. awaitingPickup Map — stale entries could mark a fresh-session
+ *      message as a pickup on content collision.
  *   2. pv-send-watchdog module `pending` (via clearPvSendWatchdogsForSession)
  *      — a mid-arm watchdog for the OLD sessionId whose full-resend timer
  *      fires post-change would retype OLD body into NEW composebox,
@@ -3095,19 +3106,19 @@ export async function __applyDormantPollTickForTests(
  */
 function applyTransitionToActiveNewCleanup(args: {
   oldSessionId: string;
-  queueEnqueueDedup: Map<string, number>;
+  awaitingPickup: Map<string, number>;
   pendingMqidsForThisConnection: Set<string>;
 }): void {
   const {
     oldSessionId,
-    queueEnqueueDedup,
+    awaitingPickup,
     pendingMqidsForThisConnection,
   } = args;
-  // (1) queueEnqueueDedup is per-connection scope (declared in the ws-server
+  // (1) awaitingPickup is per-connection scope (declared in the ws-server
   //     closure at L~2419) — not sessionId-keyed at the top level. A new
   //     session file is a session boundary; every stale hash was scoped to the OLD
   //     session's content flow, so blanket .clear() is correct.
-  queueEnqueueDedup.clear();
+  awaitingPickup.clear();
   // (2) Watchdog module state — clear every pending entry matching the OLD
   //     sessionId. Returns cleared mqids so we can prune the per-connection
   //     Set below.
@@ -3587,44 +3598,18 @@ export async function __applyInputMessageForTests(deps: {
   }
 }
 
-// ─── Phase 50 Plan 01 Task 2 — per-session queue-enqueue dedup ────────────────
+// ─── Queued messages ──────────────────────────────────────────────────────────
 //
-// A queued user message appears in the JSONL TWICE: first as a
-// `type:"queue-operation", operation:"enqueue"` entry at enqueue time
-// (~T+0, ~111ms post-send), and again as a regular `type:"user"` turn at
-// dequeue time (up to ~2 MINUTES later per 50-CONTEXT.md § Empirical
-// evidence). Task 1's parser change means the first entry now emits as
-// kind:"message"; without dedup, the second would also emit and the
-// bubble would render twice.
-//
-// Dedup strategy (D-11 revised, see 50-01-PLAN.md § objective
-// "Hash-derivation contract"):
-//   • Key = contentHash = sha256(content).slice(0, 32) — content-only,
-//     NO sessionId, NO timestamp. Content-only because the enqueue and
-//     dequeue timestamps differ by minutes; any timestamp-inclusive key
-//     would fail to match across the enqueue → dequeue span. Per-session
-//     scope comes from the Map living on the per-connection tail-watcher
-//     closure — NOT from the key.
-//   • Value = wall-clock ms epoch of insertion; used for lazy TTL
-//     eviction (10 minutes per D-11 Discretion) and for the "unexpired"
-//     lookup check.
-//   • Capacity capped at 100 entries; on insert, oldest-first eviction
-//     (Map preserves insertion order in JS).
-//   • Single-shot: a successful suppress DELETES the matched entry so
-//     it can't accidentally suppress a genuine third occurrence of the
-//     same body later.
-//   • Task-notification enqueues skip upstream at the parser (Task 1
-//     guard) and thus never reach this seam; even if they did, the
-//     rawObj.type === "queue-operation" gate here plus a defense-in-depth
-//     check on the parsed content would prevent them from populating the
-//     Map. Patch #66's separate task-notification handler in onLine
-//     stays entirely intact.
-//
-// The seam is a pure function so tests can drive it without spinning up
-// the tail watcher or a WS server. Production onLine calls it BEFORE
-// `ws.send(JSON.stringify(frame))` for kind:"message" frames on user
-// role; when `suppress: true` the frame is dropped silently.
+// A message sent while the agent is busy is written twice: as a
+// `queue-operation` enqueue when it is queued, and again (an attachment
+// `queued_command` mid-turn, or a plain user turn after it) where the agent
+// picks it up. The tail sends both; the conversation pairs them by pairKey
+// and shows the message at the pickup. Conversation search still counts it
+// once through the dedup helper re-exported below.
 // ─────────────────────────────────────────────────────────────────────────────
+
+/** Cap on distinct queued messages awaiting pickup on one connection. */
+const AWAITING_PICKUP_CAP = 200;
 
 export {
   __QUEUE_DEDUP_TTL_MS,
@@ -4825,24 +4810,10 @@ wss.on("connection", async (ws: WebSocket, req) => {
   let backgroundedShellsLastSerialized = "[]";
   const taskIdToToolUseId = new Map<string, string>();
   const pendingStops = new Map<string, string>();
-  // Phase 50 Plan 01 Task 2 — per-session queue-enqueue dedup. Populated
-  // when the parser (Task 1) surfaces a normal-content queue-operation
-  // enqueue entry as kind:"message"; consumed when the same content
-  // reappears as a normal type:"user" turn (harness dequeue → normal
-  // user-turn write path, up to ~2 MINUTES later per 50-CONTEXT.md §
-  // Empirical evidence).
-  //
-  // D-11 revised: KEY = contentHash ONLY (sha256(content).slice(0,32));
-  // dropped the ±2-second-bucket sketch after empirical evidence showed
-  // enqueue→dequeue can span ~2 minutes (see 50-CONTEXT.md § Empirical
-  // evidence). Per-session scope via closure; wall-clock TTL via the
-  // number value.
-  //
-  // See __applyQueueDedupForTests (~L1560) for the dedup logic + hash
-  // derivation contract. Lifetime is the tail-watcher closure — the Map
-  // is destroyed on WS disconnect / pane teardown along with every
-  // other per-connection state slot in this scope.
-  const queueEnqueueDedup = new Map<string, number>();
+  // Queued messages not yet picked up, by pair key → how many are waiting
+  // (identical messages pair in the order sent). Per connection; the tail
+  // replays the file from line 1, so it is rebuilt on every reconnect.
+  const awaitingPickup = new Map<string, number>();
   // Phase 50 Plan 02 D-15 cleanup — per-connection tracking of every mqid
   // armed via armPvSendWatchdog on this WS. Iterated on ws.on("close") to
   // fire clearPvSendWatchdog for each pending mqid — prevents orphan
@@ -5202,112 +5173,50 @@ wss.on("connection", async (ws: WebSocket, req) => {
     // are tempted to add a new per-kind case, extend the shared helper
     // instead — do NOT reintroduce a switch here.
     const frame = reshapeParsedLineToWireFrame(parsed, line, lineNum);
-    // Phase 50 Plan 01 Task 2: per-session queue-enqueue dedup applied
-    // BEFORE ws.send. Suppresses the dequeue-time normal-user-turn
-    // duplicate emission when the same content was already emitted
-    // from an enqueue entry within the 10-minute TTL window. Requires a
-    // fresh JSON.parse of the raw line so we can inspect rawObj.type +
-    // rawObj.operation without re-widening reshapeParsedLineToWireFrame's
-    // contract. Cost is one small JSON.parse per line on kind:"message"
-    // frames only — negligible on live tail volumes and consistent with
-    // the existing parallel-scan pattern above.
+    // A message sent to a busy agent is written twice: when it is queued and
+    // where the agent picks it up. Both copies go out; the conversation pairs
+    // them by pairKey and shows the message at the pickup. The pickup is
+    // marked so the send bookkeeping (the watchdog below, pending bubbles in
+    // the view) doesn't take it for a fresh send.
     if (frame !== null) {
-      let suppress = false;
-      if (
-        (frame.type === "message" || frame.type === "image") &&
-        frame.role === "user"
-      ) {
-        try {
-          const rawObj = JSON.parse(line) as Record<string, unknown>;
-          const result = __applyQueueDedupForTests({
-            parsedFrame: parsed,
-            rawObj,
-            dedupMap: queueEnqueueDedup,
-            now: Date.now(),
-          });
-          suppress = result.suppress;
-          // Phase 62 Wave 2 (D-62-01, D-62-04) — [dedup] instrumentation.
-          // Emits one line per __applyQueueDedupForTests call outcome so
-          // the next dormant-send repro from user produces log evidence
-          // identifying which frame pair (if any) is bypassing dedup.
-          //
-          // W-1 note (documented in 62-02-SUMMARY.md): the helper's return
-          // shape was NOT extended with `contentHash: string`. We use the
-          // literal "<no-hash>" sentinel in the log line. The
-          // rawType/operation/action/mapSize triple is enough to correlate
-          // frames across log lines, and skipping the extension keeps
-          // __applyQueueDedupForTests's return-type contract untouched
-          // (D-62-01 — no changes to the dedup helper's internals).
-          //
-          // dedupAction derivation mirrors the helper's internal branches:
-          //  - suppress===true  → "suppress" (lookup branch found a hit)
-          //  - queue-op enqueue → "populate" (helper inserted into Map)
-          //  - anything else    → "passthrough" (user-turn miss, or other
-          //    rawType out of scope for dedup)
-          const dedupAction: "populate" | "suppress" | "passthrough" =
-            result.suppress
-              ? "suppress"
-              : (typeof rawObj.type === "string" && rawObj.type === "queue-operation" &&
-                 typeof rawObj.operation === "string" && rawObj.operation === "enqueue")
-                ? "populate"
-                : "passthrough";
-          const dedupRawType = typeof rawObj.type === "string" ? rawObj.type : "<no-type>";
-          const dedupOperation = typeof rawObj.operation === "string" ? rawObj.operation : "<no-op>";
+      if (frame.type === "message" || frame.type === "image") {
+        markQueuePickup(frame, awaitingPickup, AWAITING_PICKUP_CAP);
+      }
+      try {
+        ws.send(JSON.stringify(frame));
+        // Phase 62 Wave 2 (D-62-01, D-62-04) — [frame-emit] instrumentation.
+        // Emits one line per user-role ws.send, keeping log volume bounded
+        // to the frames the diagnostic actually cares about. Placement AFTER
+        // ws.send but INSIDE the try means the log fires only when ws.send did not
+        // throw; if ws.send throws, the catch drops silently as today.
+        if (frame.type === "message" && frame.role === "user") {
+          const previewSource = typeof frame.content === "string" ? frame.content : String(frame.content ?? "");
+          const contentPreview = previewSource.slice(0, 50).replace(/[\r\n]+/g, " ");
           sshLogger.info(
-            `[dedup] tail=${tailInstanceId} sessionId=${sessionIdFromFile ?? "<no-session>"} contentHash=<no-hash> rawType=${dedupRawType} operation=${dedupOperation} action=${dedupAction} mapSize=${queueEnqueueDedup.size}`,
+            `[frame-emit] tail=${tailInstanceId} eventId=${frame.eventId ?? "<no-id>"} role=${frame.role} queued=${frame.queued === true} pickup=${frame.pickup === true} contentLen=${previewSource.length} contentPreview=${contentPreview}`,
             {
-              operation: "claude_session_dedup_gate",
+              operation: "claude_session_frame_emit",
               tailInstanceId,
-              sessionId: sessionIdFromFile,
-              contentHash: "<no-hash>",
-              rawType: dedupRawType,
-              dedupOperation,
-              action: dedupAction,
-              mapSize: queueEnqueueDedup.size,
+              eventId: frame.eventId ?? null,
+              role: frame.role,
+              contentLen: previewSource.length,
+              contentPreview,
             },
           );
-        } catch {
-          /* malformed line — already surfaced by parseSessionLine as kind:"malformed"
-             which is never a message frame, so we shouldn't hit this path. */
         }
+      } catch {
+        /* ws may be mid-close; drop */
       }
-      if (!suppress) {
-        try {
-          ws.send(JSON.stringify(frame));
-          // Phase 62 Wave 2 (D-62-01, D-62-04) — [frame-emit] instrumentation.
-          // Emits one line per user-role ws.send passthrough (dedup did not
-          // suppress). Inner guard mirrors the dedup gate above at :3951 —
-          // non-user-role frames pass ws.send without dedup logic AND
-          // without this log, keeping log volume bounded to the frames the
-          // diagnostic actually cares about. Placement AFTER ws.send but
-          // INSIDE the try means the log fires only when ws.send did not
-          // throw; if ws.send throws, the catch drops silently as today.
-          if (frame.type === "message" && frame.role === "user") {
-            const previewSource = typeof frame.content === "string" ? frame.content : String(frame.content ?? "");
-            const contentPreview = previewSource.slice(0, 50).replace(/[\r\n]+/g, " ");
-            sshLogger.info(
-              `[frame-emit] tail=${tailInstanceId} eventId=${frame.eventId ?? "<no-id>"} role=${frame.role} contentLen=${previewSource.length} contentPreview=${contentPreview}`,
-              {
-                operation: "claude_session_frame_emit",
-                tailInstanceId,
-                eventId: frame.eventId ?? null,
-                role: frame.role,
-                contentLen: previewSource.length,
-                contentPreview,
-              },
-            );
-          }
-        } catch {
-          /* ws may be mid-close; drop */
-        }
-        // Phase 50 Plan 02 Task 2 — notify any pending pv-send-watchdog that
-        // the matching parser signal has arrived. Fires for BOTH the direct-
-        // user-turn path AND the queue-operation-enqueue path (Plan 50-01 T1).
-        // quick-260908-bqx — order-based (FIFO) match, same semantic as
-        // PrettyView.tsx:1961-1979: CC processes input serially, JSONL is
-        // written in order, WS preserves order — SEND ORDER is the signal.
-        // The extracted seam `__applyOnLineNotifyForTests` owns the guard +
-        // single notifyMatched(sessionId) call (FIFO head-pop).
+      // Phase 50 Plan 02 Task 2 — notify any pending pv-send-watchdog that
+      // the matching parser signal has arrived. Fires for BOTH the direct-
+      // user-turn path AND the queue-operation-enqueue path (Plan 50-01 T1),
+      // never for a pickup (its send was already matched when it queued).
+      // quick-260908-bqx — order-based (FIFO) match, same semantic as
+      // PrettyView.tsx:1961-1979: CC processes input serially, JSONL is
+      // written in order, WS preserves order — SEND ORDER is the signal.
+      // The extracted seam `__applyOnLineNotifyForTests` owns the guard +
+      // single notifyMatched(sessionId) call (FIFO head-pop).
+      if (!("pickup" in frame && frame.pickup)) {
         __applyOnLineNotifyForTests({
           frame,
           sessionIdFromFile,
@@ -5638,7 +5547,7 @@ wss.on("connection", async (ws: WebSocket, req) => {
     }
     // Fix #2 (post-Phase-50 code review): clear session-scoped state that
     // previously survived a session-file change and could leak OLD-session behavior:
-    //   • queueEnqueueDedup Map (stale hashes suppress fresh frames)
+    //   • awaitingPickup Map (stale entries mark fresh messages as pickups)
     //   • pv-send-watchdog `pending` for the OLD sessionId (a mid-arm
     //     watchdog whose full-resend fires post-change would retype OLD
     //     body into NEW composebox — shape-invariant violation)
@@ -5651,7 +5560,7 @@ wss.on("connection", async (ws: WebSocket, req) => {
     if (oldSessionIdFromFile !== null) {
       applyTransitionToActiveNewCleanup({
         oldSessionId: oldSessionIdFromFile,
-        queueEnqueueDedup,
+        awaitingPickup,
         pendingMqidsForThisConnection,
       });
     }

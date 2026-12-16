@@ -581,7 +581,7 @@ describe("Phase 50 optimistic bubbles — integration (D-22 scenarios a-g)", () 
     // Regression: transitionToActiveNew (session-file change) previously reset
     // buffered per-session state (harnessTasks, backgroundedAgents, plan
     // pending, tail-state, etc.) but did NOT clear:
-    //   • queueEnqueueDedup Map    (stale hashes suppress fresh-session frames)
+    //   • awaitingPickup Map    (stale hashes suppress fresh-session frames)
     //   • pv-send-watchdog pending (armed against OLD sessionId — full-resend
     //                               retypes OLD body into NEW composebox)
     //   • pendingMqidsForThisConnection Set (stale mqid bookkeeping)
@@ -593,7 +593,7 @@ describe("Phase 50 optimistic bubbles — integration (D-22 scenarios a-g)", () 
     //
     // This scenario:
     //   1. Fires split-send under OLD sessionId ("sess-OLD") → watchdog armed.
-    //   2. Populates queueEnqueueDedup with an OLD-session hash + adds mqid
+    //   2. Populates awaitingPickup with an OLD-session hash + adds mqid
     //      to a mock pendingMqidsForThisConnection Set.
     //   3. Simulates transitionToActiveNew via the extracted cleanup helper
     //      __applyTransitionToActiveNewCleanupForTests(oldSessionId, ...).
@@ -602,15 +602,15 @@ describe("Phase 50 optimistic bubbles — integration (D-22 scenarios a-g)", () 
     //      • NO retry Enter fired (would be a 3rd exec call).
     //      • NO full-resend body C-u/-l/Enter (would be 3 more exec calls).
     //      • NO paste_send_failed frame.
-    //      • queueEnqueueDedup.size === 0 (cleared).
+    //      • awaitingPickup.size === 0 (cleared).
     //      • pendingMqidsForThisConnection.size === 0 (mqid removed).
     const OLD_SESSION_ID = "sess-OLD";
     const exec = vi.fn().mockResolvedValue("");
     const wsSend = vi.fn();
 
     // Per-connection state mirrors — same shapes as production
-    // (~L2419 queueEnqueueDedup, ~L2426 pendingMqidsForThisConnection).
-    const queueEnqueueDedup = new Map<string, number>();
+    // (~L2419 awaitingPickup, ~L2426 pendingMqidsForThisConnection).
+    const awaitingPickup = new Map<string, number>();
     const pendingMqidsForThisConnection = new Set<string>();
     const trackMqid = (mqid: string) =>
       pendingMqidsForThisConnection.add(mqid);
@@ -637,12 +637,12 @@ describe("Phase 50 optimistic bubbles — integration (D-22 scenarios a-g)", () 
     expect(exec).toHaveBeenCalledTimes(2);
     expect(pendingMqidsForThisConnection.has("m1")).toBe(true);
 
-    // 2. Populate queueEnqueueDedup with an OLD-session hash to prove the
+    // 2. Populate awaitingPickup with an OLD-session hash to prove the
     //    session-change cleanup wipes it. Real production sets these hashes via
     //    __applyQueueDedupForTests when an enqueue frame parses; we insert
     //    directly to keep the test focused on the cleanup step under test.
-    queueEnqueueDedup.set(computeContentHash("secret-old-body"), Date.now());
-    expect(queueEnqueueDedup.size).toBe(1);
+    awaitingPickup.set(computeContentHash("secret-old-body"), Date.now());
+    expect(awaitingPickup.size).toBe(1);
 
     // 3. Simulate transitionToActiveNew mid-arm (before any signal arrives).
     //    Fires ~1s after the split-send — well before the 2500ms retry
@@ -653,12 +653,12 @@ describe("Phase 50 optimistic bubbles — integration (D-22 scenarios a-g)", () 
     const execCallCountAtChange = exec.mock.calls.length;
     __applyTransitionToActiveNewCleanupForTests({
       oldSessionId: OLD_SESSION_ID,
-      queueEnqueueDedup,
+      awaitingPickup,
       pendingMqidsForThisConnection,
     });
 
     // Cleanup immediate assertions:
-    expect(queueEnqueueDedup.size).toBe(0);
+    expect(awaitingPickup.size).toBe(0);
     expect(pendingMqidsForThisConnection.size).toBe(0);
 
     // 4. Advance 30s — well past every watchdog stage.

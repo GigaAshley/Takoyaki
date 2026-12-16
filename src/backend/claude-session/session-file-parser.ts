@@ -131,6 +131,8 @@ export type ConversationalMessage = {
   interrupted?: true;
   /** Assistant message that ends its turn (`stop_reason: "end_turn"`). */
   turnEnd?: true;
+  /** Written when the message was queued for a busy agent, not yet read. */
+  queued?: true;
 };
 
 export type ImageBlock = {
@@ -210,6 +212,8 @@ export type RelayInboundMessage = {
   raw: string;
   eventId: string;
   ts: number;
+  /** Written when the message was queued for a busy agent, not yet read. */
+  queued?: true;
 };
 
 // A condense (compaction) as the chat shows it: one divider holding the
@@ -1356,6 +1360,7 @@ export function parseSessionLine(line: string, sessionId?: string): ParsedLine {
         raw: inbound.raw,
         eventId: eventIdI,
         ts: tsI,
+        ...(type === "queue-operation" ? { queued: true as const } : {}),
       };
     }
   }
@@ -1511,6 +1516,7 @@ export function parseSessionLine(line: string, sessionId?: string): ParsedLine {
         content: qopContent,
         eventId,
         ts,
+        queued: true,
       };
     }
   }
