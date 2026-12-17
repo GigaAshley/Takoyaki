@@ -117,14 +117,15 @@ import {
 } from "@/state/identities-store";
 import { PrettyView } from "./PrettyView";
 // publishFleetStatusSessionState seeds the working-store's condensing axis
-// for Test H (the memory pie's "Compacting…").
+// for Test H (the working orb's "Compacting…").
 import {
   publishFleetStatusSessionState,
   __resetForTest as resetWorkingStore,
 } from "@/state/session-working-store";
 
-// The agent memory pie lives in the task pill, which only renders for a
-// session whose identity is in the identities store. Make one resolve for
+// The agent memory reading lives in the agent window (opened from the task
+// pill), which only renders for a session whose identity is in the
+// identities store. Make one resolve for
 // (hostId, tmuxSession); returns the cleanup that puts the defaults back.
 // The afterEach below also runs it, so a failed assertion can't leak the
 // identity into the next test.
@@ -134,37 +135,43 @@ afterEach(() => {
 });
 function withPillIdentity(hostId: number, tmuxSession: string): () => void {
   vi.mocked(sessionMatchKey).mockImplementation((n) => (n ? n.toLowerCase() : null));
-  __seedIdentitiesLoadedFalseForTest([
-    {
-      identityKey: tmuxSession.toLowerCase(),
-      hostId,
-      displayName: "Pill",
-      title: null,
-      colorHue: 200,
-      voice: null,
-      role: null,
-      avatarMime: "image/png",
-      avatarUrl: "/identities/pill/avatar",
-      avatarEtag: "etag",
-      coordinator: false,
-      task: null,
-      project: null,
-    },
-  ]);
+  const identity = {
+    identityKey: tmuxSession.toLowerCase(),
+    hostId,
+    displayName: "Pill",
+    title: null,
+    colorHue: 200,
+    voice: null,
+    role: null,
+    avatarMime: "image/png",
+    avatarUrl: "/identities/pill/avatar",
+    avatarEtag: "etag",
+    coordinator: false,
+    task: null,
+    project: null,
+  };
+  __seedIdentitiesLoadedFalseForTest([identity]);
+  vi.mocked(useSessionIdentity).mockReturnValue({ identity, identityHue: 200 });
   let restored = false;
   const restore = () => {
     if (restored) return;
     restored = true;
     vi.mocked(sessionMatchKey).mockImplementation(() => null);
+    vi.mocked(useSessionIdentity).mockReturnValue({ identity: null, identityHue: null });
     __resetIdentitiesStoreForTest();
   };
   pillRestores.push(restore);
   return restore;
 }
 
-// The pie inside the task pill.
-function pillGauge(container: HTMLElement, extra = ""): HTMLElement | null {
-  return container.querySelector(`[data-testid="pv-task-pill"] [data-testid="memory-gauge"]${extra}`);
+// The agent window's Memory button — opens the window from the task pill
+// first if it isn't open yet.
+function windowGauge(container: HTMLElement, extra = ""): HTMLElement | null {
+  if (!document.querySelector('[data-testid="memory-gauge"]')) {
+    const pill = container.querySelector('[data-testid="pv-task-pill"]') as HTMLElement | null;
+    if (pill) act(() => fireEvent.click(pill));
+  }
+  return document.querySelector(`[data-testid="memory-gauge"]${extra}`);
 }
 
 // ── Patch #148 test helpers ────────────────────────────────────────────────
@@ -1147,10 +1154,10 @@ describe("PrettyView — Fix B: session_holding_cleared self-clear (quick 260730
 
     // Overlay gone:
     expect(container.querySelector('[role="status"]')).toBeNull();
-    // contextPct value is surfaced via data-pct on the task pill's memory
-    // pie (MemoryGauge renders data-pct={pct}). Fleet-status is
+    // contextPct value is surfaced via data-pct on the agent window's Memory
+    // button (MemoryGauge renders data-pct={pct}). Fleet-status is
     // authoritative; session_holding_cleared does not clear the reading.
-    expect(pillGauge(container, '[data-pct="42"]')).toBeTruthy();
+    expect(windowGauge(container, '[data-pct="42"]')).toBeTruthy();
 
     __resetSessionContextPctForTests();
     restorePill();
@@ -1593,7 +1600,7 @@ describe("quick 260808-ho2 loading overlay integration", () => {
     expect(container.querySelector(LOADING_SELECTOR)).toBeNull();
   });
 
-  it("Test H: working-store condensing:true → the task pill's memory pie reads Compacting…; no overlay, composer stays usable", async () => {
+  it("Test H: working-store condensing:true → the working orb says Compacting…, the task pill stays clean; no overlay, composer stays usable", async () => {
     const restorePill = withPillIdentity(1, "s1");
     const { container } = render(
       <PrettyView hostId={1} tmuxSession="s1" onSend={vi.fn(() => true)} isVisible={true} />,
@@ -1610,8 +1617,8 @@ describe("quick 260808-ho2 loading overlay integration", () => {
     });
     fireWsFrame(ws, { type: 'pane_state', state: 'active' });
 
-    const gauge = () => pillGauge(container) as HTMLElement;
-    expect(gauge().getAttribute("data-condensing")).toBeNull();
+    const pill = () => container.querySelector('[data-testid="pv-task-pill"]') as HTMLElement;
+    expect(pill()).not.toBeNull();
 
     // The backend-authoritative condensing axis (fleet-status → working-store),
     // keyed `${hostId}:${tmuxSession}`.
@@ -1631,8 +1638,9 @@ describe("quick 260808-ho2 loading overlay integration", () => {
       });
     });
 
-    expect(gauge().getAttribute("data-condensing")).toBe("true");
-    expect(gauge().textContent).toContain("Compacting…");
+    // No pie, no marker: the pill says nothing about the compaction.
+    expect(pill().querySelector('[data-testid="memory-gauge"]')).toBeNull();
+    expect(pill().textContent).not.toContain("Compacting");
     // The working orb shows for the compaction: plain (nothing to stop) with
     // the fixed line. Nothing covers the conversation and nothing is disabled.
     const wip = container.querySelector('[data-testid="pv-wip"]') as HTMLElement;
@@ -1645,7 +1653,7 @@ describe("quick 260808-ho2 loading overlay integration", () => {
     // The main button (thumbs-up, or Send if a draft is in the box) stays live.
     expect((container.querySelector('[data-testid="compose-row"] button[data-main="true"]') as HTMLButtonElement).disabled).toBe(false);
 
-    // Condense finished → the pie returns to its reading.
+    // Condense finished.
     await act(async () => {
       publishFleetStatusSessionState("1", {
         hostId: "1",
@@ -1661,7 +1669,6 @@ describe("quick 260808-ho2 loading overlay integration", () => {
         condensing: false,
       });
     });
-    expect(gauge().getAttribute("data-condensing")).toBeNull();
     // The orb holds on past the compaction's end, waiting for the agent's
     // follow-up turn to light it…
     expect(container.querySelector('[data-testid="pv-wip"]')).not.toBeNull();
@@ -2094,7 +2101,7 @@ describe("PrettyView — Phase 90 Wave 0 mechanical D-03 waiver regression", () 
     vi.stubGlobal('ResizeObserver', resizeObserverStub);
   });
 
-  it("Test 5: the task pill's memory pie shows the current fleet-status value at mount (mount-time swap correctness)", async () => {
+  it("Test 5: the agent window's Memory button shows the current fleet-status value at mount (mount-time swap correctness)", async () => {
     const { __setSessionContextPctForTests, __resetSessionContextPctForTests } =
       await import("@/api/fleet-status-client");
     __resetSessionContextPctForTests();
@@ -2117,10 +2124,10 @@ describe("PrettyView — Phase 90 Wave 0 mechanical D-03 waiver regression", () 
       );
     });
 
-    // The memory pie lives in the task pill with data-pct={contextPct},
+    // The agent window's Memory button carries data-pct={contextPct},
     // sourced from the fleet-status hook — 42 without any WS `context_pct`
     // frame having been sent.
-    expect(pillGauge(container, '[data-pct="42"]')).toBeTruthy();
+    expect(windowGauge(container, '[data-pct="42"]')).toBeTruthy();
 
     __resetSessionContextPctForTests();
     restorePill();
@@ -2147,14 +2154,14 @@ describe("PrettyView — Phase 90 Wave 0 mechanical D-03 waiver regression", () 
       );
     });
 
-    expect(pillGauge(container, '[data-pct="20"]')).toBeTruthy();
+    expect(windowGauge(container, '[data-pct="20"]')).toBeTruthy();
 
     // Publish a new value; meter re-renders.
     act(() => {
       __setSessionContextPctForTests("7", "swap-reactive", 65);
     });
-    expect(pillGauge(container, '[data-pct="65"]')).toBeTruthy();
-    expect(pillGauge(container, '[data-pct="20"]')).toBeNull();
+    expect(windowGauge(container, '[data-pct="65"]')).toBeTruthy();
+    expect(windowGauge(container, '[data-pct="20"]')).toBeNull();
 
     __resetSessionContextPctForTests();
     restorePill();
@@ -2181,7 +2188,7 @@ describe("PrettyView — Phase 90 Wave 0 mechanical D-03 waiver regression", () 
       );
     });
 
-    expect(pillGauge(container, '[data-pct="55"]')).toBeTruthy();
+    expect(windowGauge(container, '[data-pct="55"]')).toBeTruthy();
 
     // Fire a `context_pct` WS frame — the handler is a no-op post-swap. This
     // MUST NOT throw, MUST NOT crash the component, and MUST NOT overwrite
@@ -2198,8 +2205,8 @@ describe("PrettyView — Phase 90 Wave 0 mechanical D-03 waiver regression", () 
     }).not.toThrow();
 
     // Meter STILL reads 55 (fleet-status is authoritative — 99 does NOT win).
-    expect(pillGauge(container, '[data-pct="55"]')).toBeTruthy();
-    expect(pillGauge(container, '[data-pct="99"]')).toBeNull();
+    expect(windowGauge(container, '[data-pct="55"]')).toBeTruthy();
+    expect(windowGauge(container, '[data-pct="99"]')).toBeNull();
 
     __resetSessionContextPctForTests();
     restorePill();

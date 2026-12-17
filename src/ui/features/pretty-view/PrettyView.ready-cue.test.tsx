@@ -26,9 +26,9 @@
  *
  * WS + session-working-store mock scaffolding lifted from
  * PrettyView.plain-dom.test.tsx (the canonical minimal-mount recipe).
- * `useSessionIsWorking` is mocked directly (following AgentBadgeWithMeter.test.tsx)
- * so we can drive its return value between renders without publishing wire
- * frames — the fire-effect's edge-detection is exactly the surface under test.
+ * `useSessionIsWorking` is mocked directly so we can drive its return value
+ * between renders without publishing wire frames — the fire-effect's
+ * edge-detection is exactly the surface under test.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -67,8 +67,7 @@ vi.mock("@/state/ready-cue-latch-store", () => ({
 }));
 
 // useSessionIsWorking — the D-23 edge signal. Mocked as a factory so we can
-// drive its returned value between rerenders. Pattern mirrors
-// AgentBadgeWithMeter.test.tsx :28-90.
+// drive its returned value between rerenders.
 // Typed as (key: string | null) => boolean so callers pass the key. Test
 // bodies drive returned values via `.mockReturnValue(...)` between rerenders.
 const useSessionIsWorkingMock = vi.fn(

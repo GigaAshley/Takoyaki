@@ -25,13 +25,12 @@
 // ## Per-role rendering (D-02)
 //
 // - HUMAN: a person badge (RoomPersonBadge) — the same pill as an agent's,
-//   with the person's own picture or initial on a neutral ring. NO meter
-//   appendage. A member that can't be drawn as an agent gets one too.
+//   with the person's own picture or initial on a neutral ring. A member
+//   that can't be drawn as an agent gets one too.
 // - TIGHT ROW: when the badges don't fit across the pane, every badge drops
 //   its name (pictures only); hover / press-and-hold shows the name.
-// - AGENT (D-02/D-08): AgentBadgeWithMeter (Task 1 port) — plain badge
-//   PLUS the memory pie. It reads via Wave 0 useSessionContextPct; its
-//   Compact conversation request is INTERNAL to AgentBadgeWithMeter.
+// - AGENT: a plain IdentityBadge. How full its memory is, and Compact
+//   conversation, live in the agent's own window, not in the room.
 //
 // ## Loading vs. empty discrimination (Warning 2)
 //
@@ -49,17 +48,14 @@
 //
 // ## D-18 discipline
 //
-// Badge-click in relay case is a no-op — human cells render bare
-// IdentityBadge with no onClick prop; agent cells render
-// AgentBadgeWithMeter whose badge is inert (the memory pie is separately
-// clickable). No IdentityModal, no navigation.
+// Badge-click in relay case is a no-op — every cell renders a badge with no
+// onClick prop. No IdentityModal, no navigation.
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { IdentityBadge } from "@/features/terminal/IdentityBadge";
 import { useIdentities } from "@/state/identities-store";
 import { resolveMxidToIdentity } from "@/features/pretty-view/relay-mxid-resolve";
-import { AgentBadgeWithMeter } from "./AgentBadgeWithMeter";
 import { RoomPersonBadge, personAvatarUrl } from "./RoomPersonBadge";
 import { HOLD_MS, MOVE_SLOP, isCoarsePointer } from "@/features/pretty-conversations/row-touch-gestures";
 // Phase 93 Slice 4 (D-04): types re-homed to pretty-view/sources/ as part
@@ -83,13 +79,6 @@ export interface MultiBadgeAnchorProps {
    * not themselves).
    */
   viewingUserMxid: string;
-  /**
-   * fleet-derived identityKey → hostId mapping (from
-   * `buildIdentityHostsFromFleet`). Agent cells look up their host via this
-   * map. Agents without a mapping render as a bare badge with a structured
-   * warn — graceful degradation.
-   */
-  fleetIdentityHosts: Record<string, number>;
   /**
    * `false` = WS still connecting, participants list not yet authoritative
    * — renders the loading placeholder. `true` = participants list is
@@ -275,22 +264,16 @@ function ParticipantCell({
 }
 
 /**
- * A single agent's badge cell. Renders AgentBadgeWithMeter (Task 1 port —
- * plain badge + memory pie). Graceful degradation on
- * missing host mapping: renders the plain badge without appendage and
- * emits a structured warn.
+ * A single agent's badge cell: its plain badge (how full its memory is lives
+ * in its own agent window, not here).
  */
 function AgentBadgeCell({
   agent,
-  fleetIdentityHosts,
-  tabId,
   relayRoomId,
   relayRoomTitle,
   tight,
 }: {
   agent: AgentParticipant;
-  fleetIdentityHosts: Record<string, number>;
-  tabId?: string;
   relayRoomId?: string;
   relayRoomTitle?: string | null;
   tight: boolean;
@@ -298,7 +281,6 @@ function AgentBadgeCell({
   const { byKey } = useIdentities();
   const known = resolveMxidToIdentity(agent.mxid, byKey).identity ?? byKey.get(agent.identityKey.toLowerCase()) ?? null;
   const identityKey = agent.identityKey;
-  const hostId = fleetIdentityHosts[identityKey];
   const dragDescriptor =
     typeof relayRoomId === "string" && relayRoomId.length > 0
       ? {
@@ -308,20 +290,6 @@ function AgentBadgeCell({
           relayRoomTitle: relayRoomTitle ?? null,
         }
       : undefined;
-  // Phase 97 code-review Fix 2: log the no-host-mapping condition from a
-  // useEffect gated on primitives so a re-render of the parent (e.g., a
-  // participants frame update or any upstream state change) does NOT re-fire
-  // the same warning. Same anti-pattern the Slice-6 pass fixed elsewhere —
-  // any log inside a render body is proportional to render count. Fires on
-  // transition into (or through) the no-mapping state; stays quiet otherwise.
-  useEffect(() => {
-    if (hostId !== undefined) return;
-    // eslint-disable-next-line no-console
-    console.warn({
-      operation: "agent_badge_no_host_mapping",
-      identityKey,
-    });
-  }, [identityKey, hostId]);
   const name = known?.displayName ?? identityKey;
   if (known === null) {
     // A member the app can't draw as an agent (not one of this user's
@@ -331,22 +299,7 @@ function AgentBadgeCell({
         <RoomPersonBadge
           name={name}
           avatarUrl={null}
-          tabId={tabId}
           dragKey={identityKey}
-          dragDescriptor={dragDescriptor}
-        />
-      </ParticipantCell>
-    );
-  }
-  if (hostId === undefined) {
-    // Defensive edge case — agent identity known but no live fleet mapping.
-    // Graceful degradation: render the plain badge without appendage. The
-    // structured warn above fires from a useEffect so re-renders don't spam.
-    return (
-      <ParticipantCell role="agent" mxid={agent.mxid} name={name} tight={tight}>
-        <IdentityBadge
-          identityKey={identityKey}
-          tabId={tabId}
           dragDescriptor={dragDescriptor}
         />
       </ParticipantCell>
@@ -354,17 +307,7 @@ function AgentBadgeCell({
   }
   return (
     <ParticipantCell role="agent" mxid={agent.mxid} name={name} tight={tight}>
-      <AgentBadgeWithMeter
-        identityKey={identityKey}
-        mxid={agent.mxid}
-        hostId={hostId}
-        // One-identity-one-tmux-session convention: the identityKey IS the
-        // tmux session name (lowercased) that the fleet publishes.
-        tmuxSessionName={identityKey}
-        tabId={tabId}
-        relayRoomId={relayRoomId}
-        relayRoomTitle={relayRoomTitle}
-      />
+      <IdentityBadge identityKey={identityKey} dragDescriptor={dragDescriptor} />
     </ParticipantCell>
   );
 }
@@ -397,17 +340,10 @@ const ROW_PILL_GAP_PX = 8;
 const ROW_BELOW_LEFT_PX = 16;
 const ROW_BELOW_GAP_PX = 6;
 
-// Phase 97 Finding 4/5 UAT follow-up (2026-09-10): the participant cell
-// wrappers were `h-[N] w-[220px]` with `IdentityBadge` absolute-positioned
-// to `top-4 right-5` inside them — badge only occupied ~140px on the right
-// of a 220px cell, leaving ~60px of empty space per cell to its left
-// (F-4 perceived-gap root cause) AND the meter drawer (centered in the
-// 220px cell via items-center in AgentBadgeWithMeter) sat ~20px LEFT of
-// the badge's center (F-5 "meter up and to the left" root cause).
-// Fix: shrink cell to content (drop fixed w/h) + un-absolute the badge
-// inside the cell (arbitrary variants target IdentityBadge's
-// `.pv-identity-breathe` root class, resetting position (relative, so the
-// breathe overlay stays anchored to the badge)/top/right/z-index so the badge participates in its parent's flex-col flow).
+// Cells shrink to their content, and the badge is taken out of absolute
+// positioning inside its cell (the arbitrary variants target IdentityBadge's
+// root, resetting position (relative, so the breathe overlay stays anchored
+// to the badge)/top/right/z-index) so it joins the cell's flex-col flow.
 const CELL_BASE_CLASS =
   "relative shrink-0 flex flex-col items-center " +
   "[&_.pv-identity-badge]:relative [&_.pv-identity-badge]:top-auto " +
@@ -417,7 +353,6 @@ export function MultiBadgeAnchor({
   avoidEl = null,
   participants,
   viewingUserMxid,
-  fleetIdentityHosts,
   isReady,
   className,
   relayRoomId,
@@ -445,13 +380,13 @@ export function MultiBadgeAnchor({
   const fullWidth = useRef(0);
   const { byKey } = useIdentities();
   const memberKey = [...humansOther.map((h) => h.mxid), ...agentsSorted.map((a) => a.mxid)].join("|");
-  // How each badge will draw (an agent's loaded name, whether it has a pie,
-  // a person's name): when any of that changes, the full-size width does too.
+  // How each badge will draw (an agent's loaded name, a person's name): when
+  // any of that changes, the full-size width does too.
   const drawKey = [
     ...humansOther.map((h) => h.displayName),
     ...agentsSorted.map((a) => {
       const known = byKey.get(a.identityKey.toLowerCase());
-      return `${known?.displayName ?? "?"}:${fleetIdentityHosts[a.identityKey] ?? "-"}`;
+      return known?.displayName ?? "?";
     }),
   ].join("|");
   // Below the pill: when the room pill and the badges won't both fit on the
@@ -571,7 +506,6 @@ export function MultiBadgeAnchor({
         <AgentBadgeCell
           key={a.mxid}
           agent={a}
-          fleetIdentityHosts={fleetIdentityHosts}
           relayRoomId={relayRoomId}
           relayRoomTitle={relayRoomTitle}
           tight={tight}

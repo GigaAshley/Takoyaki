@@ -846,8 +846,8 @@ export function __disposeAllClientsForTest(): void {
 //     `useSessionContextPct(hostId, tmuxSession ?? "")`. The WS
 //     `context_pct` handler at L2269 becomes a no-op (backend still emits
 //     for backwards compat; the frontend no longer reads it there).
-//   - AgentBadgeWithMeter (src/ui/features/pretty-view/AgentBadgeWithMeter.tsx per Phase 93): reads the SAME hook so the
-//     same agent viewed on either surface shows identical values.
+//   - use-agent-condense.ts (the agent window's Memory button): reads the
+//     SAME hook so the same agent shows identical values wherever it's read.
 // ---------------------------------------------------------------------------
 
 const contextPctStore = new Map<string, number | null>();

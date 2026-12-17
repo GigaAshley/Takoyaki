@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { takeAgentWindowReopen, type AgentWindowState } from "@/features/archived-view/archived-identity";
 import { ArrowDown } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -68,7 +68,7 @@ import { useRelayRoomUploads } from "./use-relay-room-uploads";
 // Phase 93 Slice 2 (D-01/D-02/D-03): MultiBadgeAnchor extends the badge
 // anchor with the relay-case multi-participant row. Only mounted when
 // `source.kind === "relay"`. Pure render — takes participants +
-// viewingUserMxid + fleetIdentityHosts + isReady as explicit props.
+// viewingUserMxid + isReady as explicit props.
 import { MultiBadgeAnchor } from "./MultiBadgeAnchor";
 import { ChatSurfaceErrorState } from "./ChatSurfaceErrorState";
 import { useViewingUserMxid } from "@/state/viewing-user-store";
@@ -76,12 +76,8 @@ import {
   popIdentityModalOpen,
   pushIdentityModalOpen,
 } from "@/state/identity-modal-open-store";
-import { buildIdentityHostsFromFleet, useIdentities } from "@/state/identities-store";
-import {
-  getFleetSessionsSnapshot,
-  subscribeConversationStore,
-  useRelayRoomSession,
-} from "@/state/conversation-store";
+import { useIdentities } from "@/state/identities-store";
+import { useRelayRoomSession } from "@/state/conversation-store";
 import { RoomPill } from "./RoomPill";
 import type { RelayRoomFace } from "@/api/sessions-api";
 import {
@@ -679,38 +675,6 @@ function guessMimeFromFilename(filename: string): string | null {
   }
 }
 
-// Phase 93 Slice 2 (D-01/D-03): fleet-derived identityKey → hostId mapping
-// for MultiBadgeAnchor's agent cells. Ported from Slice D's standalone
-// identity-badge row (Phase 93 Slice 4 retired the source). Cached on
-// fleet-sessions array identity so successive getSnapshot calls return the
-// SAME object reference when the fleet has not changed — otherwise
-// useSyncExternalStore's Object.is check enters an infinite update loop.
-let fleetIdentityHostsCache: {
-  fleetRef: unknown;
-  map: Record<string, number>;
-} | null = null;
-
-function getFleetIdentityHostsSnapshot(): Record<string, number> {
-  const fleet = getFleetSessionsSnapshot();
-  if (
-    fleetIdentityHostsCache !== null &&
-    fleetIdentityHostsCache.fleetRef === fleet
-  ) {
-    return fleetIdentityHostsCache.map;
-  }
-  const map = buildIdentityHostsFromFleet(fleet);
-  fleetIdentityHostsCache = { fleetRef: fleet, map };
-  return map;
-}
-
-function useFleetIdentityHosts(): Record<string, number> {
-  return useSyncExternalStore(
-    subscribeConversationStore,
-    getFleetIdentityHostsSnapshot,
-    getFleetIdentityHostsSnapshot,
-  );
-}
-
 // How far below its summary a condense's guidance line may sit (on disk it's
 // two lines: the local-command caveat, then the command).
 const CONDENSE_GUIDANCE_MAX_LINES = 6;
@@ -863,7 +827,6 @@ export function PrettyView({
   const roomPillOthersCount =
     relayRoomSession?.roomOthersCount ?? Math.max(roomPillOthers.length, roomPillFaces.length);
   const roomPillMemberNames = useMemo(() => roomPillOthers.map((f) => f.name), [roomPillOthers]);
-  const fleetIdentityHosts = useFleetIdentityHosts();
   const [messages, setMessages] = useState<StreamEvent[]>([]);
   // shape-interrupt-button: eventIds of prompts the transcript shows were
   // cancelled (the agent never received them). Filtered out of everything the
@@ -5106,7 +5069,6 @@ export function PrettyView({
             chatSurfaceAdapter.participants ?? { humans: [], agents: [] }
           }
           viewingUserMxid={viewingUserMxid ?? ""}
-          fleetIdentityHosts={fleetIdentityHosts}
           isReady={chatSurfaceAdapter.isReady}
           relayRoomId={source.kind === "relay" ? source.roomId : undefined}
           relayRoomTitle={source.kind === "relay" ? source.roomTitle : undefined}
@@ -5128,6 +5090,7 @@ export function PrettyView({
           identity={pvIdentity}
           hue={pvHue}
           hostId={hostId}
+          tmuxSession={tmuxSession || null}
           archived={archived ? { archivedRoles: archived.archivedRoles } : undefined}
           // Phase 90 Plan 90-06 (D-04): title-line click handler — swap-not-stack
           // coordination. IdentityModal already fires onOpenChange(false) at the

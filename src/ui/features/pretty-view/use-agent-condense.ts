@@ -1,10 +1,11 @@
-// The task pill's agent memory: the reading for its pie, whether a compaction
-// is under way, and Compact conversation itself. Compact asks first, then posts
-// to /identities/:key/condense with no guidance (nothing typed in the compose
-// box goes along). An accepted request marks the session in the shared
-// compact-request store, so the pie (and the conversation's working orb) read
-// as compacting before the fleet-status poll sees it. A failed request says
-// why in a toast.
+// An agent's memory: the reading for the agent window's Memory button, whether
+// a compaction is under way, and Compact conversation itself (that button's
+// pop-over and the task pill's menu). Compact asks first, then posts to
+// /identities/:key/condense with no guidance (nothing typed in the compose box
+// goes along). An accepted request marks the session in the shared
+// compact-request store, so the pop-over, the menu item and the conversation's
+// working orb read as compacting before the fleet-status poll sees it. A
+// failed request says why in a toast.
 
 import { useCallback, useState } from "react";
 import { toast } from "sonner";

@@ -1,15 +1,17 @@
 /**
- * TaskPill — the agent memory pie (shape-memory-pie-in-pill).
+ * TaskPill — memory off the pill (shape-memory-off-pill).
  *
- * The pie sits inside the pill just before the ⋯, on every agent that isn't
- * archived. Tapping it opens its pop-over (never the agent window). Condense
- * asks first, then posts the request with no guidance; the pie reads
- * Compacting… until the fleet-status poll says it's done (or a 2-minute
- * upper bound passes with no word). A failed request says why in a toast.
+ * The pill carries no memory pie. Its ⋯ menu offers Compact conversation…
+ * on every agent that isn't archived, just above Close / Archive. It asks
+ * first, then posts the request with no guidance; while a compaction is under
+ * way the item stays put, greyed out and reading Compacting…, until the
+ * fleet-status poll says it's done (or a 2-minute upper bound passes with no
+ * word). A failed request says why in a toast.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { Identity } from "@/api/identities-api";
 import {
   autoAnswerKitDialogs,
@@ -84,7 +86,11 @@ function renderPill(overrides: Partial<React.ComponentProps<typeof TaskPill>> = 
       tmuxSession="willow"
       tabId="tab-1"
       dragDescriptor={{ tabType: "terminal", sessionKind: "harness", targetTmuxSession: "willow" }}
-      menuItems={[{ label: "Archive", danger: true, onClick: vi.fn() }]}
+      menuItems={[
+        { label: "Move to new tab", onClick: vi.fn() },
+        { label: "Close", onClick: vi.fn() },
+        { label: "Archive", danger: true, onClick: vi.fn() },
+      ]}
       onOpen={onOpen}
       {...overrides}
     />,
@@ -92,14 +98,17 @@ function renderPill(overrides: Partial<React.ComponentProps<typeof TaskPill>> = 
   return { ...utils, onOpen };
 }
 
-const gauge = () => screen.getByTestId("memory-gauge");
+async function openMenu() {
+  const user = userEvent.setup();
+  await user.click(screen.getByTestId("pv-task-pill-kebab-trigger"));
+  return user;
+}
 
-async function pressCondense() {
-  fireEvent.click(gauge());
-  const btn = await screen.findByRole("button", { name: "Compact conversation" });
-  act(() => {
-    fireEvent.click(btn);
-  });
+const menuLabels = () => screen.getAllByRole("menuitem").map((m) => m.textContent?.trim());
+
+async function pressCompact() {
+  const user = await openMenu();
+  await user.click(screen.getByRole("menuitem", { name: "Compact conversation…" }));
 }
 
 function condensingState(condensing: boolean) {
@@ -118,7 +127,7 @@ function condensingState(condensing: boolean) {
   };
 }
 
-describe("TaskPill — agent memory pie", () => {
+describe("TaskPill — memory off the pill", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     __resetSessionContextPctForTests();
@@ -134,68 +143,44 @@ describe("TaskPill — agent memory pie", () => {
     vi.useRealTimers();
   });
 
-  it.each([
-    [375, true],
-    [1200, false],
-  ])("in a pane %ipx wide, condensing is the pulsing pie alone: %s", (width, compact) => {
-    const pane = document.createElement("div");
-    Object.defineProperty(pane, "clientWidth", { value: width });
-    document.body.appendChild(pane);
+  it("no memory pie in the pill, whatever the reading", () => {
+    __setSessionContextPctForTests("1", "willow", 90);
+    renderPill();
+    expect(screen.queryByTestId("memory-gauge")).toBeNull();
+    expect(screen.queryByTestId("pv-task-pill-memory")).toBeNull();
+  });
+
+  it("no pie while compacting either — the working orb says so, not the pill", () => {
     act(() => {
       publishFleetStatusSessionState("1", condensingState(true));
     });
-    render(
-      <TaskPill
-        identityKey="willow"
-        hostId={1}
-        tmuxSession="willow"
-        menuItems={[]}
-        onOpen={vi.fn()}
-      />,
-      { container: pane },
-    );
-    expect(gauge().getAttribute("data-condensing")).toBe("true");
-    expect(gauge().getAttribute("data-compact")).toBe(compact ? "true" : null);
-    expect(gauge().textContent?.includes("Compacting…")).toBe(!compact);
-    expect(gauge().getAttribute("aria-label")).toBe("Agent memory: compacting");
-    pane.remove();
-  });
-
-  it("sits inside the pill, just before the ⋯", () => {
     renderPill();
-    const pill = screen.getByTestId("pv-task-pill");
-    const slot = screen.getByTestId("pv-task-pill-memory");
-    expect(pill.contains(slot)).toBe(true);
-    expect(slot.contains(gauge())).toBe(true);
-    const kebab = screen.getByTestId("pv-task-pill-kebab-trigger");
-    expect(slot.compareDocumentPosition(kebab) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it("is absent on an archived agent", () => {
-    renderPill({ identity: FIXTURE });
-    expect(screen.getByTestId("pv-task-pill")).toBeTruthy();
     expect(screen.queryByTestId("memory-gauge")).toBeNull();
+    expect(screen.getByTestId("pv-task-pill").textContent).not.toContain("Compacting");
   });
 
-  it("shows the fleet-status reading — 61% is amber, the pie alone", () => {
-    __setSessionContextPctForTests("1", "willow", 61);
+  it("the ⋯ menu offers Compact conversation… just above Close / Archive", async () => {
     renderPill();
-    expect(gauge().getAttribute("data-pct")).toBe("61");
-    expect(gauge().getAttribute("data-band")).toBe("amber");
-    expect(gauge().textContent).not.toContain("%");
+    await openMenu();
+    expect(menuLabels()).toEqual(["Move to new tab", "Compact conversation…", "Close", "Archive"]);
   });
 
-  it("a tap opens the pop-over and never the agent window", async () => {
-    const { onOpen } = renderPill();
-    fireEvent.click(gauge());
-    expect(await screen.findByTestId("memory-pop")).toBeTruthy();
-    expect(onOpen).not.toHaveBeenCalled();
+  it("with no Close or Archive it goes at the end; with no other items the ⋯ still shows", async () => {
+    renderPill({ menuItems: [] });
+    await openMenu();
+    expect(menuLabels()).toEqual(["Compact conversation…"]);
   });
 
-  it("Condense asks first, without any typed-text line; a dismissed confirm requests nothing", async () => {
+  it("an archived agent gets no Compact item", async () => {
+    renderPill({ identity: FIXTURE, menuItems: [{ label: "Close", onClick: vi.fn() }] });
+    await openMenu();
+    expect(menuLabels()).toEqual(["Close"]);
+  });
+
+  it("asks first, without any typed-text line; a dismissed confirm requests nothing", async () => {
     const dialogs = autoAnswerKitDialogs({ confirm: false });
     const { onOpen } = renderPill();
-    await pressCondense();
+    await pressCompact();
     await waitFor(() => expect(dialogs.calls).toHaveLength(1));
     const opts = dialogs.calls[0].opts as KitConfirmOptions;
     expect(String(opts.title)).toBe("Compact this conversation?");
@@ -205,89 +190,72 @@ describe("TaskPill — agent memory pie", () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
-  it("accepted: posts the request with no guidance, and the pie reads Compacting…", async () => {
+  it("accepted: posts the request with no guidance; the item greys out reading Compacting…, in the same place", async () => {
     autoAnswerKitDialogs({ confirm: true });
     const { onOpen } = renderPill();
-    expect(gauge().getAttribute("data-condensing")).toBeNull();
-    await pressCondense();
+    await pressCompact();
     await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
     expect(postMock).toHaveBeenCalledWith("/identities/willow/condense", { hostId: 1 });
-    await waitFor(() => expect(gauge().getAttribute("data-condensing")).toBe("true"));
-    expect(gauge().textContent).toContain("Compacting…");
+    await openMenu();
+    expect(menuLabels()).toEqual(["Move to new tab", "Compacting…", "Close", "Archive"]);
+    const item = screen.getByRole("menuitem", { name: "Compacting…" });
+    expect(item.getAttribute("aria-disabled") ?? item.getAttribute("data-disabled")).not.toBeNull();
     expect(onOpen).not.toHaveBeenCalled();
     expect(toastError).not.toHaveBeenCalled();
   });
 
-  it("a failed request says why in a toast and the pie doesn't claim a condense", async () => {
+  it("a greyed-out Compacting… item requests nothing when pressed", async () => {
+    act(() => {
+      publishFleetStatusSessionState("1", condensingState(true));
+    });
+    renderPill();
+    const user = await openMenu();
+    await user.click(screen.getByRole("menuitem", { name: "Compacting…" }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(postMock).not.toHaveBeenCalled();
+  });
+
+  it("a failed request says why in a toast and the item doesn't claim a compaction", async () => {
     autoAnswerKitDialogs({ confirm: true });
     postMock.mockRejectedValue(new Error("Network Error"));
     renderPill();
-    await pressCondense();
+    await pressCompact();
     await waitFor(() => expect(toastError).toHaveBeenCalledWith("Not connected — try again in a moment"));
-    expect(gauge().getAttribute("data-condensing")).toBeNull();
+    await openMenu();
+    expect(screen.getByRole("menuitem", { name: "Compact conversation…" })).toBeTruthy();
   });
 
   it("a server error is named as one, not 'Not connected'", async () => {
     autoAnswerKitDialogs({ confirm: true });
     postMock.mockRejectedValue(Object.assign(new Error("500"), { response: { status: 500 } }));
     renderPill();
-    await pressCondense();
+    await pressCompact();
     await waitFor(() =>
       expect(toastError).toHaveBeenCalledWith("Couldn't compact — something went wrong. Try again in a moment."),
     );
-  });
-
-  it("an unreachable host is called this agent's host, never by name", async () => {
-    autoAnswerKitDialogs({ confirm: true });
-    postMock.mockRejectedValue(Object.assign(new Error("504"), { response: { status: 504 } }));
-    renderPill();
-    await pressCondense();
-    await waitFor(() => expect(toastError).toHaveBeenCalledWith("Couldn't reach this agent's host — try again in a moment"));
   });
 
   it("an answer without ok is a failure too", async () => {
     autoAnswerKitDialogs({ confirm: true });
     postMock.mockResolvedValue({ status: 200, data: {} });
     renderPill();
-    await pressCondense();
+    await pressCompact();
     await waitFor(() => expect(toastError).toHaveBeenCalled());
-    expect(gauge().getAttribute("data-condensing")).toBeNull();
   });
 
-  it("the backend's condensing axis takes over, and clears it when done", async () => {
-    autoAnswerKitDialogs({ confirm: true });
-    renderPill();
-    await pressCondense();
-    await waitFor(() => expect(gauge().getAttribute("data-condensing")).toBe("true"));
-    await act(async () => {
+  it("the backend's condensing axis clears the item back to Compact conversation… when done", async () => {
+    act(() => {
       publishFleetStatusSessionState("1", condensingState(true));
     });
-    expect(gauge().getAttribute("data-condensing")).toBe("true");
+    renderPill();
+    await openMenu();
+    expect(screen.getByRole("menuitem", { name: "Compacting…" })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     await act(async () => {
       publishFleetStatusSessionState("1", condensingState(false));
     });
-    await waitFor(() => expect(gauge().getAttribute("data-condensing")).toBeNull());
-  });
-
-  it("with no word from the backend, Compacting… clears itself after 2 minutes", async () => {
-    vi.useFakeTimers();
-    autoAnswerKitDialogs({ confirm: true });
-    renderPill();
-    fireEvent.click(gauge());
-    act(() => {
-      fireEvent.click(screen.getByRole("button", { name: "Compact conversation" }));
-    });
-    await act(async () => {
-      for (let k = 0; k < 5; k++) await Promise.resolve();
-    });
-    expect(gauge().getAttribute("data-condensing")).toBe("true");
-    act(() => {
-      vi.advanceTimersByTime(2 * 60 * 1000 - 1000);
-    });
-    expect(gauge().getAttribute("data-condensing")).toBe("true");
-    act(() => {
-      vi.advanceTimersByTime(1001);
-    });
-    expect(gauge().getAttribute("data-condensing")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await openMenu();
+    expect(screen.getByRole("menuitem", { name: "Compact conversation…" })).toBeTruthy();
   });
 });

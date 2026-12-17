@@ -119,7 +119,7 @@ vi.mock("@/state/identities-store", async (importOriginal) => {
   };
 });
 
-// Session working store — silently satisfy AgentBadgeWithMeter transitive reads.
+// Session working store — silently satisfy transitive reads.
 vi.mock("@/state/session-working-store", async (importOriginal) => {
   const orig = (await importOriginal()) as Record<string, unknown>;
   return {

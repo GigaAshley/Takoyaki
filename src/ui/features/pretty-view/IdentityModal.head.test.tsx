@@ -94,6 +94,7 @@ vi.mock("@/state/identities-store", async (importOriginal) => {
 
 vi.mock("@/main-axios", () => ({
   getUserInfo: vi.fn().mockResolvedValue({ userId: "u-1" }),
+  authApi: { post: vi.fn(), get: vi.fn() },
 }));
 
 // VoicePicker's onSampleClick posts to voice-api — mock so tests don't hit the network.
@@ -108,6 +109,13 @@ vi.mock("@/api/voice-api", () => ({
 }));
 
 import { IdentityModal } from "./IdentityModal";
+import { authApi } from "@/main-axios";
+import { autoAnswerKitDialogs, __resetKitDialogsForTests } from "@/components/kit";
+import {
+  __setSessionContextPctForTests,
+  __resetSessionContextPctForTests,
+} from "@/api/fleet-status-client";
+import { __resetCompactRequestsForTests } from "@/state/compact-request-store";
 
 // ── Fixture ──────────────────────────────────────────────────────────────────
 
@@ -130,7 +138,10 @@ function makeIdentity(overrides?: Partial<Identity>): Identity {
   return { ...BASE_IDENTITY, ...overrides };
 }
 
-function renderModal(identityOverrides?: Partial<Identity>) {
+function renderModal(
+  identityOverrides?: Partial<Identity>,
+  extra?: Partial<React.ComponentProps<typeof IdentityModal>>,
+) {
   const identity = makeIdentity(identityOverrides);
   const onOpenChange = vi.fn();
   render(
@@ -141,6 +152,7 @@ function renderModal(identityOverrides?: Partial<Identity>) {
       hue={220}
       hostId={7}
       onOpenRoleModal={vi.fn()}
+      {...extra}
     />,
   );
   return { identity, onOpenChange };
@@ -357,5 +369,45 @@ describe("IdentityModal head — voice chip", () => {
         7,
       );
     });
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Memory (shape-memory-off-pill)
+// ─────────────────────────────────────────────────────────────────────────────
+describe("IdentityModal head — memory", () => {
+  afterEach(() => {
+    __resetSessionContextPctForTests();
+    __resetCompactRequestsForTests();
+    __resetKitDialogsForTests();
+  });
+
+  it("a Memory button beside Voice shows the agent's reading, tinted by band", async () => {
+    __setSessionContextPctForTests("7", "tabitha", 81);
+    renderModal(undefined, { tmuxSession: "tabitha" });
+    const btn = await screen.findByTestId("memory-gauge");
+    expect(btn.textContent).toBe("Memory · 81%");
+    expect(btn.getAttribute("data-band")).toBe("red");
+    // Same row as the voice button.
+    expect(btn.parentElement).toBe(screen.getByTestId("identity-modal-voice-chip").parentElement);
+  });
+
+  it("opens the pop-over, and its Compact conversation asks, then posts the request", async () => {
+    autoAnswerKitDialogs({ confirm: true });
+    const post = authApi.post as unknown as ReturnType<typeof vi.fn>;
+    post.mockResolvedValue({ status: 200, data: { ok: true } });
+    __setSessionContextPctForTests("7", "tabitha", 50);
+    renderModal(undefined, { tmuxSession: "tabitha" });
+    fireEvent.click(await screen.findByTestId("memory-gauge"));
+    const pop = await screen.findByTestId("memory-pop");
+    expect(pop.textContent).toContain("50% used");
+    fireEvent.click(within(pop).getByRole("button", { name: "Compact conversation" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/identities/tabitha/condense", { hostId: 7 }));
+  });
+
+  it("an archived agent has no Memory button", async () => {
+    renderModal(undefined, { tmuxSession: "tabitha", archived: { archivedRoles: [] } });
+    await screen.findByTestId("identity-modal-voice-chip");
+    expect(screen.queryByTestId("memory-gauge")).toBeNull();
   });
 });

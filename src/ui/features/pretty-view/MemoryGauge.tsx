@@ -1,12 +1,13 @@
-// Agent memory — the small pie, in the task pill, for how full the agent's context
-// window is. Just the pie: grey while there's room, amber from 45%, red from
-// 78% (the old meter's bands, so the colours mean the same
-// thing). A tap opens a pop-over: how full, what that means, and Compact
-// conversation. While a compaction is under way the pie reads "Compacting…".
-// Styles: conversation.css (.pv-mem*).
+// Agent memory — a small button in the agent window, beside Voice, for how
+// full the agent's context window is: "Memory · 62%". Plain while there's
+// room, amber from 45%, red from 78% (the old pie's bands, so the colours mean
+// the same thing). A tap opens a pop-over: how full, what that means, and
+// Compact conversation. While a compaction is under way the pop-over reads
+// "Compacting…". Styles: conversation.css (.pv-mem*).
 
 import { useRef, useState } from "react";
-import { Minimize2 } from "lucide-react";
+import { Gauge, Minimize2 } from "lucide-react";
+import { KitButton } from "@/components/kit";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/popover";
 
 export type MemoryBand = "grey" | "amber" | "red";
@@ -62,15 +63,12 @@ export interface MemoryGaugeProps {
   pct: number | null;
   /** A compaction has been requested and hasn't finished yet. */
   condensing?: boolean;
-  /** Too narrow for the word: while compacting, the pie pulses instead of
-   *  reading "Compacting…" (the label and pop-over still say it). */
-  compact?: boolean;
   /** Compact conversation is unavailable (reconnecting, …). */
   condenseDisabled?: boolean;
   onCondense: () => void;
 }
 
-export function MemoryGauge({ pct, condensing = false, compact = false, condenseDisabled = false, onCondense }: MemoryGaugeProps) {
+export function MemoryGauge({ pct, condensing = false, condenseDisabled = false, onCondense }: MemoryGaugeProps) {
   const [open, setOpen] = useState(false);
   // A reading can drop out for a moment (the status line isn't always
   // readable mid-turn) — hold the last one rather than flicker to unknown.
@@ -86,25 +84,23 @@ export function MemoryGauge({ pct, condensing = false, compact = false, condense
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button
-          type="button"
-          className="pv-cbtn pv-mem"
+        <KitButton
+          size="sm"
+          className="pv-mem"
           data-testid="memory-gauge"
           data-band={band}
           data-condensing={condensing ? "true" : undefined}
-          data-compact={compact ? "true" : undefined}
-          // A button (it opens the pop-over); the reading is in its label.
           aria-label={label}
           title={label}
           data-pct={shown ?? undefined}
         >
-          <i className="pv-mem-pie" style={{ ["--pv-mem-p" as string]: String(shown ?? 0) }} aria-hidden="true" />
-          {condensing && !compact && <span>Compacting…</span>}
-        </button>
+          <Gauge aria-hidden="true" />
+          <span>{shown == null ? "Memory" : `Memory · ${shown}%`}</span>
+        </KitButton>
       </PopoverTrigger>
       <PopoverContent
-        side="top"
-        align="end"
+        side="bottom"
+        align="start"
         sideOffset={8}
         className="pv-mem-pop"
         data-band={band}

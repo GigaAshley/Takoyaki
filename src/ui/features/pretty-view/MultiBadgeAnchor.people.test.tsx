@@ -51,8 +51,8 @@ vi.mock("@/hooks/use-mobile", () => ({
   useIsMobile: vi.fn(() => false),
 }));
 
-// AgentBadgeWithMeter transitively reads from these stores — mock them so
-// the anchor tests do not require the real fleet-status subscription.
+// Store mocks so the anchor tests never need the real fleet-status
+// subscription.
 vi.mock("@/state/session-working-store", async (importOriginal) => {
   const orig = (await importOriginal()) as Record<string, unknown>;
   return {
@@ -128,7 +128,6 @@ function renderRow(agents: AgentParticipant[] = [{ mxid: "@nelly:hs", identityKe
     <MultiBadgeAnchor
       participants={{ humans: [ZOEY, NOPIC, ME] as HumanParticipant[], agents }}
       viewingUserMxid={VIEWER}
-      fleetIdentityHosts={{ nelly: 5 }}
       isReady={true}
     />,
   );
@@ -245,7 +244,6 @@ describe("MultiBadgeAnchor — people in the room", () => {
           avoidEl={el}
           participants={{ humans: [ZOEY, NOPIC, ME] as HumanParticipant[], agents: [{ mxid: "@nelly:hs", identityKey: "nelly" }] }}
           viewingUserMxid={VIEWER}
-          fleetIdentityHosts={{ nelly: 5 }}
           isReady={true}
         />,
       );

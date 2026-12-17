@@ -69,8 +69,8 @@ vi.mock("@/hooks/use-mobile", () => ({
   useIsMobile: vi.fn(() => false),
 }));
 
-// AgentBadgeWithMeter transitively reads from these stores — mock them so
-// the anchor tests do not require the real fleet-status subscription.
+// Store mocks so the anchor tests never need the real fleet-status
+// subscription.
 vi.mock("@/state/session-working-store", async (importOriginal) => {
   const orig = (await importOriginal()) as Record<string, unknown>;
   return {
@@ -120,11 +120,6 @@ function makeAgents(): AgentParticipant[] {
   ];
 }
 
-const DEFAULT_FLEET_HOSTS: Record<string, number> = {
-  nelly: 5,
-  ada: 5,
-};
-
 beforeEach(() => {
   vi.restoreAllMocks();
 });
@@ -146,7 +141,6 @@ describe("MultiBadgeAnchor (Phase 93 Slice 2 Task 2)", () => {
           ],
         }}
         viewingUserMxid="@viewer:example"
-        fleetIdentityHosts={{ x: 1, y: 1, z: 1 }}
         isReady={true}
       />,
     );
@@ -174,7 +168,6 @@ describe("MultiBadgeAnchor (Phase 93 Slice 2 Task 2)", () => {
           agents: [],
         }}
         viewingUserMxid={ALEX_MXID}
-        fleetIdentityHosts={DEFAULT_FLEET_HOSTS}
         isReady={true}
       />,
     );
@@ -194,7 +187,6 @@ describe("MultiBadgeAnchor (Phase 93 Slice 2 Task 2)", () => {
           agents: [{ mxid: NELLY_MXID, identityKey: "nelly" }],
         }}
         viewingUserMxid={ALEX_MXID}
-        fleetIdentityHosts={DEFAULT_FLEET_HOSTS}
         isReady={true}
       />,
     );
@@ -210,7 +202,7 @@ describe("MultiBadgeAnchor (Phase 93 Slice 2 Task 2)", () => {
     expect(agentCell?.getAttribute("data-mxid")).toBe(NELLY_MXID);
   });
 
-  it("Test 4 (D-02 agent-cell has meter, human-cell does not)", () => {
+  it("Test 4: no memory pie in a room — neither agent nor human cells carry one", () => {
     const { container } = render(
       <MultiBadgeAnchor
         participants={{
@@ -218,18 +210,17 @@ describe("MultiBadgeAnchor (Phase 93 Slice 2 Task 2)", () => {
           agents: [{ mxid: NELLY_MXID, identityKey: "nelly" }],
         }}
         viewingUserMxid={ALEX_MXID}
-        fleetIdentityHosts={DEFAULT_FLEET_HOSTS}
         isReady={true}
       />,
     );
-    // Agent cell should contain the data-appendage='true' marker
-    // (from AgentBadgeWithMeter — the D-09 humans-no-appendage discriminator).
+    // How full an agent's memory is lives in its own window, not in the room.
     const agentCell = container.querySelector(
       '[data-testid="relay-room-participant"][data-role="agent"]',
     );
-    expect(agentCell?.querySelector('[data-appendage="true"]')).not.toBeNull();
+    expect(agentCell).not.toBeNull();
+    expect(agentCell?.querySelector('[data-appendage="true"]')).toBeNull();
+    expect(container.querySelector('[data-testid="memory-gauge"]')).toBeNull();
 
-    // Human cell must NOT contain the appendage marker (D-02: no meter on humans).
     const humanCell = container.querySelector(
       '[data-testid="relay-room-participant"][data-role="human"]',
     );
@@ -241,7 +232,6 @@ describe("MultiBadgeAnchor (Phase 93 Slice 2 Task 2)", () => {
       <MultiBadgeAnchor
         participants={{ humans: makeHumans(), agents: [] }}
         viewingUserMxid={ALEX_MXID}
-        fleetIdentityHosts={DEFAULT_FLEET_HOSTS}
         isReady={true}
       />,
     );
@@ -262,7 +252,6 @@ describe("MultiBadgeAnchor (Phase 93 Slice 2 Task 2)", () => {
       <MultiBadgeAnchor
         participants={{ humans: makeHumans(), agents: [] }}
         viewingUserMxid={ALEX_MXID}
-        fleetIdentityHosts={DEFAULT_FLEET_HOSTS}
         isReady={true}
       />,
     );
@@ -274,42 +263,11 @@ describe("MultiBadgeAnchor (Phase 93 Slice 2 Task 2)", () => {
     expect(anchor?.className).toContain("flex-row-reverse");
   });
 
-  it("Test 7 (missing-host-mapping graceful degradation)", () => {
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { container } = render(
-      <MultiBadgeAnchor
-        participants={{
-          humans: [],
-          agents: [{ mxid: NELLY_MXID, identityKey: "nelly" }],
-        }}
-        viewingUserMxid={ALEX_MXID}
-        // Empty map — agent has no host mapping.
-        fleetIdentityHosts={{}}
-        isReady={true}
-      />,
-    );
-    // Agent cell still renders but WITHOUT appendage.
-    const agentCell = container.querySelector(
-      '[data-testid="relay-room-participant"][data-role="agent"]',
-    );
-    expect(agentCell).not.toBeNull();
-    expect(agentCell?.querySelector('[data-appendage="true"]')).toBeNull();
-    // Structured warn logged.
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        operation: "agent_badge_no_host_mapping",
-        identityKey: "nelly",
-      }),
-    );
-    warnSpy.mockRestore();
-  });
-
   it("Test 8 (loading state, Warning 2): isReady=false renders subtle placeholder", () => {
     const { container } = render(
       <MultiBadgeAnchor
         participants={{ humans: [], agents: [] }}
         viewingUserMxid={ALEX_MXID}
-        fleetIdentityHosts={{}}
         isReady={false}
       />,
     );
@@ -338,7 +296,6 @@ describe("MultiBadgeAnchor (Phase 93 Slice 2 Task 2)", () => {
           agents: [],
         }}
         viewingUserMxid={ALEX_MXID}
-        fleetIdentityHosts={{}}
         isReady={true}
       />,
     );
@@ -365,7 +322,6 @@ describe("MultiBadgeAnchor (Phase 93 Slice 2 Task 2)", () => {
           agents: [{ mxid: NELLY_MXID, identityKey: "nelly" }],
         }}
         viewingUserMxid={ALEX_MXID}
-        fleetIdentityHosts={DEFAULT_FLEET_HOSTS}
         isReady={true}
       />,
     );

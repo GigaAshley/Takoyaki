@@ -1,7 +1,8 @@
-// MemoryGauge — the task pill's agent-memory pie (shape-conversation-view).
-// Grey and silent below 45%, amber from 45%, red from 78%; holds its last
-// reading through brief null dropouts; reads "Compacting…" while a condense is
-// under way; tapping opens a pop-over whose Compact conversation requests one.
+// MemoryGauge — the agent window's Memory button (shape-memory-off-pill).
+// "Memory · 62%": plain below 45%, amber from 45%, red from 78%, no pulse;
+// holds its last reading through brief null dropouts; tapping opens a
+// pop-over whose Compact conversation requests one, and which reads
+// "Compacting…" while a compaction is under way.
 
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
@@ -23,27 +24,28 @@ describe("memoryBand", () => {
 });
 
 describe("MemoryGauge", () => {
-  it("silent while there's room: grey band, no percentage text", () => {
+  it("plain while there's room: grey band, reads Memory · N%", () => {
     render(<MemoryGauge pct={30} onCondense={vi.fn()} />);
     expect(gauge().getAttribute("data-band")).toBe("grey");
     expect(gauge().getAttribute("data-pct")).toBe("30");
     expect(gauge().getAttribute("aria-label")).toBe("Agent memory: 30% used");
-    expect(gauge().textContent).not.toContain("%");
+    expect(gauge().textContent).toBe("Memory · 30%");
   });
 
-  it("amber and red bands are the pie alone — no percentage text", () => {
+  it("tinted amber from 45% and red from 78%, the reading always shown", () => {
     const { rerender } = render(<MemoryGauge pct={50} onCondense={vi.fn()} />);
     expect(gauge().getAttribute("data-band")).toBe("amber");
-    expect(gauge().textContent).not.toContain("%");
+    expect(gauge().textContent).toBe("Memory · 50%");
     rerender(<MemoryGauge pct={80} onCondense={vi.fn()} />);
     expect(gauge().getAttribute("data-band")).toBe("red");
-    expect(gauge().textContent).not.toContain("%");
+    expect(gauge().textContent).toBe("Memory · 80%");
   });
 
-  it("unknown before any reading: no data-pct, plain 'Agent memory' label", () => {
+  it("unknown before any reading: just 'Memory', no data-pct", () => {
     render(<MemoryGauge pct={null} onCondense={vi.fn()} />);
     expect(gauge().getAttribute("data-pct")).toBeNull();
     expect(gauge().getAttribute("aria-label")).toBe("Agent memory");
+    expect(gauge().textContent).toBe("Memory");
   });
 
   it("holds the last reading through a null dropout", () => {
@@ -55,12 +57,10 @@ describe("MemoryGauge", () => {
     expect(gauge().getAttribute("data-pct")).toBe("62");
   });
 
-  it("condensing: the pie says Compacting…, keeps its reading, and drops the red alarm", () => {
+  it("condensing: marked on the button, which keeps its reading", () => {
     render(<MemoryGauge pct={90} condensing onCondense={vi.fn()} />);
     expect(gauge().getAttribute("data-condensing")).toBe("true");
     expect(gauge().getAttribute("data-pct")).toBe("90");
-    expect(gauge().textContent).toContain("Compacting…");
-    expect(gauge().textContent).not.toContain("90%");
     expect(gauge().getAttribute("aria-label")).toBe("Agent memory: compacting");
   });
 

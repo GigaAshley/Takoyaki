@@ -271,36 +271,12 @@ button.pv-float:focus-visible { outline: 2px solid var(--k-acc); outline-offset:
 .pv-mic-pill-end { color: var(--pv-mic); }
 .pv-mic-pill-skip:enabled { color: var(--k-voice-speak); }
 
-/* ── Agent memory: a small pie in the task pill. Grey while there's room, amber from 45%, red from 78% ── */
-.pv-pill-mem .pv-cbtn { height: 32px; min-width: 32px; }
-/* The terminal view's pill and every pop-over sit outside [data-pv-root]. */
-.pv-pill-mem, .pv-mem-pop { --pv-amber: #f0b53d; --pv-red: #ff6b5e; }
-.pv-mem { padding: 0 8px; font: 650 12.5px/1 var(--font-sans); font-variant-numeric: tabular-nums; }
-.pv-mem-pie {
-  width: 17px;
-  height: 17px;
-  border-radius: 999px;
-  box-shadow: inset 0 0 0 1.5px currentColor;
-  background: conic-gradient(currentColor calc(var(--pv-mem-p, 0) * 1%), transparent 0);
-}
-.pv-mem[data-band="amber"], .pv-mem[data-band="red"] { padding: 0 11px 0 9px; }
-.pv-mem[data-band="amber"] { color: var(--pv-amber); background: rgba(240, 181, 61, 0.12); }
-.pv-mem[data-band="amber"]:hover:enabled { color: var(--pv-amber); background: rgba(240, 181, 61, 0.2); }
-.pv-mem[data-band="red"] { color: var(--pv-red); background: rgba(255, 107, 94, 0.15); }
-/* The red pulse: a halo that fades in and out — opacity only, so it costs
-   nothing per frame however long memory stays red. */
-.pv-mem[data-band="red"]::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  box-shadow: 0 0 0 4px rgba(255, 107, 94, 0.18);
-  pointer-events: none;
-  opacity: 0;
-  animation: pv-mem-alert 2.4s ease-in-out infinite;
-}
-.pv-mem[data-band="red"]:hover:enabled { color: var(--pv-red); background: rgba(255, 107, 94, 0.24); }
-@keyframes pv-mem-alert { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
+/* ── Agent memory: a small button in the agent window. Plain while there's room, amber from 45%, red from 78% ── */
+/* The agent window and every pop-over sit outside [data-pv-root]. */
+.pv-mem, .pv-mem-pop { --pv-amber: #f0b53d; --pv-red: #ff6b5e; }
+.pv-mem { font-variant-numeric: tabular-nums; }
+.pv-mem[data-band="amber"] { color: var(--pv-amber); background: rgba(240, 181, 61, 0.14); }
+.pv-mem[data-band="red"] { color: var(--pv-red); background: rgba(255, 107, 94, 0.16); }
 .pv-mem-pop {
   z-index: 600;
   width: 284px;
@@ -321,13 +297,6 @@ button.pv-float:focus-visible { outline: 2px solid var(--k-acc); outline-offset:
 .pv-mem-pop p { margin: 0 0 12px; font-size: 13px; line-height: 1.45; color: var(--k-t2); }
 .pv-mem-condense svg { width: 15px; height: 15px; }
 .pv-mem-condense:disabled { cursor: default; opacity: 0.6; filter: none; }
-/* Condensing: the pie stays, no alarm — the red halo stops while it works. */
-.pv-mem[data-condensing="true"] { padding: 0 11px 0 9px; }
-.pv-mem[data-condensing="true"]::after { animation: none; opacity: 0; }
-/* Too narrow for the word: just the pie, gently pulsing. */
-.pv-mem[data-condensing="true"][data-compact="true"] { padding: 0 8px; }
-.pv-mem[data-condensing="true"][data-compact="true"] .pv-mem-pie { animation: pv-mem-breathe 1.6s ease-in-out infinite; }
-@keyframes pv-mem-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
 /* The prompt-cache timer: a segmented ring over the task pill's picture
    (prompt-cache-timer.tsx). The agent's colour while warm; steady amber near
@@ -597,7 +566,7 @@ button.pv-float:focus-visible { outline: 2px solid var(--k-acc); outline-offset:
 .pv-wip[data-stop="pressed"] .pv-wip-orb::before { animation-play-state: paused; }
 @keyframes pv-wip-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
-  .pv-wip-orb::before, .pv-mem[data-band="red"]::after, .pv-mem-pie { animation: none; }
+  .pv-wip-orb::before { animation: none; }
 }
 
 /* Load older messages: a small pill like the other floating controls. */

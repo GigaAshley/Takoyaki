@@ -3,8 +3,8 @@
  *
  * These tests exercise the F-2 fix: threading the enclosing relay room tab's
  * `tabId` from `MultiBadgeAnchor` down through its two per-role cell
- * subcomponents (`HumanBadgeCell` + `AgentBadgeCell`) — and, via
- * `AgentBadgeWithMeter`, into every rendered `<IdentityBadge>`. This turns
+ * subcomponents (`HumanBadgeCell` + `AgentBadgeCell`) — into every
+ * rendered `<IdentityBadge>`. This turns
  * each per-participant badge into a drag SOURCE that carries the ROOM tab's
  * tabId in dataTransfer, per D-05 "room-showing surface as drag source".
  *
@@ -73,8 +73,8 @@ vi.mock("@/hooks/use-mobile", () => ({
   useIsMobile: vi.fn(() => false),
 }));
 
-// AgentBadgeWithMeter transitively reads from these stores — mock them so
-// the anchor tests do not require the real fleet-status subscription.
+// Store mocks so the anchor tests never need the real fleet-status
+// subscription.
 vi.mock("@/state/session-working-store", async (importOriginal) => {
   const orig = (await importOriginal()) as Record<string, unknown>;
   return {
@@ -138,8 +138,7 @@ function makeHumans(): HumanParticipant[] {
   return [{ mxid: RILEY_MXID, displayName: "Riley", userId: "2" }];
 }
 
-// Mix of agents: nelly + ada have host mappings (AgentBadgeWithMeter branch);
-// bare-agent has NO host mapping (fallback branch — plain IdentityBadge).
+// Three agents, each drawn as a plain IdentityBadge.
 function makeMixedAgents(): AgentParticipant[] {
   return [
     { mxid: NELLY_MXID, identityKey: "nelly" },
@@ -147,12 +146,6 @@ function makeMixedAgents(): AgentParticipant[] {
     { mxid: BARE_AGENT_MXID, identityKey: "bare-agent" },
   ];
 }
-
-const FLEET_HOSTS_MIXED: Record<string, number> = {
-  // bare-agent intentionally omitted → fallback branch inside AgentBadgeCell.
-  nelly: 5,
-  ada: 5,
-};
 
 const TAB_ID = "relay-tab-abc-123";
 
@@ -171,7 +164,6 @@ describe("MultiBadgeAnchor — member badges are not drag handles", () => {
           agents: makeMixedAgents(),
         }}
         viewingUserMxid={VIEWER_MXID}
-        fleetIdentityHosts={FLEET_HOSTS_MIXED}
         isReady={true}
         tabId={TAB_ID}
       />,
@@ -196,7 +188,6 @@ describe("MultiBadgeAnchor — member badges are not drag handles", () => {
           agents: makeMixedAgents(),
         }}
         viewingUserMxid={VIEWER_MXID}
-        fleetIdentityHosts={FLEET_HOSTS_MIXED}
         isReady={true}
         // no tabId
       />,
@@ -221,7 +212,6 @@ describe("MultiBadgeAnchor — member badges are not drag handles", () => {
           agents: makeMixedAgents(),
         }}
         viewingUserMxid={VIEWER_MXID}
-        fleetIdentityHosts={FLEET_HOSTS_MIXED}
         isReady={true}
         tabId={TAB_ID}
       />,
@@ -235,8 +225,7 @@ describe("MultiBadgeAnchor — member badges are not drag handles", () => {
     expect(humanBadge?.getAttribute("draggable")).toBe("false");
     expect(humanBadge?.textContent).toContain("Riley");
 
-    // bare-agent cell — plain IdentityBadge inside AgentBadgeCell fallback
-    // branch (no host mapping). Identify via data-mxid.
+    // bare-agent cell — a plain IdentityBadge. Identify via data-mxid.
     const bareAgentCell = container.querySelector(
       `[data-testid="relay-room-participant"][data-mxid="${BARE_AGENT_MXID}"]`,
     );
@@ -245,12 +234,9 @@ describe("MultiBadgeAnchor — member badges are not drag handles", () => {
       '[data-testid="identity-badge-spy"]',
     );
     expect(bareAgentBadge?.getAttribute("data-tabid")).toBe("");
-    // Fallback branch: no appendage.
-    expect(
-      bareAgentCell?.querySelector('[data-appendage="true"]'),
-    ).toBeNull();
+    expect(bareAgentCell?.querySelector('[data-appendage="true"]')).toBeNull();
 
-    // nelly cell — AgentBadgeWithMeter branch (host mapping present).
+    // nelly cell — the same plain badge.
     const nellyCell = container.querySelector(
       `[data-testid="relay-room-participant"][data-mxid="${NELLY_MXID}"]`,
     );
@@ -259,8 +245,7 @@ describe("MultiBadgeAnchor — member badges are not drag handles", () => {
       '[data-testid="identity-badge-spy"]',
     );
     expect(nellyBadge?.getAttribute("data-tabid")).toBe("");
-    // AgentBadgeWithMeter branch: has appendage.
-    expect(nellyCell?.querySelector('[data-appendage="true"]')).not.toBeNull();
+    expect(nellyCell?.querySelector('[data-appendage="true"]')).toBeNull();
   });
 
   it("Test 4 (D-18 preservation): MultiBadgeAnchor does NOT pass onClick to any IdentityBadge, even with tabId set", () => {
@@ -271,7 +256,6 @@ describe("MultiBadgeAnchor — member badges are not drag handles", () => {
           agents: makeMixedAgents(),
         }}
         viewingUserMxid={VIEWER_MXID}
-        fleetIdentityHosts={FLEET_HOSTS_MIXED}
         isReady={true}
         tabId={TAB_ID}
       />,
@@ -291,7 +275,7 @@ describe("MultiBadgeAnchor — member badges are not drag handles", () => {
     }
   });
 
-  it("Test 5: an agent with a pie still gets no tabId (the pill is the handle)", () => {
+  it("Test 5: an agent badge gets no tabId (the pill is the handle)", () => {
     const { container } = render(
       <MultiBadgeAnchor
         participants={{
@@ -299,22 +283,18 @@ describe("MultiBadgeAnchor — member badges are not drag handles", () => {
           agents: [{ mxid: NELLY_MXID, identityKey: "nelly" }],
         }}
         viewingUserMxid={VIEWER_MXID}
-        fleetIdentityHosts={{ nelly: 5 }}
         isReady={true}
         tabId={TAB_ID}
       />,
     );
-    // Exactly one badge (nelly, AgentBadgeWithMeter branch).
+    // Exactly one badge (nelly).
     const badges = Array.from(
       container.querySelectorAll('[data-testid="identity-badge-spy"]'),
     );
     expect(badges.length).toBe(1);
     expect(badges[0].getAttribute("data-tabid")).toBe("");
     expect(badges[0].getAttribute("data-identity-key")).toBe("nelly");
-    // The badge sits inside the AgentBadgeWithMeter drawer wrapper.
-    const cell = container.querySelector(
-      '[data-testid="relay-room-participant"][data-role="agent"]',
-    );
-    expect(cell?.querySelector('[data-appendage="true"]')).not.toBeNull();
+    // No memory pie under it.
+    expect(container.querySelector('[data-testid="memory-gauge"]')).toBeNull();
   });
 });

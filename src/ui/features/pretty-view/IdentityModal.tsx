@@ -3,7 +3,8 @@
 // apple-ux / shape-identity-modal: a sibling of the roles window. Who the
 // agent is sits at the top — picture, name, its roles as links (each opens
 // the roles window on that role), the task (edited in place), the projects
-// it sits in (top level down), and one cosmetic button for its voice. What
+// it sits in (top level down), one cosmetic button for its voice, and its
+// memory (how full, and Compact conversation). What
 // it's made of sits underneath in tabs: Agent file, Wake-ups, Files, plus Git
 // when the workspace holds a repo and Desktop while its desktop runs.
 //
@@ -34,6 +35,8 @@ import { AvatarImage } from "@/components/avatar-image";
 import { toast } from "sonner";
 import { SharedWithButton } from "@/features/sharing/SharedWithButton";
 import { VoicePicker } from "./pickers/VoicePicker";
+import { MemoryGauge } from "./MemoryGauge";
+import { useAgentCondense } from "./use-agent-condense";
 import { useVoiceLabel } from "./pickers/useVoiceCatalog";
 import {
   openClaudeSessionSocket,
@@ -126,6 +129,7 @@ export function IdentityModal({
   gitReposHint = false,
   archived,
   onTabChange,
+  tmuxSession = null,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -148,8 +152,11 @@ export function IdentityModal({
   archived?: { archivedRoles: string[] };
   /** Told the tab shown, as it changes (an archived tab carries it over). */
   onTabChange?: (tab: string) => void;
+  /** The agent's tmux session — keys its memory reading and Compact. */
+  tmuxSession?: string | null;
 }): JSX.Element {
   const isArchived = archived !== undefined;
+  const memory = useAgentCondense(hostId, identity.identityKey, tmuxSession);
   // A modal mounted already-open honors the requested tab too (the open
   // transition below handles every later open).
   const [activeTab, setActiveTab] = useState<string>(() => (open && initialTab) || "identity");
@@ -959,6 +966,16 @@ export function IdentityModal({
               <div className="k-label">Voice</div>
               <VoicePicker value={voiceDraft} onChange={(v) => void saveVoice(v)} ariaLabel="Voice" />
             </div>
+          )}
+          {!isArchived && (
+            <MemoryGauge
+              pct={memory.pct}
+              condensing={memory.condensing}
+              condenseDisabled={memory.inFlight}
+              onCondense={() => {
+                void memory.condense();
+              }}
+            />
           )}
           {!isArchived && (
             <SharedWithButton

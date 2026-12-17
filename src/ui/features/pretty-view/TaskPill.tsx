@@ -9,8 +9,9 @@
 //   - drag → the pane handle (drop lane, split rearrange, other windows,
 //     filing into sidebar sections) — desktop only
 //   - hover → tooltip with the full task, then name, roles, project
-//   - just before the ⋮, the agent memory pie (not on archived agents) — tap
-//     for how full it is and Compact conversation
+//   - the menu also offers Compact conversation… (not on archived agents),
+//     greyed out and reading Compacting… while one is under way; how full the
+//     agent's memory is lives in the agent window
 //   - with the prompt-cache timer switched on (Preferences → Conversations),
 //     the ring around the picture counts down the prompt cache and the
 //     tooltip says how long is left (prompt-cache-timer.tsx)
@@ -49,7 +50,6 @@ import { writeBadgeDragData, type BadgeDragSource } from "@/shell/badge-drag";
 import { desktopOpensFullScreen, requestDesktopPane, writeDesktopDragData } from "@/shell/desktop-drag";
 import type { RowKebabMenuItem } from "@/features/pretty-conversations/RowKebabMenu";
 import { isCoarsePointer } from "@/features/pretty-conversations/row-touch-gestures";
-import { MemoryGauge } from "./MemoryGauge";
 import { CacheTimerRing, cacheTimerLine, useCacheTimer } from "./prompt-cache-timer";
 import { PILL_SIDE_BUTTON_PX, PillFrame } from "./PillFrame";
 import { useAgentCondense } from "./use-agent-condense";
@@ -194,6 +194,24 @@ export function TaskPill({
     onOpen(tab);
   };
 
+  // Compact conversation… sits above Close / Archive (or at the end without them).
+  const withCompact: RowKebabMenuItem[] = archivedIdentity
+    ? menuItems
+    : (() => {
+        const compactItem: RowKebabMenuItem = {
+          label: memory.condensing ? "Compacting…" : "Compact conversation…",
+          disabled: memory.condensing || memory.inFlight,
+          testId: "pv-task-pill-compact",
+          onClick: () => {
+            void memory.condense();
+          },
+        };
+        const at = menuItems.findIndex((i) => i.label === "Close" || i.label === "Archive");
+        return at === -1
+          ? [...menuItems, compactItem]
+          : [...menuItems.slice(0, at), compactItem, ...menuItems.slice(at)];
+      })();
+
   const openApps = () => {
     if (!soleAppDetail) {
       open("apps");
@@ -210,7 +228,7 @@ export function TaskPill({
       tooltip={tooltip}
       onOpen={() => open()}
       openAriaLabel="Open agent info"
-      menuItems={menuItems}
+      menuItems={withCompact}
       menuAriaLabel="Agent menu"
       onDragStart={onDragStart}
       sideButtons={
@@ -242,39 +260,6 @@ export function TaskPill({
         )
       }
       label={label}
-      beforeMenu={(narrow) =>
-        !archivedIdentity && (
-          // The memory pie keeps its own taps: a click (or one inside its
-          // pop-over, which bubbles here through the portal) never opens the
-          // agent window, a hold never opens the pill's menu, and a
-          // press-and-move never drags the pane. Right-click on the pie still
-          // reaches the pill's menu.
-          <span
-            className="pv-pill-mem shrink-0 inline-flex"
-            data-testid="pv-task-pill-memory"
-            draggable
-            onDragStart={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-            }}
-            onClick={(e) => e.stopPropagation()}
-            onTouchStart={(e) => e.stopPropagation()}
-            onContextMenu={(e) => {
-              if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) e.stopPropagation();
-            }}
-          >
-            <MemoryGauge
-              pct={memory.pct}
-              condensing={memory.condensing}
-              compact={narrow}
-              condenseDisabled={memory.inFlight}
-              onCondense={() => {
-                void memory.condense();
-              }}
-            />
-          </span>
-        )
-      }
       side={
         !archivedIdentity && (desktopRunning || apps.length > 0 || hasUnpushed) && (
         <div
