@@ -1331,7 +1331,11 @@ function appearanceFromIdentityLine(
   });
   recordAvatarVersion(hostId, identityName, identityLine.avatar_version);
 
-  return resolved;
+  // The sweep sends null cosmetics when the identity file couldn't be read,
+  // and an object (maybe without `task`) when it could. Passing that on lets
+  // the frontend clear a task line that was deleted without also clearing
+  // one on a tick where the read failed.
+  return { ...resolved, identityFileRead: identityLine.identity_cosmetics != null };
 }
 
 // ---------------------------------------------------------------------------

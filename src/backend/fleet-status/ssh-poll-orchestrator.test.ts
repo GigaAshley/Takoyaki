@@ -8036,6 +8036,29 @@ describe("Phase 111 Plan 03 — appearance axis at both publish sources", () => 
     });
 
     // -------------------------------------------------------------------------
+    // Task line deleted vs identity file unreadable — both resolve task to
+    // null; identityFileRead tells the frontend which one it was.
+    // -------------------------------------------------------------------------
+    it("task line deleted publishes task null with identityFileRead true; an unreadable file publishes identityFileRead false", async () => {
+      const { afterTick1, afterTick2 } = await runTwoTicks(
+        buildSweep({ identity_cosmetics: { displayName: "Pixel", task: "ship it" } }),
+        buildSweep({ identity_cosmetics: { displayName: "Pixel" } }),
+      );
+      const tick1 = afterTick1.find((s) => s.state.tmuxSession === "pixel");
+      expect(tick1!.state.identityAppearance?.task).toBe("ship it");
+      expect(tick1!.state.identityAppearance?.identityFileRead).toBe(true);
+      const tick2 = afterTick2.slice(afterTick1.length).find((s) => s.state.tmuxSession === "pixel");
+      expect(tick2).toBeDefined();
+      expect(tick2!.state.identityAppearance?.task).toBeNull();
+      expect(tick2!.state.identityAppearance?.identityFileRead).toBe(true);
+
+      const unreadable = await runOneTick(buildSweep({ identity_cosmetics: null, pinned: false }));
+      const published = unreadable.find((s) => s.state.tmuxSession === "pixel");
+      expect(published!.state.identityAppearance?.task).toBeNull();
+      expect(published!.state.identityAppearance?.identityFileRead).toBe(false);
+    });
+
+    // -------------------------------------------------------------------------
     // Case 2: Appearance-ONLY change publishes
     // (Without Task 2 fingerprint work this fails — the fingerprint doesn't
     // include appearance → appearance changes are computed and then silently

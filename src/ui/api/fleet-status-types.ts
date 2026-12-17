@@ -113,6 +113,9 @@ export interface IdentityAppearance {
   pinned: boolean;
   /** True while the identity's desktop is running (optional — older publishers). */
   desktopRunning?: boolean;
+  /** True when the identity file was read this tick, so a null `task` is a
+   *  real removal (optional — older publishers). */
+  identityFileRead?: boolean;
 }
 
 // ---------------------------------------------------------------------------

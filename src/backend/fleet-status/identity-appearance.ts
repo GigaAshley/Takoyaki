@@ -108,6 +108,9 @@ export type ResolvedIdentityAppearance = {
   /** True while the identity's desktop is running. Present only on the
    *  fleet-status pulse (the sweep measures it); absent on REST responses. */
   desktopRunning?: boolean;
+  /** True when the identity file was read this tick. Present only on the
+   *  fleet-status pulse; absent on REST responses. */
+  identityFileRead?: boolean;
 };
 
 // ---------------------------------------------------------------------------

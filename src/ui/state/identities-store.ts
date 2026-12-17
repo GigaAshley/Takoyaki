@@ -938,7 +938,7 @@ export function mergeIdentityAppearance(
       | "avatarUrl"
       | "pinned"
     >
-  >,
+  > & { identityFileRead?: boolean },
 ): void {
   // 1. Guard inputs. A non-finite hostId cannot key byHostKey and would
   //    silently mis-serve lookups.
@@ -1059,7 +1059,13 @@ export function mergeIdentityAppearance(
       changed = true;
     }
   }
-  if (appearance.task !== undefined && appearance.task !== null) {
+  // task is the exception to the null skip: when the publisher says the file
+  // WAS read this tick, a null task means the line was deleted, so clear it
+  // and the row falls back to the agent's name without a reload.
+  if (
+    appearance.task !== undefined &&
+    (appearance.task !== null || appearance.identityFileRead === true)
+  ) {
     if (next.task !== appearance.task) {
       next.task = appearance.task;
       changed = true;

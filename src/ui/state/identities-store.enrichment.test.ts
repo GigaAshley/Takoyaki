@@ -827,6 +827,28 @@ describe("mergeIdentityAppearance — D-09/D-10 contract", () => {
     expect(entry?.title).toBe("Original");
   });
 
+  it("Case 4b: a null task clears the task line when the publisher read the identity file", async () => {
+    await seedIdentities([makeIdentityFull("pixel", 5, { task: "Old task" })]);
+    mergeIdentityAppearance(5, "pixel", { task: null, identityFileRead: true });
+    expect(__getIdentitiesStoreSnapshotForTest().byHostKey.get("5::pixel")?.task).toBeNull();
+  });
+
+  it("Case 4c: a null task is skipped when the identity file wasn't read (or the publisher doesn't say)", async () => {
+    await seedIdentities([makeIdentityFull("pixel", 5, { task: "Old task" })]);
+    mergeIdentityAppearance(5, "pixel", { task: null, identityFileRead: false });
+    expect(__getIdentitiesStoreSnapshotForTest().byHostKey.get("5::pixel")?.task).toBe("Old task");
+    mergeIdentityAppearance(5, "pixel", { task: null });
+    expect(__getIdentitiesStoreSnapshotForTest().byHostKey.get("5::pixel")?.task).toBe("Old task");
+  });
+
+  it("Case 4d: an edited or added task line is written", async () => {
+    await seedIdentities([makeIdentityFull("pixel", 5, { task: null })]);
+    mergeIdentityAppearance(5, "pixel", { task: "New task", identityFileRead: true });
+    expect(__getIdentitiesStoreSnapshotForTest().byHostKey.get("5::pixel")?.task).toBe("New task");
+    mergeIdentityAppearance(5, "pixel", { task: "Edited task", identityFileRead: true });
+    expect(__getIdentitiesStoreSnapshotForTest().byHostKey.get("5::pixel")?.task).toBe("Edited task");
+  });
+
   // Case 5 — Idempotence: no notify on a no-op merge
   it("Case 5: no notify when nothing changed; notify fires exactly once when something changes", async () => {
     await seedIdentities([makeIdentityFull("pixel", 5, { colorHue: 120 })]);

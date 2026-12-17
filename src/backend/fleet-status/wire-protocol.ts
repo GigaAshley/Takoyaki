@@ -379,9 +379,13 @@ export const IdentityAppearanceSchema = z.object({
   // True while the identity's desktop is running (the pane's desktop button).
   // Optional: older publishers don't emit it.
   desktopRunning: z.boolean().optional(),
+  // True when the identity file was read this tick, so a null `task` means
+  // the line is gone rather than an unreadable file. Optional: older
+  // publishers don't emit it.
+  identityFileRead: z.boolean().optional(),
 });
 
-export type IdentityAppearance = z.infer<typeof IdentityAppearanceSchema>;
+export type IdentityAppearance =z.infer<typeof IdentityAppearanceSchema>;
 
 // ---------------------------------------------------------------------------
 // Phase 59 Plan 01 (2026-08-29): added `lastStopAt` and `lastStatusChangeAt`
