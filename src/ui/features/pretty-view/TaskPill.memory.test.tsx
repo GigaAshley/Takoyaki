@@ -1,23 +1,15 @@
 /**
- * TaskPill — memory off the pill (shape-memory-off-pill).
+ * TaskPill — memory off the pill (shape-memory-off-pill, fix
+ * compact-out-of-pill-menu).
  *
- * The pill carries no memory pie. Its ⋯ menu offers Compact conversation…
- * on every agent that isn't archived, just above Close / Archive. It asks
- * first, then posts the request with no guidance; while a compaction is under
- * way the item stays put, greyed out and reading Compacting…, until the
- * fleet-status poll says it's done (or a 2-minute upper bound passes with no
- * word). A failed request says why in a toast.
+ * The pill carries no memory pie, no compacting marker, and no Compact item
+ * in its ⋯ / right-click menu: compacting lives in the agent window only.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { render, screen, fireEvent, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Identity } from "@/api/identities-api";
-import {
-  autoAnswerKitDialogs,
-  __resetKitDialogsForTests,
-  type KitConfirmOptions,
-} from "@/components/kit";
 
 const FIXTURE: Identity = {
   identityKey: "willow",
@@ -54,18 +46,8 @@ vi.mock("@/state/conversation-store", () => ({
   useProjects: vi.fn(() => []),
 }));
 
-vi.mock("@/main-axios", async (importOriginal) => {
-  const orig = (await importOriginal()) as Record<string, unknown>;
-  return { ...orig, authApi: { post: vi.fn(), get: vi.fn() } };
-});
-
-vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 import { TaskPill } from "./TaskPill";
-import { __resetCompactRequestsForTests } from "@/state/compact-request-store";
-import { __resetAgentCondenseForTests } from "./use-agent-condense";
-import { authApi } from "@/main-axios";
-import { toast } from "sonner";
 import {
   __setSessionContextPctForTests,
   __resetSessionContextPctForTests,
@@ -75,8 +57,6 @@ import {
   __resetForTest as resetWorkingStore,
 } from "@/state/session-working-store";
 
-const postMock = authApi.post as unknown as ReturnType<typeof vi.fn>;
-const toastError = toast.error as unknown as ReturnType<typeof vi.fn>;
 
 function renderPill(overrides: Partial<React.ComponentProps<typeof TaskPill>> = {}) {
   const onOpen = vi.fn();
@@ -107,10 +87,6 @@ async function openMenu() {
 
 const menuLabels = () => screen.getAllByRole("menuitem").map((m) => m.textContent?.trim());
 
-async function pressCompact() {
-  const user = await openMenu();
-  await user.click(screen.getByRole("menuitem", { name: "Compact conversation…" }));
-}
 
 function condensingState(condensing: boolean) {
   return {
@@ -129,20 +105,11 @@ function condensingState(condensing: boolean) {
 }
 
 describe("TaskPill — memory off the pill", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    __resetSessionContextPctForTests();
-    postMock.mockResolvedValue({ status: 200, data: { ok: true } });
-  });
   afterEach(() => {
-    __resetCompactRequestsForTests();
-    __resetAgentCondenseForTests();
-    __resetKitDialogsForTests();
     act(() => {
       resetWorkingStore();
     });
     __resetSessionContextPctForTests();
-    vi.useRealTimers();
   });
 
   it("no memory pie in the pill, whatever the reading", () => {
@@ -152,7 +119,7 @@ describe("TaskPill — memory off the pill", () => {
     expect(screen.getByTestId("pv-task-pill").textContent).not.toContain("%");
   });
 
-  it("no pie while compacting either — the working orb says so, not the pill", () => {
+  it("no marker while compacting either — the working orb says so, not the pill", () => {
     act(() => {
       publishFleetStatusSessionState("1", condensingState(true));
     });
@@ -161,103 +128,30 @@ describe("TaskPill — memory off the pill", () => {
     expect(screen.getByTestId("pv-task-pill").textContent).not.toContain("Compacting");
   });
 
-  it("the ⋯ menu offers Compact conversation… just above Close / Archive", async () => {
+  it("the ⋯ menu has no Compact item — only the items it was given", async () => {
     renderPill();
     await openMenu();
-    expect(menuLabels()).toEqual(["Move to new tab", "Compact conversation…", "Close", "Archive"]);
+    expect(menuLabels()).toEqual(["Move to new tab", "Close", "Archive"]);
   });
 
-  it("with no Close or Archive it goes at the end; with no other items the ⋯ still shows", async () => {
+  it("nor while compacting", async () => {
+    act(() => {
+      publishFleetStatusSessionState("1", condensingState(true));
+    });
+    renderPill();
+    await openMenu();
+    expect(menuLabels()).toEqual(["Move to new tab", "Close", "Archive"]);
+  });
+
+  it("the right-click menu has none either", async () => {
+    renderPill();
+    fireEvent.contextMenu(screen.getByTestId("pv-task-pill"), { clientX: 100, clientY: 40 });
+    await screen.findByRole("menuitem", { name: "Archive" });
+    expect(screen.queryByRole("menuitem", { name: /Compact/ })).toBeNull();
+  });
+
+  it("with no menu items there's no ⋮ at all", () => {
     renderPill({ menuItems: [] });
-    await openMenu();
-    expect(menuLabels()).toEqual(["Compact conversation…"]);
-  });
-
-  it("an archived agent gets no Compact item", async () => {
-    renderPill({ identity: FIXTURE, menuItems: [{ label: "Close", onClick: vi.fn() }] });
-    await openMenu();
-    expect(menuLabels()).toEqual(["Close"]);
-  });
-
-  it("asks first, without any typed-text line; a dismissed confirm requests nothing", async () => {
-    const dialogs = autoAnswerKitDialogs({ confirm: false });
-    const { onOpen } = renderPill();
-    await pressCompact();
-    await waitFor(() => expect(dialogs.calls).toHaveLength(1));
-    const opts = dialogs.calls[0].opts as KitConfirmOptions;
-    expect(String(opts.title)).toBe("Compact this conversation?");
-    expect(String(opts.body)).not.toContain("typed");
-    await new Promise((r) => setTimeout(r, 0));
-    expect(postMock).not.toHaveBeenCalled();
-    expect(onOpen).not.toHaveBeenCalled();
-  });
-
-  it("accepted: posts the request with no guidance; the item greys out reading Compacting…, in the same place", async () => {
-    autoAnswerKitDialogs({ confirm: true });
-    const { onOpen } = renderPill();
-    await pressCompact();
-    await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
-    expect(postMock).toHaveBeenCalledWith("/identities/willow/condense", { hostId: 1 });
-    await openMenu();
-    expect(menuLabels()).toEqual(["Move to new tab", "Compacting…", "Close", "Archive"]);
-    const item = screen.getByRole("menuitem", { name: "Compacting…" });
-    expect(item.getAttribute("aria-disabled") ?? item.getAttribute("data-disabled")).not.toBeNull();
-    expect(onOpen).not.toHaveBeenCalled();
-    expect(toastError).not.toHaveBeenCalled();
-  });
-
-  it("a greyed-out Compacting… item requests nothing when pressed", async () => {
-    act(() => {
-      publishFleetStatusSessionState("1", condensingState(true));
-    });
-    renderPill();
-    const user = await openMenu();
-    await user.click(screen.getByRole("menuitem", { name: "Compacting…" }));
-    await new Promise((r) => setTimeout(r, 0));
-    expect(postMock).not.toHaveBeenCalled();
-  });
-
-  it("a failed request says why in a toast and the item doesn't claim a compaction", async () => {
-    autoAnswerKitDialogs({ confirm: true });
-    postMock.mockRejectedValue(new Error("Network Error"));
-    renderPill();
-    await pressCompact();
-    await waitFor(() => expect(toastError).toHaveBeenCalledWith("Not connected — try again in a moment"));
-    await openMenu();
-    expect(screen.getByRole("menuitem", { name: "Compact conversation…" })).toBeTruthy();
-  });
-
-  it("a server error is named as one, not 'Not connected'", async () => {
-    autoAnswerKitDialogs({ confirm: true });
-    postMock.mockRejectedValue(Object.assign(new Error("500"), { response: { status: 500 } }));
-    renderPill();
-    await pressCompact();
-    await waitFor(() =>
-      expect(toastError).toHaveBeenCalledWith("Couldn't compact — something went wrong. Try again in a moment."),
-    );
-  });
-
-  it("an answer without ok is a failure too", async () => {
-    autoAnswerKitDialogs({ confirm: true });
-    postMock.mockResolvedValue({ status: 200, data: {} });
-    renderPill();
-    await pressCompact();
-    await waitFor(() => expect(toastError).toHaveBeenCalled());
-  });
-
-  it("the backend's condensing axis clears the item back to Compact conversation… when done", async () => {
-    act(() => {
-      publishFleetStatusSessionState("1", condensingState(true));
-    });
-    renderPill();
-    await openMenu();
-    expect(screen.getByRole("menuitem", { name: "Compacting…" })).toBeTruthy();
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    await act(async () => {
-      publishFleetStatusSessionState("1", condensingState(false));
-    });
-    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-    await openMenu();
-    expect(screen.getByRole("menuitem", { name: "Compact conversation…" })).toBeTruthy();
+    expect(screen.queryByTestId("pv-task-pill-kebab-trigger")).toBeNull();
   });
 });

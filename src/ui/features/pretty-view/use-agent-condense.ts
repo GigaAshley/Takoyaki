@@ -1,11 +1,10 @@
 // An agent's memory: the reading for the agent window's Memory button, whether
 // a compaction is under way, and Compact conversation itself (that button's
-// pop-over and the task pill's menu). Compact asks first, then posts to
-// /identities/:key/condense with no guidance (nothing typed in the compose box
-// goes along). An accepted request marks the session in the shared
-// compact-request store, so the pop-over, the menu item and the conversation's
-// working orb read as compacting before the fleet-status poll sees it. A
-// failed request says why in a toast.
+// pop-over). Compact asks first, then posts to /identities/:key/condense with
+// no guidance (nothing typed in the compose box goes along). An accepted
+// request marks the session in the shared compact-request store, so the
+// pop-over and the conversation's working orb read as compacting before the
+// fleet-status poll sees it. A failed request says why in a toast.
 
 import { useCallback, useSyncExternalStore } from "react";
 import { toast } from "sonner";
@@ -25,8 +24,8 @@ export interface AgentCondense {
   condense: () => Promise<void>;
 }
 
-// Shared by every surface showing the same agent (the pill's menu, the agent
-// window), so one surface's request in flight greys out the other's Compact.
+// Shared by every agent window showing the same agent (split panes can show
+// two), so one window's request in flight greys out the other's Compact.
 const inFlightKeys = new Set<string>();
 const inFlightListeners = new Set<() => void>();
 function setKeyInFlight(key: string, on: boolean): void {
@@ -72,7 +71,7 @@ export function useAgentCondense(
     // Re-checked after the confirm: another surface may have sent one meanwhile.
     if (inFlightKeys.has(sessionKey)) return;
     setKeyInFlight(sessionKey, true);
-    console.info(`[task-pill-condense] request hostId=${hostId} identityKey=${identityKey}`);
+    console.info(`[agent-condense] request hostId=${hostId} identityKey=${identityKey}`);
     try {
       const response = await authApi.post(`/identities/${encodeURIComponent(identityKey)}/condense`, { hostId });
       const data = response?.data as { ok?: unknown; pending?: unknown } | undefined;
@@ -81,12 +80,12 @@ export function useAgentCondense(
       if (ok) {
         markCompactRequested(sessionKey);
       } else {
-        console.warn("[task-pill-condense] answered without ok", { hostId, identityKey, status: response?.status ?? null });
+        console.warn("[agent-condense] answered without ok", { hostId, identityKey, status: response?.status ?? null });
         toast.error(condenseFailureMessage({ response: { status: response?.status ?? 500 } }));
       }
     } catch (err: unknown) {
       // Structured warn — never the raw error object.
-      console.warn("[task-pill-condense] request failed", {
+      console.warn("[agent-condense] request failed", {
         hostId,
         identityKey,
         status: (err as { response?: { status?: unknown } } | null)?.response?.status ?? null,

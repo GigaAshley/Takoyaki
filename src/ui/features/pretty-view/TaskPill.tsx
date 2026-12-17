@@ -9,9 +9,8 @@
 //   - drag → the pane handle (drop lane, split rearrange, other windows,
 //     filing into sidebar sections) — desktop only
 //   - hover → tooltip with the full task, then name, roles, project
-//   - the menu also offers Compact conversation… (not on archived agents),
-//     greyed out and reading Compacting… while one is under way; how full the
-//     agent's memory is lives in the agent window
+//   - no agent memory here: how full it is, and Compact conversation, live
+//     in the agent window
 //   - with the prompt-cache timer switched on (Preferences → Conversations),
 //     the ring around the picture counts down the prompt cache and the
 //     tooltip says how long is left (prompt-cache-timer.tsx)
@@ -52,7 +51,6 @@ import type { RowKebabMenuItem } from "@/features/pretty-conversations/RowKebabM
 import { isCoarsePointer } from "@/features/pretty-conversations/row-touch-gestures";
 import { CacheTimerRing, cacheTimerLine, useCacheTimer } from "./prompt-cache-timer";
 import { PILL_SIDE_BUTTON_PX, PillFrame } from "./PillFrame";
-import { useAgentCondense } from "./use-agent-condense";
 import { conversationAppsFor } from "./AppsTab";
 import { requestOpenApp, writeAppDragData } from "../apps/app-link";
 
@@ -97,7 +95,6 @@ export function TaskPill({
   const isDragSource = !!tabId && !isMobile && !isCoarsePointer();
   const trappedWork = useTrappedWork(identityKey, hostId);
   const desktopRunning = useSessionDesktopRunning(hostId, tmuxSession);
-  const memory = useAgentCondense(hostId, identityKey, tmuxSession);
   const allApps = useAppTiles();
   const projects = useProjects();
   const promptCache = useSessionPromptCache(hostId, tmuxSession);
@@ -194,25 +191,6 @@ export function TaskPill({
     onOpen(tab);
   };
 
-  // Compact conversation… sits above Close and the destructive items (or at
-  // the end without them).
-  const withCompact: RowKebabMenuItem[] = archivedIdentity
-    ? menuItems
-    : (() => {
-        const compactItem: RowKebabMenuItem = {
-          label: memory.condensing ? "Compacting…" : "Compact conversation…",
-          disabled: memory.condensing || memory.inFlight,
-          testId: "pv-task-pill-compact",
-          onClick: () => {
-            void memory.condense();
-          },
-        };
-        const at = menuItems.findIndex((i) => i.label === "Close" || i.danger);
-        return at === -1
-          ? [...menuItems, compactItem]
-          : [...menuItems.slice(0, at), compactItem, ...menuItems.slice(at)];
-      })();
-
   const openApps = () => {
     if (!soleAppDetail) {
       open("apps");
@@ -229,7 +207,7 @@ export function TaskPill({
       tooltip={tooltip}
       onOpen={() => open()}
       openAriaLabel="Open agent info"
-      menuItems={withCompact}
+      menuItems={menuItems}
       menuAriaLabel="Agent menu"
       onDragStart={onDragStart}
       sideButtons={

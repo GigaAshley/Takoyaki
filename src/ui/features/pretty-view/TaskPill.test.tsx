@@ -259,8 +259,8 @@ describe("TaskPill", () => {
       expect(await screen.findByRole("menuitem", { name: "Archive" })).toBeTruthy();
     });
 
-    it("an archived agent with no menu items → no ⋮", () => {
-      renderPill({ menuItems: [], identity: FIXTURE });
+    it("no menu items → no ⋮", () => {
+      renderPill({ menuItems: [] });
       expect(screen.queryByTestId("pv-task-pill-kebab-trigger")).toBeNull();
     });
 
