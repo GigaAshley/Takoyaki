@@ -431,6 +431,52 @@ describe("SkillsEditorModal — shared skills", () => {
     await waitFor(() => expect(reopened).toEqual([true]));
   });
 
+  it("admin: two quick saves — the first save's refresh answering last doesn't bring its ticks back", async () => {
+    const item = (writeBack: string[]) => ({ ...IW_ITEM, targets: "all" as const, writeBack });
+    let saves = 0;
+    vi.mocked(iwApi.saveMachines).mockImplementation(async (_k, _n, lists) => {
+      saves += 1;
+      return lists;
+    });
+    let releaseFirst: (() => void) | null = null;
+    vi.mocked(iwApi.listInstanceWide).mockImplementation(() => {
+      if (saves === 0) return Promise.resolve({ isAdmin: true, items: [item([])] });
+      // The first save's refresh answers only when released, with what the server had then.
+      if (saves === 1)
+        return new Promise((resolve) => {
+          releaseFirst = () => resolve({ isAdmin: true, items: [item(["2"])] });
+        });
+      return new Promise(() => {});
+    });
+    const seen: boolean[] = [];
+    autoAnswerKitDialogs({
+      confirm: (opts) => {
+        if (opts.title !== 'Hosts for "shared-skill"') return true;
+        const { container, unmount } = render(<>{opts.body}</>);
+        const beta = container.querySelector('[data-testid="shared-machines-writeback-2"]') as HTMLInputElement;
+        seen.push(beta.checked);
+        if (seen.length <= 2) fireEvent.click(beta); // tick, then untick
+        unmount();
+        return seen.length <= 2;
+      },
+    });
+    renderModal();
+    await selectSkill("shared-skill");
+    const user = userEvent.setup();
+    for (let n = 1; n <= 2; n++) {
+      await openSkillMenu();
+      await user.click(screen.getByTestId("skills-editor-modal-machines"));
+      await waitFor(() => expect(saves).toBe(n));
+    }
+    expect(iwApi.saveMachines).toHaveBeenLastCalledWith("skill", "shared-skill", { targets: "all", writeBack: [] });
+    await waitFor(() => expect(releaseFirst).not.toBeNull());
+    releaseFirst!();
+    await new Promise((r) => setTimeout(r, 0));
+    await openSkillMenu();
+    await user.click(screen.getByTestId("skills-editor-modal-machines"));
+    await waitFor(() => expect(seen).toEqual([false, true, false]));
+  });
+
   it("admin: a shared skill on a fixed list says how many hosts it's on", async () => {
     vi.mocked(iwApi.listInstanceWide).mockResolvedValue({
       isAdmin: true,

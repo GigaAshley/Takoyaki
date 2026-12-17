@@ -294,7 +294,7 @@ export async function editSharedMachines(opts: {
   current: SharedLists;
   /** Names of the agents on a machine holding this role (roles only). */
   agentsOn?: (machine: SharedMachine) => string[];
-}): Promise<{ saved: SharedLists | null; leftHere: boolean; unshared?: boolean; writeBackHere?: boolean } | null> {
+}): Promise<{ saved: SharedLists | null; leftHere: boolean; unshared?: boolean } | null> {
   const machines = await loadMachines();
   if (!machines) return null;
   let lists = await askForLists({
@@ -388,11 +388,7 @@ export async function editSharedMachines(opts: {
       writeBack: saved.writeBack.join(","),
       removedFrom: losing.map((m) => m.machineId).join(","),
     });
-    return {
-      saved,
-      leftHere: here !== undefined && losing.includes(here),
-      writeBackHere: here === undefined ? undefined : saved.writeBack.includes(here.machineId),
-    };
+    return { saved, leftHere: here !== undefined && losing.includes(here) };
   } catch (err) {
     void kitAlert({ title: "Couldn't save the hosts", body: err instanceof Error ? err.message : undefined });
     return null;

@@ -1101,7 +1101,7 @@ export default function SkillsEditorModal({
     });
     if (!result) return;
     const saved = result.saved;
-    if (saved) setInstanceWide((prev) => (prev ? withSavedLists(prev, name, saved, result.writeBackHere) : prev));
+    if (saved) setInstanceWide((prev) => (prev ? withSavedLists(prev, name, saved, result.leftHere) : prev));
     await refreshInstanceWide();
     // Taken off this machine (on its way out here), or no longer shared.
     if (result.leftHere || result.unshared) {

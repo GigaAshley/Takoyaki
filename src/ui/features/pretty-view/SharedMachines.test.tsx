@@ -36,7 +36,7 @@ vi.mock("@/api/instance-wide-api", async (importOriginal) => ({
 }));
 
 import { MachineListsEditor, editSharedMachines, shareWithMachines } from "./SharedMachines";
-import type { SharedLists, SharedMachine } from "@/api/instance-wide-api";
+import { withSavedLists, type SharedLists, type SharedMachine } from "@/api/instance-wide-api";
 
 const MACHINES: SharedMachine[] = [
   { machineId: "1", hostName: "alpha", hostRowIds: ["1"], offline: false },
@@ -135,7 +135,7 @@ describe("editSharedMachines", () => {
     expect(removal.confirmLabel).toBe("Take it off");
     expect(api.saveMachines).toHaveBeenCalledWith("role", "helper", { targets: ["1", "3"], writeBack: [] });
     // Host row 5 reaches beta, which lost it.
-    expect(res).toEqual({ saved: { targets: ["1", "3"], writeBack: [] }, leftHere: true, writeBackHere: false });
+    expect(res).toEqual({ saved: { targets: ["1", "3"], writeBack: [] }, leftHere: true });
   });
 
   it("declining the removal saves nothing", async () => {
@@ -305,5 +305,26 @@ describe("shareWithMachines", () => {
     expect(await shareWithMachines({ kind: "skill", name: "demo", label: '"demo"', hostId: 1 })).toBe(false);
     expect(api.previewPromote).not.toHaveBeenCalled();
     expect(api.promote).not.toHaveBeenCalled();
+  });
+});
+
+describe("withSavedLists", () => {
+  const list = {
+    isAdmin: true,
+    items: [
+      { kind: "role" as const, name: "helper", updatedAt: 1, behind: 0, conflicts: 0, hostCount: 2, hosts: [], targets: "all" as const, writeBack: [] },
+      { kind: "role" as const, name: "other", updatedAt: 1, behind: 0, conflicts: 0, hostCount: 2, hosts: [], targets: "all" as const, writeBack: [] },
+    ],
+  };
+
+  it("puts the saved lists on the item, leaving the others alone", () => {
+    const next = withSavedLists(list, "helper", { targets: ["1", "2"], writeBack: ["2"] }, false);
+    expect(next.items[0]).toMatchObject({ name: "helper", targets: ["1", "2"], writeBack: ["2"] });
+    expect(next.items[1]).toBe(list.items[1]);
+  });
+
+  it("drops the item when the save took it off the machine the list is for", () => {
+    const next = withSavedLists(list, "helper", { targets: ["1"], writeBack: [] }, true);
+    expect(next.items.map((i) => i.name)).toEqual(["other"]);
   });
 });

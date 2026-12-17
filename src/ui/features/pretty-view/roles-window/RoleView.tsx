@@ -121,7 +121,7 @@ export interface RoleViewProps {
   onRoleChanged: (patch: Partial<RoleSummary>) => void;
   onHueDraft: (hue: number | null) => void;
   /** With `saved`, the role's new machine lists, shown before the refetch lands. */
-  onSharingChanged: (saved?: { lists: SharedLists; writeBackHere?: boolean }) => void;
+  onSharingChanged: (saved?: { lists: SharedLists; leftHere: boolean }) => void;
   onArchived: () => void;
   onStartConversation: () => void | Promise<void>;
   /** The "N scheduled tasks" shortcut: the window closes and the scheduled
@@ -597,7 +597,7 @@ export function RoleView({
           .map((a) => agentInSentence(a)),
     });
     if (!result) return;
-    onSharingChanged(result.saved ? { lists: result.saved, writeBackHere: result.writeBackHere } : undefined);
+    onSharingChanged(result.saved ? { lists: result.saved, leftHere: result.leftHere } : undefined);
     // Taken off the machine this window is looking at (on its way out here),
     // or no longer shared at all: back to the list.
     if (result.leftHere || result.unshared) onBack();

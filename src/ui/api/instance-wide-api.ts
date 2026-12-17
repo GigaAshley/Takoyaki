@@ -60,26 +60,14 @@ export type SharedLists = { targets: SharedTargets; writeBack: string[] };
 /**
  * The list with one item's machine lists replaced by what was just saved, so
  * the window shows the save straight away instead of waiting on a refetch.
- * `writeBackHere` is only touched on an item that already carries it.
+ * `leftHere`: the save took it off the machine the list is for, so it goes.
  */
-export function withSavedLists(
-  list: InstanceWideList,
-  name: string,
-  saved: SharedLists,
-  writeBackHere?: boolean,
-): InstanceWideList {
+export function withSavedLists(list: InstanceWideList, name: string, saved: SharedLists, leftHere: boolean): InstanceWideList {
   return {
     ...list,
-    items: list.items.map((i) =>
-      i.name !== name
-        ? i
-        : {
-            ...i,
-            targets: saved.targets,
-            writeBack: saved.writeBack,
-            ...(i.writeBackHere !== undefined && writeBackHere !== undefined ? { writeBackHere } : {}),
-          },
-    ),
+    items: list.items
+      .filter((i) => !(leftHere && i.name === name))
+      .map((i) => (i.name === name ? { ...i, targets: saved.targets, writeBack: saved.writeBack } : i)),
   };
 }
 

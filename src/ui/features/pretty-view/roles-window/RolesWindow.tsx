@@ -403,7 +403,7 @@ export function RolesWindow({
         onSharingChanged={(saved) => {
           if (saved) {
             const roleName = nav.role.name;
-            setInstanceWide((prev) => (prev ? withSavedLists(prev, roleName, saved.lists, saved.writeBackHere) : prev));
+            setInstanceWide((prev) => (prev ? withSavedLists(prev, roleName, saved.lists, saved.leftHere) : prev));
           }
           setIwKey((k) => k + 1);
           setRolesKey((k) => k + 1);
