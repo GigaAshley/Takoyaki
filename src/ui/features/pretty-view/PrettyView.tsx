@@ -1980,9 +1980,9 @@ export function PrettyView({
   // cleared or flipped to failed by the 20s timer OR paste_send_failed
   // OR send_keys_error WS frames. Ref-mirror because the WS onmessage
   // handler captures a stale React closure once per WS-setup effect run.
-  // Whether the working indicator showed at the last render (read when a
-  // send starts, before this render's value is worked out below).
-  const wipShownRef = useRef(false);
+  // Whether the agent was mid-turn at the last commit (read when a send
+  // starts; mirrored below once the turn state is worked out).
+  const midTurnRef = useRef(false);
   type PendingSend = {
     mqid: string;
     content: string;
@@ -1992,8 +1992,8 @@ export function PrettyView({
     // Why the send failed, shown under the red bubble. Set only when the
     // backend gives a reason the user can act on (a message over the size cap).
     failNote?: string;
-    // Sent while the agent was busy: it waits under the working indicator
-    // until the agent reads it.
+    // Sent mid-turn: it waits under the working indicator until the agent
+    // reads it.
     behindWork?: true;
     // Set on a send kept for resend after a WS drop: the newest transcript
     // timestamp seen before the drop. The reconnect replays the transcript, and
@@ -2273,7 +2273,7 @@ export function PrettyView({
           sentAt: Date.now(),
           state: "sending",
           timer: timerHandle,
-          ...(wipShownRef.current ? { behindWork: true as const } : {}),
+          ...(midTurnRef.current ? { behindWork: true as const } : {}),
           // Phase 80 D-14: attach only when present + non-empty so text-only
           // records match the pre-Phase-80 shape byte-for-byte (no stray
           // undefined key). Populated by Plan 02 wiring in the
@@ -4770,14 +4770,20 @@ export function PrettyView({
   const compactingOnly = !turnWorking && (compacting || compactTail) && waitingFor === null;
   const agentWorking = turnWorking || compactingOnly;
   const wipShown = agentWorking || interruptFeedback !== null;
-  wipShownRef.current = wipShown;
-  // Queued messages a busy agent hasn't got to yet wait under the working
-  // indicator (shape-mid-turn-order).
+  // Mid-turn, including while the agent waits on a permission prompt (which
+  // hides the working indicator): unread messages wait at the bottom, under
+  // whichever of the two shows (shape-mid-turn-order). A send uses the same
+  // turn state, so its bubble doesn't jump when its queued copy arrives.
+  const midTurn = turnWorking || waitingFor !== null;
+  useLayoutEffect(() => {
+    midTurnRef.current = midTurn;
+  }, [midTurn]);
+  const holdUnread = wipShown || waitingFor !== null;
   const waitingBelowWork = useMemo(
-    () => waitingBehindWorkIds(effectiveMessages, wipShown),
-    [effectiveMessages, wipShown],
+    () => waitingBehindWorkIds(effectiveMessages, holdUnread),
+    [effectiveMessages, holdUnread],
   );
-  const sendBehindWork = (p: PendingSend) => wipShown && p.behindWork === true && p.state === "sending";
+  const sendBehindWork = (p: PendingSend) => holdUnread && p.behindWork === true && p.state === "sending";
   const renderMessageRow = (m: (typeof renderedMessages)[number]) => (
     // Phase 45 Bug #2 (user UAT verbatim): 9px inter-bubble padding restored — technically padding but functionally margin per user's clarification 2026-08-18.
     <div
@@ -5315,13 +5321,10 @@ export function PrettyView({
               no measurement observer. `data-pv-bubble` is the empirical DOM-count
               hook (post-ship diag). `data-event-id` carries the same per-message
               identity witness so downstream diagnostics can still correlate
-              DOM nodes with their source frames. Accessory siblings
-              (WipBubble / WaitingBubble / AsideBubble;
-              former overlay and bubble siblings were retired in
-              Phase 56 Plan 03 and Phase 95 Part B respectively)
-              remain immediately below the .map output, in-flow
-              inside the same outer scroll container — same structural
-              layout invariant established by Phase 27 Plan 27-02 Step B. */}
+              DOM nodes with their source frames. The WipBubble and
+              WaitingBubble ride at the end of the same list (unread messages
+              under them); AsideBubble follows it — all in-flow inside the same
+              outer scroll container, per Phase 27 Plan 27-02 Step B. */}
           {/* Confirmed and optimistic bubbles render as ONE keyed array so a
               settled send reuses its optimistic bubble's DOM node (key looked
               up in settledBubbleKeyRef) instead of unmount+mount — the
@@ -5336,9 +5339,11 @@ export function PrettyView({
             // retry candidate. Same wrapper attributes as the confirmed messages
             // so the auto-scroll/scroll-anchor hooks see them uniformly.
             ...pendingSends.filter((p) => !sendBehindWork(p)).map(renderPendingRow),
-            // Messages the busy agent hasn't read yet wait under the working
-            // indicator, oldest first; on pickup they move up into the
-            // conversation. One keyed list, so a move reuses the bubble.
+            // The orb, the permission bubble and the unread messages under
+            // them sit in this one keyed list, so a bubble that crosses the
+            // orb (the orb going away, a send becoming its queued copy) keeps
+            // its DOM node.
+            //
             // The working orb. A background sub-agent keeps working after the
             // main turn's Stop hook darkens isWorking, so a running Agents-panel
             // entry also lights it (shells excluded — servers run for hours).
@@ -5363,6 +5368,24 @@ export function PrettyView({
                   />,
                 ]
               : []),
+            // Permission/dialog waiting state (Phase 34 Plan 06): mounts when the
+            // fleet-status channel reports status='waiting' for this session.
+            // Allow / Deny when a permission prompt is readable off the pane;
+            // hidden once its auto-deny countdown runs out. See WaitingBubble.tsx.
+            ...(waitingFor !== null && !permissionPrompt.hidden
+              ? [
+                  <WaitingBubble
+                    key={`pv-waiting-${permissionPrompt.prompt?.fingerprint ?? "presence"}`}
+                    reason={waitingFor}
+                    prompt={permissionPrompt.prompt}
+                    secondsLeft={permissionPrompt.secondsLeft}
+                    answer={permissionPrompt.answer}
+                    onAnswer={permissionPrompt.onAnswer}
+                  />,
+                ]
+              : []),
+            // Messages the agent hasn't read yet wait at the bottom, oldest
+            // first, while it's mid-turn; on pickup they show where it read them.
             ...renderedMessages.filter((m) => waitingBelowWork.has(m.eventId)).map(renderMessageRow),
             ...pendingSends.filter(sendBehindWork).map(renderPendingRow),
           ]}
@@ -5372,25 +5395,10 @@ export function PrettyView({
               established. With virt gone, the "post-virtualizer sized wrapper"
               framing collapses: accessories are simply in-flow siblings of the
               per-message [data-pv-bubble] children. No position:sticky, no
-              position:absolute, no overlay — per ASIDE-05. Order: (WipBubble,
-              in the list above, with unread messages under it) → WaitingBubble
-              → AsideBubble → jump-to-bottom pill. */}
-          {/* Phase 34 Plan 06: WaitingBubble — harness permission/dialog waiting state.
-              Mounts when the fleet-status channel reports status='waiting' for this
-              session's (hostId, tmuxSession) key. Sibling of WipBubble in the
-              in-flow message-list column. Allow / Deny when a permission prompt
-              is readable off the pane; hidden once its auto-deny countdown runs
-              out. See WaitingBubble.tsx header. */}
-          {waitingFor !== null && !permissionPrompt.hidden && (
-            <WaitingBubble
-              key={permissionPrompt.prompt?.fingerprint ?? "presence"}
-              reason={waitingFor}
-              prompt={permissionPrompt.prompt}
-              secondsLeft={permissionPrompt.secondsLeft}
-              answer={permissionPrompt.answer}
-              onAnswer={permissionPrompt.onAnswer}
-            />
-          )}
+              position:absolute, no overlay — per ASIDE-05. The WipBubble and
+              WaitingBubble now sit at the end of the keyed list above, with
+              unread messages under them; after the list come AsideBubble →
+              jump-to-bottom pill. */}
           {/* Phase 56 (2026-08-23): former dormant-overlay mount site DELETED.
               Dormancy is now invisible — PrettyView on a dormant pane renders
               identically to PrettyView on an awake-idle pane. Backend still

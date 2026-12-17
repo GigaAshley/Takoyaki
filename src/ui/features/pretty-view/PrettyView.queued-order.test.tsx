@@ -97,7 +97,12 @@ vi.mock("./sources/use-chat-surface-adapter", () => ({
   useChatSurfaceAdapter: (..._args: unknown[]) => adapterStateRef.value,
 }));
 
+vi.mock("@/state/session-waiting-store", () => ({
+  useSessionWaitingFor: vi.fn(() => null),
+}));
+
 import { PrettyView } from "./PrettyView";
+import { useSessionWaitingFor } from "@/state/session-waiting-store";
 import {
   publishFleetStatusSessionState,
   __resetForTest as resetWorkingStore,
@@ -173,6 +178,7 @@ const relay = (eventId: string, line: number, extra: Record<string, unknown> = {
 describe("PrettyView — queued messages settle where the agent read them", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(useSessionWaitingFor).mockReturnValue(null);
     wsStubs.length = 0;
     resetWorkingStore();
     useSessionIdentityMock.mockReturnValue({ identity: null, identityHue: null });
@@ -328,6 +334,24 @@ describe("PrettyView — queued messages settle where the agent read them", () =
     await waitFor(() => expect(belowWip(container)).toEqual(["q1"]));
     // Same bubble, re-labelled — not redrawn.
     expect(container.querySelector('[data-event-id="q1"]')).toBe(node);
+  });
+
+  it("unread messages stay at the bottom while the agent asks for permission", async () => {
+    const { container } = await mountStreaming();
+    const ws = getCurrentWs();
+    publishWorking(true);
+    sendWsFrame(ws, user("u1", 1, "start", "k-start"));
+    sendWsFrame(ws, agent("a1", 2));
+    sendWsFrame(ws, user("q1", 3, "also", "k-also", { queued: true }));
+    sendWsFrame(ws, agent("a2", 4));
+    await waitFor(() => expect(belowWip(container)).toEqual(["q1"]));
+    vi.mocked(useSessionWaitingFor).mockReturnValue("permission-prompt");
+    sendWsFrame(ws, agent("a3", 5));
+    await waitFor(() => expect(bubbleIds(container)).toEqual(["u1", "a1", "a2", "a3", "q1"]));
+    vi.mocked(useSessionWaitingFor).mockReturnValue(null);
+    sendWsFrame(ws, agent("a4", 6));
+    await waitFor(() => expect(belowWip(container)).toEqual(["q1"]));
+    expect(bubbleIds(container)).toEqual(["u1", "a1", "a2", "a3", "a4", "q1"]);
   });
 
   it("a send to an idle agent stays above the indicator", async () => {

@@ -81,16 +81,17 @@ export function isRelayDuplicate(
 type Turnable = Settleable & { turnEnd?: true; interrupted?: true };
 
 /**
- * Queued messages to show under the working indicator: still waiting (no
- * pickup yet), while the indicator shows, queued during a turn, and with no
- * turn ended since. A message that waited because the agent was asleep was queued after
- * its last turn had ended; one whose turn ended without reading it (pulled
- * back, interrupted) is past waiting. Both stay where they were sent. `messages` is the
- * settled list, oldest first.
+ * Queued messages to show at the bottom, under the working indicator: still
+ * waiting (no pickup yet), while `holding` (the agent is mid-turn), queued
+ * during a turn, and with no turn ended since. A message that waited because
+ * the agent was asleep was queued after its last turn had ended; one whose
+ * turn ended without reading it (pulled back, interrupted) is past waiting.
+ * Both stay where they were sent. `messages` is the settled list, oldest
+ * first.
  */
-export function waitingBehindWorkIds(messages: readonly Turnable[], working: boolean): Set<string> {
+export function waitingBehindWorkIds(messages: readonly Turnable[], holding: boolean): Set<string> {
   const ids = new Set<string>();
-  if (!working) return ids;
+  if (!holding) return ids;
   let turnEnded = false;
   for (const m of messages) {
     if (m.queued) {
