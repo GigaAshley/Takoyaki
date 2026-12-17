@@ -12,6 +12,7 @@ import {
   type FileChipDragPayload,
 } from "./file-url";
 import { saveFile } from "@/lib/save-file";
+import { SPEAK_SKIP_ATTR } from "./speakable-text";
 
 /**
  * Interactive file chip — one canonical rendering for every file URL the
@@ -227,8 +228,10 @@ export function FileChip({
     "border-t border-white/[0.08]",
   );
   const title = sizeLabel ? `${filename} (${sizeLabel})` : filename;
+  // The speak button hears the caption (filename, size), never the preview's
+  // contents (a spreadsheet's first rows, a document's opening lines).
   const preview = (
-    <div className="block bg-black/60">
+    <div className="block bg-black/60" {...{ [SPEAK_SKIP_ATTR]: "" }}>
       <Preview url={withFileVersion(url, version)} filename={filename} onError={() => setMediaBroken(true)} />
     </div>
   );

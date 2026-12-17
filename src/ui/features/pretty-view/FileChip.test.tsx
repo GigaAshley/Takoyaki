@@ -278,6 +278,20 @@ describe("FileChip — diff preview", () => {
   });
 });
 
+describe("FileChip — speak button", () => {
+  it("hides the preview's contents from speech but keeps the filename", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    try {
+      render(<FileChip url="https://x/file/h/budget.xlsx" filename="budget.xlsx" size={2048} onOpen={vi.fn()} />);
+      const preview = screen.getByTestId("xlsx-chip-preview");
+      expect(preview.closest("[data-speak-skip]")).not.toBeNull();
+      expect(screen.getByText("budget.xlsx").closest("[data-speak-skip]")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("FileChip — download in a home-screen iPhone app", () => {
   const originalUa = navigator.userAgent;
   function setProp(name: string, value: unknown): void {
