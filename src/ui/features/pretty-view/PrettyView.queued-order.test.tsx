@@ -129,10 +129,13 @@ function bubbleIds(container: HTMLElement): string[] {
   );
 }
 
-function notReadYetIdsInDom(container: HTMLElement): string[] {
-  return Array.from(container.querySelectorAll("[data-pv-not-read-yet]")).map(
-    (el) => el.closest("[data-event-id]")?.getAttribute("data-event-id") ?? "",
-  );
+/** Bubbles under the working indicator, in order ([] when it isn't showing). */
+function belowWip(container: HTMLElement): string[] {
+  const wip = container.querySelector('[data-testid="pv-wip"]');
+  if (!wip) return [];
+  return Array.from(container.querySelectorAll("[data-pv-bubble][data-event-id]"))
+    .filter((el) => wip.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
+    .map((el) => el.getAttribute("data-event-id") ?? "");
 }
 
 const agent = (eventId: string, line: number, extra: Record<string, unknown> = {}) => ({
@@ -256,46 +259,88 @@ describe("PrettyView — queued messages settle where the agent read them", () =
     await waitFor(() => expect(bubbleIds(container)).toEqual(["a1", "q1", "a2"]));
   });
 
-  it("a message sent while idle neither moves nor gets the note", async () => {
+  it("a message sent while idle neither moves nor waits under the indicator", async () => {
     const { container } = await mountStreaming();
     const ws = getCurrentWs();
     publishWorking(true);
     sendWsFrame(ws, agent("a1", 1, { turnEnd: true }));
     sendWsFrame(ws, user("u1", 2, "hi", "k-hi"));
     await waitFor(() => expect(bubbleIds(container)).toEqual(["a1", "u1"]));
-    expect(notReadYetIdsInDom(container)).toEqual([]);
+    expect(belowWip(container)).toEqual([]);
+    expect(container.textContent).not.toContain("Not read yet");
   });
 
-  it("says Not read yet only while a busy agent hasn't got to it", async () => {
+  it("an unread message waits under the working indicator, then moves up on pickup", async () => {
     const { container } = await mountStreaming();
     const ws = getCurrentWs();
     publishWorking(true);
     sendWsFrame(ws, user("u1", 1, "start", "k-start"));
     sendWsFrame(ws, agent("a1", 2));
     sendWsFrame(ws, user("q1", 3, "also", "k-also", { queued: true }));
-    await waitFor(() => expect(notReadYetIdsInDom(container)).toEqual(["q1"]));
-    expect(container.querySelector('[data-event-id="q1"]')!.textContent).toContain("Not read yet");
+    sendWsFrame(ws, user("q2", 4, "and this", "k-this", { queued: true }));
+    await waitFor(() => expect(belowWip(container)).toEqual(["q1", "q2"]));
+    // The agent's further output goes above the indicator, above the waiting messages.
+    sendWsFrame(ws, agent("a2", 5));
+    await waitFor(() => expect(bubbleIds(container)).toEqual(["u1", "a1", "a2", "q1", "q2"]));
+    expect(belowWip(container)).toEqual(["q1", "q2"]);
+    expect(container.textContent).not.toContain("Not read yet");
 
+    // No indicator, nothing to wait under: they sit where they were sent.
     publishWorking(false);
-    await waitFor(() => expect(notReadYetIdsInDom(container)).toEqual([]));
+    await waitFor(() => expect(container.querySelector('[data-testid="pv-wip"]')).toBeNull());
+    expect(bubbleIds(container)).toEqual(["u1", "a1", "q1", "q2", "a2"]);
 
     publishWorking(true);
-    await waitFor(() => expect(notReadYetIdsInDom(container)).toEqual(["q1"]));
-    sendWsFrame(ws, user("p1", 4, "also", "k-also", { pickup: true }));
-    await waitFor(() => expect(bubbleIds(container)).toEqual(["u1", "a1", "p1"]));
-    expect(notReadYetIdsInDom(container)).toEqual([]);
+    await waitFor(() => expect(belowWip(container)).toEqual(["q1", "q2"]));
+    sendWsFrame(ws, user("p1", 6, "also", "k-also", { pickup: true }));
+    await waitFor(() => expect(belowWip(container)).toEqual(["q2"]));
+    expect(bubbleIds(container)).toEqual(["u1", "a1", "a2", "p1", "q2"]);
   });
 
-  it("a message waiting for a sleeping agent to wake never says Not read yet", async () => {
+  it("a message waiting for a sleeping agent to wake sits where it was sent", async () => {
     const { container } = await mountStreaming();
     const ws = getCurrentWs();
     sendWsFrame(ws, agent("a1", 1, { turnEnd: true }));
     publishWorking(true);
     sendWsFrame(ws, user("q1", 2, "wake up", "k-w", { queued: true }));
     await waitFor(() => expect(bubbleIds(container)).toEqual(["a1", "q1"]));
-    expect(notReadYetIdsInDom(container)).toEqual([]);
+    expect(belowWip(container)).toEqual([]);
     sendWsFrame(ws, user("p1", 3, "wake up", "k-w", { pickup: true }));
     await waitFor(() => expect(bubbleIds(container)).toEqual(["a1", "p1"]));
+  });
+
+  it("a send to a busy agent goes under the indicator at once and stays there once queued", async () => {
+    const { container } = await mountStreaming();
+    const ws = getCurrentWs();
+    publishWorking(true);
+    sendWsFrame(ws, user("u1", 1, "start", "k-start"));
+    sendWsFrame(ws, agent("a1", 2));
+    await waitFor(() => expect(container.querySelector('[data-testid="pv-wip"]')).not.toBeNull());
+    const textarea = container.querySelector('textarea[placeholder="Write a message…"]') as HTMLTextAreaElement;
+    act(() => {
+      fireEvent.change(textarea, { target: { value: "one more thing" } });
+      fireEvent.keyDown(textarea, { key: "Enter" });
+    });
+    await waitFor(() => expect(belowWip(container)).toHaveLength(1));
+    expect(belowWip(container)[0]).toMatch(/^pending-/);
+    const node = container.querySelector('[data-event-id^="pending-"]');
+    sendWsFrame(ws, user("q1", 3, "one more thing", "k-omt", { queued: true }));
+    await waitFor(() => expect(belowWip(container)).toEqual(["q1"]));
+    // Same bubble, re-labelled — not redrawn.
+    expect(container.querySelector('[data-event-id="q1"]')).toBe(node);
+  });
+
+  it("a send to an idle agent stays above the indicator", async () => {
+    const { container } = await mountStreaming();
+    const ws = getCurrentWs();
+    sendWsFrame(ws, agent("a1", 1, { turnEnd: true }));
+    const textarea = container.querySelector('textarea[placeholder="Write a message…"]') as HTMLTextAreaElement;
+    act(() => {
+      fireEvent.change(textarea, { target: { value: "hello" } });
+      fireEvent.keyDown(textarea, { key: "Enter" });
+    });
+    await waitFor(() => expect(container.querySelector('[data-event-id^="pending-"]')).not.toBeNull());
+    expect(belowWip(container)).toEqual([]);
   });
 
   it("a pickup does not settle a newer pending send", async () => {

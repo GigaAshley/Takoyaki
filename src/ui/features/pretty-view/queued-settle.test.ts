@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isRelayDuplicate, notReadYetIds, settleQueued, settledQueuedIds } from "./queued-settle";
+import { isRelayDuplicate, waitingBehindWorkIds, settleQueued, settledQueuedIds } from "./queued-settle";
 
 const agent = (eventId: string, turnEnd = false) => ({
   type: "message",
@@ -62,27 +62,27 @@ describe("isRelayDuplicate", () => {
   });
 });
 
-describe("notReadYetIds", () => {
+describe("waitingBehindWorkIds", () => {
   it("marks a waiting message queued during a turn, while working", () => {
     const list = [user("u1", "a"), agent("a1"), user("q1", "k", true)];
-    expect([...notReadYetIds(list, true)]).toEqual(["q1"]);
-    expect(notReadYetIds(list, false).size).toBe(0);
+    expect([...waitingBehindWorkIds(list, true)]).toEqual(["q1"]);
+    expect(waitingBehindWorkIds(list, false).size).toBe(0);
   });
 
   it("never marks a message queued after the agent's turn ended (asleep)", () => {
     const list = [agent("a1", true), user("q1", "k", true)];
-    expect(notReadYetIds(list, true).size).toBe(0);
+    expect(waitingBehindWorkIds(list, true).size).toBe(0);
   });
 
   it("a message whose turn ended without reading it stops saying so", () => {
     const list = [agent("a1"), user("q1", "k", true), agent("a2", true), user("u2", "b"), agent("a3")];
-    expect(notReadYetIds(list, true).size).toBe(0);
+    expect(waitingBehindWorkIds(list, true).size).toBe(0);
     const interrupted = [agent("a1"), user("q1", "k", true), { type: "message", role: "assistant", eventId: "i", interrupted: true as const }];
-    expect(notReadYetIds(interrupted, true).size).toBe(0);
+    expect(waitingBehindWorkIds(interrupted, true).size).toBe(0);
   });
 
   it("a new message after a finished turn starts a turn again", () => {
     const list = [agent("a1", true), user("u2", "b"), user("q1", "k", true)];
-    expect([...notReadYetIds(list, true)]).toEqual(["q1"]);
+    expect([...waitingBehindWorkIds(list, true)]).toEqual(["q1"]);
   });
 });

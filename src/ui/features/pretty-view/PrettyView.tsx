@@ -90,7 +90,7 @@ import {
   type RoleSummary,
 } from "@/api/identities-api";
 import { useAutoScroll } from "./use-auto-scroll";
-import { isRelayDuplicate, notReadYetIds, settleQueued } from "./queued-settle";
+import { isRelayDuplicate, waitingBehindWorkIds, settleQueued } from "./queued-settle";
 import { ComposeBox } from "./ComposeBox";
 import { INTERRUPT_THROTTLE_MS, type InterruptFeedback } from "./interrupt-feedback";
 import { DropOverlay } from "./DropOverlay";
@@ -1980,6 +1980,9 @@ export function PrettyView({
   // cleared or flipped to failed by the 20s timer OR paste_send_failed
   // OR send_keys_error WS frames. Ref-mirror because the WS onmessage
   // handler captures a stale React closure once per WS-setup effect run.
+  // Whether the working indicator showed at the last render (read when a
+  // send starts, before this render's value is worked out below).
+  const wipShownRef = useRef(false);
   type PendingSend = {
     mqid: string;
     content: string;
@@ -1989,6 +1992,9 @@ export function PrettyView({
     // Why the send failed, shown under the red bubble. Set only when the
     // backend gives a reason the user can act on (a message over the size cap).
     failNote?: string;
+    // Sent while the agent was busy: it waits under the working indicator
+    // until the agent reads it.
+    behindWork?: true;
     // Set on a send kept for resend after a WS drop: the newest transcript
     // timestamp seen before the drop. The reconnect replays the transcript, and
     // replayed user turns (ts at or below this) must not settle the bubble.
@@ -2267,6 +2273,7 @@ export function PrettyView({
           sentAt: Date.now(),
           state: "sending",
           timer: timerHandle,
+          ...(wipShownRef.current ? { behindWork: true as const } : {}),
           // Phase 80 D-14: attach only when present + non-empty so text-only
           // records match the pre-Phase-80 shape byte-for-byte (no stray
           // undefined key). Populated by Plan 02 wiring in the
@@ -4762,10 +4769,163 @@ export function PrettyView({
   }, [compactTail, turnWorking, sessionWorkingKey]);
   const compactingOnly = !turnWorking && (compacting || compactTail) && waitingFor === null;
   const agentWorking = turnWorking || compactingOnly;
-  // Queued messages a busy agent hasn't got to yet (shape-mid-turn-order).
-  const notReadYet = useMemo(
-    () => notReadYetIds(effectiveMessages, turnWorking),
-    [effectiveMessages, turnWorking],
+  const wipShown = agentWorking || interruptFeedback !== null;
+  wipShownRef.current = wipShown;
+  // Queued messages a busy agent hasn't got to yet wait under the working
+  // indicator (shape-mid-turn-order).
+  const waitingBelowWork = useMemo(
+    () => waitingBehindWorkIds(effectiveMessages, wipShown),
+    [effectiveMessages, wipShown],
+  );
+  const sendBehindWork = (p: PendingSend) => wipShown && p.behindWork === true && p.state === "sending";
+  const renderMessageRow = (m: (typeof renderedMessages)[number]) => (
+    // Phase 45 Bug #2 (user UAT verbatim): 9px inter-bubble padding restored — technically padding but functionally margin per user's clarification 2026-08-18.
+    <div
+      key={settledBubbleKeyRef.current.get(m.eventId) ?? m.eventId}
+      data-pv-bubble
+      data-event-id={m.eventId}
+      {...("queued" in m && m.queued ? { "data-pv-queued": "" } : {})}
+      style={{ paddingBottom: 9 }}
+    >
+      {/* RELAYBUB-01/RELAYBUB-02/RELAYBUB-06: relay_* frames route to their own bubble variants;
+          normal message frames stay on ChatMessage (locked interior per user 2026-07-23).
+          hostId is drilled into RelayInboundBubble so its file-pointer fetch can identify
+          which pane's remote host to query. */}
+      {m.type === "image" &&
+      m.role === "user" &&
+      parseInjectedUserTurn(stripImagePasteMarkers(m.text)) ? (
+        // A Skynet attachment send that Claude Code turned into inline
+        // images: render it as the attachment bubble the user sent
+        // (caption + file chips), not as a raw image bubble.
+        <ChatMessage
+          role="user"
+          quoteName={roomSelfName}
+          content={stripImagePasteMarkers(m.text)}
+          speakVoices={speakVoices}
+          ts={m.ts}
+          eventId={m.eventId}
+          hostName={hostName}
+          onOpenEditor={handleOpenEditor}
+          fileDragOrigin={fileDragOrigin}
+        />
+      ) : m.type === "image" ? (
+        <ImageBubble
+          role={m.role}
+          images={m.images}
+          text={m.text}
+          eventId={m.eventId}
+          ts={m.ts}
+        />
+      ) : m.type === "relay_outbound" ? (
+        <RelayOutboundBubble
+          room={m.room}
+          body={m.body}
+          to={m.to ?? null}
+          file={m.file ?? null}
+          result={m.toolUseId ? relayResults.get(m.toolUseId) ?? null : null}
+          onOpenEditor={handleOpenEditor}
+          fileDragOrigin={fileDragOrigin}
+          ts={m.ts}
+          hostId={hostId}
+          selfIdentity={pvIdentity}
+          fallbackVoice={userPrefs.fallbackVoice ?? null}
+          // Phase 97 UAT follow-up (2026-09-10): in relay-source view
+          // (source.kind === "relay" — user chatting IN a matrix room),
+          // bubbles render un-collapsed AND non-collapsible. In harness
+          // view (task-notification-triggered relay bubbles), preserve
+          // the default collapsed-with-toggle behavior.
+          alwaysExpanded={source.kind === "relay"}
+        />
+      ) : m.type === "relay_inbound" ? (
+        <RelayInboundBubble
+          room={m.room}
+          sender={m.sender}
+          body={m.body}
+          ts={m.ts}
+          hostId={hostId}
+          alwaysExpanded={source.kind === "relay"}
+          eventId={m.eventId}
+          fallbackVoice={userPrefs.fallbackVoice ?? null}
+          selfIdentity={pvIdentity}
+          roomFile={m.roomFile}
+          onOpenEditor={handleOpenEditor}
+          fileDragOrigin={fileDragOrigin}
+        />
+      ) : m.type === "malformed_line" ? (
+        <MalformedBubble bytes={m.bytes} ts={m.ts} />
+      ) : m.type === "compaction" ? (
+        <CompactionDivider
+          summary={m.summary}
+          guidance={condenseGuidance.get(m.eventId) ?? null}
+          ts={m.ts}
+        />
+      ) : (
+        <ChatMessage
+          role={m.role}
+          content={m.content}
+          speakVoices={speakVoices}
+          ts={m.ts}
+          eventId={m.eventId}
+          hostName={hostName}
+          onOpenEditor={handleOpenEditor}
+          fileDragOrigin={fileDragOrigin}
+          // Relay rooms have no tray: an ask reads as plain text there.
+          askTray={source.kind !== "relay"}
+          askOutcome={askOutcomes.get(m.eventId)}
+          quoteName={m.role === "user" ? roomSelfName : null}
+          // Phase 124 Plan 02 (shape 3 — message thumbs, D-38):
+          // wire the thumbs callback plumbing ONLY to the
+          // ChatMessage-branch of the message-type conditional.
+          // RelayInboundBubble/RelayOutboundBubble/ImageBubble/
+          // MalformedBubble/WaitingBubble and the pendingSends.map
+          // optimistic bubbles do NOT receive these props
+          // (D-12/D-13/D-14 hard lock).
+          onThumbsUp={stableThumbsUp}
+          onThumbsDown={stableThumbsDown}
+          // Phase 97 UAT follow-up 4 (2026-09-10): relay-source
+          // adapter injects optimistic bubbles into `messages`
+          // with pendingState="sending" (or "failed"). Harness
+          // path leaves pendingState undefined on confirmed
+          // MessageEvents; harness pending sends still render via
+          // the separate pendingSends.map below. Threaded here so
+          // relay-source failed bubbles render red consistently
+          // with the harness pending pattern.
+          pendingState={m.pendingState ?? null}
+          roomFile={m.roomFile}
+          attachments={m.pendingFile ? [m.pendingFile] : undefined}
+        />
+      )}
+    </div>
+  );
+  const renderPendingRow = (p: PendingSend) => (
+    <div
+      key={`pending-${p.mqid}`}
+      data-pv-bubble
+      data-event-id={`pending-${p.mqid}`}
+      style={{ paddingBottom: 9 }}
+    >
+      <ChatMessage
+        role="user"
+        content={p.content}
+        pendingState={p.state}
+        attachments={p.attachments}
+        hostName={hostName}
+        fileDragOrigin={fileDragOrigin}
+      />
+      {p.state === "failed" && (
+        <div className="pv-bubble-fail-row">
+          {p.failNote && <span data-pv-fail-note>{p.failNote}</span>}
+          <button
+            type="button"
+            className="pv-bubble-fail-dismiss"
+            data-pv-fail-dismiss
+            onClick={() => dismissFailedSend(p.mqid)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+    </div>
   );
   // Work narration: tell the backend whether this view is showing the work
   // indicator for a turn (narration only runs while some view is), and drop
@@ -5167,210 +5327,54 @@ export function PrettyView({
               up in settledBubbleKeyRef) instead of unmount+mount — the
               remount repainted the backdrop-blur bubble for a frame, which
               read as a blink once the spinner no longer marked the swap. */}
-          {[...renderedMessages.map((m) => (
-            // Phase 45 Bug #2 (user UAT verbatim): 9px inter-bubble padding restored — technically padding but functionally margin per user's clarification 2026-08-18.
-            <div
-              key={settledBubbleKeyRef.current.get(m.eventId) ?? m.eventId}
-              data-pv-bubble
-              data-event-id={m.eventId}
-              {...("queued" in m && m.queued ? { "data-pv-queued": "" } : {})}
-              style={{ paddingBottom: 9 }}
-            >
-              {/* RELAYBUB-01/RELAYBUB-02/RELAYBUB-06: relay_* frames route to their own bubble variants;
-                  normal message frames stay on ChatMessage (locked interior per user 2026-07-23).
-                  hostId is drilled into RelayInboundBubble so its file-pointer fetch can identify
-                  which pane's remote host to query. */}
-              {m.type === "image" &&
-              m.role === "user" &&
-              parseInjectedUserTurn(stripImagePasteMarkers(m.text)) ? (
-                // A Skynet attachment send that Claude Code turned into inline
-                // images: render it as the attachment bubble the user sent
-                // (caption + file chips), not as a raw image bubble.
-                <ChatMessage
-                  role="user"
-                  quoteName={roomSelfName}
-                  content={stripImagePasteMarkers(m.text)}
-                  speakVoices={speakVoices}
-                  ts={m.ts}
-                  eventId={m.eventId}
-                  hostName={hostName}
-                  onOpenEditor={handleOpenEditor}
-                  fileDragOrigin={fileDragOrigin}
-                />
-              ) : m.type === "image" ? (
-                <ImageBubble
-                  role={m.role}
-                  images={m.images}
-                  text={m.text}
-                  eventId={m.eventId}
-                  ts={m.ts}
-                />
-              ) : m.type === "relay_outbound" ? (
-                <RelayOutboundBubble
-                  room={m.room}
-                  body={m.body}
-                  to={m.to ?? null}
-                  file={m.file ?? null}
-                  result={m.toolUseId ? relayResults.get(m.toolUseId) ?? null : null}
-                  onOpenEditor={handleOpenEditor}
-                  fileDragOrigin={fileDragOrigin}
-                  ts={m.ts}
-                  hostId={hostId}
-                  selfIdentity={pvIdentity}
-                  fallbackVoice={userPrefs.fallbackVoice ?? null}
-                  // Phase 97 UAT follow-up (2026-09-10): in relay-source view
-                  // (source.kind === "relay" — user chatting IN a matrix room),
-                  // bubbles render un-collapsed AND non-collapsible. In harness
-                  // view (task-notification-triggered relay bubbles), preserve
-                  // the default collapsed-with-toggle behavior.
-                  alwaysExpanded={source.kind === "relay"}
-                />
-              ) : m.type === "relay_inbound" ? (
-                <RelayInboundBubble
-                  room={m.room}
-                  sender={m.sender}
-                  body={m.body}
-                  ts={m.ts}
-                  hostId={hostId}
-                  alwaysExpanded={source.kind === "relay"}
-                  eventId={m.eventId}
-                  fallbackVoice={userPrefs.fallbackVoice ?? null}
-                  selfIdentity={pvIdentity}
-                  roomFile={m.roomFile}
-                  onOpenEditor={handleOpenEditor}
-                  fileDragOrigin={fileDragOrigin}
-                />
-              ) : m.type === "malformed_line" ? (
-                <MalformedBubble bytes={m.bytes} ts={m.ts} />
-              ) : m.type === "compaction" ? (
-                <CompactionDivider
-                  summary={m.summary}
-                  guidance={condenseGuidance.get(m.eventId) ?? null}
-                  ts={m.ts}
-                />
-              ) : (
-                <ChatMessage
-                  role={m.role}
-                  content={m.content}
-                  speakVoices={speakVoices}
-                  ts={m.ts}
-                  eventId={m.eventId}
-                  hostName={hostName}
-                  onOpenEditor={handleOpenEditor}
-                  fileDragOrigin={fileDragOrigin}
-                  // Relay rooms have no tray: an ask reads as plain text there.
-                  askTray={source.kind !== "relay"}
-                  askOutcome={askOutcomes.get(m.eventId)}
-                  quoteName={m.role === "user" ? roomSelfName : null}
-                  // Phase 124 Plan 02 (shape 3 — message thumbs, D-38):
-                  // wire the thumbs callback plumbing ONLY to the
-                  // ChatMessage-branch of the message-type conditional.
-                  // RelayInboundBubble/RelayOutboundBubble/ImageBubble/
-                  // MalformedBubble/WaitingBubble and the pendingSends.map
-                  // optimistic bubbles do NOT receive these props
-                  // (D-12/D-13/D-14 hard lock).
-                  onThumbsUp={stableThumbsUp}
-                  onThumbsDown={stableThumbsDown}
-                  // Phase 97 UAT follow-up 4 (2026-09-10): relay-source
-                  // adapter injects optimistic bubbles into `messages`
-                  // with pendingState="sending" (or "failed"). Harness
-                  // path leaves pendingState undefined on confirmed
-                  // MessageEvents; harness pending sends still render via
-                  // the separate pendingSends.map below. Threaded here so
-                  // relay-source failed bubbles render red consistently
-                  // with the harness pending pattern.
-                  pendingState={m.pendingState ?? null}
-                  roomFile={m.roomFile}
-                  attachments={m.pendingFile ? [m.pendingFile] : undefined}
-                />
-              )}
-              {notReadYet.has(m.eventId) && (
-                <div
-                  data-pv-not-read-yet
-                  className={cn(
-                    "mt-1 px-1 text-[11px] text-[var(--k-t3)]",
-                    m.type === "relay_inbound" ? "text-left" : "text-right",
-                  )}
-                >
-                  Not read yet
-                </div>
-              )}
-            </div>
-          )),
-          // Phase 50 Plan 03 Task 3b (D-04/D-19): optimistic bubbles AFTER
-          // confirmed messages (chronological). 'sending' pendings render as
-          // plain bubbles (the optimistic WipBubble carries in-flight
-          // feedback); 'failed' bubbles render red so the user sees every
-          // retry candidate. Same wrapper attributes as the confirmed messages
-          // so the auto-scroll/scroll-anchor hooks see them uniformly.
-          ...pendingSends.map((p) => {
-            return (
-              <div
-                key={`pending-${p.mqid}`}
-                data-pv-bubble
-                data-event-id={`pending-${p.mqid}`}
-                style={{ paddingBottom: 9 }}
-              >
-                <ChatMessage
-                  role="user"
-                  content={p.content}
-                  pendingState={p.state}
-                  attachments={p.attachments}
-                  hostName={hostName}
-                  fileDragOrigin={fileDragOrigin}
-                />
-                {p.state === "failed" && (
-                  <div className="pv-bubble-fail-row">
-                    {p.failNote && <span data-pv-fail-note>{p.failNote}</span>}
-                    <button
-                      type="button"
-                      className="pv-bubble-fail-dismiss"
-                      data-pv-fail-dismiss
-                      onClick={() => dismissFailedSend(p.mqid)}
-                    >
-                      Dismiss
-                    </button>
-                  </div>
-                )}
-              </div>
-            );
-          })]}
+          {[
+            ...renderedMessages.filter((m) => !waitingBelowWork.has(m.eventId)).map(renderMessageRow),
+            // Phase 50 Plan 03 Task 3b (D-04/D-19): optimistic bubbles AFTER
+            // confirmed messages (chronological). 'sending' pendings render as
+            // plain bubbles (the optimistic WipBubble carries in-flight
+            // feedback); 'failed' bubbles render red so the user sees every
+            // retry candidate. Same wrapper attributes as the confirmed messages
+            // so the auto-scroll/scroll-anchor hooks see them uniformly.
+            ...pendingSends.filter((p) => !sendBehindWork(p)).map(renderPendingRow),
+            // Messages the busy agent hasn't read yet wait under the working
+            // indicator, oldest first; on pickup they move up into the
+            // conversation. One keyed list, so a move reuses the bubble.
+            // The working orb. A background sub-agent keeps working after the
+            // main turn's Stop hook darkens isWorking, so a running Agents-panel
+            // entry also lights it (shells excluded — servers run for hours).
+            // It is the Stop (shape-stop-on-orb): it can stop only the main
+            // turn and not while a send is still being delivered, and stays up
+            // past the turn's end until a press's outcome has shown.
+            ...(wipShown
+              ? [
+                  <WipBubble
+                    key="pv-wip"
+                    narration={compactingOnly ? COMPACTING_NARRATION : workNarration}
+                    label={compactingOnly ? "Compacting the conversation" : undefined}
+                    stop={
+                      onInterrupt && source.kind !== "relay"
+                        ? {
+                            canStop: mainTurnWorking && !pendingSends.some((p) => p.state === "sending"),
+                            onStop: handleInterrupt,
+                            feedback: interruptFeedback,
+                          }
+                        : undefined
+                    }
+                  />,
+                ]
+              : []),
+            ...renderedMessages.filter((m) => waitingBelowWork.has(m.eventId)).map(renderMessageRow),
+            ...pendingSends.filter(sendBehindWork).map(renderPendingRow),
+          ]}
           {/* Phase 43 (plan 43-07a): accessory siblings kept immediately below
               the message-list .map output — in-flow inside the outer scroll
               container per the same layout invariant Phase 27 Plan 27-02 Step B
               established. With virt gone, the "post-virtualizer sized wrapper"
               framing collapses: accessories are simply in-flow siblings of the
               per-message [data-pv-bubble] children. No position:sticky, no
-              position:absolute, no overlay — per ASIDE-05. Order matches the
-              pre-Phase-43 rendering (WipBubble → WaitingBubble → AsideBubble
-              → jump-to-bottom pill; former overlay and bubble siblings
-              were retired — Phase 56 Plan 03 and Phase 95 Part B). */}
-          {/* A background sub-agent keeps working after the main turn's Stop
-              hook darkens isWorking, so a running Agents-panel entry also
-              lights the bubble. Shells are excluded — servers run for hours.
-              The turn-over gate applies to the main turn only; background
-              agents keep running after the turn ends or is interrupted. Not while dormant (no
-              live process, so nothing is running) or while waiting on the
-              user (WaitingBubble owns that state). */}
-          {/* The orb is the Stop (shape-stop-on-orb): it can stop only the
-              main turn (background agents run on through it) and not while
-              a send is still being delivered. It stays up past the turn's
-              end until a press's outcome has shown. */}
-          {(agentWorking || interruptFeedback !== null) && (
-            <WipBubble
-              narration={compactingOnly ? COMPACTING_NARRATION : workNarration}
-              label={compactingOnly ? "Compacting the conversation" : undefined}
-              stop={
-                onInterrupt && source.kind !== "relay"
-                  ? {
-                      canStop: mainTurnWorking && !pendingSends.some((p) => p.state === "sending"),
-                      onStop: handleInterrupt,
-                      feedback: interruptFeedback,
-                    }
-                  : undefined
-              }
-            />
-          )}
+              position:absolute, no overlay — per ASIDE-05. Order: (WipBubble,
+              in the list above, with unread messages under it) → WaitingBubble
+              → AsideBubble → jump-to-bottom pill. */}
           {/* Phase 34 Plan 06: WaitingBubble — harness permission/dialog waiting state.
               Mounts when the fleet-status channel reports status='waiting' for this
               session's (hostId, tmuxSession) key. Sibling of WipBubble in the
