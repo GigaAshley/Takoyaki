@@ -196,6 +196,41 @@ describe("WipBubble — done-bell", () => {
     expect(setBrowserEnabledMock).not.toHaveBeenCalled();
   });
 
+  describe("where focus goes when the menu closes", () => {
+    it("after a tap and a pick, focus isn't left on the bell (no surprise keyboard at the turn's end)", async () => {
+      renderWip();
+      await settleReach();
+      const btn = screen.getByTestId("done-bell-button");
+      openMenu(btn);
+      fireEvent.click(await screen.findByTestId("done-bell-notify"));
+      await waitFor(() => expect(screen.queryByTestId("done-bell-menu")).toBeNull());
+      expect(document.activeElement).not.toBe(btn);
+    });
+
+    it("after a tap and closing without a pick, focus isn't left on the bell either", async () => {
+      renderWip();
+      await settleReach();
+      const btn = screen.getByTestId("done-bell-button");
+      openMenu(btn);
+      await screen.findByTestId("done-bell-notify");
+      fireEvent.keyDown(screen.getByTestId("done-bell-menu"), { key: "Escape" });
+      await waitFor(() => expect(screen.queryByTestId("done-bell-menu")).toBeNull());
+      expect(document.activeElement).not.toBe(btn);
+    });
+
+    it("opened from the keyboard and closed with Escape, focus comes back to the bell", async () => {
+      renderWip();
+      await settleReach();
+      const btn = screen.getByTestId("done-bell-button");
+      act(() => btn.focus());
+      fireEvent.keyDown(btn, { key: "Enter" });
+      await screen.findByTestId("done-bell-notify");
+      fireEvent.keyDown(screen.getByTestId("done-bell-menu"), { key: "Escape" });
+      await waitFor(() => expect(screen.queryByTestId("done-bell-menu")).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(btn));
+    });
+  });
+
   describe("the Allow prompt on Notify me", () => {
     async function pickNotify(onChoose = vi.fn<(c: DoneBellChoice) => void>()) {
       renderWip({ onChoose });

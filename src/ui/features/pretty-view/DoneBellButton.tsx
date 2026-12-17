@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Bell, Phone } from "lucide-react";
 import {
   DropdownMenu,
@@ -21,6 +21,12 @@ import { maybeAskBrowserNotifications, refreshDoneBellReach, useDoneBellReach } 
 // permission first when nothing outside the app reaches the user (see
 // done-bell-reach). Opened by pointer no row is highlighted; from the keyboard
 // the first row takes focus (the menu primitive does both).
+//
+// Closing hands focus back to the bell only when the menu was opened from the
+// keyboard and nothing was picked (Escape). After a pick, focus stays where the
+// send put it; after a tap or click it isn't parked on the bell — otherwise,
+// when the work indicator goes away at the turn's end, focus moves on to the
+// compose box and a phone's keyboard pops up unasked.
 
 // Same pop-over look as the Skills menu, narrower — two short rows.
 const CONTENT_CLASS = cn(
@@ -59,12 +65,15 @@ export function DoneBellButton({
 }): React.JSX.Element {
   const reach = useDoneBellReach();
   const [open, setOpen] = useState(false);
+  const openedByPointerRef = useRef(false);
+  const pickedRef = useRef(false);
 
   useEffect(() => {
     if (disabled) setOpen(false);
   }, [disabled]);
 
   const choose = (choice: DoneBellChoice) => {
+    pickedRef.current = true;
     const asked = choice === "notify-me" ? maybeAskBrowserNotifications() : false;
     console.info(`[done-bell] choose hostId=${hostId} choice=${choice} askedBrowser=${asked}`);
     onChoose(choice);
@@ -89,6 +98,12 @@ export function DoneBellButton({
           className={buttonClassName}
           data-action="bell"
           disabled={disabled}
+          onPointerDown={() => {
+            openedByPointerRef.current = true;
+          }}
+          onKeyDown={() => {
+            openedByPointerRef.current = false;
+          }}
           aria-label="Notify or call me when it's done"
           title="Notify or call me when it's done"
           data-testid="done-bell-button"
@@ -102,6 +117,12 @@ export function DoneBellButton({
         sideOffset={8}
         collisionPadding={12}
         className={CONTENT_CLASS}
+        onCloseAutoFocus={(e) => {
+          const keepOffBell = pickedRef.current || openedByPointerRef.current;
+          console.info(`[done-bell] close hostId=${hostId} picked=${pickedRef.current} pointer=${openedByPointerRef.current} refocusBell=${!keepOffBell}`);
+          if (keepOffBell) e.preventDefault();
+          pickedRef.current = false;
+        }}
         data-testid="done-bell-menu"
       >
         <DropdownMenuItem

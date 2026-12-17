@@ -4736,6 +4736,10 @@ export function PrettyView({
   // shape-bell-by-orb: the done-bell by the orb sends through the compose
   // box's quick send, which fills this.
   const composeQuickSendRef = useRef<((text: string) => void) | null>(null);
+  // Shared by the compose box and the done-bell, so the bell is dimmed exactly
+  // when the compose box's quick send would refuse.
+  const composeReconnecting = status === "error" || renderedState === "error";
+  const composeAsideActive = asideText !== null || asidePending;
   // Mid-turn, including while the agent waits on a permission prompt (which
   // hides the working indicator): unread messages wait at the bottom, under
   // whichever of the two shows (shape-mid-turn-order). A send uses the same
@@ -5328,7 +5332,7 @@ export function PrettyView({
                       composeShown && source.kind !== "relay"
                         ? {
                             hostId,
-                            disabled: status === "error" || renderedState === "error" || asideText !== null || asidePending,
+                            disabled: composeReconnecting || composeAsideActive,
                             onChoose: (choice) => composeQuickSendRef.current?.(`/${choice}`),
                           }
                         : undefined
@@ -5600,7 +5604,7 @@ export function PrettyView({
             // transient reconnect window (WS onclose fired, retry ladder
             // in-flight); renderedState="error" covers the terminal ladder-
             // exhausted state.
-            reconnectingActive={status === "error" || renderedState === "error"}
+            reconnectingActive={composeReconnecting}
             // Phase 56 (2026-08-23): dormantActive prop DELETED. Compose stays
             // enabled on dormant panes — send triggers invisible wake at the
             // backend send-path (Plan 56-01) with widened watchdog (Plan 56-02).
@@ -5647,7 +5651,7 @@ export function PrettyView({
             // state for both phases — ComposeBox aux buttons disabled + send
             // button morphs to X/Resume. Same Escape-based dismiss primitive
             // cancels an in-flight /btw or clears a displayed aside.
-            asideActive={asideText !== null || asidePending}
+            asideActive={composeAsideActive}
             onAsideDismiss={handleAsideDismiss}
             onSendWithAttachments={async (caption, textArea) => {
               if (isRelaySource) {
