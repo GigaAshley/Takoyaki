@@ -7,7 +7,7 @@
 // working orb read as compacting before the fleet-status poll sees it. A
 // failed request says why in a toast.
 
-import { useCallback, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 
 import { authApi } from "@/main-axios";
@@ -25,20 +25,53 @@ export interface AgentCondense {
   condense: () => Promise<void>;
 }
 
+// Shared by every surface showing the same agent (the pill's menu, the agent
+// window), so one surface's request in flight greys out the other's Compact.
+const inFlightKeys = new Set<string>();
+const inFlightListeners = new Set<() => void>();
+function setKeyInFlight(key: string, on: boolean): void {
+  if (on) inFlightKeys.add(key);
+  else inFlightKeys.delete(key);
+  for (const l of inFlightListeners) l();
+}
+function subscribeInFlight(l: () => void): () => void {
+  inFlightListeners.add(l);
+  return () => inFlightListeners.delete(l);
+}
+
+// The last reading seen per session. A fleet-status frame can come without
+// one mid-turn; the agent window's button mounts fresh each time the window
+// opens, so the hold lives here rather than in the button.
+const heldPct = new Map<string, number>();
+
+/** TEST ONLY — clear the shared in-flight and held-reading state. */
+export function __resetAgentCondenseForTests(): void {
+  inFlightKeys.clear();
+  heldPct.clear();
+}
+
 export function useAgentCondense(
   hostId: number,
   identityKey: string,
   tmuxSession: string | null,
 ): AgentCondense {
-  const pct = useSessionContextPct(hostId, tmuxSession ?? "");
+  const livePct = useSessionContextPct(hostId, tmuxSession ?? "");
   const sessionKey = `${hostId}:${tmuxSession ?? ""}`;
+  if (livePct != null) heldPct.set(sessionKey, livePct);
+  const pct = livePct ?? heldPct.get(sessionKey) ?? null;
   const compacting = useSessionCompacting(sessionKey);
-  const [inFlight, setInFlight] = useState(false);
+  const inFlight = useSyncExternalStore(
+    subscribeInFlight,
+    () => inFlightKeys.has(sessionKey),
+    () => inFlightKeys.has(sessionKey),
+  );
 
   const condense = useCallback(async () => {
-    if (inFlight) return;
+    if (inFlightKeys.has(sessionKey)) return;
     if (!(await kitConfirm(condenseConfirm()))) return;
-    setInFlight(true);
+    // Re-checked after the confirm: another surface may have sent one meanwhile.
+    if (inFlightKeys.has(sessionKey)) return;
+    setKeyInFlight(sessionKey, true);
     console.info(`[task-pill-condense] request hostId=${hostId} identityKey=${identityKey}`);
     try {
       const response = await authApi.post(`/identities/${encodeURIComponent(identityKey)}/condense`, { hostId });
@@ -61,9 +94,9 @@ export function useAgentCondense(
       });
       toast.error(condenseFailureMessage(err));
     } finally {
-      setInFlight(false);
+      setKeyInFlight(sessionKey, false);
     }
-  }, [inFlight, hostId, identityKey, sessionKey]);
+  }, [hostId, identityKey, sessionKey]);
 
   return { pct, condensing: compacting, inFlight, condense };
 }

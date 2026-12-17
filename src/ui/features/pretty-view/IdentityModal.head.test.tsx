@@ -19,7 +19,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, cleanup, within, act } from "@testing-library/react";
 import type { Identity } from "@/api/identities-api";
 
 // ── WS stub ──────────────────────────────────────────────────────────────────
@@ -116,6 +116,7 @@ import {
   __resetSessionContextPctForTests,
 } from "@/api/fleet-status-client";
 import { __resetCompactRequestsForTests } from "@/state/compact-request-store";
+import { __resetAgentCondenseForTests } from "./use-agent-condense";
 
 // ── Fixture ──────────────────────────────────────────────────────────────────
 
@@ -379,6 +380,7 @@ describe("IdentityModal head — memory", () => {
   afterEach(() => {
     __resetSessionContextPctForTests();
     __resetCompactRequestsForTests();
+    __resetAgentCondenseForTests();
     __resetKitDialogsForTests();
   });
 
@@ -403,6 +405,21 @@ describe("IdentityModal head — memory", () => {
     expect(pop.textContent).toContain("50% used");
     fireEvent.click(within(pop).getByRole("button", { name: "Compact conversation" }));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/identities/tabitha/condense", { hostId: 7 }));
+  });
+
+  it("reopening the window keeps the last reading through a frame that came without one", async () => {
+    __setSessionContextPctForTests("7", "tabitha", 62);
+    const identity = makeIdentity();
+    const props = { onOpenChange: vi.fn(), identity, hue: 220, hostId: 7, onOpenRoleModal: vi.fn(), tmuxSession: "tabitha" };
+    const { rerender } = render(<IdentityModal open={true} {...props} />);
+    expect((await screen.findByTestId("memory-gauge")).textContent).toBe("Memory · 62%");
+    rerender(<IdentityModal open={false} {...props} />);
+    await waitFor(() => expect(screen.queryByTestId("memory-gauge")).toBeNull());
+    act(() => __setSessionContextPctForTests("7", "tabitha", null));
+    rerender(<IdentityModal open={true} {...props} />);
+    const btn = await screen.findByTestId("memory-gauge");
+    expect(btn.textContent).toBe("Memory · 62%");
+    expect(btn.getAttribute("data-band")).toBe("amber");
   });
 
   it("an archived agent has no Memory button", async () => {

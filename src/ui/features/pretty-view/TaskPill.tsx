@@ -194,7 +194,8 @@ export function TaskPill({
     onOpen(tab);
   };
 
-  // Compact conversation… sits above Close / Archive (or at the end without them).
+  // Compact conversation… sits above Close and the destructive items (or at
+  // the end without them).
   const withCompact: RowKebabMenuItem[] = archivedIdentity
     ? menuItems
     : (() => {
@@ -206,7 +207,7 @@ export function TaskPill({
             void memory.condense();
           },
         };
-        const at = menuItems.findIndex((i) => i.label === "Close" || i.label === "Archive");
+        const at = menuItems.findIndex((i) => i.label === "Close" || i.danger);
         return at === -1
           ? [...menuItems, compactItem]
           : [...menuItems.slice(0, at), compactItem, ...menuItems.slice(at)];

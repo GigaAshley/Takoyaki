@@ -90,7 +90,7 @@ describe("RoomPill", () => {
 
   it("has no memory pie and no round buttons", () => {
     renderPill();
-    expect(screen.queryByTestId("pv-task-pill-memory")).toBeNull();
+    expect(screen.queryByTestId("memory-gauge")).toBeNull();
     expect(screen.queryByTestId("pv-task-pill-side")).toBeNull();
   });
 

@@ -63,6 +63,7 @@ vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 import { TaskPill } from "./TaskPill";
 import { __resetCompactRequestsForTests } from "@/state/compact-request-store";
+import { __resetAgentCondenseForTests } from "./use-agent-condense";
 import { authApi } from "@/main-axios";
 import { toast } from "sonner";
 import {
@@ -135,6 +136,7 @@ describe("TaskPill — memory off the pill", () => {
   });
   afterEach(() => {
     __resetCompactRequestsForTests();
+    __resetAgentCondenseForTests();
     __resetKitDialogsForTests();
     act(() => {
       resetWorkingStore();
@@ -146,8 +148,8 @@ describe("TaskPill — memory off the pill", () => {
   it("no memory pie in the pill, whatever the reading", () => {
     __setSessionContextPctForTests("1", "willow", 90);
     renderPill();
-    expect(screen.queryByTestId("memory-gauge")).toBeNull();
-    expect(screen.queryByTestId("pv-task-pill-memory")).toBeNull();
+    expect(screen.getByTestId("pv-task-pill").querySelector('[data-testid="memory-gauge"]')).toBeNull();
+    expect(screen.getByTestId("pv-task-pill").textContent).not.toContain("%");
   });
 
   it("no pie while compacting either — the working orb says so, not the pill", () => {
