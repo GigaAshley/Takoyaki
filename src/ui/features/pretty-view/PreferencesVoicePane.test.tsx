@@ -2,12 +2,12 @@
  * PreferencesVoicePane tests — Phase 137 Plan 03 Task 1
  *
  * Covers all 6 acceptance cases:
- *   1. Renders with initial fallbackVoice preselected
- *   2. Rendering with fallbackVoice=null preselects the "(default)" option
- *   3. onChange fires saveUserPreferences with the new voice
- *   4. Empty selection (back to "(default)") saves null, not empty string
+ *   1. The saved fallbackVoice is the pinned current row
+ *   2. fallbackVoice=null makes the "Default" row current
+ *   3. Use fires saveUserPreferences with the new voice
+ *   4. Use on "Default" saves null, not empty string
  *   5. Failed save reverts local state and surfaces inline error
- *   6. No debounce — PUT fires within the same click's task-tick
+ *   6. No debounce — PUT fires within the same Use click's task-tick
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -47,8 +47,14 @@ function makePrefs(partial: Partial<UserPreferences> = {}): UserPreferences {
   return { fallbackVoice: null, ...partial };
 }
 
+function currentVoice(): string | null {
+  return screen.getByTestId("voice-picker-current").getAttribute("data-voice");
+}
+
 describe("PreferencesVoicePane", () => {
-  it("case 1: renders with initial fallbackVoice preselected", () => {
+  beforeEach(() => resetVoiceCatalogCache());
+
+  it("case 1: the saved fallbackVoice is the current row, the list sits in the page", async () => {
     render(
       <PreferencesVoicePane
         userId="user1"
@@ -56,11 +62,14 @@ describe("PreferencesVoicePane", () => {
       />,
     );
 
-    const select = screen.getByRole("combobox") as HTMLSelectElement;
-    expect(select.value).toBe("Ruth");
+    expect(currentVoice()).toBe("Ruth");
+    // Inline, in a box that scrolls on its own rather than stretching the page.
+    const list = await screen.findByTestId("voice-picker-list");
+    expect(list.className).toContain("max-h-[480px]");
+    expect(list.className).toContain("overflow-y-auto");
   });
 
-  it("case 2: rendering with fallbackVoice=null preselects the (default) option", () => {
+  it("case 2: fallbackVoice=null makes the Default row current", () => {
     render(
       <PreferencesVoicePane
         userId="user1"
@@ -68,11 +77,11 @@ describe("PreferencesVoicePane", () => {
       />,
     );
 
-    const select = screen.getByRole("combobox") as HTMLSelectElement;
-    expect(select.value).toBe("");
+    expect(currentVoice()).toBe("");
+    expect(screen.getByTestId("voice-picker-current").textContent).toContain("Default");
   });
 
-  it("case 3: apply fires saveUserPreferences with the new voice", async () => {
+  it("case 3: Use fires saveUserPreferences with the new voice; playing saves nothing", async () => {
     const user = userEvent.setup();
 
     render(
@@ -82,20 +91,21 @@ describe("PreferencesVoicePane", () => {
       />,
     );
 
-    const select = screen.getByRole("combobox");
-    await user.selectOptions(select, "Joanna");
-    // Nothing saves until apply.
+    await user.click(await screen.findByLabelText("Play Joanna"));
     expect(mockSave).not.toHaveBeenCalled();
 
-    await user.click(screen.getByTestId("voice-picker-apply"));
+    await user.click(screen.getByLabelText("Use Joanna"));
 
     await waitFor(() => {
       expect(mockSave).toHaveBeenCalledTimes(1);
       expect(mockSave).toHaveBeenCalledWith({ fallbackVoice: "Joanna" });
     });
+    // The list stays and the highlight moves.
+    expect(currentVoice()).toBe("Joanna");
+    expect(screen.getByTestId("voice-picker-list")).toBeTruthy();
   });
 
-  it("case 4: empty selection (back to default) saves null not empty string", async () => {
+  it("case 4: Use on Default saves null not empty string", async () => {
     const user = userEvent.setup();
 
     render(
@@ -105,10 +115,7 @@ describe("PreferencesVoicePane", () => {
       />,
     );
 
-    const select = screen.getByRole("combobox");
-    // Select the (default) empty-value option, then apply.
-    await user.selectOptions(select, "");
-    await user.click(screen.getByTestId("voice-picker-apply"));
+    await user.click(await screen.findByLabelText("Use Default"));
 
     await waitFor(() => {
       expect(mockSave).toHaveBeenCalledTimes(1);
@@ -127,20 +134,18 @@ describe("PreferencesVoicePane", () => {
       />,
     );
 
-    const select = screen.getByRole("combobox") as HTMLSelectElement;
-    await user.selectOptions(select, "Joanna");
-    await user.click(screen.getByTestId("voice-picker-apply"));
+    await user.click(await screen.findByLabelText("Use Joanna"));
 
     await waitFor(() => {
       // Should revert to previous value
-      expect(select.value).toBe("Ruth");
+      expect(currentVoice()).toBe("Ruth");
       // Should show inline error
       const errorEl = screen.getByTestId("preferences-voice-error");
       expect(errorEl.textContent).toBeTruthy();
     });
   });
 
-  it("case 6: no debounce — PUT fires within the same apply-click task-tick", async () => {
+  it("case 6: no debounce — PUT fires within the same Use click's task-tick", async () => {
     const user = userEvent.setup();
 
     render(
@@ -150,11 +155,9 @@ describe("PreferencesVoicePane", () => {
       />,
     );
 
-    const select = screen.getByRole("combobox");
-    await user.selectOptions(select, "Matthew");
-    await user.click(screen.getByTestId("voice-picker-apply"));
+    await user.click(await screen.findByLabelText("Use Matthew"));
 
-    // Mock was called immediately (no debounce after apply).
+    // Mock was called immediately (no debounce after Use).
     expect(mockSave).toHaveBeenCalledTimes(1);
     expect(mockSave).toHaveBeenCalledWith({ fallbackVoice: "Matthew" });
   });
@@ -241,7 +244,7 @@ describe("PreferencesVoicePane — a saved voice the service doesn't have", () =
   beforeEach(() => resetVoiceCatalogCache());
   afterEach(() => resetVoiceCatalogCache());
 
-  it("says so in the Voice row, naming the voice that plays instead", async () => {
+  it("says so on the saved voice's row, naming the voice that plays instead", async () => {
     vi.mocked(fetchVoiceCatalog).mockResolvedValueOnce({
       voices: [
         { id: "marin", name: "Marin" },
@@ -252,18 +255,18 @@ describe("PreferencesVoicePane — a saved voice the service doesn't have", () =
       labels: { Matthew: "Matthew" },
     });
     render(<PreferencesVoicePane userId="user1" userPrefs={makePrefs({ fallbackVoice: "Matthew" })} />);
-    const note = await screen.findByTestId("preferences-voice-unavailable");
-    expect(note.textContent).toMatch(/^Matthew isn't one of .* voices, so replies use Marin\.$/);
-    // The picker shows the saved voice as unavailable, not as if in use.
-    const option = screen.getByTestId("voice-picker-unavailable-option") as HTMLOptionElement;
-    expect(option.disabled).toBe(true);
-    expect(option.textContent).toBe("Matthew");
+    const note = await screen.findByTestId("voice-picker-unavailable-note");
+    expect(note.textContent).toBe("Not available on the current voice service, so replies use Marin");
+    // The saved voice stays current, greyed, not shown as if in use.
+    const current = screen.getByTestId("voice-picker-current");
+    expect(current.getAttribute("data-unavailable")).toBe("true");
+    expect(current.textContent).toContain("Matthew");
   });
 
   it("says nothing when the saved voice is available", async () => {
     render(<PreferencesVoicePane userId="user1" userPrefs={makePrefs({ fallbackVoice: "Ruth" })} />);
-    await waitFor(() => expect((screen.getByRole("combobox") as HTMLSelectElement).disabled).toBe(false));
-    expect(screen.queryByTestId("preferences-voice-unavailable")).toBeNull();
+    await screen.findByTestId("voice-picker-list");
+    expect(screen.queryByTestId("voice-picker-unavailable-note")).toBeNull();
   });
 });
 

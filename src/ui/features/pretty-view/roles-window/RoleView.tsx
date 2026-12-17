@@ -58,6 +58,7 @@ import { MarkdownEditor } from "../MarkdownEditor";
 import { ColorPicker } from "../pickers/ColorPicker";
 import { SharedWithButton } from "@/features/sharing/SharedWithButton";
 import { VoicePicker } from "../pickers/VoicePicker";
+import { fileSpeakVoices } from "../file-viewers/file-speak";
 import { useVoiceLabel } from "../pickers/useVoiceCatalog";
 import WorkspaceTab from "../WorkspaceTab";
 import GitTab from "../GitTab";
@@ -894,11 +895,21 @@ export function RoleView({
               <div
                 role="dialog"
                 aria-label="Voice"
-                className="k-menu absolute left-0 top-[calc(100%+6px)] z-20 w-[300px] max-w-full !p-3 flex flex-col gap-1.5"
+                className="k-menu absolute left-0 top-[calc(100%+6px)] z-20 w-[320px] max-w-full !p-2 !pt-3 flex flex-col gap-1.5"
                 data-testid="role-view-voice-popover"
               >
-                <div className="k-label">Voice</div>
-                <VoicePicker value={voice} onChange={(v) => void saveVoice(v)} ariaLabel="Voice" />
+                <div className="k-label px-2">Voice</div>
+                <VoicePicker
+                  value={voice}
+                  onChange={(v) => {
+                    setVoiceOpen(false);
+                    void saveVoice(v);
+                  }}
+                  ariaLabel="Voice"
+                  defaultLabel="Default voice"
+                  defaultDescription="Your own default voice"
+                  defaultVoices={fileSpeakVoices()}
+                />
               </div>
             )}
           </div>

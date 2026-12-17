@@ -10,8 +10,9 @@
  *   Test 3: task edit → Escape → reverts, no save
  *   Test 4: voice button reads "Role's voice" when identity.voice is null
  *   Test 5: voice button reads the voice name when identity.voice is set
- *   Test 6: click voice chip → popover opens with VoicePicker
- *   Test 7: VoicePicker apply → updateIdentity called with { voice }
+ *   Test 6: click voice chip → popover opens with the voice list
+ *   Test 7: Use → updateIdentity called with { voice }, popover closes
+ *   Test 8: the "Role's voice" row plays the role's voice, then the user's
  *
  * Stays-awake NOT re-authored — Boost switch retired top-to-bottom.
  * Main structural coverage (tab count, no-scope-switch, jump-to-role) lives
@@ -109,6 +110,8 @@ vi.mock("@/api/voice-api", () => ({
 }));
 
 import { IdentityModal } from "./IdentityModal";
+import { postSpeak } from "@/api/voice-api";
+import { setFileSpeakVoice } from "./file-viewers/file-speak";
 import { authApi } from "@/main-axios";
 import { autoAnswerKitDialogs, __resetKitDialogsForTests } from "@/components/kit";
 import {
@@ -332,7 +335,7 @@ describe("IdentityModal head — voice chip", () => {
     expect(chip.getAttribute("title")).toBe("Voice: Matthew");
   });
 
-  it("Test 6: click voice chip → popover renders with VoicePicker inside", async () => {
+  it("Test 6: click voice chip → popover renders the voice list", async () => {
     renderModal({ voice: null });
     await waitFor(() => {
       expect(document.querySelector('[role="dialog"]')).toBeTruthy();
@@ -343,24 +346,24 @@ describe("IdentityModal head — voice chip", () => {
     ).toBeNull();
     fireEvent.click(screen.getByTestId("identity-modal-voice-chip"));
     const popover = await screen.findByTestId("identity-modal-voice-popover");
-    // VoicePicker renders a <select> inside — verify by finding it scoped to the popover.
-    expect(within(popover).getByRole("combobox")).toBeTruthy();
+    const current = within(popover).getByTestId("voice-picker-current");
+    expect(current.textContent).toContain("Role's voice");
+    await within(popover).findByLabelText("Use Matthew");
   });
 
-  it("Test 7: VoicePicker apply → updateIdentity called with { voice }", async () => {
+  it("Test 7: Use → updateIdentity called with { voice } and the popover closes", async () => {
     renderModal({ voice: null });
     await waitFor(() => {
       expect(document.querySelector('[role="dialog"]')).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("identity-modal-voice-chip"));
     const popover = await screen.findByTestId("identity-modal-voice-popover");
-    const select = within(popover).getByRole("combobox") as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: "Matthew" } });
 
-    // Staging only — nothing persists until apply.
+    // Playing a voice saves nothing.
+    fireEvent.click(await within(popover).findByLabelText("Play Matthew"));
     expect(mockUpdateIdentity).not.toHaveBeenCalled();
 
-    fireEvent.click(within(popover).getByTestId("voice-picker-apply"));
+    fireEvent.click(within(popover).getByLabelText("Use Matthew"));
 
     await waitFor(() => {
       expect(mockUpdateIdentity).toHaveBeenCalledWith(
@@ -370,6 +373,23 @@ describe("IdentityModal head — voice chip", () => {
         7,
       );
     });
+    expect(screen.queryByTestId("identity-modal-voice-popover")).toBeNull();
+  });
+
+  it("Test 8: the Role's voice row plays the role's voice, then the user's own", async () => {
+    setFileSpeakVoice("Salli");
+    try {
+      renderModal({ voice: "Matthew", roleDefaults: { voice: "Ruth" } } as Partial<Identity>);
+      await waitFor(() => {
+        expect(document.querySelector('[role="dialog"]')).toBeTruthy();
+      });
+      fireEvent.click(screen.getByTestId("identity-modal-voice-chip"));
+      const popover = await screen.findByTestId("identity-modal-voice-popover");
+      fireEvent.click(await within(popover).findByLabelText("Play Role's voice"));
+      await waitFor(() => expect(postSpeak).toHaveBeenCalledWith("Hi, this is your voice.", ["Ruth", "Salli"]));
+    } finally {
+      setFileSpeakVoice(null);
+    }
   });
 });
 

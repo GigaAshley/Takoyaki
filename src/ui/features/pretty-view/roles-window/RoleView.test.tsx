@@ -404,17 +404,16 @@ describe("role view — picture, colour and voice", () => {
     expect(lastEdit()).toEqual({ set: { avatar: "box-maintainer.png" }, unset: [] });
   });
 
-  it("Voice: pick one and apply → voice: merged into the frontmatter", async () => {
+  it("Voice: Use on a voice → voice: merged into the frontmatter, and the pop-over closes", async () => {
     await openRole();
     fireEvent.click(screen.getByTestId("role-view-voice"));
     const pop = await screen.findByTestId("role-view-voice-popover");
-    const select = within(pop).getByRole("combobox") as HTMLSelectElement;
-    await waitFor(() => expect(select.disabled).toBe(false));
-    fireEvent.change(select, { target: { value: "Matthew" } });
-    fireEvent.click(within(pop).getByTestId("voice-picker-apply"));
+    expect(within(pop).getByTestId("voice-picker-current").textContent).toContain("Default voice");
+    fireEvent.click(await within(pop).findByLabelText("Use Matthew"));
     await waitFor(() => expect(m.editRoleFrontmatter).toHaveBeenCalledTimes(1));
     expect(lastEdit()).toEqual({ set: { voice: "Matthew" }, unset: [] });
     expect(screen.getByTestId("role-view-voice").textContent).toContain("Matthew");
+    expect(screen.queryByTestId("role-view-voice-popover")).toBeNull();
   });
 
   it("Colour: the window re-tints while dragging and saves colorHue: when the pop-over closes", async () => {

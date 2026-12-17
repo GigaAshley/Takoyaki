@@ -38,6 +38,8 @@ import { VoicePicker } from "./pickers/VoicePicker";
 import { MemoryGauge } from "./MemoryGauge";
 import { useAgentCondense } from "./use-agent-condense";
 import { useVoiceLabel } from "./pickers/useVoiceCatalog";
+import { speakVoiceCandidates } from "./voice-candidates";
+import { fileSpeakVoices } from "./file-viewers/file-speak";
 import {
   openClaudeSessionSocket,
   type IdentityGetIdentityFilePayload,
@@ -960,11 +962,21 @@ export function IdentityModal({
             <div
               role="dialog"
               aria-label="Voice picker"
-              className="k-menu absolute left-0 top-[calc(100%+6px)] z-20 w-[300px] max-w-full !p-3 flex flex-col gap-1.5"
+              className="k-menu absolute left-0 top-[calc(100%+6px)] z-20 w-[320px] max-w-full !p-2 !pt-3 flex flex-col gap-1.5"
               data-testid="identity-modal-voice-popover"
             >
-              <div className="k-label">Voice</div>
-              <VoicePicker value={voiceDraft} onChange={(v) => void saveVoice(v)} ariaLabel="Voice" />
+              <div className="k-label px-2">Voice</div>
+              <VoicePicker
+                value={voiceDraft}
+                onChange={(v) => {
+                  setVoiceOpen(false);
+                  void saveVoice(v);
+                }}
+                ariaLabel="Voice"
+                defaultLabel="Role's voice"
+                defaultDescription="The voice the role uses"
+                defaultVoices={speakVoiceCandidates({ voice: identity.roleDefaults?.voice as string | undefined }, fileSpeakVoices()[0])}
+              />
             </div>
           )}
           {!isArchived && (

@@ -2,8 +2,8 @@
  * PreferencesVoicePane — Phase 137 Plan 03 Task 1
  *
  * Voice fallback picker with autosave-on-change wired to saveUserPreferences.
- * Reuses the existing VoicePicker component (the same dropdown used in
- * IdentityModal for per-identity voice binding).
+ * Reuses the shared VoicePicker (the same voice list the identity and roles
+ * windows open in a panel), shown right in the page here.
  *
  * Design decisions (CONTEXT.md):
  *   D-06: One-line blurb above the picker. No <h3> title (nav item IS the title).
@@ -322,15 +322,12 @@ export function PreferencesVoicePane({
   );
 
   // A saved voice the current voice service doesn't offer: say what plays
-  // instead, in the row itself.
+  // instead, on its row in the list.
   const catalog = useVoiceCatalog();
-  const voiceUnavailable =
-    catalog.status === "ready" &&
-    fallbackVoice !== "" &&
-    !catalog.catalog.voices.some((v) => v.id === fallbackVoice);
-  const voiceDescription = voiceUnavailable
-    ? `${voiceLabel(catalog, fallbackVoice)} isn't one of the current voice service's voices, so replies use ${voiceLabel(catalog, catalog.catalog.defaultVoice)}.`
-    : undefined;
+  const unavailableNote =
+    catalog.status === "ready"
+      ? `Not available on the current voice service, so replies use ${voiceLabel(catalog, catalog.catalog.defaultVoice)}`
+      : undefined;
 
   return (
     <div data-testid="preferences-voice-pane">
@@ -345,28 +342,21 @@ export function PreferencesVoicePane({
           )
         }
       >
-        <KitSettingsRow
-          label={<label htmlFor="preferences-voice-select">Voice</label>}
-          description={
-            voiceDescription ? (
-              <span data-testid="preferences-voice-unavailable">{voiceDescription}</span>
-            ) : undefined
-          }
-          control={
-            <div className="w-[200px] max-sm:w-[160px] shrink-0">
-              <VoicePicker
-                id="preferences-voice-select"
-                value={fallbackVoice}
-                onChange={(next) => {
-                  void handleVoiceChange(next);
-                }}
-                disabled={saving}
-                ariaLabel="Voice"
-                hideUnavailableNote
-              />
-            </div>
-          }
-        />
+        <div className="p-1.5">
+          <VoicePicker
+            id="preferences-voice-select"
+            value={fallbackVoice}
+            onChange={(next) => {
+              void handleVoiceChange(next);
+            }}
+            disabled={saving}
+            ariaLabel="Voice"
+            defaultLabel="Default"
+            defaultDescription="The voice service's own default"
+            unavailableNote={unavailableNote}
+            listClassName="max-h-[480px]"
+          />
+        </div>
       </KitSettingsGroup>
 
       <KitSettingsGroup

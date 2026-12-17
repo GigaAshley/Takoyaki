@@ -2,7 +2,7 @@ import { authApi, handleApiError } from "@/main-axios";
 import { stampedFetch } from "@/lib/stamped-fetch";
 import { ModelGoneError, modelGoneFrom } from "@/lib/model-gone";
 
-export const SAMPLE_PHRASE = "Hi, this is your voice.";
+export const SAMPLE_PHRASE = "Hello. This is how I'll sound.";
 
 /**
  * `voices` are candidates in preference order (see voice-candidates.ts); the

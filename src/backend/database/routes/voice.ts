@@ -57,7 +57,7 @@ import { ModelGoneError, modelGoneBody, providerReply } from "../../models/gone.
 //               provider's own list (or its own id format when the list is down)
 //   T-98-06-10: handleSpeak RIFF dataSize == pcmBuf.length (byte-accurate; strict WAV parsers)
 export const SPEAK_TEXT_MAX = 25000;
-export const SAMPLE_PHRASE = "Hi, this is your voice.";
+export const SAMPLE_PHRASE = "Hello. This is how I'll sound.";
 
 // --- Express router ---
 const router = express.Router();
