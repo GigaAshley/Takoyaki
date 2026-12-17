@@ -528,6 +528,8 @@ button.pv-float:focus-visible { outline: 2px solid var(--k-acc); outline-offset:
 
 /* ── Working: an orb in the agent's colour. Only transform / opacity animate. ── */
 .pv-wip { display: inline-flex; align-items: center; gap: 10px; margin-top: 14px; }
+/* Messages waiting under the indicator get the same room it has above. */
+.pv-wip-row + [data-pv-bubble] { margin-top: 14px; }
 .pv-wip-orb { position: relative; width: 30px; height: 30px; display: grid; place-items: center; }
 .pv-wip-orb::before {
   content: "";

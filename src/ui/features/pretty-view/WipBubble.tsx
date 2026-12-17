@@ -163,7 +163,7 @@ export function WipBubble({
     if (keyboard) wipRef.current?.focus();
   };
   return (
-    <div className="flex justify-start">
+    <div className="pv-wip-row flex justify-start">
       <div
         ref={wipRef}
         tabIndex={-1}

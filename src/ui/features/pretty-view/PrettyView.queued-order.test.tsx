@@ -290,6 +290,9 @@ describe("PrettyView — queued messages settle where the agent read them", () =
     await waitFor(() => expect(bubbleIds(container)).toEqual(["u1", "a1", "a2", "q1", "q2"]));
     expect(belowWip(container)).toEqual(["q1", "q2"]);
     expect(container.textContent).not.toContain("Not read yet");
+    // The first waiting message follows the indicator row directly, which is
+    // what spaces it off the indicator (.pv-wip-row + [data-pv-bubble]).
+    expect(container.querySelector(".pv-wip-row + [data-pv-bubble]")?.getAttribute("data-event-id")).toBe("q1");
 
     // No indicator, nothing to wait under: they sit where they were sent.
     publishWorking(false);
@@ -332,6 +335,7 @@ describe("PrettyView — queued messages settle where the agent read them", () =
     const node = container.querySelector('[data-event-id^="pending-"]');
     sendWsFrame(ws, user("q1", 3, "one more thing", "k-omt", { queued: true }));
     await waitFor(() => expect(belowWip(container)).toEqual(["q1"]));
+    expect(container.querySelector(".pv-wip-row + [data-pv-bubble]")).toBe(node);
     // Same bubble, re-labelled — not redrawn.
     expect(container.querySelector('[data-event-id="q1"]')).toBe(node);
   });
