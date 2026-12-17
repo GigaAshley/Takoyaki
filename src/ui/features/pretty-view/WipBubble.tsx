@@ -39,9 +39,9 @@
 // A Stop outcome takes the line's place while it shows.
 //
 // 2026-12-17 (shape-bell-by-orb): the done-bell — Notify me / Call me — sits
-// at the far end of the row while the agent works, where the conversation can
-// send. It hides while a Stop outcome shows. The row then spans the width so
-// the bell keeps its place and the line beside it shortens instead.
+// right after the words while the agent works, where the conversation can
+// send. It hides while a Stop outcome shows. The row is only as wide as its
+// words; when the room runs out the line shortens, so the bell stays on the row.
 
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { INTERRUPT_FEEDBACK_LABEL, type InterruptFeedback } from "./interrupt-feedback";
@@ -70,6 +70,10 @@ function NarrationLine({ line, className }: { line: Narration; className: string
   }, [line, shown]);
 
   // Long version when it fits on one line in the space available, else short.
+  // The line is only as wide as its words, so the space available is the
+  // row's container less the indicator's other parts (the orb, the bell, the
+  // gaps) — the line is the only part that shrinks, so that doesn't depend on
+  // which version is showing.
   const slotRef = useRef<HTMLSpanElement>(null);
   const measureRef = useRef<HTMLSpanElement>(null);
   const [longFits, setLongFits] = useState(true);
@@ -77,16 +81,19 @@ function NarrationLine({ line, className }: { line: Narration; className: string
     const slot = slotRef.current;
     const measure = measureRef.current;
     if (!slot || !measure) return;
-    const check = () => setLongFits(measure.offsetWidth <= slot.clientWidth);
+    const wip = slot.closest<HTMLElement>(".pv-wip");
+    const row = wip?.parentElement ?? null;
+    const available = () => (wip && row ? row.clientWidth - (wip.offsetWidth - slot.offsetWidth) : slot.clientWidth);
+    const check = () => setLongFits(measure.offsetWidth <= available());
     check();
     if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(check);
-    ro.observe(slot);
+    ro.observe(row ?? slot);
     return () => ro.disconnect();
   }, [shown.long]);
 
   return (
-    <span ref={slotRef} className="relative block min-w-0 flex-1">
+    <span ref={slotRef} className="relative block min-w-0 flex-initial">
       <span
         ref={measureRef}
         aria-hidden="true"
@@ -170,9 +177,9 @@ export function WipBubble({
         className="pv-wip"
         data-testid="pv-wip"
         data-stop={state}
-        // With a line or the bell, the indicator spans the row: the line uses
-        // the room, the bell sits at the far end.
-        style={showLine || showBell ? { display: "flex", flex: "1 1 auto", minWidth: 0 } : undefined}
+        // With a line, the indicator may shrink to the row so the line can
+        // shorten (the bell stays right after it).
+        style={showLine ? { minWidth: 0 } : undefined}
       >
         <span className="pv-wip-orbwrap">
           {ready && (

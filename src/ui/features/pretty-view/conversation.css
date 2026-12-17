@@ -564,13 +564,13 @@ button.pv-float:focus-visible { outline: 2px solid var(--k-acc); outline-offset:
 /* Focus lands here after a keyboard press (programmatic only). */
 .pv-wip:focus { outline: none; }
 .pv-wip-stop:hover + .pv-wip-orb > i { background: hsl(var(--pv-id-hue), 80%, 74%); }
-/* The done-bell at the row's far end (shape-bell-by-orb): a quiet grey icon,
-   no fill. It never shrinks — the line beside it does. On touch screens the
-   tap area reaches past the icon without changing the look. */
+/* The done-bell right after the words (shape-bell-by-orb): a quiet grey
+   icon, no fill. It never shrinks — the line before it does. On touch
+   screens the tap area reaches past the icon without changing the look. */
 .pv-wip-bell {
   position: relative;
   flex: none;
-  margin-left: auto;
+  margin-left: 8px;
   width: 30px;
   height: 30px;
   padding: 0;

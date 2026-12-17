@@ -64,7 +64,7 @@ describe("WipBubble — done-bell", () => {
     vi.unstubAllGlobals();
   });
 
-  it("sits at the far end of the work indicator's row, after the line", () => {
+  it("sits in the work indicator's row, right after the words", () => {
     renderWip();
     const wip = screen.getByTestId("pv-wip");
     const btn = screen.getByTestId("done-bell-button");
@@ -109,26 +109,53 @@ describe("WipBubble — done-bell", () => {
     const long = "Reading every route in the backend to find where the upload limit is enforced before changing it";
     render(<WipBubble bell={bell()} narration={{ short: "Finding the upload limit", long }} />);
     const wip = screen.getByTestId("pv-wip");
-    expect(wip.style.display).toBe("flex");
     expect(wip.style.minWidth).toBe("0px");
+    expect(wip.style.flex).toBe("");
     const line = screen.getByTestId("wip-narration");
     expect(line.className).toContain("whitespace-nowrap");
     expect(line.className).toContain("text-ellipsis");
     expect(line.className).toContain("overflow-hidden");
     const slot = line.parentElement!;
     expect(slot.className).toContain("min-w-0");
-    expect(slot.className).toContain("flex-1");
+    // Only as wide as its words — it shrinks, never grows to push the bell away.
+    expect(slot.className).toContain("flex-initial");
+    expect(slot.className).not.toContain("flex-1");
     const btn = screen.getByTestId("done-bell-button");
     expect(slot.contains(btn)).toBe(false);
     expect(slot.nextElementSibling).toBe(btn);
   });
 
-  it("with no line yet ('Working'), the row still spans so the bell sits at the far end", () => {
+  it("with no line yet, the bell follows 'Working' — the row doesn't stretch", () => {
     renderWip();
     const wip = screen.getByTestId("pv-wip");
     expect(wip.textContent).toContain("Working");
-    expect(wip.style.display).toBe("flex");
-    expect(wip.style.flex).toBe("1 1 auto");
+    expect(wip.getAttribute("style")).toBeNull();
+    const word = [...wip.children].find((c) => c.textContent === "Working")!;
+    expect(word.nextElementSibling).toBe(screen.getByTestId("done-bell-button"));
+  });
+
+  it("picks the long version by the room the row has, less the orb and the bell", () => {
+    // The line hugs its words, so "does the long one fit" is judged against
+    // the row's container, not the line's own (word-sized) box.
+    const sizes = new Map<string, number>([["row", 300], ["wip", 260], ["slot", 180], ["measure", 220]]);
+    const role = (el: Element) =>
+      el.getAttribute("data-testid") === "pv-wip" ? "wip"
+        : el.querySelector?.(":scope > [data-testid='pv-wip']") ? "row"
+        : el.querySelector?.(":scope > [data-testid='wip-narration']") ? "slot"
+        : el.getAttribute("aria-hidden") === "true" && el.parentElement?.querySelector("[data-testid='wip-narration']") ? "measure"
+        : "";
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return sizes.get(role(this)) ?? 0; });
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) { return sizes.get(role(this)) ?? 0; });
+    const narration = { short: "Finding the limit", long: "Finding where the upload limit is set" };
+    // Room for the line = 300 − (260 − 180) = 220: the long one (220) fits.
+    const first = render(<WipBubble bell={bell()} narration={narration} />);
+    expect(screen.getByTestId("wip-narration").textContent).toBe(narration.long);
+    first.unmount();
+    // Narrower row: 250 − 80 = 170 < 220 → the short one.
+    sizes.set("row", 250);
+    render(<WipBubble bell={bell()} narration={narration} />);
+    expect(screen.getByTestId("wip-narration").textContent).toBe(narration.short);
+    vi.restoreAllMocks();
   });
 
   it("offers Notify me and Call me with the same hint, nothing highlighted", async () => {
