@@ -99,4 +99,49 @@ describe("reach list hand-off", () => {
     expect(h.sent.at(-1)?.open_all).toBe(true);
     expect(h.handoff.status().inEffect).toBe(true);
   });
+
+  it("remembers when a run of failures started, and clears it on success", async () => {
+    const h = harness();
+    h.setRelayUp(false);
+    await h.handoff.runOnce();
+    const started = h.handoff.status().failingSince;
+    expect(started).not.toBeNull();
+    h.advance(10_000);
+    await h.handoff.runOnce();
+    expect(h.handoff.status().failingSince).toBe(started);
+    h.setRelayUp(true);
+    await h.handoff.runOnce();
+    expect(h.handoff.status()).toMatchObject({ inEffect: true, failingSince: null });
+  });
+
+  it("an admin's change reads not in effect until the next pass is confirmed", async () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness();
+      await h.handoff.runOnce();
+      expect(h.handoff.status().inEffect).toBe(true);
+      h.setInputs({ openings: [{ kind: "all" }] });
+      h.handoff.markChanged();
+      expect(h.handoff.status().inEffect).toBe(false);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(h.handoff.status().inEffect).toBe(true);
+      expect(h.sent.at(-1)?.open_all).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a change that leaves the list as it was is in effect again after the pass, with nothing resent", async () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness();
+      await h.handoff.runOnce();
+      h.handoff.markChanged();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(h.handoff.status().inEffect).toBe(true);
+      expect(h.sent).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

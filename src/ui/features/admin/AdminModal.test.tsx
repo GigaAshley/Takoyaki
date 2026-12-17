@@ -106,6 +106,19 @@ vi.mock("@/api/admin-hosts-api", () => ({
   getAdminHosts: vi.fn(async () => ({ hosts: [], generatedAt: Date.now() })),
 }));
 
+vi.mock("@/api/relay-isolation-api", () => ({
+  getRelayOverview: vi.fn(async () => ({
+    status: { inEffect: true, confirmedAt: 1, lastError: null, failingSince: null },
+    allMachines: null,
+    openings: [],
+    machines: [],
+    agents: [],
+    takoyakiMachine: null,
+  })),
+  addRelayOpening: vi.fn(),
+  removeRelayOpening: vi.fn(),
+}));
+
 vi.mock("@/api/ssh-host-management-api", () => ({
   getSSHHosts: m.getSSHHosts,
 }));
@@ -215,10 +228,18 @@ describe("AdminModal — window", () => {
     renderModal();
     await screen.findByTestId("admin-users-pane");
     const nav = screen.getAllByTestId(/^admin-tab-/).map((b) => b.textContent);
-    expect(nav).toEqual(["Users", "Hosts", "Services", "Models", "Sign-in", "Instance file", "System"]);
+    expect(nav).toEqual(["Users", "Hosts", "Relay", "Services", "Models", "Sign-in", "Instance file", "System"]);
     expect(screen.getByTestId("admin-section-hero").textContent).toContain("Users");
     expect(screen.queryByText("Close")).toBeNull();
     expect(screen.queryByText(/Machines/)).toBeNull();
+  });
+
+  it("Relay opens the openings section under its own header", async () => {
+    renderModal();
+    await screen.findByTestId("admin-users-pane");
+    await userEvent.click(screen.getByTestId("admin-tab-relay"));
+    expect(await screen.findByTestId("admin-relay-pane")).toBeTruthy();
+    expect(screen.getByTestId("admin-section-hero").textContent).toMatch(/walled off unless it's opened here/);
   });
 
   it("opened from a 'no longer offered' notice, it lands on that model under Models", async () => {

@@ -1,0 +1,381 @@
+/**
+ * Admin → Relay: which machines and agents are opened to each other on the
+ * relay. Every machine is walled off by default; each opening works both
+ * ways. Adding takes effect at once; removing asks first, since rooms where
+ * the two sides talk freeze until it's reopened. The line at the top says
+ * whether the relay has confirmed the latest rules. The machine running
+ * Takoyaki is outside isolation, and the section says so.
+ *
+ * Shape: shape-relay-openings-admin (campaign relay-isolation).
+ */
+
+import { useCallback, useEffect, useState } from "react";
+import {
+  KitBanner,
+  KitButton,
+  KitChip,
+  KitEmpty,
+  KitLoading,
+  KitSegmented,
+  KitSelect,
+  KitSettingsGroup,
+  KitSettingsRow,
+  KitSwitch,
+  kitConfirm,
+} from "@/components/kit";
+import {
+  addRelayOpening,
+  getRelayOverview,
+  removeRelayOpening,
+  type NewRelayOpening,
+  type RelayOpening,
+  type RelayOpeningEnd,
+  type RelayOpeningKind,
+  type RelayOverview,
+} from "@/api/relay-isolation-api";
+import { adminErrorMessage, formatAdminDate } from "./admin-ui";
+
+/** Polls faster while the relay hasn't confirmed the latest rules. */
+const POLL_MS = 15_000;
+const POLL_PENDING_MS = 2_000;
+
+const KINDS: ReadonlyArray<{ value: RelayOpeningKind; label: string }> = [
+  { value: "machine-machine", label: "Two machines" },
+  { value: "agent-agent", label: "Two agents" },
+  { value: "agent-machine", label: "Agent and machine" },
+];
+
+function clock(ms: number): string {
+  return new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+function endLabel(e: RelayOpeningEnd): string {
+  if (e.type === "machine") return e.name;
+  return e.machineName ? `${e.name} (${e.machineName})` : e.name;
+}
+
+function StatusLine({ overview }: { overview: RelayOverview }) {
+  const s = overview.status;
+  if (!s) {
+    return (
+      <KitBanner tone="warn" data-testid="relay-status">
+        Not in effect — relay isolation isn't running on this server, so the relay is still using the last rules it
+        was given.
+      </KitBanner>
+    );
+  }
+  if (s.inEffect) {
+    return (
+      <KitBanner tone="ok" data-testid="relay-status">
+        In effect — the relay has the latest rules.
+      </KitBanner>
+    );
+  }
+  if (s.lastError) {
+    const since = s.failingSince ?? s.confirmedAt;
+    return (
+      <KitBanner tone="warn" data-testid="relay-status">
+        Not yet in effect — {since ? `the relay hasn't taken the rules since ${clock(since)}` : "the relay hasn't taken the rules yet"}{" "}
+        ({s.lastError}). It keeps using the last rules it confirmed, and Takoyaki keeps trying.
+      </KitBanner>
+    );
+  }
+  return (
+    <KitBanner tone="info" data-testid="relay-status">
+      Not yet in effect — waiting for the relay to confirm the latest change.
+    </KitBanner>
+  );
+}
+
+function OpeningRow({
+  opening,
+  allOn,
+  busy,
+  onRemove,
+}: {
+  opening: RelayOpening;
+  allOn: boolean;
+  busy: boolean;
+  onRemove: () => void;
+}) {
+  const [a, b] = opening.ends;
+  const addressOf = (e: RelayOpeningEnd) => (e.type === "machine" && e.address ? e.address : null);
+  const addresses = [addressOf(a), addressOf(b)].filter(Boolean).join(" · ");
+  return (
+    <KitSettingsRow
+      label={
+        <>
+          {endLabel(a)} ↔ {endLabel(b)}
+        </>
+      }
+      description={
+        <>
+          {addresses ? <span className="block">{addresses}</span> : null}
+          Opened by {opening.openedBy ?? "an admin no longer here"} · {formatAdminDate(opening.openedAt)}
+        </>
+      }
+      control={
+        <span className="flex items-center gap-2">
+          {opening.gone ? (
+            <KitChip tone="warn" data-testid={`relay-opening-gone-${opening.id}`}>
+              No longer exists
+            </KitChip>
+          ) : allOn ? (
+            <KitChip data-testid={`relay-opening-moot-${opening.id}`}>Not needed while all machines are open</KitChip>
+          ) : null}
+          <KitButton
+            size="sm"
+            variant="danger-quiet"
+            busy={busy}
+            onClick={onRemove}
+            data-testid={`relay-opening-remove-${opening.id}`}
+          >
+            Remove
+          </KitButton>
+        </span>
+      }
+      data-testid={`relay-opening-${opening.id}`}
+    />
+  );
+}
+
+function AddOpening({
+  overview,
+  busy,
+  onAdd,
+}: {
+  overview: RelayOverview;
+  busy: boolean;
+  onAdd: (o: NewRelayOpening) => void;
+}) {
+  const [kind, setKind] = useState<RelayOpeningKind>("machine-machine");
+  const [first, setFirst] = useState("");
+  const [second, setSecond] = useState("");
+
+  const pickKind = (k: RelayOpeningKind) => {
+    setKind(k);
+    setFirst("");
+    setSecond("");
+  };
+
+  const machineOptions = overview.machines.map((m) => (
+    <option key={m.machineId} value={m.machineId}>
+      {m.address ? `${m.name} — ${m.address}` : m.name}
+    </option>
+  ));
+  const agentOptions = overview.agents.map((a) => (
+    <option key={a.mxid} value={a.mxid}>
+      {a.name} — {a.machineName}
+    </option>
+  ));
+  const firstOptions = kind === "machine-machine" ? machineOptions : agentOptions;
+  const secondOptions = kind === "agent-agent" ? agentOptions : machineOptions;
+  const firstLabel = kind === "machine-machine" ? "Machine" : "Agent";
+  const secondLabel = kind === "agent-agent" ? "Agent" : "Machine";
+  const ready = first !== "" && second !== "" && (kind === "agent-machine" || first !== second);
+
+  const submit = () => {
+    if (!ready) return;
+    const o: NewRelayOpening =
+      kind === "agent-machine" ? { kind, agent: first, machine: second } : { kind, a: first, b: second };
+    onAdd(o);
+    setFirst("");
+    setSecond("");
+  };
+
+  return (
+    <KitSettingsGroup
+      title="Add an opening"
+      note="Takes effect as soon as the relay has it. It works both ways."
+      data-testid="relay-add"
+    >
+      <KitSettingsRow
+        stacked
+        label="Kind"
+        control={
+          <KitSegmented
+            options={KINDS}
+            value={kind}
+            onValueChange={pickKind}
+            full
+            aria-label="Kind of opening"
+            testIdPrefix="relay-add-kind"
+          />
+        }
+      />
+      <KitSettingsRow
+        stacked
+        label={firstLabel}
+        control={
+          <KitSelect value={first} onChange={(e) => setFirst(e.target.value)} aria-label={`First ${firstLabel.toLowerCase()}`} data-testid="relay-add-first">
+            <option value="">Choose…</option>
+            {firstOptions}
+          </KitSelect>
+        }
+      />
+      <KitSettingsRow
+        stacked
+        label={secondLabel}
+        control={
+          <KitSelect value={second} onChange={(e) => setSecond(e.target.value)} aria-label={`Second ${secondLabel.toLowerCase()}`} data-testid="relay-add-second">
+            <option value="">Choose…</option>
+            {secondOptions}
+          </KitSelect>
+        }
+      />
+      <KitSettingsRow
+        label=""
+        control={
+          <KitButton variant="primary" size="sm" disabled={!ready} busy={busy} onClick={submit} data-testid="relay-add-submit">
+            Add opening
+          </KitButton>
+        }
+      />
+    </KitSettingsGroup>
+  );
+}
+
+export function AdminRelayPane() {
+  const [overview, setOverview] = useState<RelayOverview | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setOverview(await getRelayOverview());
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(adminErrorMessage(err, "Couldn't load the relay openings."));
+    }
+  }, []);
+
+  const pending = overview?.status ? !overview.status.inEffect : false;
+  useEffect(() => {
+    void load();
+    const timer = setInterval(() => void load(), pending ? POLL_PENDING_MS : POLL_MS);
+    return () => clearInterval(timer);
+  }, [load, pending]);
+
+  const act = async (key: string, fn: () => Promise<void>, fallback: string) => {
+    setBusy(key);
+    setActionError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setActionError(adminErrorMessage(err, fallback));
+    } finally {
+      setBusy(null);
+      await load();
+    }
+  };
+
+  const remove = async (o: RelayOpening) => {
+    const ok = await kitConfirm({
+      title: "Remove this opening?",
+      body: `${endLabel(o.ends[0])} and ${endLabel(o.ends[1])} will no longer reach each other through it. Rooms where they can currently talk will freeze until it's reopened.`,
+      confirmLabel: "Remove",
+      destructive: true,
+    });
+    if (!ok) return;
+    await act(`remove-${o.id}`, () => removeRelayOpening(o.id), "Couldn't remove the opening.");
+  };
+
+  const toggleAll = async (next: boolean) => {
+    if (!overview) return;
+    if (next) {
+      await act("all", () => addRelayOpening({ kind: "all" }), "Couldn't open all machines.");
+      return;
+    }
+    const all = overview.allMachines;
+    if (!all) return;
+    const ok = await kitConfirm({
+      title: "Close all machines off from each other?",
+      body: `Agents will only reach agents on their own machine and the ones the openings below allow. Every room where agents on different machines talk without such an opening will freeze until this is turned back on. If this instance relies on all machines being open, that is most of its rooms.`,
+      confirmLabel: "Close them off",
+      destructive: true,
+    });
+    if (!ok) return;
+    await act("all", () => removeRelayOpening(all.id), "Couldn't close all machines off.");
+  };
+
+  if (!overview) {
+    return loadError ? (
+      <KitBanner tone="danger" data-testid="relay-load-error">
+        {loadError}
+      </KitBanner>
+    ) : (
+      <KitLoading label="Loading relay openings…" />
+    );
+  }
+
+  const allOn = overview.allMachines !== null;
+  return (
+    <div className="flex flex-col gap-5" data-testid="admin-relay-pane">
+      <StatusLine overview={overview} />
+      {loadError ? <KitBanner tone="warn">{loadError}</KitBanner> : null}
+      {actionError ? (
+        <KitBanner tone="danger" onDismiss={() => setActionError(null)} data-testid="relay-action-error">
+          {actionError}
+        </KitBanner>
+      ) : null}
+
+      <KitSettingsGroup data-testid="relay-all">
+        <KitSettingsRow
+          label="All machines"
+          description={
+            allOn
+              ? `Every machine's agents can reach every other machine's agents. Opened by ${overview.allMachines?.openedBy ?? "an admin no longer here"} · ${formatAdminDate(overview.allMachines?.openedAt)}`
+              : "Off: each machine's agents reach only their own machine, its people, and what the openings below allow."
+          }
+          control={
+            <KitSwitch
+              checked={allOn}
+              disabled={busy === "all"}
+              onCheckedChange={(v) => void toggleAll(v)}
+              aria-label="All machines"
+              data-testid="relay-all-switch"
+            />
+          }
+        />
+      </KitSettingsGroup>
+
+      <KitSettingsGroup
+        title="Openings"
+        note={
+          allOn
+            ? "Kept as they are while all machines are open; they apply again if that's turned off."
+            : "Each one works both ways. People reach agents only on machines they have access to; openings don't change that."
+        }
+        data-testid="relay-openings"
+      >
+        {overview.openings.length === 0 ? (
+          <KitEmpty title="No openings" body="Every machine's agents are walled off from other machines." />
+        ) : (
+          overview.openings.map((o) => (
+            <OpeningRow
+              key={o.id}
+              opening={o}
+              allOn={allOn}
+              busy={busy === `remove-${o.id}`}
+              onRemove={() => void remove(o)}
+            />
+          ))
+        )}
+      </KitSettingsGroup>
+
+      <AddOpening
+        overview={overview}
+        busy={busy === "add"}
+        onAdd={(o) => void act("add", () => addRelayOpening(o), "Couldn't add the opening.")}
+      />
+
+      <KitSettingsGroup title="Takoyaki's own machine" data-testid="relay-own-machine">
+        <KitSettingsRow
+          label={overview.takoyakiMachine ? overview.takoyakiMachine.name : "The machine running Takoyaki"}
+          description="Agents on the machine that runs Takoyaki and its relay are outside isolation: that machine holds the relay's admin login. Treat it as admin territory."
+        />
+      </KitSettingsGroup>
+    </div>
+  );
+}

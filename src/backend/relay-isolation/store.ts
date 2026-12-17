@@ -7,7 +7,7 @@
  * written at birth, and once for agents that predate isolation by an admin
  * (initial-placement.ts). A machine reporting an agent never overrides it.
  */
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { db } from "../database/db/index.js";
 import {
   hosts,
@@ -19,7 +19,8 @@ import { DatabaseSaveTrigger } from "../utils/database-save-trigger.js";
 import { databaseLogger } from "../utils/logger.js";
 import type { Opening } from "./reach.js";
 
-export type AgentRecordSource = "birth" | "initial";
+/** birth: Takoyaki created it there. initial: the one-time step. admin: an admin settled a flagged name. */
+export type AgentRecordSource = "birth" | "initial" | "admin";
 
 export interface AgentMachineRecord {
   mxid: string;
@@ -67,8 +68,9 @@ export async function getAgentRecord(mxid: string): Promise<AgentMachineRecord |
 }
 
 /**
- * Record (or move) an agent's machine. Only agent birth calls this: that is
- * the moment Takoyaki itself decides where an account lives.
+ * Record (or move) an agent's machine. Agent birth calls this, the moment
+ * Takoyaki itself decides where an account lives; so does an admin settling a
+ * name the one-time step flagged (placement.ts).
  */
 export async function recordAgentMachine(rec: AgentMachineRecord): Promise<void> {
   await db
@@ -149,13 +151,75 @@ export async function noteAgentConflict(mxid: string, machineIds: readonly strin
 }
 
 export async function listOpenings(): Promise<Opening[]> {
+  return (await listOpeningRows()).map((r) => r.opening);
+}
+
+export interface OpeningRow {
+  id: number;
+  opening: Opening;
+  createdBy: string | null;
+  createdAt: string;
+}
+
+function toOpening(kind: string, a: string | null, b: string | null): Opening | null {
+  if (kind === "all") return { kind: "all" };
+  if (!a || !b) return null;
+  if (kind === "machine-machine") return { kind: "machine-machine", a, b };
+  if (kind === "agent-agent") return { kind: "agent-agent", a, b };
+  if (kind === "agent-machine") return { kind: "agent-machine", agent: a, machine: b };
+  return null;
+}
+
+export async function listOpeningRows(): Promise<OpeningRow[]> {
   const rows = await db.select().from(relayOpenings);
-  const out: Opening[] = [];
-  for (const r of rows) {
-    if (r.kind === "all") out.push({ kind: "all" });
-    else if (r.kind === "machine-machine" && r.a && r.b) out.push({ kind: "machine-machine", a: r.a, b: r.b });
-    else if (r.kind === "agent-agent" && r.a && r.b) out.push({ kind: "agent-agent", a: r.a, b: r.b });
-    else if (r.kind === "agent-machine" && r.a && r.b) out.push({ kind: "agent-machine", agent: r.a, machine: r.b });
+  const out: OpeningRow[] = [];
+  for (const r of rows.sort((x, y) => x.id - y.id)) {
+    const opening = toOpening(r.kind, r.a, r.b);
+    if (opening) out.push({ id: r.id, opening, createdBy: r.createdBy, createdAt: r.createdAt });
   }
   return out;
+}
+
+/** Stored ends of an opening. Two-way kinds keep their ends in one order so a duplicate is the same row. */
+function storedEnds(o: Opening): { a: string | null; b: string | null } {
+  switch (o.kind) {
+    case "all":
+      return { a: null, b: null };
+    case "agent-machine":
+      return { a: o.agent, b: o.machine };
+    default:
+      return o.a <= o.b ? { a: o.a, b: o.b } : { a: o.b, b: o.a };
+  }
+}
+
+/** Add an opening; null when the same opening is already there. */
+export async function addOpening(o: Opening, createdBy: string): Promise<number | null> {
+  const { a, b } = storedEnds(o);
+  const existing = await db
+    .select({ id: relayOpenings.id })
+    .from(relayOpenings)
+    .where(
+      and(
+        eq(relayOpenings.kind, o.kind),
+        a === null ? isNull(relayOpenings.a) : eq(relayOpenings.a, a),
+        b === null ? isNull(relayOpenings.b) : eq(relayOpenings.b, b),
+      ),
+    )
+    .limit(1);
+  if (existing.length > 0) return null;
+  const result = await db
+    .insert(relayOpenings)
+    .values({ kind: o.kind, a, b, createdBy, createdAt: new Date().toISOString() })
+    .run();
+  save("relay-isolation-opening-added");
+  return Number(result.lastInsertRowid);
+}
+
+/** Remove an opening; the removed one, or null when there was no such row. */
+export async function removeOpening(id: number): Promise<OpeningRow | null> {
+  const row = (await listOpeningRows()).find((r) => r.id === id) ?? null;
+  if (!row) return null;
+  await db.delete(relayOpenings).where(eq(relayOpenings.id, id));
+  save("relay-isolation-opening-removed");
+  return row;
 }

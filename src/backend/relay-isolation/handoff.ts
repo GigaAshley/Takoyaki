@@ -35,6 +35,8 @@ export interface RelayIsolationStatus {
   confirmedAt: number | null;
   /** The last hand-off failure, cleared by the next success. */
   lastError: string | null;
+  /** When the current run of failures started (ms), or null while hand-offs succeed. */
+  failingSince: number | null;
 }
 
 interface State {
@@ -42,6 +44,7 @@ interface State {
   confirmedAt: number | null;
   currentHash: string | null;
   lastError: string | null;
+  failingSince: number | null;
   lastVersion: number;
 }
 
@@ -50,7 +53,26 @@ export function hashList(list: ReachList): string {
 }
 
 export function createHandoff(deps: HandoffDeps) {
-  const state: State = { confirmedHash: null, confirmedAt: null, currentHash: null, lastError: null, lastVersion: 0 };
+  const state: State = {
+    confirmedHash: null,
+    confirmedAt: null,
+    currentHash: null,
+    lastError: null,
+    failingSince: null,
+    lastVersion: 0,
+  };
+
+  function fail(error: string, version?: number): void {
+    if (error !== state.lastError) {
+      systemLogger.warn("relay isolation: reach list hand-off failed; retrying", {
+        operation: "relay_isolation_handoff_failed",
+        version,
+        error,
+      });
+    }
+    state.lastError = error;
+    state.failingSince ??= deps.now();
+  }
   let running: Promise<void> | null = null;
   let again = false;
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -69,19 +91,13 @@ export function createHandoff(deps: HandoffDeps) {
     state.lastVersion = version;
     const result = await deps.send({ version, ...list });
     if (result.ok === false) {
-      if (result.error !== state.lastError) {
-        systemLogger.warn("relay isolation: reach list hand-off failed; retrying", {
-          operation: "relay_isolation_handoff_failed",
-          version,
-          error: result.error,
-        });
-      }
-      state.lastError = result.error;
+      fail(result.error, version);
     } else if (result.version === version) {
       const changed = hash !== state.confirmedHash;
       state.confirmedHash = hash;
       state.confirmedAt = deps.now();
       state.lastError = null;
+      state.failingSince = null;
       if (changed) {
         systemLogger.info("relay isolation: reach list in effect", {
           operation: "relay_isolation_handoff_ok",
@@ -91,15 +107,7 @@ export function createHandoff(deps: HandoffDeps) {
         });
       }
     } else {
-      const error = `relay confirmed version ${result.version}, expected ${version}`;
-      if (error !== state.lastError) {
-        systemLogger.warn("relay isolation: reach list hand-off failed; retrying", {
-          operation: "relay_isolation_handoff_failed",
-          version,
-          error,
-        });
-      }
-      state.lastError = error;
+      fail(`relay confirmed version ${result.version}, expected ${version}`, version);
     }
   }
 
@@ -119,12 +127,22 @@ export function createHandoff(deps: HandoffDeps) {
             systemLogger.warn("relay isolation: reach list pass failed", { operation: "relay_isolation_pass_failed", error });
           }
           state.lastError = error;
+          state.failingSince ??= deps.now();
         }
       } while (again);
     })().finally(() => {
       running = null;
     });
     return running;
+  }
+
+  function requestSoon(): void {
+    if (soon) return;
+    soon = setTimeout(() => {
+      soon = null;
+      void run();
+    }, 250);
+    soon.unref?.();
   }
 
   return {
@@ -141,13 +159,14 @@ export function createHandoff(deps: HandoffDeps) {
       soon = null;
     },
     /** Ask for a pass right away (debounced), e.g. after an agent is born. */
-    requestSoon(): void {
-      if (soon) return;
-      soon = setTimeout(() => {
-        soon = null;
-        void run();
-      }, 250);
-      soon.unref?.();
+    requestSoon,
+    /**
+     * Takoyaki changed something that feeds the list: not in effect until the
+     * next pass has worked the list out again and the relay has confirmed it.
+     */
+    markChanged(): void {
+      state.currentHash = null;
+      requestSoon();
     },
     runOnce: run,
     status(): RelayIsolationStatus {
@@ -155,6 +174,7 @@ export function createHandoff(deps: HandoffDeps) {
         inEffect: state.currentHash !== null && state.currentHash === state.confirmedHash,
         confirmedAt: state.confirmedAt,
         lastError: state.lastError,
+        failingSince: state.failingSince,
       };
     },
   };

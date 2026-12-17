@@ -13,6 +13,8 @@
  *   - Hosts:    every host Skynet knows about, the ones that need
  *               attention first; a host opens one level deeper, and its
  *               Files (the home folder over SSH) one level below that.
+ *   - Relay:    which machines' agents may reach each other on the relay
+ *               (openings), and whether the relay has the latest rules.
  *   - Services: the backend services agents use (phone, images, …); a
  *               service opens one level deeper: settings, keys, which
  *               machines may use it, usage, people's keys.
@@ -34,7 +36,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Cpu, FileText, KeyRound, LogIn, Server, SlidersHorizontal, Users } from "lucide-react";
+import { Cpu, FileText, KeyRound, LogIn, Network, Server, SlidersHorizontal, Users } from "lucide-react";
 import {
   Modal,
   ModalBody,
@@ -56,12 +58,14 @@ import { AdminInstanceFilePane } from "./AdminInstanceFilePane";
 import { AdminUserView } from "./AdminUserView";
 import { AdminServicesPane } from "./AdminServicesPane";
 import { AdminModelsPane } from "./AdminModelsPane";
+import { AdminRelayPane } from "./AdminRelayPane";
 
-export type AdminTab = "users" | "hosts" | "services" | "models" | "signin" | "instance-file" | "system";
+export type AdminTab = "users" | "hosts" | "relay" | "services" | "models" | "signin" | "instance-file" | "system";
 
 const SECTIONS: ReadonlyArray<ModalSidebarTabDef<AdminTab>> = [
   { value: "users", label: "Users", Icon: Users },
   { value: "hosts", label: "Hosts", Icon: Server },
+  { value: "relay", label: "Relay", Icon: Network },
   { value: "services", label: "Services", Icon: KeyRound },
   { value: "models", label: "Models", Icon: Cpu },
   { value: "signin", label: "Sign-in", Icon: LogIn },
@@ -73,6 +77,7 @@ const SECTIONS: ReadonlyArray<ModalSidebarTabDef<AdminTab>> = [
 const HERO_COPY: Record<AdminTab, string> = {
   users: "Everyone with an account on this instance. Open someone to change their access or sign them out.",
   hosts: "Every host this app connects to, how it's doing, and whether its agents are running.",
+  relay: "Which machines' agents can reach each other on the relay. Every machine is walled off unless it's opened here.",
   services: "What agents can ask the server to do for them, with keys only the server holds. Set each one up and choose which hosts may use it.",
   models: "Every outside AI model this app uses. Providers retire models; when one goes, pick its replacement here — it applies at once.",
   signin: "Who can make an account, and how long a sign-in lasts.",
@@ -305,6 +310,7 @@ export default function AdminModal({
                 }}
               />
             )}
+            {tab === "relay" && <AdminRelayPane />}
             {tab === "services" && (
               <AdminServicesPane selected={selectedService} onSelect={setSelectedService} onOpenModel={openModel} />
             )}

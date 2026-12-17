@@ -11,7 +11,8 @@ import { getMatrixAdminCreds } from "../matrix/matrix-admin-creds-store.js";
 import { acquireMachineChannel, getMachines } from "../instance-wide/production.js";
 import { databaseLogger } from "../utils/logger.js";
 import { createHandoff, sendToRelay, type Handoff, type RelayIsolationStatus } from "./handoff.js";
-import { forgetSwitchedOffAccounts, gatherReachInputs, peopleWithMachineAccess } from "./inputs.js";
+import { forgetSwitchedOffAccounts, gatherReachInputs, peopleWithMachineAccess, switchedOffAccounts } from "./inputs.js";
+import type { AdminDeps, AdminMachine } from "./admin.js";
 import { placeExistingAgents, type PlacementReport } from "./initial-placement.js";
 import { getAgentRecord, machineIdForHostRow, recordAgentMachine } from "./store.js";
 
@@ -35,6 +36,32 @@ export function relayIsolationStatus(): RelayIsolationStatus | null {
 export function requestReachHandoff(): void {
   handoff?.requestSoon();
 }
+
+/** An admin changed the openings: not in effect until the relay confirms the new list. */
+export function noteOpeningsChanged(): void {
+  handoff?.markChanged();
+}
+
+function addressOf(details: Record<string, unknown>): string {
+  const ip = typeof details.ip === "string" ? details.ip : "";
+  const port = typeof details.port === "number" || typeof details.port === "string" ? String(details.port) : "";
+  return ip && port && port !== "22" ? `${ip}:${port}` : ip;
+}
+
+/** What the admin panel's Relay section works from. */
+export const adminDeps: AdminDeps = {
+  status: () => relayIsolationStatus(),
+  machines: async (): Promise<AdminMachine[]> =>
+    (await getMachines())
+      .map((m) => ({
+        machineId: m.machineId,
+        name: m.hostName,
+        address: addressOf(m.record._connDetails),
+        local: m.local,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  switchedOff: () => switchedOffAccounts(),
+};
 
 async function notAgentAccounts(): Promise<ReadonlySet<string>> {
   const accounts = new Set((await peopleWithMachineAccess()).map((p) => p.mxid));
