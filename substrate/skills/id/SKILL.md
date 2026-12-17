@@ -892,10 +892,8 @@ feedback is switched on (as does a thumbs-down on an agent's message).
 - **Composer** (bottom) — the **paperclip** (attach files), the
   **lightning bolt** (Skills menu), the **sound-wave** (voice mode), the
   **mic** (dictation), and one round main button: **Send** while something
-  is typed or attached, a **bell** while the agent is working, otherwise a
-  **thumbs-up** (sends "thumbs up"). The bell offers **Notify me** and
-  **Call me** (Call me only with a phone number on file), which send
-  `/notify-me` or `/call-me` (§ Notifying the user).
+  is typed or attached or while the agent is working, otherwise a
+  **thumbs-up** (sends "thumbs up").
 
 - **Skills menu** (lightning bolt in the composer, agent conversations) —
   the skills whose **You** switch is on; tapping one sends `/<skill-name>`
@@ -918,7 +916,10 @@ feedback is switched on (as does a thumbs-down on an agent's message).
   supervisor's `Compaction done` event.
 
 - **Work indicator** (below the last message) — an orb in the agent's
-  colour while it works, beside a short line on where it is in the job.
+  colour while it works, beside a short line on where it is in the job,
+  with a **bell** at the row's far end. The bell offers **Notify me** and
+  **Call me** (Call me only with a phone number on file), which send
+  `/notify-me` or `/call-me` (§ Notifying the user).
   *Agent-side:* you don't write that line — a small model writes it from
   your recent steps — and nothing is added to your context; if the user
   says it described you wrongly, that's the narrator, not something you
@@ -1150,7 +1151,7 @@ looking at your conversation. Rules of use:
   preferences.** Some don't want it at all; some only want emergencies.
   Default to conservative: notify when *not* notifying them would be worse
   than notifying.
-- **`/notify-me` and `/call-me`** come from the bell in the user's composer
+- **`/notify-me` and `/call-me`** come from the bell beside the working orb
   while you work; you read them when your turn ends. Once you're done or
   need them, reach them that way (a call: the `agent-phone` skill), saying
   what happened.
