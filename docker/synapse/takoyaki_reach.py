@@ -17,6 +17,7 @@ A local account missing from the list reaches nobody. With no list at all, every
 isolated. The last list survives relay restarts.
 """
 
+import functools
 import json
 import logging
 import os
@@ -69,6 +70,48 @@ class _ReachResource(DirectServeJsonResource):
         return 200, {"ok": True, "version": self.owner.version}
 
 
+def _switch_off_side_doors():
+    """Close three relay features that carry text outside rooms, where the checks
+    above can't see it, and that Takoyaki never uses. The relay has no setting or
+    add-on hook for these, so they're switched off on its own handlers. This
+    reaches into the relay's internals: the image pins the relay version, and
+    docker/synapse/test/run.sh fails if any of them opens again.
+
+    - Device messages: notes sent straight to an account's sessions, no room.
+    - Custom profile fields: free text anyone sharing a room can read.
+    - Device names: free text any account can look up, no room needed.
+    """
+    from synapse.handlers.devicemessage import DeviceMessageHandler
+    from synapse.handlers.e2e_keys import E2eKeysHandler
+    from synapse.handlers.profile import ProfileHandler
+
+    if getattr(DeviceMessageHandler, "_takoyaki_closed", False):
+        return
+
+    async def send_device_message(self, requester, message_type, messages):
+        raise SynapseError(403, "Device messages are turned off on this relay.", Codes.FORBIDDEN)
+
+    original_set_field = ProfileHandler.set_profile_field
+
+    @functools.wraps(original_set_field)
+    async def set_profile_field(self, *args, **kwargs):
+        if not kwargs.get("by_admin", False):
+            raise SynapseError(403, "Custom profile fields are turned off on this relay.", Codes.FORBIDDEN)
+        return await original_set_field(self, *args, **kwargs)
+
+    original_query = E2eKeysHandler.query_local_devices
+
+    @functools.wraps(original_query)
+    async def query_local_devices(self, query, include_displaynames=True, *args, **kwargs):
+        return await original_query(self, query, False, *args, **kwargs)
+
+    DeviceMessageHandler.send_device_message = send_device_message
+    ProfileHandler.set_profile_field = set_profile_field
+    E2eKeysHandler.query_local_devices = query_local_devices
+    DeviceMessageHandler._takoyaki_closed = True
+    logger.info("takoyaki_reach: device messages, custom profile fields and device names switched off")
+
+
 class TakoyakiReach:
     def __init__(self, config: dict, api: ModuleApi):
         self.api = api
@@ -80,6 +123,7 @@ class TakoyakiReach:
         self.exempt = frozenset()
         self.directory_rooms = frozenset()
         self.reach = {}
+        _switch_off_side_doors()
         if os.path.exists(self.state_path):
             try:
                 with open(self.state_path) as f:

@@ -340,16 +340,23 @@ if PHASE == "phase1":
     s, b = call("PUT", f"/_synapse/admin/v2/users/{q(mx('a1'))}", T["svc"], {"displayname": "A1 renamed"})
     check("the admin can still set an account's display name", s == 200, f"{s} {b.get('error')}")
 
-    # --- channels outside rooms (measured, not gated by the add-on)
-    s, _ = call("PUT", f"/_matrix/client/v3/profile/{q(mx('a1'))}/m.custom_note", T["a1"], {"m.custom_note": "smuggled field"})
+    # --- side doors outside rooms, switched off
+    s, b = call("PUT", f"/_matrix/client/v3/profile/{q(mx('a1'))}/m.custom_note", T["a1"], {"m.custom_note": "smuggled field"})
+    check("attack: setting a custom profile field refused", s == 403, f"{s} {b.get('error')}")
     s2, b2 = call("GET", f"/_matrix/client/v3/profile/{q(mx('a1'))}", T["c1"])
-    print(f"  (info) custom profile field: set {s}, c1 reads a1's profile {s2}: {'smuggled field' in json.dumps(b2)}")
-    s, _ = call("PUT", f"/_matrix/client/v3/sendToDevice/m.smuggle/{time.time_ns()}", T["a1"],
+    check("attack: no custom profile field to read", "smuggled field" not in json.dumps(b2), f"{s2}")
+    s, b = call("PUT", f"/_matrix/client/v3/sendToDevice/m.smuggle/{time.time_ns()}", T["a1"],
                 {"messages": {mx("c1"): {"*": {"note": "smuggled to-device"}}}})
+    check("attack: device message refused", s == 403, f"{s} {b.get('error')}")
     _, sync = call("GET", "/_matrix/client/v3/sync?timeout=0", T["c1"])
-    print(f"  (info) device message: sent {s}, c1 received: {'smuggled to-device' in json.dumps(sync.get('to_device', {}))}")
-    s, b = call("PUT", f"/_matrix/client/v3/presence/{q(mx('a1'))}/status", T["a1"], {"presence": "online", "status_msg": "smuggled presence"})
-    print(f"  (info) presence status: set {s} {b.get('error')}")
+    check("attack: no device message delivered", "smuggled to-device" not in json.dumps(sync.get("to_device", {})))
+    _, devs = call("GET", "/_matrix/client/v3/devices", T["a1"])
+    dev_id = (devs.get("devices") or [{}])[0].get("device_id", "X")
+    s, b = call("PUT", f"/_matrix/client/v3/devices/{q(dev_id)}", T["a1"], {"display_name": "smuggled device name"})
+    _, keys = call("POST", "/_matrix/client/v3/keys/query", T["c1"], {"device_keys": {mx("a1"): []}})
+    check("attack: device names hidden from other accounts", "smuggled device name" not in json.dumps(keys), f"set {s}")
+    s, b = call("PUT", f"/_synapse/admin/v2/users/{q(mx('a1'))}", T["svc"], {"displayname": "A1 again"})
+    check("the admin can still set display names (profile writes by admin still work)", s == 200, f"{s} {b.get('error')}")
 
 elif PHASE == "phase2":
     check("restart: last list kept (a1 finds a2, not c1)",
