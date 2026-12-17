@@ -4733,6 +4733,9 @@ export function PrettyView({
   const compactingOnly = !turnWorking && (compacting || compactTail) && waitingFor === null;
   const agentWorking = turnWorking || compactingOnly;
   const wipShown = agentWorking || interruptFeedback !== null;
+  // shape-bell-by-orb: the done-bell by the orb sends through the compose
+  // box's quick send, which fills this.
+  const composeQuickSendRef = useRef<((text: string) => void) | null>(null);
   // Mid-turn, including while the agent waits on a permission prompt (which
   // hides the working indicator): unread messages wait at the bottom, under
   // whichever of the two shows (shape-mid-turn-order). A send uses the same
@@ -5319,6 +5322,17 @@ export function PrettyView({
                     key="pv-wip"
                     narration={compactingOnly ? COMPACTING_NARRATION : workNarration}
                     label={compactingOnly ? "Compacting the conversation" : undefined}
+                    // The done-bell (shape-bell-by-orb): wherever this view can
+                    // send to the agent. Disabled when 👍 would be.
+                    bell={
+                      composeShown && source.kind !== "relay"
+                        ? {
+                            hostId,
+                            disabled: status === "error" || renderedState === "error" || asideText !== null || asidePending,
+                            onChoose: (choice) => composeQuickSendRef.current?.(`/${choice}`),
+                          }
+                        : undefined
+                    }
                     stop={
                       onInterrupt && source.kind !== "relay"
                         ? {
@@ -5527,6 +5541,7 @@ export function PrettyView({
             // working signal (they still dictate with the mic).
             voiceModeFeed={source.kind === "relay" ? undefined : voiceModeFeed}
             agentWorking={agentWorking}
+            quickSendRef={composeQuickSendRef}
             // Phase 50 D-01: seed a pending bubble synchronously with the
             // WS write; PrettyView owns the FIFO pendingSends queue.
             // Phase 93 Slice 6 (post-close fix): NOT seeded in relay mode — the

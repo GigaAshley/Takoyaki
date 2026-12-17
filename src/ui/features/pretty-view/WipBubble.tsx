@@ -37,9 +37,15 @@
 // when it fits on one
 // line, else the short one. Never wraps. A new line fades in over the old one.
 // A Stop outcome takes the line's place while it shows.
+//
+// 2026-12-17 (shape-bell-by-orb): the done-bell — Notify me / Call me — sits
+// at the far end of the row while the agent works, where the conversation can
+// send. It hides while a Stop outcome shows. The row then spans the width so
+// the bell keeps its place and the line beside it shortens instead.
 
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { INTERRUPT_FEEDBACK_LABEL, type InterruptFeedback } from "./interrupt-feedback";
+import { DoneBellButton, type DoneBellChoice } from "./DoneBellButton";
 
 const FADE_MS = 200;
 
@@ -99,6 +105,14 @@ function NarrationLine({ line, className }: { line: Narration; className: string
   );
 }
 
+/** The done-bell beside the orb. Omitted where the conversation can't send. */
+export type WipBell = {
+  hostId: number;
+  disabled: boolean;
+  /** Sends the chosen skill (`/<choice>`). */
+  onChoose: (choice: DoneBellChoice) => void;
+};
+
 /** The orb as Stop. Omitted where nothing can be stopped (read-only views). */
 export type WipStop = {
   /** A press would stop something right now: the orb shows the square. */
@@ -111,10 +125,12 @@ export type WipStop = {
 export function WipBubble({
   narration = null,
   stop,
+  bell,
   label = "Claude is working",
 }: {
   narration?: Narration | null;
   stop?: WipStop;
+  bell?: WipBell;
   /** What screen readers hear for the orb. */
   label?: string;
 }) {
@@ -122,6 +138,7 @@ export function WipBubble({
   const ready = stop !== undefined && stop.canStop && feedback === null;
   const state = feedback ? "pressed" : ready ? "ready" : "working";
   const showLine = narration !== null && feedback === null;
+  const showBell = bell !== undefined && feedback === null;
   // A keyboard press takes the button away (the outcome shows instead), so
   // focus moves to the indicator, where the outcome is announced; when the
   // indicator goes away still holding focus, focus goes on to the compose box
@@ -153,8 +170,9 @@ export function WipBubble({
         className="pv-wip"
         data-testid="pv-wip"
         data-stop={state}
-        // With a line, the indicator spans the row so the line can use the room.
-        style={showLine ? { display: "flex", flex: "1 1 auto", minWidth: 0 } : undefined}
+        // With a line or the bell, the indicator spans the row: the line uses
+        // the room, the bell sits at the far end.
+        style={showLine || showBell ? { display: "flex", flex: "1 1 auto", minWidth: 0 } : undefined}
       >
         <span className="pv-wip-orbwrap">
           {ready && (
@@ -183,6 +201,14 @@ export function WipBubble({
           <span className="pv-wip-word" aria-hidden="true">
             Working
           </span>
+        )}
+        {showBell && (
+          <DoneBellButton
+            hostId={bell.hostId}
+            disabled={bell.disabled}
+            onChoose={bell.onChoose}
+            buttonClassName="pv-wip-bell"
+          />
         )}
       </div>
       {/* Mounted whenever Stop is wired, before any press, so screen readers

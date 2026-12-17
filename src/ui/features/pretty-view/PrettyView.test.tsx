@@ -1646,12 +1646,24 @@ describe("quick 260808-ho2 loading overlay integration", () => {
     const wip = container.querySelector('[data-testid="pv-wip"]') as HTMLElement;
     expect(wip).not.toBeNull();
     expect(wip.getAttribute("data-stop")).toBe("working");
-    expect(wip.querySelector("button")).toBeNull();
+    expect(wip.querySelector('[data-testid="pv-wip-stop"]')).toBeNull();
+    // The done-bell sits by the orb for a compaction too (shape-bell-by-orb).
+    expect(wip.querySelector('[data-testid="done-bell-button"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="wip-narration"]')?.textContent).toMatch(/^Compacting/);
     const textarea = container.querySelector('textarea[placeholder="Write a message…"]') as HTMLTextAreaElement;
     expect(textarea.disabled).toBe(false);
-    // The main button (thumbs-up, or Send if a draft is in the box) stays live.
-    expect((container.querySelector('[data-testid="compose-row"] button[data-main="true"]') as HTMLButtonElement).disabled).toBe(false);
+    // The main button is a dimmed Send while the box is empty (an earlier
+    // test's draft may be restored into it, so empty it first); typing lights it.
+    const main = () => container.querySelector('[data-testid="compose-row"] button[data-main="true"]') as HTMLButtonElement;
+    act(() => {
+      fireEvent.change(textarea, { target: { value: "" } });
+    });
+    expect(main().getAttribute("data-action")).toBe("send");
+    expect(main().disabled).toBe(true);
+    act(() => {
+      fireEvent.change(textarea, { target: { value: "while it compacts" } });
+    });
+    expect(main().disabled).toBe(false);
 
     // Condense finished.
     await act(async () => {

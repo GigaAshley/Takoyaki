@@ -9,8 +9,9 @@ import {
 import { cn } from "@/lib/utils";
 import { maybeAskBrowserNotifications, refreshDoneBellReach, useDoneBellReach } from "./done-bell-reach";
 
-// done-bell (campaign notify-when-done, shape done-bell): the composer's main
-// button while the agent is working and nothing is typed. Opens a two-row menu
+// done-bell (campaign notify-when-done, shape done-bell): sits at the far end
+// of the work indicator's row, beside the orb that is the Stop
+// (shape-bell-by-orb), while the agent works. Opens a two-row menu
 // — Notify me / Call me — and picking one sends the notify-me / call-me skill
 // through the same quick-send path as the Skills menu. Nothing is tracked
 // beyond that sent message: the agent reads it when its turn ends and reaches
@@ -86,7 +87,6 @@ export function DoneBellButton({
         <button
           type="button"
           className={buttonClassName}
-          data-main="true"
           data-action="bell"
           disabled={disabled}
           aria-label="Notify or call me when it's done"

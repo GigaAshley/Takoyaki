@@ -24,7 +24,6 @@ import {
 } from "./voice-mode-registry";
 import { MicButton } from "./MicButton";
 import { SkillActionsButton } from "./SkillActionsButton";
-import { DoneBellButton } from "./DoneBellButton";
 import { SlashSkillMenu } from "./SlashSkillMenu";
 import { useSkillActions } from "./skill-actions-store";
 import { rankSkills } from "./skill-match";
@@ -388,11 +387,18 @@ export interface ComposeBoxProps {
    *   voices    — voice candidates, identity → role → fallback ([] = provider default).
    */
   /**
-   * done-bell: the agent is working (the work indicator is up). The main
-   * button is then the bell — Notify me / Call me — instead of 👍, while
-   * nothing is typed.
+   * The agent is working (the work indicator is up). The main button is then
+   * a dimmed Send instead of 👍 while nothing is typed — the done-bell sits by
+   * the orb (shape-bell-by-orb).
    */
   agentWorking?: boolean;
+  /**
+   * shape-bell-by-orb: filled with this box's quick send, so the done-bell by
+   * the orb sends Notify me / Call me exactly as the Skills menu would (jump
+   * to the bottom, optimistic bubble). Does nothing while an aside is up or
+   * the connection is coming back — the same times 👍 is disabled.
+   */
+  quickSendRef?: React.MutableRefObject<((text: string) => void) | null>;
   voiceModeFeed?: {
     isWorking: boolean;
     messages: ReadonlyArray<VoiceModeMessage>;
@@ -658,6 +664,7 @@ export function ComposeBox({
   onAsideDismiss,
   reconnectingActive,
   agentWorking = false,
+  quickSendRef,
   voiceModeFeed,
   className,
   openAsk = null,
@@ -2067,23 +2074,38 @@ export function ComposeBox({
   // control on one row under it. Left: attach, skills (harness only). Right:
   // voice mode, the mic (either grows into its pill while open), and the
   // round main button, which does the likely next thing — Send while there's
-  // something to send or the mic is dictating, otherwise the done-bell while
-  // the agent works and 👍 when it doesn't (Resume while an aside is up).
+  // something to send or the mic is dictating, a dimmed Send while the agent
+  // works (the done-bell is by the orb, shape-bell-by-orb) and 👍 when it
+  // doesn't (Resume while an aside is up).
   // Relay rooms get only the mic and Send. No Stop here (shape-stop-on-orb): the working orb is the Stop.
   const harness = mode !== "relay";
   const hasDraft = text.trim() !== "" || hasAttachments || showTranscribingSend || hasPicks;
   const quickDisabled = asideActive === true || reconnectingActive === true;
-  const mainAction: "resume" | "send" | "bell" | "thumbs" = asideActive
+  const mainAction: "resume" | "send" | "thumbs" = asideActive
     ? "resume"
-    : hasDraft || !harness || recordingHere || starter
+    : hasDraft || !harness || recordingHere || starter || agentWorking
       ? "send"
-      : agentWorking
-        ? "bell"
-        : "thumbs";
+      : "thumbs";
   const fireThumbs = () => {
     onGoodToGo?.();
     handleQuickSend("thumbs up");
   };
+  // shape-bell-by-orb: the done-bell by the orb sends through here. Refilled
+  // every render so it always sees the current box.
+  useLayoutEffect(() => {
+    if (!quickSendRef) return;
+    quickSendRef.current = (quickText: string) => {
+      if (quickDisabled) {
+        console.info(`[compose] quick-send-ref refused hostId=${hostId} reason=${asideActive ? "aside" : "reconnecting"}`);
+        return;
+      }
+      onGoodToGo?.();
+      handleQuickSend(quickText);
+    };
+    return () => {
+      quickSendRef.current = null;
+    };
+  });
   const renderThumbs = () => (
     <button
       key="thumbs"
@@ -2277,15 +2299,6 @@ export function ComposeBox({
           />
         )}
         {mainAction === "thumbs" && renderThumbs()}
-        {mainAction === "bell" && (
-          <DoneBellButton
-            key="bell"
-            hostId={hostId}
-            disabled={quickDisabled}
-            onChoose={(choice) => { onGoodToGo?.(); handleQuickSend(`/${choice}`); }}
-            buttonClassName="pv-cbtn"
-          />
-        )}
         {(mainAction === "send" || mainAction === "resume") && (
           // Phase 14: SAME button morphs to Resume while an aside is up
           // (DOM identity preserved across the morph). Phase 16: disabled

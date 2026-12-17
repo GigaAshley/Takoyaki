@@ -562,6 +562,31 @@ button.pv-float:focus-visible { outline: 2px solid var(--k-acc); outline-offset:
 /* Focus lands here after a keyboard press (programmatic only). */
 .pv-wip:focus { outline: none; }
 .pv-wip-stop:hover + .pv-wip-orb > i { background: hsl(var(--pv-id-hue), 80%, 74%); }
+/* The done-bell at the row's far end (shape-bell-by-orb): a quiet grey icon,
+   no fill. It never shrinks — the line beside it does. On touch screens the
+   tap area reaches past the icon without changing the look. */
+.pv-wip-bell {
+  position: relative;
+  flex: none;
+  margin-left: auto;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--k-t2);
+  cursor: pointer;
+}
+.pv-wip-bell svg { width: 17px; height: 17px; }
+.pv-wip-bell:hover:enabled, .pv-wip-bell[data-state="open"] { color: var(--k-t1); }
+.pv-wip-bell:disabled { opacity: 0.4; cursor: default; }
+.pv-wip-bell:focus-visible { outline: 2px solid hsl(var(--pv-id-hue), 70%, 64%); outline-offset: 2px; }
+@media (pointer: coarse) {
+  .pv-wip-bell::after { content: ""; position: absolute; inset: -7px; border-radius: 999px; }
+}
 /* Pressed: the ring holds still while the outcome shows. */
 .pv-wip[data-stop="pressed"] .pv-wip-orb::before { animation-play-state: paused; }
 @keyframes pv-wip-spin { to { transform: rotate(360deg); } }

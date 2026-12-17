@@ -210,19 +210,20 @@ describe("PrettyView — interrupt button (shape-interrupt-button)", () => {
 
   async function mount() {
     const onInterrupt = vi.fn();
+    const onSend = vi.fn(() => true);
     const { container } = render(
       <PrettyView
         hostId={1}
         tmuxSession="s1"
         isVisible={true}
-        onSend={vi.fn(() => true)}
+        onSend={onSend}
         onInterrupt={onInterrupt}
       />,
     );
     const ws = getCurrentWs();
     flipToStreaming(ws);
     await waitFor(() => expect(container.querySelector(PRIMARY)).not.toBeNull());
-    return { container, ws, onInterrupt };
+    return { container, ws, onInterrupt, onSend };
   }
 
   const bubble = (c: HTMLElement, id: string) => c.querySelector(`[data-event-id="${id}"]`);
@@ -480,12 +481,14 @@ describe("PrettyView — interrupt button (shape-interrupt-button)", () => {
   describe("the orb is the Stop (shape-stop-on-orb)", () => {
     const composeRow = (c: HTMLElement) => c.querySelector('[data-testid="compose-row"]')!;
 
-    it("the compose box has no Stop while the agent works — the round button is the done-bell", async () => {
+    it("the compose box has no Stop or bell while the agent works — the round button is a dimmed Send", async () => {
       const { container } = await mount();
       expect(composeRow(container).querySelector('[data-action="stop"]')).toBeNull();
       expect(composeRow(container).querySelector('button[aria-label="Interrupt"]')).toBeNull();
-      const bell = composeRow(container).querySelector('[data-action="bell"]')!;
-      expect(bell.getAttribute("data-main")).toBe("true");
+      expect(composeRow(container).querySelector('[data-action="bell"]')).toBeNull();
+      const main = composeRow(container).querySelector<HTMLButtonElement>('button[data-main="true"]')!;
+      expect(main.getAttribute("data-action")).toBe("send");
+      expect(main.disabled).toBe(true);
       expect(composeRow(container).querySelector('[data-action="thumbs"]')).toBeNull();
       // Typing: Send is the main button, with no Stop and no bell or thumbs-up beside it.
       act(() => {
@@ -494,6 +497,35 @@ describe("PrettyView — interrupt button (shape-interrupt-button)", () => {
       expect(composeRow(container).querySelector('[data-action="stop"]')).toBeNull();
       expect(composeRow(container).querySelector('[data-action="thumbs"]')).toBeNull();
       expect(composeRow(container).querySelector('[data-action="bell"]')).toBeNull();
+    });
+
+    it("the done-bell sits in the orb's row, and Notify me goes out as a message (shape-bell-by-orb)", async () => {
+      const { container, onSend } = await mount();
+      const wip = container.querySelector('[data-testid="pv-wip"]')!;
+      const bell = wip.querySelector<HTMLButtonElement>('[data-testid="done-bell-button"]')!;
+      expect(bell).not.toBeNull();
+      expect(bell.disabled).toBe(false);
+      act(() => {
+        fireEvent.pointerDown(bell, { button: 0, ctrlKey: false, pointerType: "mouse" });
+      });
+      const notify = await waitFor(() => {
+        const el = document.querySelector<HTMLElement>('[data-testid="done-bell-notify"]');
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      act(() => {
+        fireEvent.click(notify);
+      });
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+      expect((onSend.mock.calls[0] as unknown[])[0]).toBe("/notify-me");
+    });
+
+    it("the done-bell leaves the orb's row while a Stop's outcome shows", async () => {
+      const { container } = await mount();
+      expect(container.querySelector('[data-testid="pv-wip"] [data-testid="done-bell-button"]')).not.toBeNull();
+      press(container);
+      expect(feedback(container)).toBe("stopping");
+      expect(container.querySelector('[data-testid="done-bell-button"]')).toBeNull();
     });
 
     it("while the turn runs the orb is a Stop button with the square look", async () => {

@@ -2,20 +2,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 
 // In-process coverage for the done-bell (campaign notify-when-done, shape
-// done-bell): while the agent works the main button is a bell; its menu sends
-// the notify-me / call-me skill, offers Call me only with a phone number on
-// file, and asks the browser's permission when nothing else reaches the user.
-
-vi.mock("@/api/compose-drafts-api", () => ({
-  getComposeDraft: vi.fn().mockResolvedValue({ body: "" }),
-  putComposeDraft: vi.fn().mockResolvedValue(undefined),
-  flushComposeDraftKeepalive: vi.fn(),
-}));
-vi.mock("@/api/skills-api", () => ({
-  listSkills: vi.fn().mockResolvedValue([]),
-  createSkill: vi.fn(),
-  SkillAlreadyExistsError: class SkillAlreadyExistsError extends Error {},
-}));
+// done-bell; moved beside the orb by shape-bell-by-orb): while the agent works
+// the bell sits at the far end of the work indicator's row; its menu picks the
+// notify-me / call-me skill, offers Call me only with a phone number on file,
+// and asks the browser's permission when nothing else reaches the user.
 
 const getMyPhoneMock = vi.fn();
 vi.mock("@/api/user-phone-api", () => ({ getMyPhone: () => getMyPhoneMock() }));
@@ -30,21 +20,21 @@ vi.mock("@/features/notifications/browser-notifications", () => ({
   setBrowserNotificationsEnabled: (on: boolean) => setBrowserEnabledMock(on),
 }));
 
-import { ComposeBox, type ComposeBoxProps } from "./ComposeBox";
+import { WipBubble, type WipBell, type WipStop } from "./WipBubble";
+import type { DoneBellChoice } from "./DoneBellButton";
 import { _resetDoneBellReachForTests } from "./done-bell-reach";
 
 let permission: NotificationPermission = "default";
 
-function baseProps(overrides: Partial<ComposeBoxProps> = {}): ComposeBoxProps {
-  return {
-    onSend: vi.fn(() => true),
-    hostId: 1,
-    tmuxSession: "s1",
-    identityName: "garnet",
-    canSend: true,
-    agentWorking: true,
-    ...overrides,
-  };
+function bell(over: Partial<WipBell> = {}): WipBell {
+  return { hostId: 1, disabled: false, onChoose: vi.fn(), ...over };
+}
+
+/** The work indicator with the bell, as PrettyView shows it while the agent works. */
+function renderWip(over: Partial<WipBell> = {}, stop?: WipStop) {
+  const b = bell(over);
+  render(<WipBubble bell={b} stop={stop} />);
+  return b;
 }
 
 /** Radix DropdownMenu opens on a primary-button pointerdown. */
@@ -59,7 +49,7 @@ async function settleReach(): Promise<void> {
   await act(async () => {});
 }
 
-describe("ComposeBox — done-bell", () => {
+describe("WipBubble — done-bell", () => {
   beforeEach(() => {
     _resetDoneBellReachForTests();
     localStorage.clear();
@@ -74,33 +64,75 @@ describe("ComposeBox — done-bell", () => {
     vi.unstubAllGlobals();
   });
 
-  it("is the main button while the agent works and nothing is typed", async () => {
-    render(<ComposeBox {...baseProps()} />);
+  it("sits at the far end of the work indicator's row, after the line", () => {
+    renderWip();
+    const wip = screen.getByTestId("pv-wip");
+    const btn = screen.getByTestId("done-bell-button");
+    expect(wip.contains(btn)).toBe(true);
+    expect(wip.lastElementChild).toBe(btn);
+    expect(btn.className).toContain("pv-wip-bell");
+    expect(btn.getAttribute("data-main")).toBeNull();
+    expect(btn.getAttribute("aria-label")).toBe("Notify or call me when it's done");
+  });
+
+  it("isn't there without a bell (a view that can't send)", () => {
+    render(<WipBubble />);
+    expect(screen.queryByTestId("done-bell-button")).toBeNull();
+  });
+
+  it("hides while a Stop's outcome shows, and is back once it's gone", () => {
+    const stop: WipStop = { canStop: true, onStop: vi.fn(), feedback: null };
+    const b = bell();
+    const { rerender } = render(<WipBubble bell={b} stop={stop} />);
     expect(screen.getByTestId("done-bell-button")).toBeTruthy();
-    expect(screen.queryByLabelText("Send 'thumbs up'")).toBeNull();
+    for (const feedback of ["stopping", "stopped", "cancelled"] as const) {
+      rerender(<WipBubble bell={b} stop={{ ...stop, feedback }} />);
+      expect(screen.queryByTestId("done-bell-button")).toBeNull();
+    }
+    rerender(<WipBubble bell={b} stop={stop} />);
+    expect(screen.getByTestId("done-bell-button")).toBeTruthy();
   });
 
-  it("gives way to the thumbs-up when the agent isn't working", () => {
-    render(<ComposeBox {...baseProps({ agentWorking: false })} />);
-    expect(screen.queryByTestId("done-bell-button")).toBeNull();
-    expect(screen.getByLabelText("Send 'thumbs up'")).toBeTruthy();
+  it("disabled: no menu opens", async () => {
+    renderWip({ disabled: true });
+    await settleReach();
+    const btn = screen.getByTestId("done-bell-button") as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    openMenu(btn);
+    expect(screen.queryByTestId("done-bell-menu")).toBeNull();
   });
 
-  it("gives way to Send once something is typed", () => {
-    render(<ComposeBox {...baseProps()} />);
-    const textarea = screen.getByPlaceholderText("Write a message…");
-    fireEvent.change(textarea, { target: { value: "one more thing" } });
-    expect(screen.queryByTestId("done-bell-button")).toBeNull();
-    expect(screen.getByLabelText("Send")).toBeTruthy();
+  it("a long line shortens beside the bell — never wraps, never pushes it out", () => {
+    // Layout itself is checked in a real browser; here, the structure that
+    // makes it hold: the line is the one part that can shrink, cut off with an
+    // ellipsis on one line, and the bell is outside it at the row's end.
+    const long = "Reading every route in the backend to find where the upload limit is enforced before changing it";
+    render(<WipBubble bell={bell()} narration={{ short: "Finding the upload limit", long }} />);
+    const wip = screen.getByTestId("pv-wip");
+    expect(wip.style.display).toBe("flex");
+    expect(wip.style.minWidth).toBe("0px");
+    const line = screen.getByTestId("wip-narration");
+    expect(line.className).toContain("whitespace-nowrap");
+    expect(line.className).toContain("text-ellipsis");
+    expect(line.className).toContain("overflow-hidden");
+    const slot = line.parentElement!;
+    expect(slot.className).toContain("min-w-0");
+    expect(slot.className).toContain("flex-1");
+    const btn = screen.getByTestId("done-bell-button");
+    expect(slot.contains(btn)).toBe(false);
+    expect(slot.nextElementSibling).toBe(btn);
   });
 
-  it("never shows in a relay room", () => {
-    render(<ComposeBox {...baseProps({ mode: "relay" })} />);
-    expect(screen.queryByTestId("done-bell-button")).toBeNull();
+  it("with no line yet ('Working'), the row still spans so the bell sits at the far end", () => {
+    renderWip();
+    const wip = screen.getByTestId("pv-wip");
+    expect(wip.textContent).toContain("Working");
+    expect(wip.style.display).toBe("flex");
+    expect(wip.style.flex).toBe("1 1 auto");
   });
 
   it("offers Notify me and Call me with the same hint, nothing highlighted", async () => {
-    render(<ComposeBox {...baseProps()} />);
+    renderWip();
     await settleReach();
     openMenu(screen.getByTestId("done-bell-button"));
     const notify = await screen.findByTestId("done-bell-notify");
@@ -115,7 +147,7 @@ describe("ComposeBox — done-bell", () => {
 
   it("leaves out Call me without a phone number on file", async () => {
     getMyPhoneMock.mockResolvedValue(null);
-    render(<ComposeBox {...baseProps()} />);
+    renderWip();
     await settleReach();
     openMenu(screen.getByTestId("done-bell-button"));
     await screen.findByTestId("done-bell-notify");
@@ -124,7 +156,7 @@ describe("ComposeBox — done-bell", () => {
 
   it("leaves out Call me when the phone number couldn't be read", async () => {
     getMyPhoneMock.mockRejectedValue(new Error("down"));
-    render(<ComposeBox {...baseProps()} />);
+    renderWip();
     await settleReach();
     openMenu(screen.getByTestId("done-bell-button"));
     await screen.findByTestId("done-bell-notify");
@@ -132,7 +164,7 @@ describe("ComposeBox — done-bell", () => {
   });
 
   it("forgets the phone number on logout", async () => {
-    render(<ComposeBox {...baseProps()} />);
+    renderWip();
     await settleReach();
     act(() => {
       window.dispatchEvent(new Event("skynet:logout"));
@@ -143,38 +175,35 @@ describe("ComposeBox — done-bell", () => {
     expect(screen.queryByTestId("done-bell-call")).toBeNull();
   });
 
-  it("Notify me sends the notify-me skill and jumps to the bottom", async () => {
-    const onSend = vi.fn(() => true);
-    const onGoodToGo = vi.fn();
-    render(<ComposeBox {...baseProps({ onSend, onGoodToGo })} />);
+  it("Notify me picks notify-me and the menu closes", async () => {
+    const onChoose = vi.fn();
+    renderWip({ onChoose });
     await settleReach();
     openMenu(screen.getByTestId("done-bell-button"));
     fireEvent.click(await screen.findByTestId("done-bell-notify"));
-    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect((onSend.mock.calls[0] as unknown[])[0]).toBe("/notify-me");
-    expect(onGoodToGo).toHaveBeenCalledTimes(1);
+    expect(onChoose).toHaveBeenCalledTimes(1);
+    expect(onChoose).toHaveBeenCalledWith("notify-me");
     await waitFor(() => expect(screen.queryByTestId("done-bell-menu")).toBeNull());
   });
 
-  it("Call me sends the call-me skill", async () => {
-    const onSend = vi.fn(() => true);
-    render(<ComposeBox {...baseProps({ onSend })} />);
+  it("Call me picks call-me", async () => {
+    const onChoose = vi.fn();
+    renderWip({ onChoose });
     await settleReach();
     openMenu(screen.getByTestId("done-bell-button"));
     fireEvent.click(await screen.findByTestId("done-bell-call"));
-    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect((onSend.mock.calls[0] as unknown[])[0]).toBe("/call-me");
+    expect(onChoose).toHaveBeenCalledWith("call-me");
     expect(setBrowserEnabledMock).not.toHaveBeenCalled();
   });
 
   describe("the Allow prompt on Notify me", () => {
-    async function pickNotify(onSend = vi.fn(() => true)) {
-      render(<ComposeBox {...baseProps({ onSend })} />);
+    async function pickNotify(onChoose = vi.fn<(c: DoneBellChoice) => void>()) {
+      renderWip({ onChoose });
       await settleReach();
       openMenu(screen.getByTestId("done-bell-button"));
       fireEvent.click(await screen.findByTestId("done-bell-notify"));
-      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-      expect((onSend.mock.calls[0] as unknown[])[0]).toBe("/notify-me");
+      expect(onChoose).toHaveBeenCalledTimes(1);
+      expect(onChoose).toHaveBeenCalledWith("notify-me");
     }
 
     it("asks when there's no Telegram and this browser hasn't been asked", async () => {
@@ -212,13 +241,13 @@ describe("ComposeBox — done-bell", () => {
 
     it("asks only once per browser, even if the prompt was closed unanswered", async () => {
       getTelegramStatusMock.mockResolvedValue({ linked: false });
-      const onSend = vi.fn(() => true);
-      await pickNotify(onSend);
+      const onChoose = vi.fn<(c: DoneBellChoice) => void>();
+      await pickNotify(onChoose);
       expect(setBrowserEnabledMock).toHaveBeenCalledTimes(1);
       // Closed with X: the browser's permission is still unset.
       openMenu(screen.getByTestId("done-bell-button"));
       fireEvent.click(await screen.findByTestId("done-bell-notify"));
-      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+      expect(onChoose).toHaveBeenCalledTimes(2);
       expect(setBrowserEnabledMock).toHaveBeenCalledTimes(1);
     });
 
