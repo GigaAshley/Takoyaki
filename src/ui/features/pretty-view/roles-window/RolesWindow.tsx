@@ -17,7 +17,7 @@ import { Modal, escBelongsElsewhere } from "@/components/modal";
 import type { Host, HostFolder } from "@/types/ui-types";
 import { collectAgentHosts } from "@/lib/agent-hosts";
 import { listRolesForHost, type RoleSummary } from "@/api/identities-api";
-import { listInstanceWide, type InstanceWideList } from "@/api/instance-wide-api";
+import { listInstanceWide, withSavedLists, type InstanceWideList } from "@/api/instance-wide-api";
 import { listArchivedRoles, type ArchivedRoleListEntry } from "@/api/roles-archive-list-api";
 import { useIdentities } from "@/state/identities-store";
 import { identityRoles } from "@/lib/identity-roles";
@@ -400,7 +400,11 @@ export function RolesWindow({
         onOpenSkill={(skill, description) => void go({ view: "skill", role: nav.role, skill, description })}
         onRoleChanged={(patch) => patchRole(nav.role.name, patch)}
         onHueDraft={setHueOverride}
-        onSharingChanged={() => {
+        onSharingChanged={(saved) => {
+          if (saved) {
+            const roleName = nav.role.name;
+            setInstanceWide((prev) => (prev ? withSavedLists(prev, roleName, saved.lists, saved.writeBackHere) : prev));
+          }
           setIwKey((k) => k + 1);
           setRolesKey((k) => k + 1);
         }}

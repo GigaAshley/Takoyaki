@@ -42,7 +42,11 @@ function gets(lists: SharedLists, id: string): boolean {
 
 const COLUMNS = [
   { label: "Gets it", icon: <Download />, hint: "The host has a copy, kept in step" },
-  { label: "Writes back", icon: <Upload />, hint: "Edits made on the host reach the item's other hosts" },
+  {
+    label: "Writes back",
+    icon: <Upload />,
+    hint: "Edits made on the host reach its other hosts. Without it, edits made there are replaced by the shared copy.",
+  },
 ];
 
 export function MachineListsEditor({
@@ -83,7 +87,7 @@ export function MachineListsEditor({
       <KitSettingsGroup>
         <KitSettingsRow
           label="Every host"
-          description="Includes hosts added later"
+          description="Includes hosts added later. They get a copy only — tick Writes back for them once they're here."
           control={
             <KitSwitch
               checked={everyMachine}
@@ -149,12 +153,16 @@ export async function settleEveryMachineTicked(lists: SharedLists, machines: Sha
   if (!machines.every((m) => picked.has(m.machineId))) return lists;
   const include = await kitConfirm({
     title: "Include hosts added later?",
-    body: "You've picked every host, but hosts added later won't get this.",
+    body: "You've picked every host, but hosts added later won't get this. If you include them, they get a copy only — tick Writes back for them once they're here.",
     confirmLabel: "Include new hosts too",
     cancelLabel: "Just these hosts",
   });
   console.info({ operation: "shared_machines_every_ticked", include });
   return include ? { ...lists, targets: "all" } : lists;
+}
+
+function pickIntro(kind: InstanceWideKind): string {
+  return `Pick the hosts that get this ${kind} and which of them write back. On a host that doesn't write back, edits made there are replaced by the shared copy.`;
 }
 
 /** The picker in a dialog. Resolves the lists, or null when cancelled. */
@@ -219,7 +227,7 @@ export async function shareWithMachines(opts: {
   const source = machines.find((m) => m.hostRowIds.includes(String(opts.hostId)));
   let lists = await askForLists({
     title: `Make ${opts.label} instance-wide?`,
-    intro: `Pick the hosts that get this ${kindLabel}, and which of them write back — edits made there reach the others. You can change both later.`,
+    intro: `${pickIntro(kindLabel)} You can change both later.`,
     machines,
     initial: { targets: "all", writeBack: [] },
     pinnedMachineId: source?.machineId,
@@ -286,12 +294,12 @@ export async function editSharedMachines(opts: {
   current: SharedLists;
   /** Names of the agents on a machine holding this role (roles only). */
   agentsOn?: (machine: SharedMachine) => string[];
-}): Promise<{ saved: SharedLists | null; leftHere: boolean; unshared?: boolean } | null> {
+}): Promise<{ saved: SharedLists | null; leftHere: boolean; unshared?: boolean; writeBackHere?: boolean } | null> {
   const machines = await loadMachines();
   if (!machines) return null;
   let lists = await askForLists({
     title: `Hosts for ${opts.label}`,
-    intro: `Which hosts get this ${opts.kind}, and which of them write back — edits made there reach the others.`,
+    intro: pickIntro(opts.kind),
     machines,
     initial: opts.current,
     confirmLabel: "Save",
@@ -380,7 +388,11 @@ export async function editSharedMachines(opts: {
       writeBack: saved.writeBack.join(","),
       removedFrom: losing.map((m) => m.machineId).join(","),
     });
-    return { saved, leftHere: here !== undefined && losing.includes(here) };
+    return {
+      saved,
+      leftHere: here !== undefined && losing.includes(here),
+      writeBackHere: here === undefined ? undefined : saved.writeBack.includes(here.machineId),
+    };
   } catch (err) {
     void kitAlert({ title: "Couldn't save the hosts", body: err instanceof Error ? err.message : undefined });
     return null;

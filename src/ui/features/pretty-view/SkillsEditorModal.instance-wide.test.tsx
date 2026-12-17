@@ -391,6 +391,46 @@ describe("SkillsEditorModal — shared skills", () => {
     expect(iwApi.saveMachines).not.toHaveBeenCalled();
   });
 
+  it("admin: Hosts… reopened right after a save shows what was saved, before the slow refresh answers", async () => {
+    let saved = false;
+    vi.mocked(iwApi.saveMachines).mockImplementation(async (_k, _n, lists) => {
+      saved = true;
+      return lists;
+    });
+    // Once saved, the refresh never answers, like a slow one still out.
+    vi.mocked(iwApi.listInstanceWide).mockImplementation(() =>
+      saved
+        ? new Promise(() => {})
+        : Promise.resolve({ isAdmin: true, items: [{ ...IW_ITEM, targets: "all" as const, writeBack: [] }] }),
+    );
+    const reopened: boolean[] = [];
+    autoAnswerKitDialogs({
+      confirm: (opts) => {
+        if (opts.title !== 'Hosts for "shared-skill"') return true;
+        const { container, unmount } = render(<>{opts.body}</>);
+        const beta = container.querySelector('[data-testid="shared-machines-writeback-2"]') as HTMLInputElement;
+        if (!saved) {
+          fireEvent.click(beta);
+          unmount();
+          return true;
+        }
+        reopened.push(beta.checked);
+        unmount();
+        return false;
+      },
+    });
+    renderModal();
+    await selectSkill("shared-skill");
+    await openSkillMenu();
+    await userEvent.setup().click(screen.getByTestId("skills-editor-modal-machines"));
+    await waitFor(() =>
+      expect(iwApi.saveMachines).toHaveBeenCalledWith("skill", "shared-skill", { targets: "all", writeBack: ["2"] }),
+    );
+    await openSkillMenu();
+    await userEvent.setup().click(screen.getByTestId("skills-editor-modal-machines"));
+    await waitFor(() => expect(reopened).toEqual([true]));
+  });
+
   it("admin: a shared skill on a fixed list says how many hosts it's on", async () => {
     vi.mocked(iwApi.listInstanceWide).mockResolvedValue({
       isAdmin: true,

@@ -57,6 +57,32 @@ export type SharedTargets = "all" | string[];
 /** Which machines an item goes to, and which write back. */
 export type SharedLists = { targets: SharedTargets; writeBack: string[] };
 
+/**
+ * The list with one item's machine lists replaced by what was just saved, so
+ * the window shows the save straight away instead of waiting on a refetch.
+ * `writeBackHere` is only touched on an item that already carries it.
+ */
+export function withSavedLists(
+  list: InstanceWideList,
+  name: string,
+  saved: SharedLists,
+  writeBackHere?: boolean,
+): InstanceWideList {
+  return {
+    ...list,
+    items: list.items.map((i) =>
+      i.name !== name
+        ? i
+        : {
+            ...i,
+            targets: saved.targets,
+            writeBack: saved.writeBack,
+            ...(i.writeBackHere !== undefined && writeBackHere !== undefined ? { writeBackHere } : {}),
+          },
+    ),
+  };
+}
+
 /** A fleet machine, as the machine lists show it (admins only). */
 export type SharedMachine = {
   machineId: string;

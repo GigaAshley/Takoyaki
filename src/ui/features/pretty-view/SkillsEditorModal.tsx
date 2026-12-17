@@ -58,6 +58,7 @@ import {
   listInstanceWide,
   reachLabel,
   removeInstanceWide,
+  withSavedLists,
   type InstanceWideList,
 } from "@/api/instance-wide-api";
 import { InstanceWideSyncStatus } from "./InstanceWideStatus";
@@ -226,11 +227,16 @@ export default function SkillsEditorModal({
     };
   }, []);
 
+  // Only the newest instance-wide fetch may land: an older one answering late
+  // would bring back machine lists from before a save.
+  const iwFetchSeqRef = useRef(0);
   const refreshInstanceWide = useCallback(async (): Promise<InstanceWideList> => {
     // A reply for a host that's no longer selected is dropped — it would show
     // that machine's shared skills (and write-back) under this one.
     const forHost = selectedHostIdRef.current;
-    const current = () => mountedRef.current && selectedHostIdRef.current === forHost;
+    const seq = ++iwFetchSeqRef.current;
+    const current = () =>
+      mountedRef.current && selectedHostIdRef.current === forHost && iwFetchSeqRef.current === seq;
     try {
       const list = await listInstanceWide("skill", forHost ?? undefined);
       if (current()) setInstanceWide(list);
@@ -1094,6 +1100,8 @@ export default function SkillsEditorModal({
       current: { targets: selectedIwItem.targets, writeBack: selectedIwItem.writeBack ?? [] },
     });
     if (!result) return;
+    const saved = result.saved;
+    if (saved) setInstanceWide((prev) => (prev ? withSavedLists(prev, name, saved, result.writeBackHere) : prev));
     await refreshInstanceWide();
     // Taken off this machine (on its way out here), or no longer shared.
     if (result.leftHere || result.unshared) {

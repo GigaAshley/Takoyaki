@@ -84,6 +84,10 @@ describe("MachineListsEditor", () => {
       expect(gets(id).disabled).toBe(true);
     }
     expect(screen.getByTestId("shared-machines-row-3").textContent).toContain("offline");
+    // Hosts added later get a copy only; write-back stays a per-host tick.
+    expect(screen.getByTestId("shared-machines-editor").textContent).toContain(
+      "Includes hosts added later. They get a copy only — tick Writes back for them once they're here.",
+    );
     fireEvent.click(writes("3"));
     expect(onChange).toHaveBeenLastCalledWith({ targets: "all", writeBack: ["3"] });
   });
@@ -131,7 +135,7 @@ describe("editSharedMachines", () => {
     expect(removal.confirmLabel).toBe("Take it off");
     expect(api.saveMachines).toHaveBeenCalledWith("role", "helper", { targets: ["1", "3"], writeBack: [] });
     // Host row 5 reaches beta, which lost it.
-    expect(res).toEqual({ saved: { targets: ["1", "3"], writeBack: [] }, leftHere: true });
+    expect(res).toEqual({ saved: { targets: ["1", "3"], writeBack: [] }, leftHere: true, writeBackHere: false });
   });
 
   it("declining the removal saves nothing", async () => {
@@ -165,7 +169,9 @@ describe("editSharedMachines", () => {
       current: { targets: ["2"], writeBack: [] },
     });
     const ask = kit.confirm.mock.calls[1][0];
-    expect(ask.body).toBe("You've picked every host, but hosts added later won't get this.");
+    expect(ask.body).toBe(
+      "You've picked every host, but hosts added later won't get this. If you include them, they get a copy only — tick Writes back for them once they're here.",
+    );
     expect(ask.confirmLabel).toBe("Include new hosts too");
     expect(ask.cancelLabel).toBe("Just these hosts");
     expect(api.saveMachines).toHaveBeenCalledWith("skill", "demo", { targets: "all", writeBack: [] });

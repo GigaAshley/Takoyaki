@@ -39,7 +39,7 @@ import { roleAvatarUrl, updateRoleAvatarByName, type RoleSummary } from "@/api/i
 import { editRoleFrontmatter, getRoleFileByName, updateRoleFileByName } from "@/api/claude-session-api";
 import { ABSENT_VERSION, FileChangedError } from "@/api/file-changed-error";
 import { askReloadOrKeep, keptNote } from "@/lib/changed-file-prompt";
-import { reachLabel, reachText, removeInstanceWide, type InstanceWideItem } from "@/api/instance-wide-api";
+import { reachLabel, reachText, removeInstanceWide, type InstanceWideItem, type SharedLists } from "@/api/instance-wide-api";
 import { editSharedMachines, shareWithMachines } from "../SharedMachines";
 import { confirmAndArchiveRole, confirmAndDeleteRoleSkill } from "./role-actions";
 import {
@@ -120,7 +120,8 @@ export interface RoleViewProps {
   onOpenSkill: (skill: string, description?: string) => void;
   onRoleChanged: (patch: Partial<RoleSummary>) => void;
   onHueDraft: (hue: number | null) => void;
-  onSharingChanged: () => void;
+  /** With `saved`, the role's new machine lists, shown before the refetch lands. */
+  onSharingChanged: (saved?: { lists: SharedLists; writeBackHere?: boolean }) => void;
   onArchived: () => void;
   onStartConversation: () => void | Promise<void>;
   /** The "N scheduled tasks" shortcut: the window closes and the scheduled
@@ -596,7 +597,7 @@ export function RoleView({
           .map((a) => agentInSentence(a)),
     });
     if (!result) return;
-    onSharingChanged();
+    onSharingChanged(result.saved ? { lists: result.saved, writeBackHere: result.writeBackHere } : undefined);
     // Taken off the machine this window is looking at (on its way out here),
     // or no longer shared at all: back to the list.
     if (result.leftHere || result.unshared) onBack();

@@ -3,7 +3,7 @@
 // view-only treatment of shared roles for non-admins.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 // Archive confirms look up the agent's wake-ups first (default: none).
 vi.mock("@/shell/archive-wakeup-check", async (o) =>
@@ -564,6 +564,40 @@ describe("role view — ⋯ menu", () => {
     await waitFor(() => expect(dialogs.calls).toHaveLength(1));
     expect(dialogs.calls[0].opts.title).toBe("Hosts for Support Bot");
     expect(m.saveMachines).not.toHaveBeenCalled();
+  });
+
+  it("admin: Hosts… reopened right after a save shows what was saved, before the slow refresh answers", async () => {
+    m.listInstanceWide.mockResolvedValueOnce({
+      isAdmin: true,
+      items: [{ ...SUPPORT_ITEM, targets: "all", writeBack: ["1"] }],
+    });
+    // The refresh after the save never answers, like a slow one still out.
+    m.listInstanceWide.mockReturnValue(new Promise(() => {}));
+    const reopened: Array<{ alpha: boolean; boreal: boolean }> = [];
+    autoAnswerKitDialogs({
+      confirm: (opts) => {
+        if (opts.title !== "Hosts for Support Bot") return true;
+        const { container, unmount } = render(<>{opts.body}</>);
+        const writes = (id: string) =>
+          container.querySelector(`[data-testid="shared-machines-writeback-${id}"]`) as HTMLInputElement;
+        if (m.saveMachines.mock.calls.length === 0) {
+          expect(container.textContent).toContain("edits made there are replaced by the shared copy");
+          fireEvent.click(writes("2"));
+          unmount();
+          return true;
+        }
+        reopened.push({ alpha: writes("1").checked, boreal: writes("2").checked });
+        unmount();
+        return false;
+      },
+    });
+    await openRole("support-bot");
+    fireEvent.click(within(await openMenu("role-view-menu")).getByTestId("role-view-machines"));
+    await waitFor(() =>
+      expect(m.saveMachines).toHaveBeenCalledWith("role", "support-bot", { targets: "all", writeBack: ["1", "2"] }),
+    );
+    fireEvent.click(within(await openMenu("role-view-menu")).getByTestId("role-view-machines"));
+    await waitFor(() => expect(reopened).toEqual([{ alpha: true, boreal: true }]));
   });
 
   it("Archive role… is one confirm naming the agents that hold it; yes archives and returns to the library", async () => {
