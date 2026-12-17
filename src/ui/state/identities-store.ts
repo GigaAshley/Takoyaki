@@ -937,6 +937,7 @@ export function mergeIdentityAppearance(
       | "roleDefaults"
       | "avatarUrl"
       | "pinned"
+      | "project"
     >
   > & { identityFileRead?: boolean },
 ): void {
@@ -1123,9 +1124,14 @@ export function mergeIdentityAppearance(
   // identity file's frontmatter has no project field — not an absence.
   // DO write on string→null transitions (the "clear project" gesture on
   // the frontend must round-trip through this path). Only skip on
-  // undefined (older publisher not emitting the field yet).
+  // undefined (older publisher not emitting the field yet), and on a tick
+  // whose identity file couldn't be read — that null isn't a real fact.
   // A Move to this device sent that the machine hasn't finished keeps its place.
-  if (appearance.project !== undefined && !projectIntentBlocks(hostId, identityKey, appearance.project)) {
+  if (
+    appearance.project !== undefined &&
+    appearance.identityFileRead !== false &&
+    !projectIntentBlocks(hostId, identityKey, appearance.project)
+  ) {
     if (next.project !== appearance.project) {
       next.project = appearance.project;
       changed = true;

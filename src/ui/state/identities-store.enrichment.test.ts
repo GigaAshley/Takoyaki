@@ -849,6 +849,14 @@ describe("mergeIdentityAppearance — D-09/D-10 contract", () => {
     expect(__getIdentitiesStoreSnapshotForTest().byHostKey.get("5::pixel")?.task).toBe("Edited task");
   });
 
+  it("Case 4e: an unreadable identity file doesn't take the agent out of its project; a read file with no project line does", async () => {
+    await seedIdentities([makeIdentityFull("pixel", 5, { project: "garden" })]);
+    mergeIdentityAppearance(5, "pixel", { project: null, identityFileRead: false });
+    expect(__getIdentitiesStoreSnapshotForTest().byHostKey.get("5::pixel")?.project).toBe("garden");
+    mergeIdentityAppearance(5, "pixel", { project: null, identityFileRead: true });
+    expect(__getIdentitiesStoreSnapshotForTest().byHostKey.get("5::pixel")?.project).toBeNull();
+  });
+
   // Case 5 — Idempotence: no notify on a no-op merge
   it("Case 5: no notify when nothing changed; notify fires exactly once when something changes", async () => {
     await seedIdentities([makeIdentityFull("pixel", 5, { colorHue: 120 })]);
