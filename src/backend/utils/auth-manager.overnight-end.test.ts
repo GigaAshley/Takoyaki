@@ -226,3 +226,39 @@ describe("the periodic sweep", () => {
     expect(sqlite.prepare("SELECT id FROM sessions").pluck().all()).toEqual([]);
   });
 });
+
+describe("other paths that check a sign-in (admin check, live connections)", () => {
+  it("refuse a long sign-in once its real end has passed, even though its token is still good", async () => {
+    at("2026-12-01T19:00:00Z");
+    const token = await AuthManager.getInstance().generateJWTToken("nozone", {
+      expiresIn: "720h",
+      deviceType: "web",
+      deviceInfo: "test",
+    });
+    at("2026-12-31T19:03:00Z"); // 3 minutes past the end; no zone, so no run-on
+    expect(await AuthManager.getInstance().verifyJWTToken(token)).toBeNull();
+  });
+
+  it("accept it until its 3 AM when the zone is known", async () => {
+    at("2026-12-01T19:00:00Z");
+    const token = await AuthManager.getInstance().generateJWTToken("east", {
+      expiresIn: "720h",
+      deviceType: "web",
+      deviceInfo: "test",
+    });
+    at("2027-01-01T07:59:00Z");
+    expect(await AuthManager.getInstance().verifyJWTToken(token)).not.toBeNull();
+    at("2027-01-01T08:01:00Z");
+    expect(await AuthManager.getInstance().verifyJWTToken(token)).toBeNull();
+  });
+});
+
+describe("renewal under a burst of requests", () => {
+  it("renews once when a page sends many requests with the old cookie at once", async () => {
+    const token = oldSignIn("s1", "east", "2026-12-01T19:00:00Z", 720);
+    at("2026-12-20T15:00:00Z");
+    const results = await Promise.all(Array.from({ length: 8 }, () => check(token)));
+    expect(results.every((r) => r.passed)).toBe(true);
+    expect(results.filter((r) => r.cookie).length).toBe(1);
+  });
+});

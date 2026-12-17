@@ -62,9 +62,10 @@ function offsetAt(ts: number, zone: string): number {
 }
 
 /**
- * The instant the wall clock in `zone` reads `hour`:00 on the given local
+ * An instant the wall clock in `zone` reads `hour`:00 on the given local
  * date. If that time is skipped by a daylight-saving jump, the instant the
- * clock jumps past it.
+ * clock jumps past it; if it happens twice (a zone falling back at 4 AM),
+ * either may come back — at most an hour later, never earlier.
  */
 function wallTimeToInstant(year: number, month: number, day: number, hour: number, zone: string): number {
   const naive = Date.UTC(year, month - 1, day, hour);
@@ -73,7 +74,7 @@ function wallTimeToInstant(year: number, month: number, day: number, hour: numbe
   return ts;
 }
 
-/** The first `hour`:00 in `zone` at or after `ts`. */
+/** The next `hour`:00 in `zone` at or after `ts` (see wallTimeToInstant on repeated hours). */
 export function nextLocalHourAtOrAfter(ts: number, zone: string, hour: number = OVERNIGHT_END_HOUR): number {
   const w = wallParts(ts, zone);
   // Walk forward from the local date of `ts`; two days always suffices, the

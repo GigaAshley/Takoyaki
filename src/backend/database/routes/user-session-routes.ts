@@ -6,12 +6,18 @@ import { authLogger } from "../../utils/logger.js";
 import { db } from "../db/index.js";
 import { sessions, users } from "../db/schema.js";
 import { realSessionEndFor } from "../../utils/session-end.js";
-
-type SessionTimes = { userId: string; createdAt: string; expiresAt: string };
 import {
   requireRecentAuth,
   requireRecentAuthUnlessOwnSession,
 } from "../../utils/recent-auth.js";
+
+type SessionTimes = { userId: string; createdAt: string; expiresAt: string };
+
+/** A sign-in's real end for display; the stored end if it can't be worked out. */
+async function shownEnd(session: SessionTimes): Promise<string> {
+  const end = await realSessionEndFor(session);
+  return Number.isFinite(end) ? new Date(end).toISOString() : session.expiresAt;
+}
 
 type UserSessionRoutesDeps = {
   authenticateJWT: RequestHandler;
@@ -70,9 +76,7 @@ export function registerUserSessionRoutes(
               deviceType: session.deviceType,
               deviceInfo: session.deviceInfo,
               createdAt: session.createdAt,
-              expiresAt: new Date(
-                await realSessionEndFor(session as SessionTimes),
-              ).toISOString(),
+              expiresAt: await shownEnd(session as SessionTimes),
               lastActiveAt: session.lastActiveAt,
               isRevoked: session.isRevoked,
               isCurrentSession: session.id === currentSessionId,
@@ -90,9 +94,7 @@ export function registerUserSessionRoutes(
             deviceType: session.deviceType,
             deviceInfo: session.deviceInfo,
             createdAt: session.createdAt,
-            expiresAt: new Date(
-              await realSessionEndFor(session as SessionTimes),
-            ).toISOString(),
+            expiresAt: await shownEnd(session as SessionTimes),
             lastActiveAt: session.lastActiveAt,
             isRevoked: session.isRevoked,
             isCurrentSession: session.id === currentSessionId,

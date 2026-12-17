@@ -68,6 +68,7 @@ class AuthManager {
   private static instance: AuthManager;
   private systemCrypto: SystemCrypto;
   private userCrypto: UserCrypto;
+  private renewingSessions = new Set<string>();
 
   private constructor() {
     this.systemCrypto = SystemCrypto.getInstance();
@@ -433,7 +434,14 @@ class AuthManager {
     }
   }
 
-  async verifyJWTToken(token: string): Promise<JWTPayload | null> {
+  /**
+   * `allowEnded`: let a sign-in past its real end through, for the request
+   * middleware, which refuses it itself with a "Session expired" answer.
+   */
+  async verifyJWTToken(
+    token: string,
+    { allowEnded = false }: { allowEnded?: boolean } = {},
+  ): Promise<JWTPayload | null> {
     try {
       const jwtSecret = await this.systemCrypto.getJWTSecret();
 
@@ -457,6 +465,17 @@ class AuthManager {
           }
 
           const realEnd = await realSessionEndFor(sessionRecords[0]);
+          // Long sign-ins' tokens outlive their real end; every path that
+          // verifies a token (admin check, sockets, …) must stop there too.
+          if (!allowEnded && realEnd < Date.now()) {
+            databaseLogger.warn("Session past its real end during JWT verification", {
+              operation: "jwt_verify_session_ended",
+              sessionId: payload.sessionId,
+              userId: payload.userId,
+              realEnd: new Date(realEnd).toISOString(),
+            });
+            return null;
+          }
           await this.restoreDataKeyFromPayload(
             payload,
             new Date(realEnd).toISOString(),
@@ -545,6 +564,10 @@ class AuthManager {
     payload: JWTPayload,
     realEnd: number,
   ): Promise<void> {
+    // A page load sends many requests with the same old cookie at once; one
+    // renewal per sign-in is enough (the others' responses carry no cookie).
+    if (this.renewingSessions.has(payload.sessionId!)) return;
+    this.renewingSessions.add(payload.sessionId!);
     try {
       const refreshed = await this.refreshSessionToken(
         payload.userId,
@@ -569,6 +592,8 @@ class AuthManager {
         sessionId: payload.sessionId,
         error: error instanceof Error ? error.message : "Unknown error",
       });
+    } finally {
+      this.renewingSessions.delete(payload.sessionId!);
     }
   }
 
@@ -885,7 +910,7 @@ class AuthManager {
         return this.handleApiKeyAuth(authReq, res, next, token);
       }
 
-      const payload = await this.verifyJWTToken(token);
+      const payload = await this.verifyJWTToken(token, { allowEnded: true });
 
       if (!payload) {
         return res
