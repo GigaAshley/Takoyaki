@@ -210,7 +210,7 @@ export function AdminSignInPane({ oidcInUse }: { oidcInUse: boolean }) {
           footer={
             timeoutSaved && !timeoutDirty
               ? "Saved. New sign-ins last this long; ones already made keep their old length."
-              : "How long a sign-in lasts before the user has to sign in again — 1 to 720 hours. Applies to new sign-ins."
+              : "How long a sign-in lasts before the user has to sign in again — 1 to 720 hours. Applies to new sign-ins. Sign-ins of 24 hours or more end at the next 3 AM in each person's own time zone, so nobody is signed out mid-day."
           }
         >
           <KitSettingsRow

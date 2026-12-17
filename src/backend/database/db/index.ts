@@ -13,6 +13,7 @@ import { ATTENTION_TABLES_SQL } from "../../attention/attention-schema.js";
 import { CHANGE_NOTICE_TABLES_SQL } from "../../fleet-change/change-notices-schema.js";
 import { countUncountedAccounts } from "../../whats-new/count-existing-accounts.js";
 import { WHATS_NEW_NOTES } from "../../whats-new/notes.js";
+import { OVERNIGHT_MAX_EXTENSION_MS } from "../../utils/session-end.js";
 
 const dataDir = process.env.DATA_DIR || "./db/data";
 const dbDir = path.resolve(dataDir);
@@ -846,9 +847,11 @@ async function initializeCompleteDatabase(): Promise<void> {
   }
 
   try {
+    // Only sign-ins past their normal end by more than the overnight run-on
+    // can be gone for sure; the periodic sweep handles the rest exactly.
     const result = sqlite
       .prepare("DELETE FROM sessions WHERE expires_at <= ?")
-      .run(new Date().toISOString());
+      .run(new Date(Date.now() - OVERNIGHT_MAX_EXTENSION_MS).toISOString());
     if (result.changes > 0) {
       databaseLogger.info("Expired sessions cleaned up on startup", {
         operation: "db_init_session_cleanup",

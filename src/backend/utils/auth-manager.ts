@@ -15,6 +15,11 @@ import {
   getSessionTimeoutHours,
   getSessionlessTokenHours,
 } from "./session-timeout.js";
+import {
+  OVERNIGHT_MAX_EXTENSION_MS,
+  OVERNIGHT_MIN_LENGTH_MS,
+  realSessionEndFor,
+} from "./session-end.js";
 
 interface AuthenticationResult {
   success: boolean;
@@ -26,6 +31,9 @@ interface AuthenticationResult {
   tempToken?: string;
   error?: string;
 }
+
+/** Renew a cookie only when it would end this much before the sign-in does. */
+const SESSION_RENEW_MARGIN_MS = 5 * 60 * 1000;
 
 interface JWTPayload {
   userId: string;
@@ -345,11 +353,18 @@ class AuthManager {
       payload.sessionId = sessionId;
       await this.addWrappedDataKey(payload);
 
+      const expirationMs = this.parseExpiresIn(expiresIn);
+      // A sign-in of a day or longer may run on to 3 AM in the person's zone
+      // (session-end.ts), so its token gets room to reach that; the session
+      // row's end stays the normal one and the middleware enforces the real end.
+      const tokenLifetimeMs =
+        expirationMs >= OVERNIGHT_MIN_LENGTH_MS
+          ? expirationMs + OVERNIGHT_MAX_EXTENSION_MS
+          : expirationMs;
       const token = jwt.sign(payload, jwtSecret, {
-        expiresIn,
+        expiresIn: Math.ceil(tokenLifetimeMs / 1000),
       } as jwt.SignOptions);
 
-      const expirationMs = this.parseExpiresIn(expiresIn);
       const now = new Date();
       const expiresAt = new Date(now.getTime() + expirationMs).toISOString();
       const createdAt = now.toISOString();
@@ -441,9 +456,10 @@ class AuthManager {
             return null;
           }
 
+          const realEnd = await realSessionEndFor(sessionRecords[0]);
           await this.restoreDataKeyFromPayload(
             payload,
-            sessionRecords[0].expiresAt,
+            new Date(realEnd).toISOString(),
           );
         } catch (dbError) {
           databaseLogger.error(
@@ -484,7 +500,7 @@ class AuthManager {
       return null;
     }
 
-    const expiresAt = new Date(sessionRecords[0].expiresAt).getTime();
+    const expiresAt = await realSessionEndFor(sessionRecords[0]);
     const maxAge = expiresAt - Date.now();
     if (!Number.isFinite(maxAge) || maxAge <= 0) {
       return null;
@@ -521,6 +537,39 @@ class AuthManager {
     }
 
     return { token, maxAge };
+  }
+
+  private async renewSessionCookie(
+    req: Request,
+    res: Response,
+    payload: JWTPayload,
+    realEnd: number,
+  ): Promise<void> {
+    try {
+      const refreshed = await this.refreshSessionToken(
+        payload.userId,
+        payload.sessionId!,
+      );
+      if (!refreshed) return;
+      res.cookie(
+        "jwt",
+        refreshed.token,
+        this.getSecureCookieOptions(req, refreshed.maxAge),
+      );
+      authLogger.info("Session cookie renewed to its real end", {
+        operation: "session_cookie_renewed",
+        sessionId: payload.sessionId,
+        userId: payload.userId,
+        oldTokenEnd: new Date(payload.exp! * 1000).toISOString(),
+        realEnd: new Date(realEnd).toISOString(),
+      });
+    } catch (error) {
+      authLogger.warn("Failed to renew session cookie", {
+        operation: "session_cookie_renew_failed",
+        sessionId: payload.sessionId,
+        error: error instanceof Error ? error.message : "Unknown error",
+      });
+    }
   }
 
   invalidateJWTToken(_token: string): void {
@@ -625,10 +674,11 @@ class AuthManager {
 
   async cleanupExpiredSessions(): Promise<number> {
     try {
-      const expiredSessions = await db
-        .select()
-        .from(sessions)
-        .where(sql`${sessions.expiresAt} < datetime('now')`);
+      const now = Date.now();
+      const expiredSessions = [];
+      for (const s of await db.select().from(sessions)) {
+        if ((await realSessionEndFor(s)) < now) expiredSessions.push(s);
+      }
 
       const expiredCount = expiredSessions.length;
 
@@ -636,9 +686,9 @@ class AuthManager {
         return 0;
       }
 
-      await db
-        .delete(sessions)
-        .where(sql`${sessions.expiresAt} < datetime('now')`);
+      for (const s of expiredSessions) {
+        await db.delete(sessions).where(eq(sessions.id, s.id));
+      }
 
       try {
         const { saveMemoryDatabaseToFile } =
@@ -818,6 +868,7 @@ class AuthManager {
     return async (req: Request, res: Response, next: NextFunction) => {
       const authReq = req as AuthenticatedRequest;
       let token = authReq.cookies?.jwt;
+      const tokenFromCookie = !!token;
 
       if (!token) {
         const authHeader = authReq.headers["authorization"];
@@ -875,7 +926,7 @@ class AuthManager {
 
           const session = sessionRecords[0];
 
-          const sessionExpiryTime = new Date(session.expiresAt).getTime();
+          const sessionExpiryTime = await realSessionEndFor(session);
           const currentTime = Date.now();
           const isExpired = sessionExpiryTime < currentTime;
 
@@ -884,6 +935,7 @@ class AuthManager {
               operation: "session_expired",
               sessionId: payload.sessionId,
               expiresAt: session.expiresAt,
+              realEnd: new Date(sessionExpiryTime).toISOString(),
               expiryTime: sessionExpiryTime,
               currentTime: currentTime,
               difference: currentTime - sessionExpiryTime,
@@ -947,6 +999,19 @@ class AuthManager {
                 error: error instanceof Error ? error.message : "Unknown error",
               });
             });
+
+          // A sign-in from before overnight ends (or whose 3 AM moved later)
+          // holds a cookie that runs out before its real end; renew it once.
+          if (
+            tokenFromCookie &&
+            payload.exp &&
+            // Never trade a token carrying the data key for one without it.
+            (!payload.dataKeyWrap ||
+              !!this.userCrypto.getUserDataKey(payload.userId)) &&
+            payload.exp * 1000 < sessionExpiryTime - SESSION_RENEW_MARGIN_MS
+          ) {
+            await this.renewSessionCookie(req, res, payload, sessionExpiryTime);
+          }
         } catch (error) {
           databaseLogger.error("Session check failed in middleware", error, {
             operation: "middleware_session_check_failed",

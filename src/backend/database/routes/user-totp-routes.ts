@@ -10,6 +10,7 @@ import { authLogger } from "../../utils/logger.js";
 import { loginRateLimiter } from "../../utils/login-rate-limiter.js";
 import { parseUserAgent } from "../../utils/user-agent-parser.js";
 import { getSessionTimeoutHours } from "../../utils/session-timeout.js";
+import { signInLifetimeMs } from "../../utils/session-end.js";
 import { db } from "../db/index.js";
 import { sessions, trustedDevices, users } from "../db/schema.js";
 import { requireRecentAuth } from "../../utils/recent-auth.js";
@@ -543,7 +544,7 @@ export function registerUserTotpRoutes(
         totp_enabled: !!userRecord.totpEnabled,
       };
 
-      const maxAge = getSessionTimeoutHours() * 60 * 60 * 1000;
+      const maxAge = signInLifetimeMs(getSessionTimeoutHours());
 
       return res
         .cookie("jwt", token, authManager.getSecureCookieOptions(req, maxAge))

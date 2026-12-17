@@ -5,6 +5,9 @@ import { AuthManager } from "../../utils/auth-manager.js";
 import { authLogger } from "../../utils/logger.js";
 import { db } from "../db/index.js";
 import { sessions, users } from "../db/schema.js";
+import { realSessionEndFor } from "../../utils/session-end.js";
+
+type SessionTimes = { userId: string; createdAt: string; expiresAt: string };
 import {
   requireRecentAuth,
   requireRecentAuthUnlessOwnSession,
@@ -67,7 +70,9 @@ export function registerUserSessionRoutes(
               deviceType: session.deviceType,
               deviceInfo: session.deviceInfo,
               createdAt: session.createdAt,
-              expiresAt: session.expiresAt,
+              expiresAt: new Date(
+                await realSessionEndFor(session as SessionTimes),
+              ).toISOString(),
               lastActiveAt: session.lastActiveAt,
               isRevoked: session.isRevoked,
               isCurrentSession: session.id === currentSessionId,
@@ -79,17 +84,19 @@ export function registerUserSessionRoutes(
       } else {
         sessionList = await authManager.getUserSessions(userId);
         return res.json({
-          sessions: sessionList.map((session) => ({
+          sessions: await Promise.all(sessionList.map(async (session) => ({
             id: session.id,
             userId: session.userId,
             deviceType: session.deviceType,
             deviceInfo: session.deviceInfo,
             createdAt: session.createdAt,
-            expiresAt: session.expiresAt,
+            expiresAt: new Date(
+              await realSessionEndFor(session as SessionTimes),
+            ).toISOString(),
             lastActiveAt: session.lastActiveAt,
             isRevoked: session.isRevoked,
             isCurrentSession: session.id === currentSessionId,
-          })),
+          }))),
         });
       }
     } catch (err) {

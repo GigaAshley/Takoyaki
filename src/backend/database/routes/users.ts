@@ -42,6 +42,7 @@ import { registerUserTimeZoneRoutes } from "./user-time-zone-routes.js";
 import { registerUserNameRoutes } from "./user-name-routes.js";
 import { normalizePersonName } from "../../utils/person-name.js";
 import { getSessionTimeoutHours } from "../../utils/session-timeout.js";
+import { signInLifetimeMs } from "../../utils/session-end.js";
 import { registerServicesAdminRoutes } from "../../agent-services/admin/routes.js";
 import { registerModelsAdminRoutes } from "../../models/routes.js";
 import { registerAccountRoutes } from "../../agent-services/accounts/routes.js";
@@ -1788,7 +1789,7 @@ router.get("/oidc/callback", async (req, res) => {
       frontendOrigin.startsWith("http://127.0.0.1:") ||
       frontendOrigin.startsWith("skynet-mobile:");
 
-    const maxAge = getSessionTimeoutHours() * 60 * 60 * 1000;
+    const maxAge = signInLifetimeMs(getSessionTimeoutHours());
 
     res.clearCookie("jwt", authManager.getClearCookieOptions(req));
 
@@ -2028,7 +2029,7 @@ router.post("/login", async (req, res) => {
       username: userRecord.username,
     };
 
-    const maxAge = getSessionTimeoutHours() * 60 * 60 * 1000;
+    const maxAge = signInLifetimeMs(getSessionTimeoutHours());
 
     return res
       .cookie("jwt", token, authManager.getSecureCookieOptions(req, maxAge))
