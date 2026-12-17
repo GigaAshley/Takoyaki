@@ -908,7 +908,9 @@ function reprojectDiskPinIntoRows(): void {
  *
  * FIELD SET:
  *   Exactly the ten the wire carries: displayName, title, colorHue, voice,
- *   task, coordinator, role, roleDefaults, avatarUrl, pinned.
+ *   task, coordinator, role, roleDefaults, avatarUrl, pinned — plus ownVoice
+ *   (the identity's own voice, beside the merged one) where the publisher
+ *   sends it.
  *   (Phase 115 Plan 115-02: prior eleventh field `hidden` retired per D-21.)
  *   NOT avatarMime or avatarEtag (sweep has no source for them).
  *   NOT identityKey or hostId (those identify the row, not its appearance).
@@ -930,6 +932,7 @@ export function mergeIdentityAppearance(
       | "title"
       | "colorHue"
       | "voice"
+      | "ownVoice"
       | "task"
       | "coordinator"
       | "role"
@@ -990,6 +993,7 @@ export function mergeIdentityAppearance(
       title: typeof appearance.title === "string" ? appearance.title : null,
       colorHue: typeof appearance.colorHue === "number" ? appearance.colorHue : null,
       voice: typeof appearance.voice === "string" ? appearance.voice : null,
+      ...(appearance.ownVoice !== undefined ? { ownVoice: appearance.ownVoice } : {}),
       role: typeof appearance.role === "string" ? appearance.role : null,
       ...(Array.isArray(appearance.roles) ? { roles: appearance.roles } : {}),
       avatarMime: "",
@@ -1057,6 +1061,17 @@ export function mergeIdentityAppearance(
   if (appearance.voice !== undefined && appearance.voice !== null) {
     if (next.voice !== appearance.voice) {
       next.voice = appearance.voice;
+      changed = true;
+    }
+  }
+  // ownVoice follows the task rule below: null on a tick that read the file
+  // means the agent's own voice was removed (it inherits the role's again).
+  if (
+    appearance.ownVoice !== undefined &&
+    (appearance.ownVoice !== null || appearance.identityFileRead === true)
+  ) {
+    if (next.ownVoice !== appearance.ownVoice) {
+      next.ownVoice = appearance.ownVoice;
       changed = true;
     }
   }

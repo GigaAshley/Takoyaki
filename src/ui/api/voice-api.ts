@@ -1,3 +1,4 @@
+import axios from "axios";
 import { authApi, handleApiError } from "@/main-axios";
 import { stampedFetch } from "@/lib/stamped-fetch";
 import { ModelGoneError, modelGoneFrom } from "@/lib/model-gone";
@@ -7,9 +8,10 @@ export const SAMPLE_PHRASE = "Hello. This is how I'll sound.";
 /**
  * `voices` are candidates in preference order (see voice-candidates.ts); the
  * server speaks in the first one the active TTS provider offers, else its
- * default. Omit or pass [] for the provider default.
+ * default. Omit or pass [] for the provider default. Aborting `signal`
+ * rejects with axios's cancel error, passed through as-is.
  */
-export async function postSpeak(text: string, voices?: readonly string[]): Promise<Blob> {
+export async function postSpeak(text: string, voices?: readonly string[], signal?: AbortSignal): Promise<Blob> {
   try {
     const body: { text: string; voices?: readonly string[] } = { text };
     if (voices && voices.length > 0) body.voices = voices;
@@ -20,9 +22,11 @@ export async function postSpeak(text: string, voices?: readonly string[]): Promi
     const response = await authApi.post("/voice/speak", body, {
       responseType: "blob",
       timeout: 300_000,
+      signal,
     });
     return response.data as Blob;
   } catch (error) {
+    if (axios.isCancel(error)) throw error;
     // A retired model: keep the server's plain message (blob body → JSON).
     const data = (error as { response?: { data?: unknown } })?.response?.data;
     if (data instanceof Blob) {

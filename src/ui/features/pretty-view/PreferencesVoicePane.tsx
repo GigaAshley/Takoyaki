@@ -344,7 +344,6 @@ export function PreferencesVoicePane({
       >
         <div className="p-1.5">
           <VoicePicker
-            id="preferences-voice-select"
             value={fallbackVoice}
             onChange={(next) => {
               void handleVoiceChange(next);

@@ -182,8 +182,13 @@ export function IdentityModal({
 
   // Voice button + pop-over.
   const [voiceOpen, setVoiceOpen] = useState(false);
-  const [voiceDraft, setVoiceDraft] = useState<string>(identity.voice ?? "");
-  const voiceLabel = useVoiceLabel(identity.voice ?? "");
+  // The agent's own voice ("" = it uses the role's). `voice` is merged with
+  // the role's, so it's only the stand-in when the server didn't say.
+  const ownVoice = (identity.ownVoice !== undefined ? identity.ownVoice : identity.voice) ?? "";
+  const [voiceDraft, setVoiceDraft] = useState<string>(ownVoice);
+  // Closing the voice panel from inside it hands focus back to its button.
+  const voiceChipRef = useRef<HTMLButtonElement | null>(null);
+  const voiceLabel = useVoiceLabel(ownVoice);
   const voiceRef = useRef<HTMLDivElement | null>(null);
 
   // Tab data — WS one-shot fetches.
@@ -377,6 +382,7 @@ export function IdentityModal({
       if (s.voiceOpen) {
         stop();
         setVoiceOpen(false);
+        voiceChipRef.current?.focus();
         return;
       }
       if (s.editing) {
@@ -543,8 +549,8 @@ export function IdentityModal({
     setNameDraft(identity.displayName);
     setEditingName(false);
     setVoiceOpen(false);
-    setVoiceDraft(identity.voice ?? "");
-  }, [open, identity.identityKey, identity.task, identity.voice, identity.displayName]);
+    setVoiceDraft(ownVoice);
+  }, [open, identity.identityKey, identity.task, ownVoice, identity.displayName]);
 
   // freeze-diag: bump the identity-modal open counter on each closed→open
   // transition so the periodic heartbeat can correlate modal usage with
@@ -769,7 +775,7 @@ export function IdentityModal({
       applyIdentityChange(updated);
     } catch (err) {
       toast.error(err instanceof Error ? `Voice save failed: ${err.message}` : "Voice save failed");
-      setVoiceDraft(identity.voice ?? "");
+      setVoiceDraft(ownVoice);
     }
   }
 
@@ -946,17 +952,18 @@ export function IdentityModal({
         )}
         <div className="relative mt-0.5 flex flex-wrap items-center gap-2" ref={voiceRef}>
           <KitButton
+            ref={voiceChipRef}
             size="sm"
             aria-expanded={voiceOpen}
             // An archived agent's voice can't be changed.
             disabled={isArchived}
             onClick={() => setVoiceOpen((v) => !v)}
             className="max-w-[220px]"
-            title={identity.voice ? `Voice: ${voiceLabel}` : "Voice — uses the role's voice"}
+            title={ownVoice ? `Voice: ${voiceLabel}` : "Voice — uses the role's voice"}
             data-testid="identity-modal-voice-chip"
           >
             <Mic aria-hidden="true" />
-            <span className="truncate">{identity.voice ? voiceLabel : "Role's voice"}</span>
+            <span className="truncate">{ownVoice ? voiceLabel : "Role's voice"}</span>
           </KitButton>
           {voiceOpen && (
             <div
@@ -970,6 +977,7 @@ export function IdentityModal({
                 value={voiceDraft}
                 onChange={(v) => {
                   setVoiceOpen(false);
+                  voiceChipRef.current?.focus();
                   void saveVoice(v);
                 }}
                 ariaLabel="Voice"

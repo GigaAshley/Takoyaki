@@ -357,6 +357,8 @@ export const IdentityAppearanceSchema = z.object({
   title: z.string().nullable(),
   colorHue: z.number().nullable(),
   voice: z.string().nullable(),
+  // The identity's own voice (null = inherits). Optional for older publishers.
+  ownVoice: z.string().nullable().optional(),
   task: z.string().nullable(),
   coordinator: z.boolean(),
   role: z.string().nullable(),

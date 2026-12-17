@@ -168,6 +168,18 @@ describe("voice cascade", () => {
     }));
     expect(result.voice).toBeNull();
   });
+
+  it("ownVoice is the identity's own value only — null when it inherits the role's", () => {
+    expect(resolveIdentityAppearance(makeArgs({
+      cosmetics: {},
+      roleCosmetics: { voice: "Matthew" },
+    })).ownVoice).toBeNull();
+    // Same voice as the role, but chosen: still its own.
+    expect(resolveIdentityAppearance(makeArgs({
+      cosmetics: { voice: "Matthew" },
+      roleCosmetics: { voice: "Matthew" },
+    })).ownVoice).toBe("Matthew");
+  });
 });
 
 // ---------------------------------------------------------------------------

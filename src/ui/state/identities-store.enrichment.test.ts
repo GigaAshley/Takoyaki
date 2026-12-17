@@ -857,6 +857,16 @@ describe("mergeIdentityAppearance — D-09/D-10 contract", () => {
     expect(__getIdentitiesStoreSnapshotForTest().byHostKey.get("5::pixel")?.project).toBeNull();
   });
 
+  it("Case 4f: the own voice follows the task rule — a null clears it only when the file was read", async () => {
+    await seedIdentities([makeIdentityFull("pixel", 5, { voice: "Kore", ownVoice: "Kore" })]);
+    mergeIdentityAppearance(5, "pixel", { voice: "Kore", ownVoice: null, identityFileRead: false });
+    expect(__getIdentitiesStoreSnapshotForTest().byHostKey.get("5::pixel")?.ownVoice).toBe("Kore");
+    mergeIdentityAppearance(5, "pixel", { voice: "Kore", ownVoice: null, identityFileRead: true });
+    expect(__getIdentitiesStoreSnapshotForTest().byHostKey.get("5::pixel")?.ownVoice).toBeNull();
+    mergeIdentityAppearance(5, "pixel", { voice: "Puck", ownVoice: "Puck", identityFileRead: true });
+    expect(__getIdentitiesStoreSnapshotForTest().byHostKey.get("5::pixel")?.ownVoice).toBe("Puck");
+  });
+
   // Case 5 — Idempotence: no notify on a no-op merge
   it("Case 5: no notify when nothing changed; notify fires exactly once when something changes", async () => {
     await seedIdentities([makeIdentityFull("pixel", 5, { colorHue: 120 })]);

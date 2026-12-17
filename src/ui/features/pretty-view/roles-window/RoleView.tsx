@@ -286,6 +286,8 @@ export function RoleView({
   const voiceLabel = useVoiceLabel(voice);
   const colorRef = useRef<HTMLDivElement | null>(null);
   const voiceRef = useRef<HTMLDivElement | null>(null);
+  // Closing the voice panel from inside it hands focus back to its button.
+  const voiceButtonRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     onHueDraft(hueDraft);
@@ -468,6 +470,7 @@ export function RoleView({
       }
       if (s.voiceOpen) {
         setVoiceOpen(false);
+        voiceButtonRef.current?.focus();
         return true;
       }
       if (s.nameEditing) {
@@ -878,6 +881,7 @@ export function RoleView({
           </div>
           <div ref={voiceRef}>
             <KitButton
+              ref={voiceButtonRef}
               size="sm"
               disabled={lookLocked}
               aria-expanded={voiceOpen}
@@ -903,6 +907,7 @@ export function RoleView({
                   value={voice}
                   onChange={(v) => {
                     setVoiceOpen(false);
+                    voiceButtonRef.current?.focus();
                     void saveVoice(v);
                   }}
                   ariaLabel="Voice"

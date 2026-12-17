@@ -386,10 +386,50 @@ describe("IdentityModal head — voice chip", () => {
       fireEvent.click(screen.getByTestId("identity-modal-voice-chip"));
       const popover = await screen.findByTestId("identity-modal-voice-popover");
       fireEvent.click(await within(popover).findByLabelText("Play Role's voice"));
-      await waitFor(() => expect(postSpeak).toHaveBeenCalledWith("Hi, this is your voice.", ["Ruth", "Salli"]));
+      await waitFor(() =>
+        expect(postSpeak).toHaveBeenCalledWith("Hi, this is your voice.", ["Ruth", "Salli"], expect.any(AbortSignal)),
+      );
     } finally {
       setFileSpeakVoice(null);
     }
+  });
+
+  it("Test 9: an agent using its role's voice shows Role's voice as current, not the role's voice by name", async () => {
+    // The merged voice is the role's (Ruth); the agent has none of its own.
+    renderModal({ voice: "Ruth", ownVoice: null, roleDefaults: { voice: "Ruth" } } as Partial<Identity>);
+    await waitFor(() => {
+      expect(document.querySelector('[role="dialog"]')).toBeTruthy();
+    });
+    const chip = screen.getByTestId("identity-modal-voice-chip");
+    expect(chip.textContent).toContain("Role's voice");
+    fireEvent.click(chip);
+    const popover = await screen.findByTestId("identity-modal-voice-popover");
+    const current = within(popover).getByTestId("voice-picker-current");
+    expect(current.getAttribute("data-voice")).toBe("");
+    // Ruth is offered as a choice of its own.
+    await within(popover).findByLabelText("Use Ruth");
+  });
+
+  it("Test 10: an agent that chose the same voice as its role shows that voice as current", async () => {
+    renderModal({ voice: "Ruth", ownVoice: "Ruth", roleDefaults: { voice: "Ruth" } } as Partial<Identity>);
+    await waitFor(() => {
+      expect(document.querySelector('[role="dialog"]')).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("identity-modal-voice-chip"));
+    const popover = await screen.findByTestId("identity-modal-voice-popover");
+    expect(within(popover).getByTestId("voice-picker-current").getAttribute("data-voice")).toBe("Ruth");
+  });
+
+  it("Test 11: Use hands focus back to the voice button", async () => {
+    renderModal({ voice: null });
+    await waitFor(() => {
+      expect(document.querySelector('[role="dialog"]')).toBeTruthy();
+    });
+    const chip = screen.getByTestId("identity-modal-voice-chip");
+    fireEvent.click(chip);
+    const popover = await screen.findByTestId("identity-modal-voice-popover");
+    fireEvent.click(await within(popover).findByLabelText("Use Matthew"));
+    expect(document.activeElement).toBe(chip);
   });
 });
 

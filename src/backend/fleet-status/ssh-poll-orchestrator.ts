@@ -1248,6 +1248,9 @@ function appearanceFingerprintSegment(a: IdentityAppearance | null): string {
     a.project ?? "",
     // Desktop starting/stopping must publish a frame on its own.
     a.desktopRunning === true ? "1" : a.desktopRunning === false ? "0" : "",
+    // Clearing an agent's own voice leaves the merged voice unchanged when
+    // the role has one, so the own value needs its own segment.
+    a.ownVoice ?? "",
   ].join("|");
 }
 

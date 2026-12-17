@@ -257,6 +257,9 @@ export function publicIdentity(
     // extractCosmeticsFromFrontmatter's task narrowing). Not merged with
     // role: task is per-identity (D-05 write-once at birth).
     task: resolved.task,
+    // The identity's own voice (null = inherits the role's) — the voice
+    // picker shows "Role's voice" as current from it.
+    ownVoice: resolved.ownVoice,
     // Phase 117 Plan 117-07 (D-05 identity carrier): project slug from
     // identity file frontmatter. Same per-identity discipline as `task` —
     // not inherited from the role. Consumed by the frontend's

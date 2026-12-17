@@ -81,6 +81,8 @@ export type ResolvedIdentityAppearance = {
   title: string | null;
   colorHue: number | null;
   voice: string | null;
+  /** The identity's own `voice:` — null when it inherits the role's (or has none). */
+  ownVoice: string | null;
   /** NOT inherited from the role — task is per-identity (D-05 write-once at birth). */
   task: string | null;
   /**
@@ -226,6 +228,9 @@ export function resolveIdentityAppearance(args: {
       : typeof roleCosmetics?.voice === "string"
         ? roleCosmetics.voice
         : null;
+  // The voice picker needs to tell "no voice of its own" from "chose the
+  // same voice as the role", which the merged `voice` can't.
+  const ownVoice = typeof cosmetics.voice === "string" ? cosmetics.voice : null;
 
   // --- task: per-identity ONLY, NOT inherited from the role (D-05 write-once at birth) ---
   const task = typeof cosmetics.task === "string" ? cosmetics.task : null;
@@ -284,6 +289,7 @@ export function resolveIdentityAppearance(args: {
     title,
     colorHue,
     voice,
+    ownVoice,
     task,
     project,
     coordinator,

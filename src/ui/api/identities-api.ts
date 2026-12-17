@@ -20,6 +20,9 @@ export interface Identity {
   title: string | null;
   colorHue: number | null;
   voice: string | null;
+  /** The identity's own `voice:` — null when it inherits the role's. Absent
+   *  from older servers and cached rows; then only `voice` is known. */
+  ownVoice?: string | null;
   /** The single role whose look this identity inherits — null for a
    *  multi-role identity (it inherits no one role's look). For WHICH roles
    *  the identity holds, read `roles` via `identityRoles()`. */

@@ -102,6 +102,8 @@ export interface IdentityAppearance {
   title: string | null;
   colorHue: number | null;
   voice: string | null;
+  /** The identity's own voice; null = inherits (optional — older publishers). */
+  ownVoice?: string | null;
   task: string | null;
   coordinator: boolean;
   role: string | null;

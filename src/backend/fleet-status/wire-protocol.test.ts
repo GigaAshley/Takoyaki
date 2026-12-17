@@ -650,6 +650,17 @@ describe("Phase 111 Plan 111-02 — identityAppearance on SessionStateSchema", (
     }
   });
 
+  it("identityAppearance carries the identity's own voice through (null = inherits), and may omit it", () => {
+    for (const ownVoice of ["Kore", null]) {
+      const result = SessionStateSchema.safeParse({
+        ...validSessionState,
+        identityAppearance: { ...validAppearance, voice: "Kore", ownVoice },
+      });
+      expect(result.success).toBe(true);
+      if (result.success) expect(result.data.identityAppearance?.ownVoice).toBe(ownVoice);
+    }
+  });
+
   it("Test P111-02 C: SessionStateSchema accepts identityAppearance: null (fail-closed / hold-last signal)", () => {
     const result = SessionStateSchema.safeParse({
       ...validSessionState,

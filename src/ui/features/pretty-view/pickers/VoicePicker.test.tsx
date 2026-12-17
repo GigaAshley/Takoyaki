@@ -144,7 +144,7 @@ describe("VoicePicker — playing samples", () => {
     await flush();
 
     expect(SAMPLE_PHRASE).toBe("Hello. This is how I'll sound.");
-    expect(mockedPostSpeak).toHaveBeenCalledWith(SAMPLE_PHRASE, ["Matthew"]);
+    expect(mockedPostSpeak).toHaveBeenCalledWith(SAMPLE_PHRASE, ["Matthew"], expect.any(AbortSignal));
     expect(audios[0]?.play).toHaveBeenCalled();
     expect(onChange).not.toHaveBeenCalled();
   });
@@ -154,7 +154,7 @@ describe("VoicePicker — playing samples", () => {
 
     fireEvent.click(playButton(""));
     await flush();
-    expect(mockedPostSpeak).toHaveBeenCalledWith(SAMPLE_PHRASE, ["Matthew", "Joanna"]);
+    expect(mockedPostSpeak).toHaveBeenCalledWith(SAMPLE_PHRASE, ["Matthew", "Joanna"], expect.any(AbortSignal));
   });
 
   it("the current voice can be played too", async () => {
@@ -162,7 +162,7 @@ describe("VoicePicker — playing samples", () => {
 
     fireEvent.click(within(screen.getByTestId("voice-picker-current")).getByTestId("voice-picker-play"));
     await flush();
-    expect(mockedPostSpeak).toHaveBeenCalledWith(SAMPLE_PHRASE, ["Ruth"]);
+    expect(mockedPostSpeak).toHaveBeenCalledWith(SAMPLE_PHRASE, ["Ruth"], expect.any(AbortSignal));
   });
 
   it("spins while fetching, then becomes a stop button that stops it", async () => {
@@ -266,6 +266,74 @@ describe("VoicePicker — playing samples", () => {
   });
 });
 
+describe("VoicePicker — stopping and failures", () => {
+  it("stopping cancels the sample request", async () => {
+    mockedPostSpeak.mockImplementationOnce(() => new Promise<Blob>(() => {}));
+    await renderLoaded(<VoicePicker value="" onChange={vi.fn()} />);
+
+    fireEvent.click(playButton("Joanna"));
+    const signal = mockedPostSpeak.mock.calls[0][2] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    fireEvent.click(playButton("Joanna"));
+    expect(signal.aborted).toBe(true);
+  });
+
+  it("switching voices and closing the list cancel the request too", async () => {
+    mockedPostSpeak
+      .mockImplementationOnce(() => new Promise<Blob>(() => {}))
+      .mockImplementationOnce(() => new Promise<Blob>(() => {}));
+    const { unmount } = await renderLoaded(<VoicePicker value="" onChange={vi.fn()} />);
+
+    fireEvent.click(playButton("Joanna"));
+    fireEvent.click(playButton("Ruth"));
+    const [first, second] = mockedPostSpeak.mock.calls.map((c) => c[2] as AbortSignal);
+    expect(first.aborted).toBe(true);
+    expect(second.aborted).toBe(false);
+    unmount();
+    expect(second.aborted).toBe(true);
+  });
+
+  it("a sample that fails after it was stopped raises no notice", async () => {
+    const { toast } = await import("sonner");
+    const errorSpy = vi.spyOn(toast, "error").mockImplementation(() => "id");
+    let rejectSpeak!: (e: unknown) => void;
+    mockedPostSpeak.mockImplementationOnce(() => new Promise<Blob>((_, rej) => { rejectSpeak = rej; }));
+    await renderLoaded(<VoicePicker value="" onChange={vi.fn()} />);
+
+    fireEvent.click(playButton("Joanna"));
+    fireEvent.click(playButton("Ruth"));
+    await act(async () => {
+      rejectSpeak(Object.assign(new Error("unavailable"), { status: 503 }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it("a sample the browser won't play isn't marked played", async () => {
+    await renderLoaded(<VoicePicker value="" onChange={vi.fn()} />);
+    class RefusingAudio extends MockAudio {
+      play = vi.fn(() => Promise.reject(new Error("NotAllowedError")));
+    }
+    vi.stubGlobal("Audio", RefusingAudio);
+
+    fireEvent.click(playButton("Joanna"));
+    await flush();
+
+    expect(playButton("Joanna").getAttribute("data-played")).toBeNull();
+    expect(playButton("Joanna").getAttribute("aria-label")).toBe("Play Joanna");
+  });
+
+  it("an audio error mid-playback puts the button back to play", async () => {
+    await renderLoaded(<VoicePicker value="" onChange={vi.fn()} />);
+    fireEvent.click(playButton("Joanna"));
+    await flush();
+    expect(playButton("Joanna").getAttribute("aria-label")).toBe("Stop Joanna");
+
+    act(() => (audios[0] as unknown as { onerror: () => void }).onerror());
+    expect(playButton("Joanna").getAttribute("aria-label")).toBe("Play Joanna again");
+  });
+});
+
 describe("VoicePicker — the played look", () => {
   it("a played voice keeps its played look while the list stays open", async () => {
     await renderLoaded(<VoicePicker value="" onChange={vi.fn()} />);
@@ -334,6 +402,19 @@ describe("VoicePicker — choosing", () => {
     expect(onChange).toHaveBeenCalledWith("");
   });
 
+  it("after Use, focus follows the chosen voice to the top when the list stays", async () => {
+    const onChange = vi.fn();
+    const { rerender } = await renderLoaded(<VoicePicker value="" onChange={onChange} />);
+
+    const useRuth = within(rowFor("Ruth")).getByTestId("voice-picker-use");
+    useRuth.focus();
+    fireEvent.click(useRuth);
+    rerender(<VoicePicker value="Ruth" onChange={onChange} />);
+
+    const current = screen.getByTestId("voice-picker-current");
+    expect(document.activeElement).toBe(within(current).getByTestId("voice-picker-play"));
+  });
+
   it("Use stops a sample that's playing", async () => {
     await renderLoaded(<VoicePicker value="" onChange={vi.fn()} />);
     fireEvent.click(playButton("Ruth"));
@@ -398,5 +479,15 @@ describe("VoicePicker — a voice or list the service can't give", () => {
     expect(screen.getByTestId("voice-picker-loading")).toBeTruthy();
     expect(screen.getByTestId("voice-picker-current")).toBeTruthy();
     expect(screen.queryAllByTestId("voice-picker-use")).toHaveLength(0);
+    // Until the list says the service has it, playing could quietly sound
+    // like the service's default instead — so no play button yet.
+    expect(screen.queryAllByTestId("voice-picker-play")).toHaveLength(0);
+  });
+
+  it("while the list loads, the default row can still be played", async () => {
+    mockedFetchCatalog.mockImplementation(() => new Promise(() => {}));
+    render(<VoicePicker value="" onChange={vi.fn()} />);
+
+    expect(screen.getAllByTestId("voice-picker-play")).toHaveLength(1);
   });
 });

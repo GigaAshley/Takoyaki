@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import axios from "axios";
 import { Play, Square, Loader2 } from "lucide-react";
 import { postSpeak, SAMPLE_PHRASE, type VoiceOption } from "@/api/voice-api";
 import { useVoiceCatalog, voiceLabel } from "./useVoiceCatalog";
 import { notifySpeakFailed } from "../speak-errors";
+import { pauseButtonSpeech } from "../speak-singleton";
 import { KitButton, KitSpinner } from "@/components/kit";
 import { cn } from "@/lib/utils";
 
@@ -37,7 +39,6 @@ export function VoicePicker({
   value,
   onChange,
   disabled,
-  id,
   ariaLabel,
   defaultLabel = "Default",
   defaultDescription,
@@ -48,7 +49,6 @@ export function VoicePicker({
   value: string;
   onChange: (next: string) => void;
   disabled?: boolean;
-  id?: string;
   ariaLabel?: string;
   /** Name of the "no voice of its own" row ("Role's voice", "Default"…). */
   defaultLabel?: string;
@@ -67,6 +67,14 @@ export function VoicePicker({
   // Bumped on every play/stop: a sample that arrives after it was superseded
   // is dropped instead of talking over the newer one.
   const seqRef = useRef(0);
+  // The sample request in flight, so stopping cancels it rather than letting
+  // the provider synthesize audio nobody will hear.
+  const abortRef = useRef<AbortController | null>(null);
+  // After Use, the chosen voice's row is rebuilt at the top; focus follows it
+  // so keyboard users aren't dropped at the top of the page.
+  const currentPlayRef = useRef<HTMLButtonElement | null>(null);
+  const currentRowRef = useRef<HTMLLIElement | null>(null);
+  const focusCurrentRef = useRef(false);
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [played, setPlayed] = useState<ReadonlySet<string>>(() => new Set());
@@ -74,6 +82,7 @@ export function VoicePicker({
   function releaseAudio(): void {
     if (audioRef.current) {
       audioRef.current.onended = null;
+      audioRef.current.onerror = null;
       audioRef.current.pause();
       audioRef.current = null;
     }
@@ -88,12 +97,21 @@ export function VoicePicker({
     return () => {
       mountedRef.current = false;
       seqRef.current++;
+      abortRef.current?.abort();
       releaseAudio();
     };
   }, []);
 
+  useEffect(() => {
+    if (!focusCurrentRef.current) return;
+    focusCurrentRef.current = false;
+    (currentPlayRef.current ?? currentRowRef.current)?.focus();
+  }, [value]);
+
   function stop(): void {
     seqRef.current++;
+    abortRef.current?.abort();
+    abortRef.current = null;
     releaseAudio();
     setLoadingId(null);
     setPlayingId(null);
@@ -107,15 +125,21 @@ export function VoicePicker({
       return;
     }
     stop();
+    // One voice at a time: a message being read aloud pauses for the sample.
+    pauseButtonSpeech();
     const seq = seqRef.current;
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoadingId(rowId);
     const voices = rowId === DEFAULT_ID ? defaultVoices : [rowId];
     console.info(`[voice-picker] sample-start voice="${rowId}" candidates=[${voices.join(",")}]`);
     let blob: Blob;
     try {
-      blob = await postSpeak(SAMPLE_PHRASE, voices);
+      blob = await postSpeak(SAMPLE_PHRASE, voices, controller.signal);
     } catch (err) {
-      if (seq === seqRef.current && mountedRef.current) setLoadingId(null);
+      // Stopped, superseded or closed: nothing to report.
+      if (seq !== seqRef.current || !mountedRef.current || axios.isCancel(err)) return;
+      setLoadingId(null);
       // handleApiError already logged; never fail silently (provider down,
       // key revoked, out of credits).
       const status = (err as { status?: unknown })?.status;
@@ -123,20 +147,28 @@ export function VoicePicker({
       return;
     }
     if (seq !== seqRef.current || !mountedRef.current) return;
+    abortRef.current = null;
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
     audioRef.current = audio;
     urlRef.current = url;
-    audio.onended = () => {
+    const finished = () => {
       if (audioRef.current !== audio) return;
       releaseAudio();
       if (mountedRef.current) setPlayingId(null);
     };
+    audio.onended = finished;
+    audio.onerror = () => {
+      console.warn(`[voice-picker] sample-audio-error voice="${rowId}" code=${audio.error?.code ?? "none"}`);
+      finished();
+    };
     setLoadingId(null);
     setPlayingId(rowId);
-    setPlayed((prev) => (prev.has(rowId) ? prev : new Set(prev).add(rowId)));
     // patch #211 lesson: NEVER bare audio.play().catch(...)
-    Promise.resolve(audio.play()).catch((err: unknown) => {
+    Promise.resolve(audio.play()).then(() => {
+      // Played means heard: only once playback has actually started.
+      if (mountedRef.current) setPlayed((prev) => (prev.has(rowId) ? prev : new Set(prev).add(rowId)));
+    }).catch((err: unknown) => {
       console.warn(
         `[voice-picker] sample-play-failed voice="${rowId}" errMessage="${err instanceof Error ? err.message : String(err)}"`,
       );
@@ -150,6 +182,7 @@ export function VoicePicker({
   function use(rowId: string): void {
     console.info(`[voice-picker] use voice="${rowId}" previous="${value}"`);
     stop();
+    focusCurrentRef.current = true;
     onChange(rowId);
   }
 
@@ -175,19 +208,24 @@ export function VoicePicker({
     return (
       <li
         key={isCurrent ? `current:${row.id}` : row.id}
+        ref={isCurrent ? currentRowRef : undefined}
+        tabIndex={isCurrent ? -1 : undefined}
         className={cn(
-          "group flex items-center gap-2.5 min-h-[46px] px-2 py-1.5 rounded-[9px]",
+          "group flex items-center gap-2.5 min-h-[46px] px-2 py-1.5 rounded-[9px] focus:outline-none",
           isCurrent ? "bg-[var(--k-acc-soft)]" : "hover:bg-white/[0.04] focus-within:bg-white/[0.04]",
         )}
         data-testid={isCurrent ? "voice-picker-current" : "voice-picker-row"}
         data-voice={row.id}
         data-unavailable={unavailable ? "true" : undefined}
       >
-        {unavailable ? (
-          // Nothing to play: the current voice service can't speak it.
+        {unavailable || (isCurrent && !ready && row.id !== DEFAULT_ID) ? (
+          // Nothing to play: the current voice service can't speak it (or,
+          // until the list says, may not — the server would quietly play its
+          // default instead).
           <span className="w-[30px] h-[30px] shrink-0" aria-hidden="true" />
         ) : (
           <button
+            ref={isCurrent ? currentPlayRef : undefined}
             type="button"
             aria-label={isPlaying || isLoading ? `Stop ${row.name}` : `Play ${row.name}${wasPlayed ? " again" : ""}`}
             title={isPlaying || isLoading ? "Stop" : "Play sample"}
@@ -240,7 +278,7 @@ export function VoicePicker({
             data-testid="voice-picker-use"
             className={cn(
               "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
-              "[@media(pointer:coarse)]:opacity-100",
+              "[@media(any-pointer:coarse)]:opacity-100",
             )}
           >
             Use
@@ -251,7 +289,7 @@ export function VoicePicker({
   }
 
   return (
-    <div id={id ?? "voice-picker"} className="flex flex-col min-w-0" data-testid="voice-picker">
+    <div className="flex flex-col min-w-0" data-testid="voice-picker">
       <ul role="list" aria-label="Current voice" className="flex flex-col">
         {renderRow(current, true)}
       </ul>
@@ -260,7 +298,7 @@ export function VoicePicker({
         <ul
           role="list"
           aria-label={ariaLabel}
-          className={cn("flex flex-col gap-0.5 overflow-y-auto overscroll-contain", listClassName ?? "max-h-[340px]")}
+          className={cn("flex flex-col gap-0.5 overflow-y-auto overscroll-contain", listClassName ?? "max-h-[min(340px,45vh)]")}
           data-testid="voice-picker-list"
         >
           {others.map((row) => renderRow(row, false))}
