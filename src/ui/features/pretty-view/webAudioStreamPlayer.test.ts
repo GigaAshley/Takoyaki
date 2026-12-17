@@ -734,10 +734,11 @@ describe("createWebAudioStreamPlayer", () => {
     ctx.sources[1].onended?.();
 
     // Yield microtasks so the reader wakes, schedules the two remaining
-    // small chunks, and hits done.
+    // small chunks, and hits done. With 10s queued ahead the two small chunks
+    // are coalesced, so they land as one source.
     for (let i = 0; i < 20; i++) await Promise.resolve();
 
-    expect(ctx.sources).toHaveLength(4);
+    expect(ctx.sources).toHaveLength(3);
     await playPromise;
   });
 
@@ -905,5 +906,92 @@ describe("createWebAudioStreamPlayer — output level", () => {
     expect(player.readLevel?.()).toBeNull();
     player.stop();
     expect(player.readLevel?.()).toBeNull();
+  });
+});
+
+describe("createWebAudioStreamPlayer — coalescing small reads", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Mono 16-bit PCM of `frames` frames. */
+  const pcm = (frames: number) => new Uint8Array(frames * 2);
+  const framesOf = (ctx: MockContext) => ctx.buffers.map((b) => b.frames);
+
+  it("asks for a playback-latency context", async () => {
+    const opts: unknown[] = [];
+    vi.stubGlobal(
+      "AudioContext",
+      class {
+        constructor(o: unknown) {
+          opts.push(o);
+          const ctx = makeMockContext();
+          ctxInstances.push(ctx);
+          return ctx;
+        }
+      },
+    );
+    await createWebAudioStreamPlayer().play(makeMockResponse([makeWavChunk(pcm(2))]));
+    expect(opts).toEqual([{ latencyHint: "playback" }]);
+  });
+
+  it("merges small reads into pieces of about COALESCE_SECONDS once audio is queued ahead", async () => {
+    // 1s first read at 1000 Hz, then ten 0.1s reads: 0.5s pieces → 2 more sources.
+    const chunks = [makeWavChunk(pcm(1000), { sampleRate: 1000 }), ...Array.from({ length: 10 }, () => pcm(100))];
+    await createWebAudioStreamPlayer().play(makeMockResponse(chunks));
+    const ctx = ctxInstances[0];
+    expect(framesOf(ctx)).toEqual([1000, 500, 500]);
+    for (let i = 1; i < ctx.sources.length; i++) {
+      expect(ctx.sources[i]._startedAt).toBeCloseTo(ctx.sources[i - 1]._startedAt + ctx.buffers[i - 1].duration, 9);
+    }
+  });
+
+  it("schedules each read at once while little is queued", async () => {
+    // 0.1s pieces never build 0.25s of lead at currentTime 0 until the 3rd.
+    const chunks = [makeWavChunk(pcm(100), { sampleRate: 1000 }), pcm(100), pcm(100), pcm(100)];
+    await createWebAudioStreamPlayer().play(makeMockResponse(chunks));
+    // 0.12s, 0.22s queued → both flush at once; then 0.32s queued → the 4th is
+    // held and played out at the end of the stream.
+    expect(framesOf(ctxInstances[0])).toEqual([100, 100, 100, 100]);
+  });
+
+  it("plays held audio before the queue runs dry, even with the stream still open", async () => {
+    vi.useFakeTimers();
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(makeWavChunk(pcm(1000), { sampleRate: 1000 }));
+        c.enqueue(pcm(100));
+      },
+    });
+    const player = createWebAudioStreamPlayer();
+    void player.play(new Response(stream, { status: 200 }));
+    await vi.advanceTimersByTimeAsync(0);
+    const ctx = ctxInstances[0];
+    expect(framesOf(ctx)).toEqual([1000]); // the 0.1s read is held
+
+    // Playhead nears the end of what's queued: the held audio goes out.
+    ctx.currentTime = 0.9;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(framesOf(ctx)).toEqual([1000, 100]);
+    expect(ctx.sources[1]._startedAt).toBeCloseTo(1.02, 9);
+    player.stop();
+  });
+
+  it("does not schedule held audio after stop()", async () => {
+    vi.useFakeTimers();
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(makeWavChunk(pcm(1000), { sampleRate: 1000 }));
+        c.enqueue(pcm(100));
+      },
+    });
+    const player = createWebAudioStreamPlayer();
+    void player.play(new Response(stream, { status: 200 }));
+    await vi.advanceTimersByTimeAsync(0);
+    player.stop();
+    const ctx = ctxInstances[0];
+    ctx.currentTime = 0.95;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(ctx.sources).toHaveLength(1);
   });
 });

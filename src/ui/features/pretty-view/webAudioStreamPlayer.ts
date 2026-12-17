@@ -93,6 +93,18 @@ const MAX_BUFFER_AUDIBLE_SECONDS = 10;
 /** Input audio time-stretched per main-thread slice (see the read loop). */
 const STRETCH_SLICE_SECONDS = 1;
 
+// Network reads arrive every few tens of ms, and scheduling each one as its
+// own source turned a long message into thousands of ~50ms sources. Vivaldi
+// on Windows was caught overlaying the speech with a repeated 128-frame
+// render quantum (a ~375 Hz tone) under that load, absent in Safari playing
+// the same samples. So once enough audio is queued ahead of the playhead,
+// decoded audio is held and scheduled in pieces of about COALESCE_SECONDS.
+// The first piece, and anything arriving while less than
+// COALESCE_LOW_WATER_SECONDS is queued, still goes out at once, so start-up
+// latency and underrun margin don't change.
+export const COALESCE_SECONDS = 0.5;
+export const COALESCE_LOW_WATER_SECONDS = 0.25;
+
 /** Audio scheduled but the clock never moved for this long (and no pause) → give up. */
 export const NEVER_STARTED_MS = 8000;
 
@@ -188,6 +200,8 @@ export function createWebAudioStreamPlayer(
   /** A suspend() pause() started and hasn't finished — resume() waits for it. */
   let pendingSuspend: Promise<void> | null = null;
   let neverStartedTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Schedules held audio before the queue ahead of the playhead runs low (see COALESCE_SECONDS). */
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;
   /** Sits between the sources and the speakers so the level can be read. */
   let analyser: AnalyserNode | null = null;
   let levelBuf: Float32Array<ArrayBuffer> | null = null;
@@ -232,6 +246,8 @@ export function createWebAudioStreamPlayer(
     sources.length = 0;
     if (neverStartedTimer !== null) clearTimeout(neverStartedTimer);
     neverStartedTimer = null;
+    if (holdTimer !== null) clearTimeout(holdTimer);
+    holdTimer = null;
     if (audioContext && audioContext.state !== "closed") {
       audioContext.close().catch(() => {});
     }
@@ -361,7 +377,9 @@ export function createWebAudioStreamPlayer(
 
     // Fresh AudioContext per invocation — avoids sample-rate mismatch across calls
     // (19-CONTEXT.md § Frontend player, locked decision).
-    audioContext = new AudioContext();
+    // "playback" trades a little output latency for a larger device buffer,
+    // so the audio thread is less likely to fall behind.
+    audioContext = new AudioContext({ latencyHint: "playback" });
     const ctx = audioContext;
     // Best-effort level tap; without it playback goes straight to the speakers.
     try {
@@ -455,6 +473,78 @@ export function createWebAudioStreamPlayer(
       return true;
     }
 
+    // Decoded audio held back for coalescing (see COALESCE_SECONDS).
+    let pending: Float32Array[][] = [];
+    let pendingFrames = 0;
+
+    /** Schedule everything held as one piece. Resolves false when torn down meanwhile. */
+    function flushPending(hdr: RiffHeader): Promise<boolean> {
+      if (holdTimer !== null) clearTimeout(holdTimer);
+      holdTimer = null;
+      if (pendingFrames === 0) return Promise.resolve(!stopped && audioContext !== null);
+      const merged = Array.from({ length: hdr.channels }, (_, ch) => {
+        const out = new Float32Array(pendingFrames);
+        let off = 0;
+        for (const part of pending) {
+          out.set(part[ch], off);
+          off += part[ch].length;
+        }
+        return out;
+      });
+      pending = [];
+      pendingFrames = 0;
+      return scheduleSamples(merged, hdr);
+    }
+
+    /**
+     * Wake when the queue ahead of the playhead has drained to the low-water
+     * mark and schedule whatever is held. Only flushes once the queue is
+     * actually low, so it never races the reader loop at the backpressure
+     * gate (which parks only with SCHEDULE_HORIZON_SECONDS queued).
+     */
+    function armHoldTimer(hdr: RiffHeader): void {
+      if (holdTimer !== null) clearTimeout(holdTimer);
+      const ctxNow = audioContext;
+      if (!ctxNow) return;
+      const lead = nextStartTimeRef.value - ctxNow.currentTime;
+      holdTimer = setTimeout(
+        () => {
+          holdTimer = null;
+          if (stopped || audioContext !== ctxNow) return;
+          if (nextStartTimeRef.value - ctxNow.currentTime >= COALESCE_LOW_WATER_SECONDS) {
+            armHoldTimer(hdr); // clock frozen (paused) or slower than wall time
+            return;
+          }
+          flushPending(hdr).catch((err: unknown) => {
+            if (stopped || onErrorFired) return;
+            onErrorFired = true;
+            teardown();
+            opts.onError?.(err instanceof Error ? err : new Error(String(err)));
+          });
+        },
+        Math.max(10, (lead - COALESCE_LOW_WATER_SECONDS) * 1000),
+      );
+    }
+
+    /** Hold decoded samples, scheduling them once enough has gathered or the queue runs low. */
+    function queueSamples(channelData: Float32Array[], hdr: RiffHeader): Promise<boolean> {
+      const frames = channelData[0]?.length ?? 0;
+      if (frames > 0) {
+        pending.push(channelData);
+        pendingFrames += frames;
+      }
+      const lead = audioContext ? nextStartTimeRef.value - audioContext.currentTime : 0;
+      if (
+        firstChunkScheduled &&
+        pendingFrames < COALESCE_SECONDS * hdr.sampleRate &&
+        lead >= COALESCE_LOW_WATER_SECONDS
+      ) {
+        armHoldTimer(hdr);
+        return Promise.resolve(!stopped && audioContext !== null);
+      }
+      return flushPending(hdr);
+    }
+
     // Total bytes read off the response body — surfaced in reader-done so we
     // can compare client-received bytes against the backend's per-request
     // totalPcmBytes accounting (2026-09-28 cutoff investigation). A gap
@@ -471,8 +561,18 @@ export function createWebAudioStreamPlayer(
         // that is the caller's own action, never an end or an error.
         if (stopped) return;
         if (done) {
-          // The stretcher holds back about a frame of audio; play it out.
-          if (stretcher && header && !(await scheduleSamples(stretcher.flush(), header))) return;
+          // The stretcher holds back about a frame of audio; play it out
+          // along with anything held for coalescing.
+          if (header) {
+            if (stretcher) {
+              const tail = stretcher.flush();
+              if ((tail[0]?.length ?? 0) > 0) {
+                pending.push(tail);
+                pendingFrames += tail[0].length;
+              }
+            }
+            if (!(await flushPending(header))) return;
+          }
           readerDone = true;
           const ctxTime = audioContext?.currentTime ?? -1;
           const lastMeta = scheduledMeta[scheduledMeta.length - 1];
@@ -540,7 +640,7 @@ export function createWebAudioStreamPlayer(
           if (off > 0) await new Promise<void>((resolve) => setTimeout(resolve, 0));
           if (stopped || audioContext === null) return;
           const slice = decoded.map((c) => c.subarray(off, off + sliceLen));
-          if (!(await scheduleSamples(stretcher.process(slice), header))) return;
+          if (!(await queueSamples(stretcher.process(slice), header))) return;
         }
       }
     } catch (err) {
