@@ -14,16 +14,20 @@ the kind, the agent's folder name, and the details for that kind:
   archived    an agent was archived    task, project, where (its archive folder), by
   unarchived  an agent came back       task, project, where, by
   moved       an agent changed project project, was, by
-  message     something arrived in an agent's conversation          from
-  reply       the agent finished a turn that began with a message, normally
+  message     something started a turn in an agent's conversation   from
+  reply       the agent finished that turn ("failed": true if it ended in an error)
 
 "by" is who caused it: {"user": <username or null>}, {"agent": <name>}, or
 {"scheduled": <slug>[, "sensor": true]}; an archive may add "reason" ("nothing to report",
 "sleep sweep") or "with_project" / "with_role". "from" is {"user": null, "via": "app"}
 (typed in the app — the machine can't tell who), {"user": <name>, "via": "relay", "room"},
-{"agent": <relay name>, "via": "relay", "room"}, {"wakeup": <name>} or {"sensor": <slug>};
-a newborn a person didn't make gets its instructions with its first load, logged as a message
-from {"scheduled": <slug>[, "sensor": true]} or {"agent": <name or null>, "via": "spawn"}.
+{"agent": <relay name>, "via": "relay", "room"}, {"wakeup": <name>}, {"sensor": <slug>},
+{"background": "command" | "agent" | "monitor" | "other"} (the agent's own background job
+finished or reported) or {"notice": <what>} (the machine itself: "compaction done",
+"background work check", "app moved", "load" for the agent being loaded, ...); a newborn a
+person didn't make gets its instructions with its first load, logged as a message from
+{"scheduled": <slug>[, "sensor": true]} or {"agent": <name or null>, "via": "spawn"}. Every
+turn is logged, whatever started it; only the supervisor's /compact request isn't a turn.
 
 No message text is ever stored, nothing is summarised, and nothing here wakes or notifies
 anyone: readers come to it. Writing is best-effort — a failure never holds up what's being
@@ -556,10 +560,11 @@ def cmd_record_many(argv):
 
 # --------------------------------------------------------------------------------- hook
 
-ENVELOPE_RE = re.compile(r"<task-notification>\s*<summary>(.*?)</summary>\s*<event>(.*?)</event>\s*</task-notification>", re.S)
-# Any notice block, the harness's own included (a background job finishing: <task-id>,
-# <status>, ... and no <event>) — never typed text.
+# One notice block: the supervisor's or the app's (<summary> then <event>), or the harness's
+# own about the agent's background job (<task-id>, <status>, <summary>, ...) — never typed text.
 NOTICE_RE = re.compile(r"<task-notification>.*?(?:</task-notification>|\Z)", re.S)
+SUMMARY_RE = re.compile(r"<summary>(.*?)</summary>", re.S)
+EVENT_RE = re.compile(r"<event>(.*?)</event>", re.S)
 WRAPPER_RE = re.compile(r"</?pasted_content[^>]*>")
 RELAY_RE = re.compile(r"\[room (\S+)\] \[(@[^\]\s]+)\]")
 WAKEUP_RE = re.compile(r"⏰ \[scheduled: (.+?) @ ")
@@ -575,7 +580,7 @@ def people_by_mxid():
 
 
 def classify_event(summary, event):
-    """Who one delivered event came from, or None when it's machinery."""
+    """Who one delivered event came from, or None when the machine itself sent it."""
     if not summary.startswith("Ambient watcher event"):
         return None  # compaction done, the background-work check, an app moved, ...
     event = event.strip()
@@ -595,25 +600,50 @@ def classify_event(summary, event):
     return None
 
 
+def background_kind(summary):
+    s = summary.lower()
+    if "background command" in s or "background shell" in s:
+        return "command"
+    if s.startswith("agent "):
+        return "agent"
+    if s.startswith("monitor"):
+        return "monitor"
+    return "other"
+
+
+def notice_name(summary):
+    """`Compaction done (finch) — delivered by agent-supervisor` → `compaction done`."""
+    name = re.sub(r"\s*\([^)]*\)\s*$", "", summary.split(" — ")[0]).strip().lower()
+    return name or "unknown"
+
+
+def notice_source(block):
+    """Who sent one notice block: the agent's own background job, someone (an event from
+    the supervisor), or the machine itself."""
+    m = SUMMARY_RE.search(block)
+    summary = m.group(1).strip() if m else ""
+    if "<task-id>" in block:
+        return {"background": background_kind(summary)}
+    e = EVENT_RE.search(block)
+    return classify_event(summary, e.group(1) if e else "") or {"notice": notice_name(summary)}
+
+
 def classify(prompt, me):
-    """Who a prompt came from: a list with one entry per sender (empty for machinery).
-    Delivered events arrive as envelopes at the very start of the prompt; several may have
-    been queued into one prompt, and anything else in it was typed."""
+    """Who a prompt came from: a list with one entry per sender. Every turn is logged — its
+    end may leave the agent idle or waiting on the user, whatever started it. Notices arrive
+    at the very start of the prompt; several may have been queued into one prompt, and
+    anything else in it was typed."""
     text = WRAPPER_RE.sub("", prompt).strip()
     if text.startswith("<task-notification>"):
-        sources, typed = [], NOTICE_RE.sub("", text).strip()
-        for m in ENVELOPE_RE.finditer(text):
-            source = classify_event(m.group(1), m.group(2))
-            if source is not None:
-                sources.append(source)
-        if typed:
+        sources = [notice_source(m.group(0)) for m in NOTICE_RE.finditer(text)]
+        if NOTICE_RE.sub("", text).strip():
             sources.append({"user": None, "via": "app"})
         return sources
     words = text.split()
     if words[:1] == ["/compact"]:
-        return []  # the supervisor's compaction request
+        return []  # the supervisor's compaction request: not a turn
     if words[:2] == ["/id", me] and len(words) == 2:
-        return []  # the agent being loaded
+        return [{"notice": "load"}]
     return [{"user": None, "via": "app"}] if text else []
 
 
@@ -650,7 +680,7 @@ def cmd_hook():
     if event == "UserPromptSubmit":
         prompt = payload.get("prompt")
         sources = classify(prompt, me) if isinstance(prompt, str) else []
-        first = first_load_source(prompt, me) if isinstance(prompt, str) and not sources else None
+        first = first_load_source(prompt, me) if isinstance(prompt, str) else None
         if first is not None:
             sources = [first]
         if sources and record_many([{"kind": "message", "agent": me, "details": {"from": s}} for s in sources]):
@@ -659,8 +689,7 @@ def cmd_hook():
                     os.unlink(os.path.join(FIRST, me))
                 except FileNotFoundError:
                     pass
-            # A reply only answers a turn that began with a message: a turn the machinery
-            # started (compaction done, a background-work check) writes none.
+            # The turn's end is its reply (or a failed reply).
             os.makedirs(TURNS, exist_ok=True)
             with open(turn_flag(me), "w"):
                 pass
@@ -674,12 +703,13 @@ def cmd_hook():
             except FileNotFoundError:
                 pass
     elif event == "StopFailure":
-        # The turn ended in an error: its messages stay unanswered, and the next turn
-        # (often machinery) mustn't count as their reply.
-        try:
-            os.unlink(turn_flag(me))
-        except FileNotFoundError:
-            pass
+        # The turn ended in an error: the agent is idle all the same.
+        if os.path.exists(turn_flag(me)):
+            record("reply", me, {"failed": True})
+            try:
+                os.unlink(turn_flag(me))
+            except FileNotFoundError:
+                pass
     return 0
 
 

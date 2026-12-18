@@ -7,7 +7,8 @@
 #     entry number moves nothing; readers don't disturb each other
 #   - the running number survives a lost counter; entries past 90 days drop off
 #   - the hook: who a message came from (typed in the app, a person or agent over relay,
-#     a wake-up, a sensor), machinery skipped, a normal finish logged as a reply
+#     a wake-up, a sensor, the agent's own background job, the machine itself); every turn's
+#     end logged as a reply, a failed one marked
 #   - created: the setup step's note becomes the entry (via the supervisor), then goes
 #   - fleet-change: archives (every cause), un-archive (once per return), moves and pins
 #   - never in the way: a locked or unwritable log misses the entry, the action goes ahead
@@ -249,16 +250,18 @@ test_hook_wakeups_and_sensors() {
   assert_eq $'{"wakeup": "standup-check"}\n{"sensor": "inbox-watch"}\n{"sensor": "inbox-watch"}' "$(entries "$s" 'e["from"]')" "named"
 }
 
-test_hook_skips_machinery() {
+test_hook_names_the_machines_own_notices() {
   local s; s=$(setup)
   hook "$s" finch UserPromptSubmit $'<task-notification>\n<summary>Compaction done (finch) — delivered by agent-supervisor</summary>\n<event>done</event>\n</task-notification>'
   hook "$s" finch UserPromptSubmit $'<task-notification>\n<summary>Background work check (finch) — delivered by agent-supervisor</summary>\n<event>x</event>\n</task-notification>'
   hook "$s" finch UserPromptSubmit $'<task-notification>\n<summary>App moved — delivered by the app</summary>\n<event>x</event>\n</task-notification>'
-  hook "$s" finch UserPromptSubmit "/compact keep the campaign"
+  hook "$s" finch UserPromptSubmit $'<task-notification>\n<summary>Ambient watcher event (finch) — delivered by agent-supervisor</summary>\n<event>📝 [role-file: eng] changed</event>\n</task-notification>'
   hook "$s" finch UserPromptSubmit "/id finch"
-  assert_eq 0 "$(count "$s")" "nothing logged"
+  assert_eq $'compaction done\nbackground work check\napp moved\nambient watcher event\nload' "$(entries "$s" 'e["from"]["notice"]')" "each turn the machine started, named"
+  hook "$s" finch UserPromptSubmit "/compact keep the campaign"
+  assert_eq 5 "$(count "$s")" "the compaction request isn't a turn"
   hook "$s" finch UserPromptSubmit "/id save"
-  assert_eq 1 "$(count "$s")" "a person's /id save is a message"
+  assert_eq "app" "$(entries "$s" 'e["from"].get("via","")' | tail -1)" "a person's /id save is typed"
 }
 
 test_hook_reply_on_stop_only_in_fleet_sessions() {
@@ -270,23 +273,24 @@ test_hook_reply_on_stop_only_in_fleet_sessions() {
   assert_eq $'message\nreply' "$(entries "$s")" "one reply, for the fleet agent's normal finish"
 }
 
-test_reply_only_answers_a_turn_that_began_with_a_message() {
+test_every_turn_ends_in_a_reply() {
   local s; s=$(setup)
   local cd=$'<task-notification>\n<summary>Compaction done (finch) — delivered by agent-supervisor</summary>\n<event>done</event>\n</task-notification>'
   hook "$s" finch UserPromptSubmit "$cd"; hook "$s" finch Stop
-  assert_eq 0 "$(count "$s")" "a machinery turn writes no reply"
-  # A message whose turn fails, then a machinery turn: the message stays unanswered.
+  assert_eq $'message\nreply' "$(entries "$s")" "a turn the machine started is answered too"
+  # A turn that fails ends in a failed reply; the agent is idle all the same.
   hook "$s" finch UserPromptSubmit "$(relay_event @riley:example.net '!r1:example.net')"
   hook "$s" finch StopFailure
-  hook "$s" finch UserPromptSubmit "$cd"; hook "$s" finch Stop
-  assert_eq "message" "$(entries "$s")" "no reply after the failed turn"
-  # A message queued while a machinery turn runs is answered when it ends.
+  assert_eq "reply True" "$(entries "$s" 'e["kind"]+" "+str(e.get("failed"))' | tail -1)" "failed reply"
+  hook "$s" finch Stop
+  assert_eq 4 "$(count "$s")" "no second reply for the failed turn"
+  # A message queued while another turn runs is answered when it ends.
   hook "$s" finch UserPromptSubmit "$cd"; hook "$s" finch UserPromptSubmit "and one more thing"; hook "$s" finch Stop
-  assert_eq $'message\nmessage\nreply' "$(entries "$s")" "answered"
+  assert_eq $'message\nmessage\nreply' "$(entries "$s" | tail -3)" "answered"
   # Another Stop hook carrying the same turn on doesn't write a second reply.
   hook "$s" finch UserPromptSubmit "hi"; hook "$s" finch Stop "" '{"stop_hook_active": false}'
   hook "$s" finch Stop "" '{"stop_hook_active": true}'
-  assert_eq 2 "$(entries "$s" | grep -c reply)" "one reply per turn"
+  assert_eq 4 "$(entries "$s" | grep -c reply)" "one reply per turn"
 }
 
 test_hook_several_envelopes_and_typed_text_in_one_prompt() {
@@ -493,13 +497,18 @@ test_a_big_archive_writes_its_entries_after_the_change() {
   assert_eq 6 "$(count "$s")" "one entry per agent"
 }
 
-test_the_harness_own_notices_are_never_typed() {
+test_the_agents_own_background_jobs_start_turns() {
   local s; s=$(setup)
   local n=$'<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>t1</tool-use-id>\n<output-file>/tmp/x.output</output-file>\n<status>completed</status>\n<summary>Background command "build" completed (exit code 0)</summary>\n</task-notification>'
-  hook "$s" finch UserPromptSubmit "$n"
-  assert_eq 0 "$(count "$s")" "a background job finishing is no one's message"
+  hook "$s" finch UserPromptSubmit "$n"; hook "$s" finch Stop
+  assert_eq $'message {"background": "command"}\nreply' "$(entries "$s" 'e["kind"]+(" "+json.dumps(e["from"]) if "from" in e else "")')" "its turn is logged and answered"
   hook "$s" finch UserPromptSubmit "$n"$'\nand also this'
-  assert_eq "app" "$(entries "$s" 'e["from"]["via"]')" "typed text after it still counts"
+  assert_eq "app" "$(entries "$s" 'e.get("from",{}).get("via","")' | tail -1)" "typed text after it still counts"
+  hook "$s" finch UserPromptSubmit $'<task-notification>\n<task-id>a1</task-id>\n<tool-use-id>t2</tool-use-id>\n<output-file>/tmp/a.output</output-file>\n<status>completed</status>\n<summary>Agent "Unbiased code review" finished</summary>\n<note>x</note>\n</task-notification>'
+  hook "$s" finch UserPromptSubmit $'<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event: "new commits"</summary>\n<event>2d169f75 ci: tidy</event>\n</task-notification>'
+  hook "$s" finch UserPromptSubmit $'<task-notification>\n<task-id>b8</task-id>\n<task-id>b9</task-id>\n<status>stopped</status>\n<summary>2 background shell command tasks didn\'t finish before the previous session ended</summary>\n</task-notification>'
+  hook "$s" finch UserPromptSubmit $'<task-notification>\n<task-id>k1</task-id>\n<status>completed</status>\n<summary>MCP task k1 completed</summary>\n</task-notification>'
+  assert_eq $'agent\nmonitor\ncommand\nother' "$(entries "$s" 'e.get("from",{}).get("background","")' | tail -4)" "each kind of job"
 }
 
 test_a_newborns_first_load_is_its_first_message() {
@@ -509,11 +518,11 @@ test_a_newborns_first_load_is_its_first_message() {
   agent "$s" mine ""; printf '{"user":"riley"}' > "$s/fleet/identities/mine/.created-by"
   fa "$s" created sched-1; fa "$s" created spawned; fa "$s" created mine
   for a in sched-1 spawned mine; do hook "$s" "$a" UserPromptSubmit "/id $a"; hook "$s" "$a" Stop; done
-  assert_eq $'sched-1 message {"scheduled": "daily-check", "sensor": true}\nsched-1 reply\nspawned message {"agent": "heron", "via": "spawn"}\nspawned reply' \
+  assert_eq $'sched-1 message {"scheduled": "daily-check", "sensor": true}\nsched-1 reply\nspawned message {"agent": "heron", "via": "spawn"}\nspawned reply\nmine message {"notice": "load"}\nmine reply' \
     "$(entries "$s" 'e["agent"]+" "+e["kind"]+(" "+json.dumps(e["from"],sort_keys=True) if "from" in e else "")' | grep -v created)" \
-    "scheduled and spawned first loads count; a person's new agent waits for their typed message"
+    "scheduled and spawned first loads carry who started them; a person's new agent's load is a plain load"
   hook "$s" sched-1 UserPromptSubmit "/id sched-1"
-  assert_eq 4 "$(entries "$s" | grep -vc created)" "only the first load counts"
+  assert_eq '{"notice": "load"}' "$(entries "$s" 'json.dumps(e.get("from"))' | tail -1)" "only the first load is its instructions"
 }
 
 printf 'fleet-activity\n'
