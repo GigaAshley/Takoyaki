@@ -41,8 +41,8 @@ const HELLO_TIMEOUT_MS = 10_000;
 // The helper exits after hearing nothing for IDLE_EXIT_S (60 s), so a channel
 // whose hang-up was lost on a bad connection doesn't leave it behind: keep
 // pings well inside that.
-const PING_INTERVAL_MS = 10_000;
-const PONG_TIMEOUT_MS = 10_000;
+export const PING_INTERVAL_MS = 10_000;
+export const PONG_TIMEOUT_MS = 10_000;
 /** Client-side grace past the helper's own time limit before we give up. */
 const CLIENT_DEADLINE_GRACE_MS = 5_000;
 /** Sanity cap on a stdin body (sent base64 inside one JSON line). */

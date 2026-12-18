@@ -34,9 +34,11 @@ Behavior:
       left behind on the host.
     * A helper that hears nothing from Skynet for IDLE_EXIT_S shuts down the
       same way. On a bad connection the hang-up itself can be lost, leaving
-      the helper waiting on stdin for hours while Skynet opens new ones; a
-      live Skynet pings every 10 s, and any arriving bytes count, so a busy
-      or slow-but-alive channel is never cut.
+      the helper waiting on stdin for hours while Skynet opens new ones. A
+      live Skynet pings every 10 s and any arriving bytes count, so a busy or
+      slow-but-alive channel isn't cut. (A reply stuck writing to a stalled
+      channel can delay pongs; Skynet's own pong timeout closes that channel
+      first.)
 
 Distribution: not installed anywhere. The backend reads this file from the
 image and, on each channel open, starts a one-line `python3 -c` loader and
@@ -64,7 +66,14 @@ DEFAULT_TIMEOUT_MS = 30 * 60 * 1000
 READ_CHUNK = 65536
 # Hearing nothing for this long means Skynet is gone. Many times its 10 s
 # ping interval (hostd-channel.ts PING_INTERVAL_MS). The override is for tests.
-IDLE_EXIT_S = float(os.environ.get("SKYNET_HOSTD_IDLE_EXIT_S") or 60)
+def _idle_exit_s():
+    try:
+        return max(0.5, float(os.environ.get("SKYNET_HOSTD_IDLE_EXIT_S") or 60))
+    except ValueError:
+        return 60.0
+
+
+IDLE_EXIT_S = _idle_exit_s()
 
 _out_lock = threading.Lock()
 _running_lock = threading.Lock()
@@ -133,24 +142,31 @@ def run_command(req, received_at):
               "timeout": True, "truncated": False})
         return
 
-    try:
-        proc = subprocess.Popen(
-            [SHELL, "-c", req["cmd"]],
-            stdin=subprocess.PIPE if stdin_bytes is not None else subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            cwd=HOME if os.path.isdir(HOME) else "/",
-            start_new_session=True,
-        )
-    except OSError as e:
+    # Checked and registered under the lock shutdown() takes, so a queued
+    # command can't start after shutdown has collected what to kill.
+    with _running_lock:
+        if _shutting_down.is_set():
+            return
+        try:
+            proc = subprocess.Popen(
+                [SHELL, "-c", req["cmd"]],
+                stdin=subprocess.PIPE if stdin_bytes is not None else subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                cwd=HOME if os.path.isdir(HOME) else "/",
+                start_new_session=True,
+            )
+        except OSError as e:
+            proc = None
+            spawn_error = e
+        else:
+            _running[req_id] = proc
+    if proc is None:
         emit({"t": "result", "id": req_id, "code": 127, "out": "",
-              "err": b64(("skynet-hostd: spawn failed: %s\n" % e).encode()),
+              "err": b64(("skynet-hostd: spawn failed: %s\n" % spawn_error).encode()),
               "ms": int((time.monotonic() - received_at) * 1000),
               "timeout": False, "truncated": False})
         return
-
-    with _running_lock:
-        _running[req_id] = proc
 
     out_chunks, err_chunks = [], []
     total = [0]
@@ -259,8 +275,8 @@ def worker(jobs):
 
 
 def shutdown():
-    _shutting_down.set()
     with _running_lock:
+        _shutting_down.set()
         procs = list(_running.values())
     for p in procs:
         kill_group(p, signal.SIGTERM)
