@@ -226,6 +226,18 @@ describe("composeMxidLocalpart", () => {
     );
   });
 
+  it("(e2) morpheus + therapist-2 (numbered role suffix) → morpheus-therapist-2", () => {
+    expect(composeMxidLocalpart("morpheus", "therapist-2")).toBe(
+      "morpheus-therapist-2",
+    );
+  });
+
+  it("(e3) willow + foo- (trailing hyphen) → throws mxid_role_malformed", () => {
+    expect(() => composeMxidLocalpart("willow", "foo-")).toThrow(
+      /mxid_role_malformed/,
+    );
+  });
+
   it("(f) willow + foo--bar (empty role segment) → throws mxid_role_malformed", () => {
     expect(() => composeMxidLocalpart("willow", "foo--bar")).toThrow(
       /mxid_role_malformed/,

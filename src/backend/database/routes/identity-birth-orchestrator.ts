@@ -948,12 +948,13 @@ async function deriveMxidAndFolderName(
  * catches as a signal to fall back to the legacy MXID shape. */
 const POOL_NAME_RE = /^[a-z][a-z0-9]*$/;
 
-/** Role-name regex: kebab-case-lowercase, no leading digit per segment, no
- * empty segments. Stricter than the existing ROLE_NAME_PATTERN (which accepts
- * digits at segment starts and any [a-z0-9-] shape) — required for MXID
- * composition where the derived PascalCase output must be deterministic and
- * segment boundaries must be well-formed. */
-export const ROLE_NAME_RE = /^[a-z][a-z0-9]*(-[a-z][a-z0-9]*)*$/;
+/** Role-name regex: kebab-case-lowercase, starts with a letter, no empty
+ * segments. Later segments may start with a digit — role creation suffixes a
+ * taken slug with `-2`, `-3`, … (`therapist-2`). Stricter than the existing
+ * ROLE_NAME_PATTERN (which accepts a leading digit, empty segments and any
+ * [a-z0-9-] shape) — required for MXID composition where segment boundaries
+ * must be well-formed. */
+export const ROLE_NAME_RE = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 
 /** Ordinal-search safety cap. Pool exhaustion beyond 100 accounts of the same
  * handle indicates operator intervention needed — pool-list expansion or

@@ -33,7 +33,7 @@ vi.mock("./identity-birth-orchestrator.js", () => ({
   // Phase 22 SRIC-02 — kebab-case-lowercase; must match orchestrator export
   ROLE_NAME_PATTERN: /^[a-z0-9-]+$/,
   // Phase 80 review fix (H3) — stricter regex for poolPicked=true role validation
-  ROLE_NAME_RE: /^[a-z][a-z0-9]*(-[a-z][a-z0-9]*)*$/,
+  ROLE_NAME_RE: /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/,
   // Phase 106 Plan 106-01 (D-11 wire parity): the birth route's outer-catch
   // calls sanitizeError(err) when the orchestrator throws unexpectedly, so
   // it can widen the safety-net ended:false emit with a `reason` string.
@@ -1261,7 +1261,7 @@ it("Test T-80-03b-birth-d: poolPicked='yes' (non-boolean) → 400 with 'poolPick
 });
 
 // Phase 80 review fix H3 — when poolPicked=true, role MUST match the stricter
-// ROLE_NAME_RE (no leading digit per segment, no empty segments). Rejecting at
+// ROLE_NAME_RE (letter first, no empty segments). Rejecting at
 // the HTTP door prevents partial-state births where the identity folder lands
 // on disk but Step 6 throws mid-derivation and never mints the relay account.
 it("Test T-80-03b-birth-e (review H3): poolPicked=true + role='2foo' (leading digit) → 400, orchestrator not called", async () => {
@@ -1277,6 +1277,24 @@ it("Test T-80-03b-birth-e (review H3): poolPicked=true + role='2foo' (leading di
   const parsed = JSON.parse(result.body);
   expect(parsed.error).toMatch(/poolPicked=true/i);
   expect(mockBirthIdentity).not.toHaveBeenCalled();
+});
+
+it("poolPicked=true + numbered role suffix 'therapist-2' → 200, role passed through", async () => {
+  let capturedOpts: unknown;
+  mockBirthIdentity.mockImplementation(
+    async (opts: unknown, _emit: unknown, _deps: unknown) => {
+      capturedOpts = opts;
+    },
+  );
+  const result = await httpPost(port, "/identities/birth", {
+    ...VALID_BODY,
+    role: "therapist-2",
+    poolPicked: true,
+  });
+  expect(result.status).toBe(200);
+  const o = capturedOpts as Record<string, unknown>;
+  expect(o.role).toBe("therapist-2");
+  expect(o.poolPicked).toBe(true);
 });
 
 it("Test T-80-03b-birth-f (review H3): poolPicked=false + role='2foo' → 200 (loose regex still applies on legacy branch)", async () => {

@@ -583,7 +583,7 @@ router.post(
     }
 
     // Phase 80 review fix (H3): when poolPicked === true, role MUST match the
-    // stricter ROLE_NAME_RE (no leading digit per segment, no empty segments)
+    // stricter ROLE_NAME_RE (letter first, no empty segments)
     // because composeMxidLocalpart's derivation uses the same regex and will
     // rethrow mid-birth (Step 6 failure) on malformed segments — leaving a
     // partial state (identity folder on disk, no relay account). Reject at
@@ -595,7 +595,7 @@ router.post(
     ) {
       res.status(400).json({
         error:
-          "role must be kebab-case-lowercase with no leading digit per segment when poolPicked=true",
+          "role must be kebab-case-lowercase, start with a letter and have no empty segments when poolPicked=true",
       });
       return;
     }
