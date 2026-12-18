@@ -154,6 +154,8 @@ export function createZohoCrmService(deps: ZohoCrmDeps = { fetch: (url, init) =>
       const requestCap = Number(ctx.settings.request_cap) || 500;
       const files: ServiceOutputFile[] = [];
       const named = "files" in input && input.files ? input.files : [];
+      const missing = named.filter((f) => !ctx.attachments[f.slot]);
+      if (missing.length > 0) return fail("invalid_request", `no file came with ${missing.map((f) => f.name).join(", ")}; send each with --file`);
       const m: CrmCtx = {
         api: new CrmApi(deps.fetch, host, account.accessToken, () => requests.reserve(userId, requestCap, ctx.now())),
         userId,

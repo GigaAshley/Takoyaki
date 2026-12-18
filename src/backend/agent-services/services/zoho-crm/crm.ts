@@ -193,14 +193,24 @@ async function relatedLists(m: CrmCtx, input: In<"related_lists">): Promise<Outc
   });
 }
 
+/** A search reads on through this many pages of 200 colleagues. */
+const USER_SEARCH_PAGES = 10;
+
 async function users(m: CrmCtx, input: In<"users">): Promise<Outcome> {
-  const r = await m.api.call({ method: "GET", path: "/users", query: { type: "ActiveConfirmedUsers", per_page: 200 } });
   const want = input.search?.toLowerCase();
-  const all = list(r.users).map((u) => ({ id: str(u.id), name: str(u.full_name), email: str(u.email), role: nameOf(u.role) }));
-  return done({
-    users: want ? all.filter((u) => `${u.name ?? ""} ${u.email ?? ""}`.toLowerCase().includes(want)) : all,
-    ...paging(r.info),
-  });
+  const found: Array<{ id: string | null; name: string | null; email: string | null; role: string | null }> = [];
+  let page = input.page ?? 1;
+  let last: unknown = null;
+  for (let read = 0; ; read++) {
+    const r = await m.api.call({ method: "GET", path: "/users", query: { type: "ActiveConfirmedUsers", per_page: 200, page } });
+    last = r.info;
+    const all = list(r.users).map((u) => ({ id: str(u.id), name: str(u.full_name), email: str(u.email), role: nameOf(u.role) }));
+    found.push(...(want ? all.filter((u) => `${u.name ?? ""} ${u.email ?? ""}`.toLowerCase().includes(want)) : all));
+    // Without a search, one page; a search reads on until it finds someone.
+    if (!want || found.length > 0 || ((r.info ?? {}) as Json).more_records !== true || read + 1 >= USER_SEARCH_PAGES) break;
+    page++;
+  }
+  return done({ users: found, ...paging(last), page });
 }
 
 /** The fields to list when the agent named none: the module's first 50. */
@@ -263,12 +273,25 @@ async function query(m: CrmCtx, input: In<"query">): Promise<Outcome> {
   return done({ records: list(r.data), page, more: info.more_records === true });
 }
 
+/** The module a related list holds, from the parent module's related lists. */
+async function relatedModule(m: CrmCtx, module: string, related: string): Promise<string | null> {
+  const r = await m.api.call({ method: "GET", path: "/settings/related_lists", query: { module } });
+  const hit = list(r.related_lists).find((x) => str(x.api_name)?.toLowerCase() === related.toLowerCase());
+  return hit ? (str(((hit.module ?? {}) as Json).api_name) ?? str(hit.module)) : null;
+}
+
 async function related(m: CrmCtx, input: In<"related">): Promise<Outcome> {
+  let fieldNames = input.fields;
+  if (!fieldNames) {
+    const mod = await relatedModule(m, input.module, input.related);
+    fieldNames = mod ? await defaultFields(m, mod) : ["id"];
+    if (fieldNames.length === 0) fieldNames = ["id"];
+  }
   const r = await m.api.call({
     method: "GET",
     path: `/${input.module}/${input.id}/${input.related}`,
     query: {
-      fields: (input.fields ?? ["id"]).join(","),
+      fields: fieldNames.join(","),
       per_page: input.per_page ?? 200,
       ...(input.next_page_token ? { page_token: input.next_page_token } : { page: input.page }),
     },
@@ -424,7 +447,11 @@ async function addAttachment(m: CrmCtx, input: In<"add_attachment">): Promise<Ou
   return done({ added: true, attachment: idOf(firstItem(r)) });
 }
 
+/** Notes and attachments aren't links: unlinking one would delete it. */
+const notALink = (related: string) => /^(notes|attachments)$/i.test(related);
+
 async function link(m: CrmCtx, input: In<"link">): Promise<Outcome> {
+  if (notALink(input.related)) return fail("invalid_request", "notes and attachments aren't linked: use add_note or add_attachment");
   const r = await m.api.call({
     method: "PUT",
     path: `/${input.module}/${input.id}/${input.related}/${input.related_id}`,
@@ -435,6 +462,7 @@ async function link(m: CrmCtx, input: In<"link">): Promise<Outcome> {
 }
 
 async function unlink(m: CrmCtx, input: In<"unlink">): Promise<Outcome> {
+  if (notALink(input.related)) return fail("not_allowed", "notes and attachments can't be removed");
   const r = await m.api.call({ method: "DELETE", path: `/${input.module}/${input.id}/${input.related}/${input.related_id}` });
   firstItem(r);
   return done({ unlinked: true, module: input.module, id: input.id, related: input.related, related_id: input.related_id });
@@ -447,6 +475,15 @@ async function deleteRecord(m: CrmCtx, input: In<"delete_record">): Promise<Outc
   if (mod.recycle_bin_on_delete !== true) {
     return fail("not_allowed", "deleting in this module would delete for good (it doesn't use CRM's recycle bin), so it isn't offered; change the record instead");
   }
+  // Deleting an account takes its contacts and deals with it: one record at a time means one.
+  if (input.module.toLowerCase() === "accounts") {
+    for (const rel of ["Contacts", "Deals"]) {
+      const has = await m.api.call({ method: "GET", path: `/Accounts/${input.id}/${rel}`, query: { fields: "id", per_page: 1 } });
+      if (list(has.data).length > 0) {
+        return fail("not_allowed", `this account still has ${rel.toLowerCase()}, and deleting it would delete them too; move or delete those one at a time first`);
+      }
+    }
+  }
   const r = await m.api.call({ method: "DELETE", path: `/${input.module}/${input.id}` });
   firstItem(r);
   return done({ deleted: true, module: input.module, id: input.id, note: "It's in CRM's recycle bin for 60 days; restore brings it back." });
@@ -454,8 +491,9 @@ async function deleteRecord(m: CrmCtx, input: In<"delete_record">): Promise<Outc
 
 async function restore(m: CrmCtx, input: In<"restore">): Promise<Outcome> {
   const r = await m.api.call({ method: "POST", path: `/settings/recycle_bin/${input.id}/actions/restore` });
-  firstItem(r, "recycle_bin");
-  return done({ restored: true, id: input.id });
+  const item = firstItem(r, "recycle_bin");
+  // A big restore runs in the background: CRM says SCHEDULED.
+  return item.code === "SCHEDULED" ? done({ restored: false, scheduled: true, id: input.id }) : done({ restored: true, id: input.id });
 }
 
 // ── work and email ──────────────────────────────────────────────────────
@@ -466,12 +504,15 @@ interface FromAddress {
   type: string | null;
 }
 
-/** The person's own addresses: never the organisation's shared ones (sales@ and the like). */
+/** The kinds of from-address that are the person's own: their CRM address and mailboxes they connected. */
+const OWN_ADDRESS_TYPES = new Set(["primary", "imap"]);
+
+/** The person's own addresses: never the organisation's shared ones (sales@ and the like), or any other kind. */
 async function fromAddressList(m: CrmCtx): Promise<FromAddress[]> {
   const r = await m.api.call({ method: "GET", path: "/settings/emails/actions/from_addresses" });
   return list(r.from_addresses)
     .map((a) => ({ name: str(a.user_name), email: plainAddress(str(a.email) ?? "") ?? "", type: str(a.type) }))
-    .filter((a) => a.email !== "" && a.type !== "org_email");
+    .filter((a) => a.email !== "" && OWN_ADDRESS_TYPES.has(a.type ?? ""));
 }
 
 async function fromAddresses(m: CrmCtx): Promise<Outcome> {

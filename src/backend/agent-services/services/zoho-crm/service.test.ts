@@ -288,6 +288,25 @@ describe("zoho-crm: reading", () => {
     expect(r.result.file).toBe(0);
   });
 
+  it("finds a colleague past the first 200, and fills in a related list's own fields", async () => {
+    const page = (n: number) => ({
+      users: Array.from({ length: 200 }, (_, i) => ({ id: String(n * 1000 + i), full_name: n === 2 && i === 7 ? "Zed Far" : `P${n}-${i}`, email: `p${n}${i}@org.example` })),
+      info: { more_records: n < 3, page: n },
+    });
+    const t = setup({
+      routes: {
+        "GET /crm/v8/users": (c) => ({ json: page(Number(c.url.searchParams.get("page"))) }),
+        "GET /crm/v8/settings/related_lists": () => ({ json: { related_lists: [{ api_name: "Deals", display_label: "Deals", module: { api_name: "Deals" } }] } }),
+        "GET /crm/v8/Leads/1001/Deals": () => ({ json: { data: [{ id: "6001" }] } }),
+      },
+    });
+    const r = okResult(await t.call({ action: "users", search: "zed" }));
+    expect(r.result.users).toEqual([{ id: "2007", name: "Zed Far", email: "p27@org.example", role: null }]);
+    expect(r.result.page).toBe(2);
+    okResult(await t.call({ action: "related", module: "Leads", id: "1001", related: "Deals" }));
+    expect(t.z.calls.at(-1)!.url.searchParams.get("fields")).toBe("Last_Name,Email,Lead_Status,Account_Name");
+  });
+
   it("says who the person is, their level and what's left today", async () => {
     const t = setup({ level: "work" });
     const r = okResult(await t.call({ action: "me" }));
@@ -314,10 +333,10 @@ describe("zoho-crm: changing, one record at a time", () => {
   it("converts a lead as asked", async () => {
     const t = setup({ level: "work" });
     const r = okResult(
-      await t.call({ action: "convert_lead", lead: "1001", account: "3001", owner: "901", deal: { Deal_Name: "Acme renewal", Stage: "Qualification" }, notify_new_owner: true }),
+      await t.call({ action: "convert_lead", lead: "1001", account: "3001", owner: "901", deal: { Deal_Name: "Acme renewal", Closing_Date: "2027-01-31", Stage: "Qualification" }, notify_new_owner: true }),
     );
     expect(bodyOf(t.z.calls.at(-1)!)).toEqual({
-      data: [{ notify_new_entity_owner: true, Accounts: { id: "3001" }, assign_to: { id: "901" }, Deals: { Deal_Name: "Acme renewal", Stage: "Qualification" } }],
+      data: [{ notify_new_entity_owner: true, Accounts: { id: "3001" }, assign_to: { id: "901" }, Deals: { Deal_Name: "Acme renewal", Closing_Date: "2027-01-31", Stage: "Qualification" } }],
     });
     expect(r.result).toEqual({ converted: true, lead: "1001", contact: { id: "2001", name: "Lee" }, account: { id: "3001", name: "Acme" }, deal: null });
   });
@@ -355,6 +374,45 @@ describe("zoho-crm: changing, one record at a time", () => {
     expect(del.url.search).toBe("");
     okResult(await t.call({ action: "restore", id: "1003" }));
     expect(t.z.calls.at(-1)!.url.pathname).toBe("/crm/v8/settings/recycle_bin/1003/actions/restore");
+  });
+
+  it("never deletes an account that still has contacts or deals, which would go with it", async () => {
+    const t = setup({
+      level: "work",
+      routes: {
+        "GET /crm/v8/settings/modules": () => ({ json: { modules: [{ api_name: "Accounts", api_supported: true, recycle_bin_on_delete: true }] } }),
+        "GET /crm/v8/Accounts/3001/Contacts": () => ({ json: { data: [{ id: "2001" }] } }),
+        "GET /crm/v8/Accounts/3002/Contacts": () => ({ status: 204 }),
+        "GET /crm/v8/Accounts/3002/Deals": () => ({ status: 204 }),
+        "DELETE /crm/v8/Accounts/3002": () => ({ json: success("3002") }),
+      },
+    });
+    expect(failed(await t.call({ action: "delete_record", module: "Accounts", id: "3001" })).code).toBe("not_allowed");
+    expect(writes(t.z.calls)).toEqual([]);
+    okResult(await t.call({ action: "delete_record", module: "Accounts", id: "3002" }));
+    expect(writes(t.z.calls).map((c) => c.url.pathname)).toEqual(["/crm/v8/Accounts/3002"]);
+  });
+
+  it("never unlinks notes or attachments (that would delete them)", async () => {
+    const t = setup({ level: "work" });
+    expect(failed(await t.call({ action: "unlink", module: "Leads", id: "1001", related: "Notes", related_id: "7001" })).code).toBe("not_allowed");
+    expect(failed(await t.call({ action: "unlink", module: "Leads", id: "1001", related: "attachments", related_id: "8001" })).code).toBe("not_allowed");
+    expect(failed(await t.call({ action: "link", module: "Leads", id: "1001", related: "Notes", related_id: "7001" })).code).toBe("invalid_request");
+    expect(t.z.calls).toEqual([]);
+  });
+
+  it("says when CRM only scheduled a restore", async () => {
+    const t = setup({
+      level: "work",
+      routes: { "POST /crm/v8/settings/recycle_bin/1003/actions/restore": () => ({ status: 202, json: { recycle_bin: [{ code: "SCHEDULED", status: "success" }] } }) },
+    });
+    expect(okResult(await t.call({ action: "restore", id: "1003" })).result).toEqual({ restored: false, scheduled: true, id: "1003" });
+  });
+
+  it("refuses files that were named but never came, sending nothing", async () => {
+    const t = setup();
+    expect(failed(await t.call({ action: "send_email", module: "Leads", id: "1001", subject: "a", content: "b", files: slots("a.pdf", "b.pdf") }, sent(1))).code).toBe("invalid_request");
+    expect(t.z.calls).toEqual([]);
   });
 
   it("refuses to delete in a module that would delete for good, sending nothing", async () => {
@@ -498,6 +556,18 @@ describe("zoho-crm: regions, refusals, and the log", () => {
     const p = setup({ routes: { "GET /crm/v8/Leads/1001": () => ({ status: 403, json: { code: "NO_PERMISSION", message: "permission denied", status: "error" } }) } });
     expect(failed(await p.call({ action: "record", module: "Leads", id: "1001" })).code).toBe("no_access");
     expect(p.rejected).not.toHaveBeenCalled();
+  });
+
+  it("names Zoho's privilege and file-size refusals for what they are", async () => {
+    const t = setup({
+      level: "work",
+      routes: {
+        "DELETE /crm/v8/Leads/1001": () => ({ status: 400, json: { data: [{ code: "AUTHORIZATION_FAILED", status: "error", message: "insufficient privilege" }] } }),
+        "POST /crm/v8/Leads/1001/Attachments": () => ({ status: 415, json: { code: "FILE_SIZE_MORE_THAN_ALLOWED_SIZE", status: "error" } }),
+      },
+    });
+    expect(failed(await t.call({ action: "delete_record", module: "Leads", id: "1001" })).code).toBe("no_access");
+    expect(failed(await t.call({ action: "add_attachment", module: "Leads", id: "1001", files: slots("a.pdf") }, sent())).code).toBe("too_large");
   });
 
   it("keeps everything from records out of the log", async () => {

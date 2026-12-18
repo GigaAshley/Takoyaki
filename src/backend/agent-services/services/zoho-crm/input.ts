@@ -44,7 +44,7 @@ export const zohoCrmInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("modules") }),
   z.strictObject({ action: z.literal("fields"), module: apiName }),
   z.strictObject({ action: z.literal("related_lists"), module: apiName }),
-  z.strictObject({ action: z.literal("users"), search: z.string().min(1).max(100).optional() }),
+  z.strictObject({ action: z.literal("users"), search: z.string().min(1).max(100).optional(), page: z.number().int().min(1).max(50).optional() }),
   z.strictObject({
     action: z.literal("records"),
     module: apiName,
@@ -100,8 +100,8 @@ export const zohoCrmInput = z.discriminatedUnion("action", [
     deal: z
       .strictObject({
         Deal_Name: z.string().min(1).max(255),
-        Closing_Date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "must be a date like 2026-12-31").optional(),
-        Stage: z.string().min(1).max(120).optional(),
+        Closing_Date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "must be a date like 2026-12-31"),
+        Stage: z.string().min(1).max(120),
         Pipeline: z.string().min(1).max(120).optional(),
         Amount: z.number().min(0).optional(),
       })

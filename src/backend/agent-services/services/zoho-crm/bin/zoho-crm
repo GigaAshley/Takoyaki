@@ -126,6 +126,7 @@ if [ "$status" -ne 0 ]; then
   exit 1
 fi
 
-# The answer names output files by their place in `files`; give their paths.
-jq '.files as $f | .result | walk(if type == "object" and (.file | type) == "number" then .file = $f[.file] else . end)' <<<"$response"
+# The answer names its output file by its place in `files`; give its path.
+# Only the answer's own top-level `file`: records are the organisation's data, never rewritten.
+jq '.files as $f | .result | if type == "object" and (.file | type) == "number" then .file = $f[.file] else . end' <<<"$response"
 exit 0

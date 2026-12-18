@@ -193,10 +193,11 @@ export function errorOfCode(status: number, code: string | null, detail: string 
   const c = code ?? "";
   if (/^(INVALID_TOKEN|AUTHENTICATION_FAILURE|INVALID_OAUTHTOKEN)$/.test(c)) return new ZohoError("refused", detail, status, code);
   if (c === "OAUTH_SCOPE_MISMATCH") return new ZohoError("forbidden", detail, status, code);
-  if (/^(NO_PERMISSION|PERMISSION_DENIED|NOT_ALLOWED|RECORD_LOCKED|NOT_APPROVED)$/.test(c)) return new ZohoError("no_access", detail, status, code);
+  if (/^(NO_PERMISSION|PERMISSION_DENIED|NOT_ALLOWED|AUTHORIZATION_FAILED|RECORD_LOCKED|NOT_APPROVED)$/.test(c)) return new ZohoError("no_access", detail, status, code);
   if (/^(INVALID_URL_PATTERN|INVALID_MODULE|RECORD_NOT_FOUND|NOT_FOUND)$/.test(c)) return new ZohoError("not_found", detail, status, code);
   if (/^(ALREADY_MODIFIED|DUPLICATE_DATA|ID_ALREADY_CONVERTED)$/.test(c)) return new ZohoError("conflict", detail, status, code);
   if (/^(TOO_MANY_REQUESTS)$/.test(c)) return new ZohoError("rate_limited", detail, status, code);
+  if (/^(FILE_SIZE_EXCEEDS|FILE_SIZE_MORE_THAN_ALLOWED_SIZE)$/.test(c) || status === 415) return new ZohoError("too_large", detail, status, code);
   if (/^(FEATURE_NOT_SUPPORTED|FEATURE_NOT_ENABLED|LICENSE_LIMIT_EXCEEDED)$/.test(c)) return new ZohoError("forbidden", detail, status, code);
   if (status === 401) return code === null ? new ZohoError("refused", detail, status) : new ZohoError("no_access", detail, status, code);
   if (status === 403) return new ZohoError("no_access", detail, status, code);

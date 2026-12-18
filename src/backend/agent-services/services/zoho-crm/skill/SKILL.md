@@ -45,7 +45,7 @@ A record's lookup and owner fields are objects: `"Owner": {"id": "<user id>"}`, 
 | `modules` | — | modules they can reach, and whether each deletes into the recycle bin |
 | `fields` | `module` | the module's fields |
 | `related_lists` | `module` | its related lists (the `related` names for `related`, `link`, `unlink`) |
-| `users` | `search` | colleagues (id, name, email, role) |
+| `users` | `search`, `page` | colleagues (id, name, email, role), 200 a page; a search reads on until it finds someone |
 | `records` | `module`, `fields` (≤50 API names; default the first 50), `sort_by` (`id`, `Created_Time`, `Modified_Time`), `sort_order`, `per_page` (≤200), `page` (≤10), `next_page_token` | records, a page at a time; past 2,000 use `next_page_token` from the last answer |
 | `record` | `module`, `id` | one record, every field |
 | `search` | `module`, one of `criteria`, `word`, `email`, `phone`; `per_page`, `page` | matches (at most 2,000). `criteria`: `(Last_Name:equals:Smith)and(City:starts_with:Bos)`. Just-changed records can take a while to show up: use `query` for those |
@@ -64,13 +64,13 @@ Lists cut long text fields short; `record` gives them whole.
 | --- | --- |
 | `create_record` | `module`, `fields` (by API name) |
 | `update_record` | `module`, `id`, `fields` (only what changes). Handing a record to a colleague: `"fields": {"Owner": {"id": "<user id>"}}` |
-| `convert_lead` | `lead`; optionally `account` / `contact` (existing ones to add to), `deal` (`Deal_Name`, `Closing_Date`, `Stage`, `Pipeline`, `Amount`), `owner`, `overwrite`, `move_attachments_to` (`Contacts`, `Accounts`, `Deals`), `notify_lead_owner`, `notify_new_owner` |
+| `convert_lead` | `lead`; optionally `account` / `contact` (existing ones to add to), `deal` (`Deal_Name`, `Closing_Date`, `Stage`; `Pipeline` where the organisation uses pipelines; `Amount`), `owner`, `overwrite`, `move_attachments_to` (`Contacts`, `Accounts`, `Deals`), `notify_lead_owner`, `notify_new_owner` |
 | `add_note` | `module`, `id`, `title`, `content` |
 | `update_note` | `note`, `title`, `content` |
 | `add_attachment` | `module`, `id`, plus `--file`, or `link` (with `title`) |
-| `link` / `unlink` | `module`, `id`, `related`, `related_id` (`link` may take `fields` for the link itself, e.g. a campaign member's status) |
-| `delete_record` | `module`, `id` — into the recycle bin, 60 days. Modules that would delete for good are refused |
-| `restore` | `id` (from `deleted`) — brings back the record with its notes and attachments |
+| `link` / `unlink` | `module`, `id`, `related`, `related_id` (`link` may take `fields` for the link itself, e.g. a campaign member's status). Not for notes or attachments |
+| `delete_record` | `module`, `id` — into the recycle bin, 60 days. Modules that would delete for good are refused, and so is an account that still has contacts or deals (deleting it would take them too) |
+| `restore` | `id` (from `deleted`) — brings back the record with its notes and attachments. A big one may come back `scheduled`: CRM finishes it in the background |
 
 **Converting a lead can't be undone.** The lead becomes a contact (and account, and a deal if you give one) and is gone. Convert only when the person asked for it.
 
