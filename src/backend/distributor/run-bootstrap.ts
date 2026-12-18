@@ -480,7 +480,7 @@ export const SETTINGS_CHECK_JQ =
   `  and (.crossSessionInbound == "refuse")` +
   `  and (.enableArtifact == false)` +
   `  and (.cleanupPeriodDays == ${TRANSCRIPT_RETENTION_DAYS})` +
-  `  and ((.permissions.deny // []) | contains(["AskUserQuestion", "SendUserFile"]))` +
+  `  and ((["AskUserQuestion", "SendUserFile"] - (.permissions.deny // [])) | length == 0)` +
   `  and (.env.DISABLE_AUTOUPDATER == "1")` +
   `  and (.env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS == "1")` +
   `  and (.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE == "${AUTOCOMPACT_PCT}")` +

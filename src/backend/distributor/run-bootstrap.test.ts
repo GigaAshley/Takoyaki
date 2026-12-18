@@ -343,7 +343,7 @@ describe("runBootstrapForHost", () => {
     expect(settingsCmd).toContain(`.enableArtifact == false`);
     expect(settingsCmd).toContain(`.cleanupPeriodDays == ${TRANSCRIPT_RETENTION_DAYS}`);
     expect(settingsCmd).toContain(`.askUserQuestionTimeout == "never"`);
-    expect(settingsCmd).toContain(`.permissions.deny // []) | contains(["AskUserQuestion", "SendUserFile"])`);
+    expect(settingsCmd).toContain(`(["AskUserQuestion", "SendUserFile"] - (.permissions.deny // [])) | length == 0`);
     expect(settingsCmd).toContain(`.env.DISABLE_AUTOUPDATER == "1"`);
     expect(settingsCmd).toContain(`.env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS == "1"`);
     expect(settingsCmd).toContain(`.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE == "${AUTOCOMPACT_PCT}"`);

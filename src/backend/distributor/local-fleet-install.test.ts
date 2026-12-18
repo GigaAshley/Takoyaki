@@ -872,6 +872,27 @@ describe("BR2 — bootstrap patches settings.json + runs gsd-context-monitor cle
     expect(parsed.theme).toBe("dark");
   });
 
+  it("fully patched settings.json whose deny list lacks an exact SendUserFile entry → merge adds it, other entries preserved", async () => {
+    process.env.SKYNET_PUBLIC_URL = "https://skynet.example.com";
+    const claudeDir = path.join(tmpRoot, ".claude");
+    const settingsPath = path.join(claudeDir, "settings.json");
+    const { bootstrapFleetSubstrateLocally } = await importFresh();
+    expect((await bootstrapFleetSubstrateLocally(host)).settingsPatchOk).toBe(true);
+
+    const patched = JSON.parse(await fs.readFile(settingsPath, "utf-8"));
+    patched.permissions.deny = ["AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "SendUserFile(/tmp/**)"];
+    await fs.writeFile(settingsPath, JSON.stringify(patched, null, 2));
+
+    const result = await bootstrapFleetSubstrateLocally(host);
+
+    expect(result.hadError).toBe(false);
+    expect(result.settingsPatchOk).toBe(true);
+    const parsed = JSON.parse(await fs.readFile(settingsPath, "utf-8"));
+    expect(parsed.permissions.deny).toEqual(
+      expect.arrayContaining(["AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "SendUserFile(/tmp/**)", "SendUserFile"]),
+    );
+  });
+
   it("settings.json has the harness's 30-day cleanupPeriodDays → merge raises it to TRANSCRIPT_RETENTION_DAYS, other keys preserved", async () => {
     process.env.SKYNET_PUBLIC_URL = "https://skynet.example.com";
     const claudeDir = path.join(tmpRoot, ".claude");
