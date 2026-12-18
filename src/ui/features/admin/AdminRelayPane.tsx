@@ -16,7 +16,6 @@ import {
   KitChip,
   KitEmpty,
   KitLoading,
-  KitSegmented,
   KitSelect,
   KitSettingsGroup,
   KitSettingsRow,
@@ -42,7 +41,7 @@ const POLL_PENDING_MS = 2_000;
 const KINDS: ReadonlyArray<{ value: RelayOpeningKind; label: string }> = [
   { value: "machine-machine", label: "Two machines" },
   { value: "agent-agent", label: "Two agents" },
-  { value: "agent-machine", label: "Agent and machine" },
+  { value: "agent-machine", label: "An agent and a machine" },
 ];
 
 function clock(ms: number): string {
@@ -110,29 +109,31 @@ function OpeningRow({
       }
       description={
         <>
+          {opening.gone || allOn ? (
+            <span className="block mb-0.5">
+              {opening.gone ? (
+                <KitChip tone="warn" data-testid={`relay-opening-gone-${opening.id}`}>
+                  No longer exists
+                </KitChip>
+              ) : (
+                <KitChip data-testid={`relay-opening-moot-${opening.id}`}>Not needed while all machines are open</KitChip>
+              )}
+            </span>
+          ) : null}
           {addresses ? <span className="block">{addresses}</span> : null}
           Opened by {opening.openedBy ?? "an admin no longer here"} · {formatAdminDate(opening.openedAt)}
         </>
       }
       control={
-        <span className="flex items-center gap-2">
-          {opening.gone ? (
-            <KitChip tone="warn" data-testid={`relay-opening-gone-${opening.id}`}>
-              No longer exists
-            </KitChip>
-          ) : allOn ? (
-            <KitChip data-testid={`relay-opening-moot-${opening.id}`}>Not needed while all machines are open</KitChip>
-          ) : null}
-          <KitButton
-            size="sm"
-            variant="danger-quiet"
-            busy={busy}
-            onClick={onRemove}
-            data-testid={`relay-opening-remove-${opening.id}`}
-          >
-            Remove
-          </KitButton>
-        </span>
+        <KitButton
+          size="sm"
+          variant="danger-quiet"
+          busy={busy}
+          onClick={onRemove}
+          data-testid={`relay-opening-remove-${opening.id}`}
+        >
+          Remove
+        </KitButton>
       }
       data-testid={`relay-opening-${opening.id}`}
     />
@@ -201,14 +202,18 @@ function AddOpening({
         stacked
         label="Kind"
         control={
-          <KitSegmented
-            options={KINDS}
+          <KitSelect
             value={kind}
-            onValueChange={pickKind}
-            full
+            onChange={(e) => pickKind(e.target.value as RelayOpeningKind)}
             aria-label="Kind of opening"
-            testIdPrefix="relay-add-kind"
-          />
+            data-testid="relay-add-kind"
+          >
+            {KINDS.map((k) => (
+              <option key={k.value} value={k.value}>
+                {k.label}
+              </option>
+            ))}
+          </KitSelect>
         }
       />
       <KitSettingsRow

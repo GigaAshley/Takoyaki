@@ -135,10 +135,10 @@ describe("AdminRelayPane", () => {
     const optionTexts = (id: string) =>
       Array.from((screen.getByTestId(id) as HTMLSelectElement).options).map((o) => o.textContent);
     expect(optionTexts("relay-add-first")).toContain("cara-box — 10.0.0.20:2222");
-    fireEvent.click(screen.getByTestId("relay-add-kind-agent-agent"));
+    fireEvent.change(screen.getByTestId("relay-add-kind"), { target: { value: "agent-agent" } });
     expect(optionTexts("relay-add-first")).toContain("ace — cara-box");
     expect(optionTexts("relay-add-second")).toContain("boss — ceo-box");
-    fireEvent.click(screen.getByTestId("relay-add-kind-agent-machine"));
+    fireEvent.change(screen.getByTestId("relay-add-kind"), { target: { value: "agent-machine" } });
     expect(optionTexts("relay-add-first")).toContain("ace — cara-box");
     expect(optionTexts("relay-add-second")).toContain("ceo-box — 10.0.0.30");
     fireEvent.change(screen.getByTestId("relay-add-first"), { target: { value: "@ace:s" } });
