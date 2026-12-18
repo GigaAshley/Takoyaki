@@ -4383,7 +4383,7 @@ If it is broken or no longer needed, stop it.$sleep_line
 
 Anything meant to run longer than about two hours does not belong in a background command or monitor — see \"Background commands and monitors are for short work\" in the id skill's fleet directives (a one-time sensor for a wait, an app for something the user comes back to, its own service plus a sensor for a long job).
 
-If it is legitimate and working, leave it running: reply with just \"ok\" and nothing else. This check comes again every ${BG_NOTICE_MINUTES} minutes while it runs.</event>
+If it is legitimate and working, leave it running: reply with exactly NO_REPLY and nothing else. This check comes again every ${BG_NOTICE_MINUTES} minutes while it runs.</event>
 </task-notification>"
 }
 

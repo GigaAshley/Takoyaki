@@ -1660,6 +1660,43 @@ describe("parseSessionLine — session-lifecycle noise skips (quick-260829-r9i)"
   });
 });
 
+describe("parseSessionLine — NO_REPLY quiet answers", () => {
+  const agentLine = (text: string) =>
+    line({
+      type: "assistant",
+      uuid: "u-noreply",
+      timestamp: "2026-12-18T00:30:00.000Z",
+      message: { role: "assistant", content: [{ type: "text", text }] },
+    });
+
+  it("an agent answer that is exactly NO_REPLY is skipped", () => {
+    const parsed = parseSessionLine(agentLine("NO_REPLY"));
+    expect(parsed).toEqual({ kind: "skip", why: "no_reply" });
+  });
+
+  it("surrounding whitespace is tolerated", () => {
+    const parsed = parseSessionLine(agentLine("\n  NO_REPLY \n"));
+    expect(parsed).toEqual({ kind: "skip", why: "no_reply" });
+  });
+
+  it("a message that mentions NO_REPLY still renders", () => {
+    const parsed = parseSessionLine(agentLine("Nothing new, so NO_REPLY."));
+    expect(parsed.kind).toBe("message");
+  });
+
+  it("a user message of NO_REPLY still renders", () => {
+    const parsed = parseSessionLine(
+      line({
+        type: "user",
+        uuid: "u-noreply-user",
+        timestamp: "2026-12-18T00:30:01.000Z",
+        message: { content: "NO_REPLY" },
+      }),
+    );
+    expect(parsed.kind).toBe("message");
+  });
+});
+
 describe("parseSessionLine — new-harness <pasted_content> envelopes", () => {
   // Shape captured from Claude Code v2.1.286 (2026-10-08): paste-injected
   // wakes are wrapped in <pasted_content id="…"> and recorded as human prompts.

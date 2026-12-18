@@ -267,7 +267,7 @@ for want in "<summary>Background work check ($AGENT) — delivered by agent-supe
             "can match its own command line and never end" \
             "Is it waiting for keyboard input?" \
             "Background commands and monitors are for short work\" in the id skill's fleet directives" \
-            'reply with just "ok" and nothing else' \
+            'reply with exactly NO_REPLY and nothing else' \
             "</event>" "</task-notification>"; do
   printf '%s' "$t" | grep -qF -- "$want" || { ok=0; printf '  missing: %s\n' "$want" >&2; }
 done

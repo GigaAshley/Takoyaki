@@ -83,6 +83,7 @@ import { resolveSweepTails, sweepCommand } from "./sweep-tail-store.js";
 // (D-08); only the in-file `derivedLastMessageAt` derivation retires from it.
 import { getIdentityLastSend } from "./identity-send-log-store.js";
 import { getTurnFinishStore, type TurnFinishStore } from "../attention/turn-finish-store.js";
+import { turnEndedQuiet } from "../attention/quiet-turn-scan.js";
 import { getReadStateStore, type ReadStateStore } from "../attention/read-state-store.js";
 import { scanTailForLatestUserReply } from "../attention/user-reply-scan.js";
 import {
@@ -1417,6 +1418,38 @@ export function createSshPollOrchestrator(
   // ms), and most ticks see the same tail again; transcripts only grow at
   // the end, so its length and last bytes tell whether anything changed.
   const replyScanMemo = new Map<string, { sig: string; replyAt: number | null }>();
+
+  // `${hostId}::${identity}` → the last finish judged for NO_REPLY, so each
+  // finished turn's tail is scanned once rather than every tick.
+  const quietFinishMemo = new Map<string, { finishedAt: number; quiet: boolean }>();
+
+  // A turn whose final answer is NO_REPLY finished quietly: it never becomes
+  // the stored finished turn, so it can't light the unread mark. Only a finish
+  // newer than the stored one is judged (record() ignores the rest anyway).
+  const isQuietFinish = (
+    hostId: string,
+    identityName: string,
+    finishedAt: number,
+    jsonlTail: string | null,
+  ): boolean => {
+    const stored = turnFinishStore.get(hostId, identityName);
+    if (stored !== null && finishedAt <= stored) return false;
+    if (jsonlTail === null) return false;
+    const key = `${hostId}::${identityName}`;
+    const memo = quietFinishMemo.get(key);
+    if (memo !== undefined && memo.finishedAt === finishedAt) return memo.quiet;
+    const quiet = turnEndedQuiet(jsonlTail, finishedAt);
+    quietFinishMemo.set(key, { finishedAt, quiet });
+    if (quiet) {
+      systemLogger.info("attention quiet turn not marked unread", {
+        operation: "attention_quiet_turn",
+        fleetHostId: hostId,
+        identityName,
+        finishedAt,
+      });
+    }
+    return quiet;
+  };
 
   // A user reply (typed in Skynet or relayed by an orchestrator) newer than
   // the agent's last finished turn means the user has answered it: mark that
@@ -3367,9 +3400,10 @@ export function createSshPollOrchestrator(
     // Sidebar unread marks: the Stop-file mtime is this identity's finished-
     // turn time. Record it durably (monotonic) so it outlives this session,
     // then publish the stored value. Omitted from the frame when unknown.
+    // A turn that ended in NO_REPLY is never recorded (isQuietFinish).
     let lastFinishAt: number | null = null;
     if (tmuxSession !== null) {
-      if (derivedLastStopAt !== null) {
+      if (derivedLastStopAt !== null && !isQuietFinish(host.id, tmuxSession, derivedLastStopAt, fetched.jsonlTail)) {
         turnFinishStore.record(host.id, tmuxSession, derivedLastStopAt);
       }
       lastFinishAt = turnFinishStore.get(host.id, tmuxSession);

@@ -117,6 +117,11 @@ export function isTeammateMessage(content: string): boolean {
   return content.startsWith(TEAMMATE_MESSAGE_PREFIX);
 }
 
+/** True when an agent message is exactly NO_REPLY (surrounding whitespace aside). */
+export function isNoReplyText(content: string): boolean {
+  return content.trim() === "NO_REPLY";
+}
+
 export function isSubagentMessage(content: string): boolean {
   return content.trimStart().startsWith(SUBAGENT_MESSAGE_PREFIX);
 }
@@ -1668,6 +1673,13 @@ export function parseSessionLine(line: string, sessionId?: string): ParsedLine {
   // the phrase still renders.
   if (content.trim() === "No response requested.") {
     return { kind: "skip", why: "no_response_requested" };
+  }
+
+  // NO_REPLY — the agent's way of staying quiet on a turn the user didn't
+  // start (id skill § Staying quiet). The answer is hidden entirely; only an
+  // exact match counts, so a message that mentions NO_REPLY still renders.
+  if (isAssistant && isNoReplyText(content) && imageRefs.length === 0) {
+    return { kind: "skip", why: "no_reply" };
   }
 
   // Quick-260829-r9i: skip 5 session-lifecycle noise shapes that render as

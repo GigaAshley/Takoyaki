@@ -5072,6 +5072,56 @@ describe("ssh-poll-orchestrator Phase 59 — lastStopAt + lastStatusChangeAt der
     orchestrator.stop();
   });
 
+  describe("a turn ending in NO_REPLY is not a finished turn", () => {
+    const JSONL = "~/.claude/projects/-home-ubuntu-skynet-tina/discovered.jsonl";
+    const agentLine = (text: string, ts: number) =>
+      JSON.stringify({
+        type: "assistant",
+        message: { role: "assistant", content: [{ type: "text", text }] },
+        timestamp: new Date(ts).toISOString(),
+      });
+
+    function setup(tail: string) {
+      const channel = new MockSshChannel();
+      wirePhase59Base(channel);
+      channel.setResponse(PER_SESSION_STOP_PATTERN, "1730000000\n"); // finished at 1730000000000
+      channel.setResponse(HISTORY_SCRIPT_MARKER, historyStdout("tina", JSONL));
+      channel.setResponse("discovered.jsonl", tail);
+      const finishes = new Map<string, number>();
+      const turnFinishStore = {
+        record: vi.fn((h: string, n: string, ts: number) => {
+          const k = `${h}::${n}`;
+          if ((finishes.get(k) ?? 0) >= ts) return false;
+          finishes.set(k, ts);
+          return true;
+        }),
+        get: vi.fn((h: string, n: string) => finishes.get(`${h}::${n}`) ?? null),
+      };
+      const clock = { now: 1730500000000 };
+      const deps = { ...buildPhase59Deps(channel, clock), turnFinishStore };
+      return { channel, deps, turnFinishStore, clock };
+    }
+
+    it("a quiet turn is never recorded, and the next real answer is", async () => {
+      const quiet = agentLine("Checking.", 1729999995000) + "\n" + agentLine("NO_REPLY", 1729999999500) + "\n";
+      const { channel, deps, turnFinishStore, clock } = setup(quiet);
+      const orchestrator = createSshPollOrchestrator(deps);
+      await orchestrator.start();
+      await deps.setIntervalFns.find((f) => f.ms === 2000)?.fn();
+      expect(turnFinishStore.record).not.toHaveBeenCalled();
+      const state = deps.registry.publishedStates.at(-1)?.state;
+      expect(state && "lastFinishAt" in state).toBe(false);
+
+      channel.setResponse("discovered.jsonl", quiet + agentLine("Deploy finished.", 1730000099000) + "\n");
+      channel.setResponse(PER_SESSION_STOP_PATTERN, "1730000100\n");
+      clock.now += 2000;
+      await deps.setIntervalFns.find((f) => f.ms === 2000)?.fn();
+      expect(turnFinishStore.record).toHaveBeenCalledWith("host-1", "tina", 1730000100000);
+      expect(deps.registry.publishedStates.at(-1)?.state.lastFinishAt).toBe(1730000100000);
+      orchestrator.stop();
+    });
+  });
+
   describe("a user reply marks the finished turn seen", () => {
     const JSONL = "~/.claude/projects/-home-ubuntu-skynet-tina/discovered.jsonl";
     const userLine = (content: string, ts: number) =>
