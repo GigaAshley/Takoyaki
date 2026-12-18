@@ -5,7 +5,7 @@
  * - Every change happens in the organisation's own network: named colleagues
  *   must be the organisation's own people, and a group with clients or
  *   guests in it is left alone. The network's feed, boards and town halls
- *   are the network's own, outsiders or not (Ashley, at the shape's close).
+ *   are the network's own, outsiders or not (agreed at the shape's close).
  * - Agents change only the person's own words: a post, comment, event or
  *   forum post someone else wrote is refused, admin or not. Tasks are shared
  *   work and are updated whoever made them.
