@@ -8,7 +8,7 @@
  *   Test 1: task pencil renders + click → enters edit mode
  *   Test 2: task edit → Enter → updateIdentity called with { task }
  *   Test 3: task edit → Escape → reverts, no save
- *   Test 4: voice button reads "Role's voice" when identity.voice is null
+ *   Test 4: voice button reads "Voice: role default" when identity.voice is null
  *   Test 5: voice button reads the voice name when identity.voice is set
  *   Test 6: click voice chip → popover opens with the voice list
  *   Test 7: Use → updateIdentity called with { voice }, popover closes
@@ -314,13 +314,13 @@ describe("IdentityModal head — name inline edit", () => {
 // Voice chip + popover
 // ─────────────────────────────────────────────────────────────────────────────
 describe("IdentityModal head — voice chip", () => {
-  it("Test 4: reads \"Role's voice\" when identity.voice is null", async () => {
+  it("Test 4: reads \"Voice: role default\" when identity.voice is null", async () => {
     renderModal({ voice: null });
     await waitFor(() => {
       expect(document.querySelector('[role="dialog"]')).toBeTruthy();
     });
     const chip = screen.getByTestId("identity-modal-voice-chip");
-    expect(chip.textContent).toBe("Role's voice");
+    expect(chip.textContent).toBe("Voice: role default");
     expect(chip.getAttribute("title")).toMatch(/role's voice/i);
   });
 
@@ -401,7 +401,7 @@ describe("IdentityModal head — voice chip", () => {
       expect(document.querySelector('[role="dialog"]')).toBeTruthy();
     });
     const chip = screen.getByTestId("identity-modal-voice-chip");
-    expect(chip.textContent).toContain("Role's voice");
+    expect(chip.textContent).toContain("Voice: role default");
     fireEvent.click(chip);
     const popover = await screen.findByTestId("identity-modal-voice-popover");
     const current = within(popover).getByTestId("voice-picker-current");

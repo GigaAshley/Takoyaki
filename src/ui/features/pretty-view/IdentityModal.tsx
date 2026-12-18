@@ -963,7 +963,7 @@ export function IdentityModal({
             data-testid="identity-modal-voice-chip"
           >
             <Mic aria-hidden="true" />
-            <span className="truncate">{ownVoice ? voiceLabel : "Role's voice"}</span>
+            <span className="truncate">{ownVoice ? voiceLabel : "Voice: role default"}</span>
           </KitButton>
           {voiceOpen && (
             <div
