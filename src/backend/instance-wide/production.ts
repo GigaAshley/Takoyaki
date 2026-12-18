@@ -6,7 +6,7 @@ import { spawn } from "child_process";
 import os from "os";
 import { eq } from "drizzle-orm";
 import { hosts, users } from "../database/db/schema.js";
-import type { SshChannel } from "../fleet-status/ssh-poll-orchestrator.js";
+import type { SshChannel, SshChannelExecOptions } from "../fleet-status/ssh-poll-orchestrator.js";
 import {
   listSubstrateHosts,
   type SubstrateHostRecord,
@@ -76,7 +76,7 @@ export async function listMachines(getDb: GetDb): Promise<ProductionMachine[]> {
 export function localChannel(): SshChannel {
   const home = process.env.HOME_HOST_DIR || os.homedir();
   return {
-    exec(command: string, stdinBody?: Buffer): Promise<string | null> {
+    exec(command: string, stdinBody?: Buffer, opts?: SshChannelExecOptions): Promise<string | null> {
       return new Promise((resolve) => {
         let child;
         try {
@@ -88,12 +88,24 @@ export function localChannel(): SshChannel {
           resolve(null);
           return;
         }
+        // Honour the caller's time limit (host-ops relies on the channel for it).
+        const timer = opts?.timeoutMs
+          ? setTimeout(() => {
+              child.kill("SIGKILL");
+              resolve(null);
+            }, opts.timeoutMs)
+          : undefined;
+        timer?.unref?.();
         let stdout = "";
         child.stdout.on("data", (d: Buffer) => (stdout += d.toString("utf-8")));
-        child.on("error", () => resolve(null));
-        child.on("close", (code: number | null) =>
-          resolve(code !== 0 && stdout === "" ? null : stdout.trim()),
-        );
+        child.on("error", () => {
+          if (timer) clearTimeout(timer);
+          resolve(null);
+        });
+        child.on("close", (code: number | null) => {
+          if (timer) clearTimeout(timer);
+          resolve(code !== 0 && stdout === "" ? null : stdout.trim());
+        });
         child.stdin.on("error", () => {});
         child.stdin.end(stdinBody ?? Buffer.alloc(0));
       });

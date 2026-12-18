@@ -3,7 +3,7 @@ import { existingFolders } from "./host-ops.js";
 import type { SshChannel } from "../fleet-status/ssh-poll-orchestrator.js";
 
 describe("host-ops exec timeout", () => {
-  it("passes its 60s race budget INTO the channel exec so a wedged command frees its slot", async () => {
+  it("passes its 60s time limit to the channel, which enforces it", async () => {
     const exec = vi.fn(async () => "fleet/skills/a\n@END");
     const ch: SshChannel = { exec };
     const out = await existingFolders(ch, ["fleet/skills/a", "fleet/skills/b"]);

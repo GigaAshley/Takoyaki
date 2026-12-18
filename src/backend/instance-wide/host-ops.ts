@@ -24,6 +24,12 @@ import type { SshChannel } from "../fleet-status/ssh-poll-orchestrator.js";
 import type { Manifest } from "./model.js";
 import { STANDIN_MARKER_LINE } from "../utils/skill-standin.js";
 
+/**
+ * Each command's time limit, enforced by the channel: over a machine helper
+ * it counts from when the request has fully arrived, so sending a large body
+ * over a slow link doesn't use it up (the helper connection's own checks
+ * catch an upload that stops moving).
+ */
 const EXEC_TIMEOUT_MS = 60_000;
 /** Keep each command well under the remote argv cap (~128 KB). */
 const MAX_PATHS_PER_COMMAND = 200;
@@ -46,19 +52,9 @@ const PRELUDE =
   `case "$r" in "$D"/*) return 0;; *) return 1;; esac; }; `;
 
 async function run(ch: SshChannel, cmd: string, stdin?: Buffer): Promise<string> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const out = await Promise.race([
-      ch.exec(PRELUDE + cmd, stdin, { timeoutMs: EXEC_TIMEOUT_MS }),
-      new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), EXEC_TIMEOUT_MS);
-      }),
-    ]);
-    if (out === null) throw new Error(`host command failed: ${cmd.slice(0, 60)}`);
-    return out;
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
+  const out = await ch.exec(PRELUDE + cmd, stdin, { timeoutMs: EXEC_TIMEOUT_MS });
+  if (out === null) throw new Error(`host command failed: ${cmd.slice(0, 60)}`);
+  return out;
 }
 
 function expectOk(out: string, what: string): void {

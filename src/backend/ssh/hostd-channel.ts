@@ -36,13 +36,26 @@ import { sshLogger } from "../utils/logger.js";
  * Protocol: see the docblock in skynet-hostd.py. Keep the two in lockstep.
  */
 
-export const HOSTD_PROTOCOL_VERSION = 1;
+export const HOSTD_PROTOCOL_VERSION = 2;
 const HELLO_TIMEOUT_MS = 10_000;
 // The helper exits after hearing nothing for IDLE_EXIT_S (60 s), so a channel
 // whose hang-up was lost on a bad connection doesn't leave it behind: keep
-// pings well inside that.
+// pings well inside that. Pings only keep an idle helper up; nothing waits
+// on their replies, since a ping queues behind whatever request is still
+// being sent and on a slow link that can take minutes.
 export const PING_INTERVAL_MS = 10_000;
-export const PONG_TIMEOUT_MS = 10_000;
+/**
+ * Liveness comes from the helper's own heartbeat (every HEARTBEAT_S = 5 s,
+ * sent on its clock, so it never queues behind our requests): hearing
+ * nothing from the helper for this long means it or the connection is gone.
+ */
+export const SILENCE_LIMIT_MS = 20_000;
+/**
+ * A request still being sent counts as moving while the heartbeat's byte
+ * count keeps rising; no rise for this long means the upload is stuck.
+ */
+export const STALL_LIMIT_MS = 60_000;
+const CHECK_INTERVAL_MS = 5_000;
 /** Client-side grace past the helper's own time limit before we give up. */
 const CLIENT_DEADLINE_GRACE_MS = 5_000;
 /** Sanity cap on a stdin body (sent base64 inside one JSON line). */
@@ -126,7 +139,9 @@ export class HostdDeadlineError extends Error {
 interface Pending {
   resolve: (r: HostdResult) => void;
   reject: (e: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
+  /** The time limit's clock: armed when the helper says the request arrived. */
+  timer: ReturnType<typeof setTimeout> | null;
+  timeoutMs: number;
   preview: string;
 }
 
@@ -149,8 +164,13 @@ export class HostdChannel {
   private queuedUntilReady: Queued[] = [];
   private nextId = 1;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
-  private pongTimer: ReturnType<typeof setTimeout> | null = null;
+  private checkTimer: ReturnType<typeof setInterval> | null = null;
   private helloTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastHeardAt = 0;
+  /** Request bytes written after the source frame (the helper's rx counts the same bytes). */
+  private sentBytes = 0;
+  private helperRx = 0;
+  private rxMovedAt = 0;
   private readonly seq = nextChannelSeq++;
   private readonly startedAt = Date.now();
 
@@ -206,6 +226,7 @@ export class HostdChannel {
   }
 
   private onData(d: Buffer): void {
+    this.lastHeardAt = Date.now();
     this.buf += d.toString("utf-8");
     let nl: number;
     while ((nl = this.buf.indexOf("\n")) >= 0) {
@@ -240,6 +261,8 @@ export class HostdChannel {
         if (this.helloTimer) clearTimeout(this.helloTimer);
         this.helloTimer = null;
         this.state = "ready";
+        this.lastHeardAt = Date.now();
+        this.rxMovedAt = Date.now();
         sshLogger.info(
           `[hostd] ready peer=${this.peer} ch=${this.seq} pid=${String(msg.pid)} startMs=${Date.now() - this.startedAt} queued=${this.queuedUntilReady.length}`,
           { operation: "hostd_ready", peer: this.peer, channel: this.seq },
@@ -252,11 +275,27 @@ export class HostdChannel {
         }
         this.pingTimer = setInterval(() => this.ping(), PING_INTERVAL_MS);
         this.pingTimer.unref?.();
+        this.checkTimer = setInterval(() => this.checkAlive(), CHECK_INTERVAL_MS);
+        this.checkTimer.unref?.();
         return;
       }
-      case "pong": {
-        if (this.pongTimer) clearTimeout(this.pongTimer);
-        this.pongTimer = null;
+      case "alive": {
+        const rx = typeof msg.rx === "number" ? msg.rx : 0;
+        if (rx > this.helperRx) {
+          this.helperRx = rx;
+          this.rxMovedAt = Date.now();
+        }
+        return;
+      }
+      case "got": {
+        const id = String(msg.id);
+        const p = this.pending.get(id);
+        if (!p || p.timer) return;
+        p.timer = setTimeout(() => {
+          this.pending.delete(id);
+          p.reject(new HostdDeadlineError(p.timeoutMs));
+        }, p.timeoutMs + CLIENT_DEADLINE_GRACE_MS);
+        p.timer.unref?.();
         return;
       }
       case "result": {
@@ -264,7 +303,7 @@ export class HostdChannel {
         const p = this.pending.get(id);
         if (!p) return; // already timed out client-side
         this.pending.delete(id);
-        clearTimeout(p.timer);
+        if (p.timer) clearTimeout(p.timer);
         p.resolve({
           code: typeof msg.code === "number" ? msg.code : null,
           stdout: Buffer.from(String(msg.out ?? ""), "base64"),
@@ -284,7 +323,7 @@ export class HostdChannel {
         const p = id ? this.pending.get(id) : undefined;
         if (id && p) {
           this.pending.delete(id);
-          clearTimeout(p.timer);
+          if (p.timer) clearTimeout(p.timer);
           p.reject(new Error(`skynet-hostd rejected the request: ${String(msg.msg)}`));
         }
         return;
@@ -295,13 +334,23 @@ export class HostdChannel {
   }
 
   private ping(): void {
-    if (this.state !== "ready" || this.pongTimer) return;
-    this.pongTimer = setTimeout(() => this.die("no pong", false), PONG_TIMEOUT_MS);
-    this.pongTimer.unref?.();
+    if (this.state !== "ready") return;
     this.write(JSON.stringify({ t: "ping", id: `p${this.nextId++}` }));
   }
 
+  private checkAlive(now = Date.now()): void {
+    if (this.state !== "ready") return;
+    if (now - this.lastHeardAt > SILENCE_LIMIT_MS) {
+      this.die("helper silent", false);
+    } else if (this.sentBytes > this.helperRx && now - this.rxMovedAt > STALL_LIMIT_MS) {
+      this.die("upload stalled", false);
+    }
+  }
+
   private write(line: string): void {
+    // Caught up until now: the stall clock starts with this write.
+    if (this.sentBytes <= this.helperRx) this.rxMovedAt = Date.now();
+    this.sentBytes += Buffer.byteLength(line) + 1;
     try {
       this.stream?.write(line + "\n");
     } catch (e) {
@@ -320,15 +369,11 @@ export class HostdChannel {
     const req: Record<string, unknown> = { t: "exec", id, cmd: command, timeout_ms: timeoutMs };
     if (stdin) req.stdin = stdin.toString("base64");
     const line = JSON.stringify(req);
+    // No clock yet: the time limit starts when the helper says the request
+    // arrived. Until then the channel's own checks (hello, silence, stall)
+    // decide whether it's still on its way.
     return new Promise<HostdResult>((resolve, reject) => {
-      const deadlineMs = timeoutMs + CLIENT_DEADLINE_GRACE_MS;
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        this.queuedUntilReady = this.queuedUntilReady.filter((q) => q.id !== id);
-        reject(new HostdDeadlineError(timeoutMs));
-      }, deadlineMs);
-      timer.unref?.();
-      const pending: Pending = { resolve, reject, timer, preview: command.slice(0, 80) };
+      const pending: Pending = { resolve, reject, timer: null, timeoutMs, preview: command.slice(0, 80) };
       if (this.state === "starting") {
         this.queuedUntilReady.push({ line, id, pending });
       } else {
@@ -349,7 +394,7 @@ export class HostdChannel {
     this.state = "dead";
     if (this.helloTimer) clearTimeout(this.helloTimer);
     if (this.pingTimer) clearInterval(this.pingTimer);
-    if (this.pongTimer) clearTimeout(this.pongTimer);
+    if (this.checkTimer) clearInterval(this.checkTimer);
     try {
       this.stream?.close();
     } catch {
@@ -357,7 +402,7 @@ export class HostdChannel {
     }
     const stderr = this.stderrTail.trim().replace(/\s+/g, " ").slice(0, 200);
     sshLogger.warn(
-      `[hostd] ${wasStarting ? "unavailable" : "lost"} peer=${this.peer} ch=${this.seq} reason="${reason}" inFlight=${this.pending.size} queued=${this.queuedUntilReady.length} ageMs=${Date.now() - this.startedAt}${stderr ? ` stderr="${stderr}"` : ""}`,
+      `[hostd] ${wasStarting ? "unavailable" : "lost"} peer=${this.peer} ch=${this.seq} reason="${reason}" inFlight=${this.pending.size} queued=${this.queuedUntilReady.length} unacked=${this.sentBytes - this.helperRx} ageMs=${Date.now() - this.startedAt}${stderr ? ` stderr="${stderr}"` : ""}`,
       {
         operation: wasStarting ? "hostd_unavailable" : "hostd_lost",
         peer: this.peer,
@@ -369,12 +414,12 @@ export class HostdChannel {
     // Never-sent requests may be retried on a fresh channel; sent ones can't
     // be safely re-run.
     for (const q of this.queuedUntilReady) {
-      clearTimeout(q.pending.timer);
+      if (q.pending.timer) clearTimeout(q.pending.timer);
       q.pending.reject(new HostdUnavailableError(reason));
     }
     this.queuedUntilReady = [];
     for (const p of this.pending.values()) {
-      clearTimeout(p.timer);
+      if (p.timer) clearTimeout(p.timer);
       p.reject(new HostdChannelLostError(reason));
     }
     this.pending.clear();

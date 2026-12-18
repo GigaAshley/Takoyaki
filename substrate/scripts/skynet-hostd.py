@@ -10,12 +10,15 @@ it, so the whole stream of commands costs one login.
 Backend side: src/backend/ssh/hostd-channel.ts (protocol mirror lives there).
 
 Protocol — one compact JSON object per line, both directions:
-    helper -> Skynet, on start:  {"t":"hello","v":1,"pid":N}
+    helper -> Skynet, on start:  {"t":"hello","v":2,"pid":N}
     Skynet -> helper:            {"t":"exec","id":S,"cmd":S,"timeout_ms":N,"stdin":B64?}
+    helper -> Skynet:            {"t":"got","id":S}     (the exec line has fully arrived)
     helper -> Skynet:            {"t":"result","id":S,"code":N|null,"out":B64,"err":B64,
                                   "ms":N,"timeout":bool,"truncated":bool}
     Skynet -> helper:            {"t":"ping","id":S}
     helper -> Skynet:            {"t":"pong","id":S}
+    helper -> Skynet, every HEARTBEAT_S: {"t":"alive","rx":N}
+                                 (N = bytes read from stdin since the source)
     helper -> Skynet, on a bad request line: {"t":"error","id":S|null,"msg":S}
 
 Behavior:
@@ -36,9 +39,13 @@ Behavior:
       same way. On a bad connection the hang-up itself can be lost, leaving
       the helper waiting on stdin for hours while Skynet opens new ones. A
       live Skynet pings every 10 s and any arriving bytes count, so a busy or
-      slow-but-alive channel isn't cut. (A reply stuck writing to a stalled
-      channel can delay pongs; Skynet's own pong timeout closes that channel
-      first.)
+      slow-but-alive channel isn't cut.
+    * The helper sends a heartbeat on its own clock, never in reply to
+      anything, so it can't queue behind a large request still arriving on
+      stdin. Skynet judges the helper by hearing from it, and by the byte
+      count in it judges whether a request it is still sending is moving.
+      "got" tells Skynet a request has fully arrived: the time limit counts
+      from then on both sides, so upload time on a slow link never eats it.
 
 Distribution: not installed anywhere. The backend reads this file from the
 image and, on each channel open, starts a one-line `python3 -c` loader and
@@ -58,7 +65,7 @@ import sys
 import threading
 import time
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 MAX_RUNNING = 32
 OUTPUT_CAP = 8 * 1024 * 1024
 KILL_GRACE_S = 2.0
@@ -74,6 +81,18 @@ def _idle_exit_s():
 
 
 IDLE_EXIT_S = _idle_exit_s()
+
+
+def _heartbeat_s():
+    try:
+        return max(0.1, float(os.environ.get("SKYNET_HOSTD_HEARTBEAT_S") or 5))
+    except ValueError:
+        return 5.0
+
+
+# Well inside Skynet's silence limit (hostd-channel.ts SILENCE_LIMIT_MS).
+# The override is for tests.
+HEARTBEAT_S = _heartbeat_s()
 
 _out_lock = threading.Lock()
 _running_lock = threading.Lock()
@@ -296,6 +315,12 @@ def watch_idle(last_heard):
             os._exit(0)
 
 
+def heartbeat(rx):
+    while not _shutting_down.is_set():
+        time.sleep(HEARTBEAT_S)
+        emit({"t": "alive", "rx": rx[0]})
+
+
 def handle(line, received_at, jobs):
     try:
         req = json.loads(line)
@@ -309,6 +334,7 @@ def handle(line, received_at, jobs):
     if kind == "ping":
         emit({"t": "pong", "id": req.get("id")})
     elif kind == "exec" and isinstance(req.get("cmd"), str) and req.get("id") is not None:
+        emit({"t": "got", "id": req["id"]})
         jobs.put((req, received_at))
     else:
         emit({"t": "error", "id": req.get("id"), "msg": "unknown request"})
@@ -331,6 +357,8 @@ def main():
     threading.Thread(target=watch_idle, args=(last_heard,), daemon=True).start()
 
     emit({"t": "hello", "v": PROTOCOL_VERSION, "pid": os.getpid()})
+    rx = [0]  # bytes read from stdin, reported in each heartbeat
+    threading.Thread(target=heartbeat, args=(rx,), daemon=True).start()
 
     stdin = sys.stdin.buffer
     pending = bytearray()
@@ -340,6 +368,7 @@ def main():
         if not chunk:
             break
         last_heard[0] = time.monotonic()
+        rx[0] += len(chunk)
         pending += chunk
         start = 0
         while True:

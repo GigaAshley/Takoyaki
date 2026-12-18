@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { PING_INTERVAL_MS, PONG_TIMEOUT_MS, hostdCommand, hostdSourceFrame } from "./hostd-channel.js";
+import { PING_INTERVAL_MS, SILENCE_LIMIT_MS, hostdCommand, hostdSourceFrame } from "./hostd-channel.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -18,12 +18,12 @@ afterEach(() => {
 });
 
 /** `viaLoader`: start it the way Skynet does — the one-line loader fed the source on stdin. */
-function startHelper(opts: { viaLoader?: boolean } = {}): {
+function startHelper(opts: { viaLoader?: boolean; heartbeatS?: string } = {}): {
   child: ChildProcess;
   lines: Array<Record<string, unknown>>;
   exited: Promise<number | null>;
 } {
-  const env = { ...process.env, SKYNET_HOSTD_IDLE_EXIT_S: "1" };
+  const env = { ...process.env, SKYNET_HOSTD_IDLE_EXIT_S: "1", SKYNET_HOSTD_HEARTBEAT_S: opts.heartbeatS ?? "5" };
   const child = opts.viaLoader
     ? spawn("bash", ["-c", hostdCommand()], { stdio: ["pipe", "pipe", "pipe"], env })
     : spawn("python3", [SCRIPT], { stdio: ["pipe", "pipe", "pipe"], env });
@@ -166,11 +166,51 @@ describe("skynet-hostd idle exit", () => {
     expect(code).toBe(0);
   }, 10_000);
 
-  it("Skynet's pings come well inside the helper's idle limit", () => {
+  it("Skynet's pings come well inside the helper's idle limit, and its heartbeat well inside Skynet's silence limit", () => {
     const src = fs.readFileSync(SCRIPT, "utf-8");
     const idleS = Number(/SKYNET_HOSTD_IDLE_EXIT_S"\) or (\d+)/.exec(src)?.[1]);
+    const heartbeatS = Number(/SKYNET_HOSTD_HEARTBEAT_S"\) or (\d+)/.exec(src)?.[1]);
     expect(idleS).toBeGreaterThan(0);
-    // A healthy channel must survive a few missed pings before the helper gives up.
-    expect((PING_INTERVAL_MS + PONG_TIMEOUT_MS) * 2).toBeLessThan(idleS * 1000);
+    expect(heartbeatS).toBeGreaterThan(0);
+    // Each side must survive a few missed messages before giving up on the other.
+    expect(PING_INTERVAL_MS * 4).toBeLessThan(idleS * 1000);
+    expect(heartbeatS * 1000 * 3).toBeLessThan(SILENCE_LIMIT_MS);
   });
+});
+
+describe("skynet-hostd heartbeat and arrival", () => {
+  it("says a request has arrived as soon as its line is in, before it runs", async () => {
+    const h = startHelper();
+    h.child.stdin!.write(JSON.stringify({ t: "exec", id: "s", cmd: "sleep 0.5; echo done", timeout_ms: 10_000 }) + "\n");
+    await until(() => h.lines.find((l) => l.t === "result" && l.id === "s"));
+    const got = h.lines.findIndex((l) => l.t === "got" && l.id === "s");
+    const result = h.lines.findIndex((l) => l.t === "result" && l.id === "s");
+    expect(got).toBeGreaterThanOrEqual(0);
+    expect(got).toBeLessThan(result);
+  }, 10_000);
+
+  it("heartbeats on its own while a request is still arriving, with the bytes received so far", async () => {
+    const h = startHelper({ heartbeatS: "0.2" });
+    const line = JSON.stringify({ t: "exec", id: "big", cmd: "wc -c", timeout_ms: 10_000, stdin: Buffer.alloc(30_000, 97).toString("base64") }) + "\n";
+    const pieces = 6;
+    const size = Math.ceil(line.length / pieces);
+    for (let i = 0; i < pieces - 1; i++) {
+      h.child.stdin!.write(line.slice(i * size, (i + 1) * size));
+      await sleep(300);
+    }
+    // Not all there yet: no "got", but heartbeats with a rising byte count.
+    expect(h.lines.some((l) => l.t === "got")).toBe(false);
+    const rx = h.lines.filter((l) => l.t === "alive").map((l) => Number(l.rx));
+    expect(rx.length).toBeGreaterThanOrEqual(3);
+    expect(rx[rx.length - 1]).toBeGreaterThan(rx[0]);
+    expect(rx[rx.length - 1]).toBeLessThan(line.length);
+    h.child.stdin!.write(line.slice((pieces - 1) * size));
+    await until(() => h.lines.find((l) => l.t === "got" && l.id === "big"));
+    const last = await until(() => {
+      const a = h.lines.filter((l) => l.t === "alive");
+      const n = a.length ? Number(a[a.length - 1].rx) : 0;
+      return n === line.length ? n : undefined;
+    });
+    expect(last).toBe(line.length);
+  }, 10_000);
 });

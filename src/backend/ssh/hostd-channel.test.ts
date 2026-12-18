@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { spawn, type ChildProcess } from "node:child_process";
 import type { Client } from "ssh2";
 import {
+  HOSTD_PROTOCOL_VERSION,
   HostdChannelLostError,
   HostdUnavailableError,
   enableHostd,
@@ -81,7 +82,7 @@ describe("hostdCommand", () => {
     const nl = frame.indexOf(0x0a);
     const len = Number(frame.subarray(0, nl).toString());
     expect(frame.length - nl - 1).toBe(len);
-    expect(frame.subarray(nl + 1).toString()).toContain("PROTOCOL_VERSION = 1");
+    expect(frame.subarray(nl + 1).toString()).toContain(`PROTOCOL_VERSION = ${HOSTD_PROTOCOL_VERSION}`);
   });
 });
 
