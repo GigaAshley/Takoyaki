@@ -9,7 +9,7 @@
  * Shape: shape-relay-openings-admin (campaign relay-isolation).
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   KitBanner,
   KitButton,
@@ -75,8 +75,8 @@ function StatusLine({ overview }: { overview: RelayOverview }) {
     const since = s.failingSince ?? s.confirmedAt;
     return (
       <KitBanner tone="warn" data-testid="relay-status">
-        Not yet in effect — {since ? `the relay hasn't taken the rules since ${clock(since)}` : "the relay hasn't taken the rules yet"}{" "}
-        ({s.lastError}). It keeps using the last rules it confirmed, and Takoyaki keeps trying.
+        Not yet in effect — {since ? `the latest rules haven't reached the relay since ${clock(since)}` : "the latest rules haven't reached the relay yet"}{" "}
+        ({s.lastError}). The relay keeps using the last rules it confirmed, and Takoyaki keeps trying.
       </KitBanner>
     );
   }
@@ -146,7 +146,8 @@ function AddOpening({
 }: {
   overview: RelayOverview;
   busy: boolean;
-  onAdd: (o: NewRelayOpening) => void;
+  /** Resolves true when the opening was added. */
+  onAdd: (o: NewRelayOpening) => Promise<boolean>;
 }) {
   const [kind, setKind] = useState<RelayOpeningKind>("machine-machine");
   const [first, setFirst] = useState("");
@@ -158,29 +159,36 @@ function AddOpening({
     setSecond("");
   };
 
-  const machineOptions = overview.machines.map((m) => (
-    <option key={m.machineId} value={m.machineId}>
-      {m.address ? `${m.name} — ${m.address}` : m.name}
-    </option>
-  ));
+  // An agent always reaches its own machine, so that machine isn't offered for it.
+  const ownMachine = kind === "agent-machine" ? overview.agents.find((a) => a.mxid === first)?.machineId : undefined;
+  const machineOptions = (exclude?: string) =>
+    overview.machines
+      .filter((m) => m.machineId !== exclude)
+      .map((m) => (
+        <option key={m.machineId} value={m.machineId}>
+          {m.address ? `${m.name} — ${m.address}` : m.name}
+        </option>
+      ));
   const agentOptions = overview.agents.map((a) => (
     <option key={a.mxid} value={a.mxid}>
       {a.name} — {a.machineName}
     </option>
   ));
-  const firstOptions = kind === "machine-machine" ? machineOptions : agentOptions;
-  const secondOptions = kind === "agent-agent" ? agentOptions : machineOptions;
+  const firstOptions = kind === "machine-machine" ? machineOptions() : agentOptions;
+  const secondOptions = kind === "agent-agent" ? agentOptions : machineOptions(ownMachine);
   const firstLabel = kind === "machine-machine" ? "Machine" : "Agent";
   const secondLabel = kind === "agent-agent" ? "Agent" : "Machine";
-  const ready = first !== "" && second !== "" && (kind === "agent-machine" || first !== second);
+  const ready =
+    first !== "" && second !== "" && (kind === "agent-machine" ? second !== ownMachine : first !== second);
 
-  const submit = () => {
+  const submit = async () => {
     if (!ready) return;
     const o: NewRelayOpening =
       kind === "agent-machine" ? { kind, agent: first, machine: second } : { kind, a: first, b: second };
-    onAdd(o);
-    setFirst("");
-    setSecond("");
+    if (await onAdd(o)) {
+      setFirst("");
+      setSecond("");
+    }
   };
 
   return (
@@ -207,7 +215,12 @@ function AddOpening({
         stacked
         label={firstLabel}
         control={
-          <KitSelect value={first} onChange={(e) => setFirst(e.target.value)} aria-label={`First ${firstLabel.toLowerCase()}`} data-testid="relay-add-first">
+          <KitSelect
+            value={first}
+            onChange={(e) => {
+              setFirst(e.target.value);
+              if (kind === "agent-machine") setSecond("");
+            }} aria-label={`First ${firstLabel.toLowerCase()}`} data-testid="relay-add-first">
             <option value="">Choose…</option>
             {firstOptions}
           </KitSelect>
@@ -226,7 +239,7 @@ function AddOpening({
       <KitSettingsRow
         label=""
         control={
-          <KitButton variant="primary" size="sm" disabled={!ready} busy={busy} onClick={submit} data-testid="relay-add-submit">
+          <KitButton variant="primary" size="sm" disabled={!ready} busy={busy} onClick={() => void submit()} data-testid="relay-add-submit">
             Add opening
           </KitButton>
         }
@@ -241,29 +254,45 @@ export function AdminRelayPane() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
+  // Only the newest load may land: an older poll answering late must not
+  // put back the list as it was before a change.
+  const latest = useRef(0);
+  const [loaded, setLoaded] = useState(0);
   const load = useCallback(async () => {
+    const mine = ++latest.current;
     try {
-      setOverview(await getRelayOverview());
+      const next = await getRelayOverview();
+      if (mine !== latest.current) return;
+      setOverview(next);
       setLoadError(null);
     } catch (err) {
+      if (mine !== latest.current) return;
       setLoadError(adminErrorMessage(err, "Couldn't load the relay openings."));
+    } finally {
+      if (mine === latest.current) setLoaded((n) => n + 1);
     }
   }, []);
 
-  const pending = overview?.status ? !overview.status.inEffect : false;
   useEffect(() => {
     void load();
-    const timer = setInterval(() => void load(), pending ? POLL_PENDING_MS : POLL_MS);
-    return () => clearInterval(timer);
-  }, [load, pending]);
+  }, [load]);
 
-  const act = async (key: string, fn: () => Promise<void>, fallback: string) => {
+  // The next poll waits for the last one to finish, sooner while the relay hasn't confirmed.
+  const pending = overview?.status ? !overview.status.inEffect : false;
+  useEffect(() => {
+    const timer = setTimeout(() => void load(), pending ? POLL_PENDING_MS : POLL_MS);
+    return () => clearTimeout(timer);
+  }, [load, pending, loaded]);
+
+  const act = async (key: string, fn: () => Promise<void>, fallback: string): Promise<boolean> => {
     setBusy(key);
     setActionError(null);
     try {
       await fn();
+      return true;
     } catch (err) {
       setActionError(adminErrorMessage(err, fallback));
+      return false;
     } finally {
       setBusy(null);
       await load();
@@ -367,7 +396,7 @@ export function AdminRelayPane() {
       <AddOpening
         overview={overview}
         busy={busy === "add"}
-        onAdd={(o) => void act("add", () => addRelayOpening(o), "Couldn't add the opening.")}
+        onAdd={(o) => act("add", () => addRelayOpening(o), "Couldn't add the opening.")}
       />
 
       <KitSettingsGroup title="Takoyaki's own machine" data-testid="relay-own-machine">

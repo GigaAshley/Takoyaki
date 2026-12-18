@@ -73,13 +73,22 @@ export function createHandoff(deps: HandoffDeps) {
     state.lastError = error;
     state.failingSince ??= deps.now();
   }
+  // Bumped by markChanged: a pass that gathered its inputs before the change
+  // must not report the old list as the current one.
+  let changes = 0;
   let running: Promise<void> | null = null;
   let again = false;
   let timer: ReturnType<typeof setInterval> | null = null;
   let soon: ReturnType<typeof setTimeout> | null = null;
 
   async function pass(): Promise<void> {
+    const seen = changes;
     const list = computeReachList(await deps.gatherInputs());
+    if (seen !== changes) {
+      // Something changed while this pass was gathering; the re-run picks it up.
+      again = true;
+      return;
+    }
     const hash = hashList(list);
     state.currentHash = hash;
     const now = deps.now();
@@ -165,6 +174,7 @@ export function createHandoff(deps: HandoffDeps) {
      * next pass has worked the list out again and the relay has confirmed it.
      */
     markChanged(): void {
+      changes++;
       state.currentHash = null;
       requestSoon();
     },

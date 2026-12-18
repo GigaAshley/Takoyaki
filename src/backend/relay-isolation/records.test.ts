@@ -204,3 +204,34 @@ describe("placeExistingAgents — the admin's one-time placement", () => {
     expect(report.placed).toEqual([{ mxid: "@fine:s", machineId: "20" }]);
   });
 });
+
+describe("asking the relay which accounts are switched off", () => {
+  it("shares one question between callers at once, and waits a while after the relay couldn't answer", async () => {
+    const { switchedOffAccounts, __resetSwitchedOffForTests } = await import("./inputs.js");
+    const { getMatrixAdminCreds } = await import("../matrix/matrix-admin-creds-store.js");
+    vi.mocked(getMatrixAdminCreds).mockResolvedValue({
+      userId: "@skynet-admin:s",
+      serverName: "s",
+      homeserverBase: "http://relay",
+      accessToken: "t",
+    } as never);
+    __resetSwitchedOffForTests();
+    const fetchMock = vi.fn(async () => new Response("down", { status: 502 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const t = 1_000_000;
+      await Promise.all([switchedOffAccounts(t), switchedOffAccounts(t), switchedOffAccounts(t)]);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await switchedOffAccounts(t + 5_000);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      fetchMock.mockImplementation(async () =>
+        new Response(JSON.stringify({ users: [{ name: "@old:s", deactivated: true }] }), { status: 200 }),
+      );
+      expect([...(await switchedOffAccounts(t + 16_000))]).toEqual(["@old:s"]);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+      __resetSwitchedOffForTests();
+    }
+  });
+});

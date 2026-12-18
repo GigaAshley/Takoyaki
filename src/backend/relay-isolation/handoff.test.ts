@@ -144,4 +144,55 @@ describe("reach list hand-off", () => {
       vi.useRealTimers();
     }
   });
+
+  it("a pass that gathered before an admin's change doesn't report the old list as in effect", async () => {
+    const h = harness();
+    await h.handoff.runOnce();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const realGather = h.deps.gatherInputs;
+    let first = true;
+    h.deps.gatherInputs = async () => {
+      const before = await realGather();
+      if (first) {
+        first = false;
+        await gate; // the old openings were read; the change lands meanwhile
+      }
+      return before;
+    };
+    const stale = h.handoff.runOnce();
+    await Promise.resolve();
+    h.setInputs({ openings: [{ kind: "all" }] });
+    h.handoff.markChanged();
+    release();
+    await stale;
+    // The re-run picked up the change and the relay confirmed it.
+    expect(h.sent.at(-1)?.open_all).toBe(true);
+    expect(h.handoff.status().inEffect).toBe(true);
+  });
+
+  it("while the stale pass finishes, the status stays not in effect", async () => {
+    const h = harness();
+    await h.handoff.runOnce();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let calls = 0;
+    const realGather = h.deps.gatherInputs;
+    h.deps.gatherInputs = async () => {
+      calls++;
+      const inputs = await realGather();
+      if (calls === 1) await gate;
+      if (calls === 2) {
+        expect(h.handoff.status().inEffect).toBe(false);
+      }
+      return inputs;
+    };
+    const stale = h.handoff.runOnce();
+    await Promise.resolve();
+    h.setInputs({ openings: [{ kind: "all" }] });
+    h.handoff.markChanged();
+    release();
+    await stale;
+    expect(calls).toBe(2);
+  });
 });

@@ -7,7 +7,7 @@
  *
  * Shape: shape-relay-openings-admin (campaign relay-isolation).
  */
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { db } from "../database/db/index.js";
 import { hosts, users } from "../database/db/schema.js";
 import type { RelayIsolationStatus } from "./handoff.js";
@@ -78,10 +78,47 @@ async function usernames(ids: string[]): Promise<Map<string, string>> {
   return new Map(rows.map((r) => [r.id, r.username]));
 }
 
-/** Machine ids that still have at least one host entry. */
-async function machinesWithHostRows(): Promise<Set<string>> {
-  const rows = await db.select({ id: hosts.id, machineId: hosts.machineId }).from(hosts);
-  return new Set(rows.map((r) => String(r.machineId ?? r.id)));
+/** Each machine that still has at least one host entry, with a name to show for it. */
+async function machinesWithHostRows(): Promise<Map<string, string>> {
+  const rows = await db.select({ id: hosts.id, machineId: hosts.machineId, name: hosts.name }).from(hosts);
+  const out = new Map<string, string>();
+  for (const r of rows.sort((a, b) => a.id - b.id)) {
+    const machineId = String(r.machineId ?? r.id);
+    if (!out.has(machineId) || String(r.id) === machineId) out.set(machineId, r.name || `host ${r.id}`);
+  }
+  return out;
+}
+
+function addressOf(ip: string, port: number): string {
+  return port && port !== 22 ? `${ip}:${port}` : ip;
+}
+
+/**
+ * Machines that run agents, one per box, read straight from the host entries
+ * (no credentials touched). Named after the box's first entry — the one whose
+ * id is the machine id, else the lowest — the same row sync goes through.
+ */
+export async function listAgentMachinesForAdmin(isLocal: (hostId: number) => boolean): Promise<AdminMachine[]> {
+  const rows = await db
+    .select({ id: hosts.id, machineId: hosts.machineId, name: hosts.name, ip: hosts.ip, port: hosts.port })
+    .from(hosts)
+    .where(eq(hosts.runsFleetSubstrate, true));
+  const byMachine = new Map<string, typeof rows>();
+  for (const r of rows.sort((a, b) => a.id - b.id)) {
+    const machineId = String(r.machineId ?? r.id);
+    byMachine.set(machineId, [...(byMachine.get(machineId) ?? []), r]);
+  }
+  const out: AdminMachine[] = [];
+  for (const [machineId, group] of byMachine) {
+    const first = group.find((r) => String(r.id) === machineId) ?? group[0];
+    out.push({
+      machineId,
+      name: first.name || `host ${first.id}`,
+      address: addressOf(first.ip, first.port),
+      local: group.some((r) => isLocal(r.id)),
+    });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 async function liveAgents(deps: AdminDeps, machines: AdminMachine[]): Promise<AdminAgent[]> {
@@ -110,7 +147,7 @@ export async function relayOverview(deps: AdminDeps): Promise<RelayOverview> {
     return {
       type: "machine",
       machineId,
-      name: m?.name ?? `machine ${machineId}`,
+      name: m?.name ?? withRows.get(machineId) ?? `machine ${machineId}`,
       address: m?.address ?? null,
       gone: !withRows.has(machineId),
     };
@@ -203,9 +240,6 @@ export async function addRequestedOpening(deps: AdminDeps, o: OpeningRequest, ad
       if (!a) return { ok: false, status: 400, error: "the agent must be live and have a recorded machine" };
       if (!isMachine(o.machine)) return { ok: false, status: 400, error: "the machine must run agents" };
       if (a.machineId === o.machine) return { ok: false, status: 400, error: "that agent already lives on that machine" };
-    }
-    if (o.kind === "machine-machine" && o.a === o.b) {
-      return { ok: false, status: 400, error: "the two ends must differ" };
     }
   }
   const id = await addOpening(o, adminId);

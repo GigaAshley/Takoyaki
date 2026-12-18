@@ -192,8 +192,21 @@ function storedEnds(o: Opening): { a: string | null; b: string | null } {
   }
 }
 
+// Openings change one at a time, so two admins adding the same one at once
+// can't both pass the duplicate check.
+let openingsQueue: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(fn: () => Promise<T>): Promise<T> {
+  const next = openingsQueue.then(fn, fn);
+  openingsQueue = next.catch(() => undefined);
+  return next;
+}
+
 /** Add an opening; null when the same opening is already there. */
-export async function addOpening(o: Opening, createdBy: string): Promise<number | null> {
+export function addOpening(o: Opening, createdBy: string): Promise<number | null> {
+  return oneAtATime(() => insertOpening(o, createdBy));
+}
+
+async function insertOpening(o: Opening, createdBy: string): Promise<number | null> {
   const { a, b } = storedEnds(o);
   const existing = await db
     .select({ id: relayOpenings.id })
@@ -216,7 +229,11 @@ export async function addOpening(o: Opening, createdBy: string): Promise<number 
 }
 
 /** Remove an opening; the removed one, or null when there was no such row. */
-export async function removeOpening(id: number): Promise<OpeningRow | null> {
+export function removeOpening(id: number): Promise<OpeningRow | null> {
+  return oneAtATime(() => deleteOpening(id));
+}
+
+async function deleteOpening(id: number): Promise<OpeningRow | null> {
   const row = (await listOpeningRows()).find((r) => r.id === id) ?? null;
   if (!row) return null;
   await db.delete(relayOpenings).where(eq(relayOpenings.id, id));

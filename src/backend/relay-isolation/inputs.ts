@@ -73,10 +73,27 @@ export async function peopleWithMachineAccess(now: Date = new Date()): Promise<A
  */
 let lastSwitchedOff: ReadonlySet<string> = new Set();
 let lastSwitchedOffAt = 0;
+let lastFailedAt = 0;
+let asking: Promise<ReadonlySet<string>> | null = null;
 const SWITCHED_OFF_TTL_MS = 60_000;
+/** After the relay couldn't be asked, wait this long before asking again. */
+const FAILED_RETRY_MS = 15_000;
 
 export async function switchedOffAccounts(now: number = Date.now()): Promise<ReadonlySet<string>> {
   if (lastSwitchedOffAt !== 0 && now - lastSwitchedOffAt < SWITCHED_OFF_TTL_MS) return lastSwitchedOff;
+  if (lastFailedAt !== 0 && now - lastFailedAt < FAILED_RETRY_MS) return lastSwitchedOff;
+  // Callers at the same moment (the hand-off and the admin panel) share one question to the relay.
+  asking ??= askRelay(now).finally(() => {
+    asking = null;
+  });
+  return asking;
+}
+
+async function askRelay(now: number): Promise<ReadonlySet<string>> {
+  const failed = (): ReadonlySet<string> => {
+    lastFailedAt = now;
+    return lastSwitchedOff;
+  };
   const creds = await getMatrixAdminCreds();
   if (!creds) return lastSwitchedOff;
   const found = new Set<string>();
@@ -90,7 +107,7 @@ export async function switchedOffAccounts(now: number = Date.now()): Promise<Rea
           `${creds.homeserverBase}/_synapse/admin/v2/users?deactivated=true&guests=false&limit=1000&from=${encodeURIComponent(from)}`,
           { headers: { Authorization: `Bearer ${creds.accessToken}` }, signal: controller.signal },
         );
-        if (!response.ok) return lastSwitchedOff;
+        if (!response.ok) return failed();
         const body = (await response.json()) as { users?: Array<{ name?: unknown; deactivated?: unknown }>; next_token?: unknown };
         for (const u of body.users ?? []) {
           if (typeof u.name === "string" && (u.deactivated === true || u.deactivated === 1)) found.add(u.name);
@@ -101,21 +118,25 @@ export async function switchedOffAccounts(now: number = Date.now()): Promise<Rea
       }
     }
   } catch {
-    return lastSwitchedOff;
+    return failed();
   }
   lastSwitchedOff = found;
   lastSwitchedOffAt = now;
+  lastFailedAt = 0;
   return found;
 }
 
 /** Ask the relay again on the next pass (e.g. after an un-archive). */
 export function forgetSwitchedOffAccounts(): void {
   lastSwitchedOffAt = 0;
+  lastFailedAt = 0;
 }
 
 export function __resetSwitchedOffForTests(): void {
   lastSwitchedOff = new Set();
   lastSwitchedOffAt = 0;
+  lastFailedAt = 0;
+  asking = null;
 }
 
 export async function gatherReachInputs(

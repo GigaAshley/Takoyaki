@@ -29,11 +29,13 @@ import {
   type AdminMachine,
   type OpeningRequest,
 } from "./admin.js";
-import { getAgentRecord, listAgentConflicts, listOpenings, recordAgentMachine } from "./store.js";
+import { addOpening, getAgentRecord, listAgentConflicts, listOpenings, recordAgentMachine } from "./store.js";
+import { listAgentMachinesForAdmin } from "./admin.js";
 
 const SCHEMA = `
   CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL);
-  CREATE TABLE ssh_data (id INTEGER PRIMARY KEY, machine_id INTEGER);
+  CREATE TABLE ssh_data (id INTEGER PRIMARY KEY, machine_id INTEGER, name TEXT, ip TEXT NOT NULL DEFAULT '',
+    port INTEGER NOT NULL DEFAULT 22, runs_fleet_substrate INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE relay_agent_machines (mxid TEXT PRIMARY KEY, machine_id TEXT NOT NULL, identity_name TEXT NOT NULL,
     source TEXT NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
   CREATE TABLE relay_agent_conflicts (mxid TEXT PRIMARY KEY, machines TEXT NOT NULL,
@@ -70,7 +72,8 @@ beforeEach(async () => {
   drizzleDb = drizzle(sqlite);
   sqlite.exec(`
     INSERT INTO users VALUES ('u-ann', 'ann');
-    INSERT INTO ssh_data VALUES (10, 10), (11, 10), (20, NULL), (30, 30), (40, 40);
+    INSERT INTO ssh_data (id, machine_id, name) VALUES (10, 10, 't1000'), (11, 10, 'my t1000'), (20, NULL, 'cara-box'),
+      (30, 30, 'ceo-box'), (40, 40, 'printer');
   `);
   switchedOff = new Set();
   await agent("@ace:s", "20");
@@ -222,5 +225,41 @@ describe("settling a flagged name", () => {
     sqlite.exec(`INSERT OR REPLACE INTO relay_agent_conflicts (mxid, machines) VALUES ('@twin:s', '["20","30"]')`);
     expect(await placeFlaggedAgent("@twin:s", "30")).toEqual({ ok: true });
     expect(await getAgentRecord("@twin:s")).toMatchObject({ machineId: "30", identityName: "twin-folder" });
+  });
+});
+
+describe("the machines the pickers offer", () => {
+  it("lists one entry per box that runs agents, named after its first entry, marking Takoyaki's own", async () => {
+    sqlite.exec(`
+      DELETE FROM ssh_data;
+      INSERT INTO ssh_data (id, machine_id, name, ip, port, runs_fleet_substrate) VALUES
+        (10, 10, 't1000', '100.99.149.8', 22, 1),
+        (11, 10, 'my t1000', '100.99.149.8', 22, 1),
+        (20, NULL, 'cara-box', '10.0.0.20', 2222, 1),
+        (40, 40, 'printer', '10.0.0.40', 22, 0);
+    `);
+    expect(await listAgentMachinesForAdmin((id) => id === 11)).toEqual([
+      { machineId: "20", name: "cara-box", address: "10.0.0.20:2222", local: false },
+      { machineId: "10", name: "t1000", address: "100.99.149.8", local: true },
+    ]);
+  });
+
+  it("an opening's machine that stopped running agents still shows its name, not a number", async () => {
+    await addOpening({ kind: "machine-machine", a: "20", b: "40" }, "u-ann");
+    const o = await relayOverview(deps);
+    expect(o.openings[0].ends[1]).toMatchObject({ type: "machine", machineId: "40", name: "printer", gone: false });
+  });
+});
+
+describe("openings change one at a time", () => {
+  it("two admins adding the same opening at once store it once", async () => {
+    const results = await Promise.all([
+      add({ kind: "all" }),
+      add({ kind: "all" }),
+      add({ kind: "machine-machine", a: "20", b: "30" }),
+      add({ kind: "machine-machine", a: "30", b: "20" }),
+    ]);
+    expect(results.filter((r) => r.ok)).toHaveLength(2);
+    expect(await listOpenings()).toHaveLength(2);
   });
 });

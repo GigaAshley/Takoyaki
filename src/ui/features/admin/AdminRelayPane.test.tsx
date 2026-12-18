@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { autoAnswerKitDialogs, __resetKitDialogsForTests } from "@/components/kit";
+import { getRelayOverview } from "@/api/relay-isolation-api";
 import type { NewRelayOpening, RelayOpening, RelayOverview, RelayStatus } from "@/api/relay-isolation-api";
 import { AdminRelayPane } from "./AdminRelayPane";
 
@@ -141,6 +142,8 @@ describe("AdminRelayPane", () => {
     expect(optionTexts("relay-add-first")).toContain("ace — cara-box");
     expect(optionTexts("relay-add-second")).toContain("ceo-box — 10.0.0.30");
     fireEvent.change(screen.getByTestId("relay-add-first"), { target: { value: "@ace:s" } });
+    // ace lives on cara-box, which it always reaches: not offered.
+    expect(optionTexts("relay-add-second")).not.toContain("cara-box — 10.0.0.20:2222");
     fireEvent.change(screen.getByTestId("relay-add-second"), { target: { value: "30" } });
     fireEvent.click(screen.getByTestId("relay-add-submit"));
     await waitFor(() => expect(server.added).toEqual([{ kind: "agent-machine", agent: "@ace:s", machine: "30" }]));
@@ -165,6 +168,9 @@ describe("AdminRelayPane", () => {
     fireEvent.change(screen.getByTestId("relay-add-second"), { target: { value: "30" } });
     fireEvent.click(screen.getByTestId("relay-add-submit"));
     await waitFor(() => expect(screen.getByTestId("relay-action-error").textContent).toMatch(/already there/));
+    // The choices stay, so the admin can change one and try again.
+    expect((screen.getByTestId("relay-add-first") as HTMLSelectElement).value).toBe("20");
+    expect((screen.getByTestId("relay-add-second") as HTMLSelectElement).value).toBe("30");
   });
 
   it("removing asks first, warning that rooms freeze; cancelling keeps it", async () => {
@@ -228,6 +234,34 @@ describe("AdminRelayPane", () => {
     const line = screen.getByTestId("relay-status").textContent ?? "";
     expect(line).toMatch(/^Not yet in effect/);
     expect(line).toMatch(/relay answered 502/);
+    expect(line).toMatch(/haven't reached the relay since/);
     expect(line).toContain(new Date(since).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }));
+  });
+
+  it("an older load answering late doesn't put back the list as it was before a later change", async () => {
+    const row = (id: number): RelayOpening => ({
+      id, kind: "machine-machine", ends: [machineEnd("20"), machineEnd("30")], gone: false, openedBy: "ann", openedAt: "2026-12-17 10:00:00",
+    });
+    server.state.openings = [row(7), row(8)];
+    await ready();
+    autoAnswerKitDialogs({ confirm: true });
+    // The load after the first removal is slow and comes back carrying the list from before.
+    let releaseStale: () => void = () => {};
+    const stale: RelayOverview = {
+      status: { inEffect: true, confirmedAt: 1, lastError: null, failingSince: null },
+      allMachines: null, openings: [row(7), row(8)], machines: MACHINES, agents: AGENTS, takoyakiMachine: MACHINES[0],
+    };
+    vi.mocked(getRelayOverview).mockImplementationOnce(
+      () => new Promise<RelayOverview>((resolve) => (releaseStale = () => resolve(stale))),
+    );
+    fireEvent.click(screen.getByTestId("relay-opening-remove-7"));
+    await waitFor(() => expect(server.removed).toEqual([7]));
+    fireEvent.click(screen.getByTestId("relay-opening-remove-8"));
+    await waitFor(() => expect(screen.getByText("No openings")).toBeTruthy());
+    releaseStale();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByText("No openings")).toBeTruthy();
+    expect(screen.queryByTestId("relay-opening-7")).toBeNull();
+    expect(screen.getByTestId("relay-status").textContent).toMatch(/^Not yet in effect/);
   });
 });
