@@ -6,22 +6,41 @@
  * and a turn whose final answer it is must not light the unread mark either,
  * even if the turn also left a visible note along the way.
  *
- * The turn's final answer is the newest agent message in the transcript tail
- * written no later than the finish (the Stop-file mtime; the transcript's
- * timestamps come from the same machine's clock). Only messages that carry
- * text or a tool call count: thinking-only entries, the harness's synthetic
- * turns and sub-agent (sidechain) entries are passed over. A message written
- * after the finish belongs to the next turn and is ignored, so a tail fetched
- * a moment after a new turn began still judges the turn that finished.
+ * The transcript tail is split into turns at each prompt start (a wake-up, a
+ * relay message or the user's own message). The turn that finished is the
+ * last one that began at or before the finish (the Stop-file mtime; the
+ * transcript's timestamps come from the same machine's clock), and its final
+ * answer is its newest agent message written by then. Only messages that
+ * carry text, an image or a tool call count: thinking-only entries,
+ * sub-agent (sidechain) entries and the harness's "No response requested."
+ * are passed over, while any other synthetic message (an API error) is a
+ * real, visible answer.
  *
- * Fail-open: no matching message, an unreadable tail, or anything else that
- * isn't a clear NO_REPLY counts as a normal finish (the mark lights).
+ * When the finishing turn is quiet, earlier turns in the tail that finished
+ * after `sinceFinish` with a real answer are reported too, so a real reply
+ * the poll never saw on its own (it finished just before a quiet turn) still
+ * lights the mark.
  */
+import { isPromptStart } from "../claude-session/interrupt-cancel-tracker.js";
 import { extractText, isNoReplyText } from "../claude-session/session-file-parser.js";
 
-// The finish is a file mtime and the message stamp is written just before
-// it; allow for the two being taken a little apart.
+// The finish is a file mtime (whole seconds on the legacy poll path) and the
+// final answer is stamped just before it; allow for the two being apart.
 const FINISH_SLACK_MS = 2_000;
+
+export type QuietTurnVerdict =
+  /** The turn's final answer is a real one: record the finish. */
+  | { kind: "real" }
+  /** The turn's final answer is NO_REPLY. `earlierRealAt` is the newest real
+   *  answer of an earlier turn finished after `sinceFinish`, or null. */
+  | { kind: "quiet"; earlierRealAt: number | null }
+  /** The tail doesn't (yet) hold an answer for the finishing turn. */
+  | { kind: "undetermined" };
+
+interface Answer {
+  at: number;
+  quiet: boolean;
+}
 
 function countsAsAnswer(content: unknown): boolean {
   if (typeof content === "string") return content.trim() !== "";
@@ -29,14 +48,36 @@ function countsAsAnswer(content: unknown): boolean {
   return content.some((b) => {
     if (b === null || typeof b !== "object") return false;
     const block = b as Record<string, unknown>;
-    if (block.type === "tool_use") return true;
+    if (block.type === "tool_use" || block.type === "image") return true;
     return block.type === "text" && typeof block.text === "string" && block.text.trim() !== "";
   });
 }
 
-/** True when the newest agent answer at or before `finishedAt` is exactly NO_REPLY. */
-export function turnEndedQuiet(tailContents: string, finishedAt: number): boolean {
-  let last: unknown = undefined;
+function answerOf(rec: Record<string, unknown>): Answer | null {
+  if (rec.type !== "assistant" || rec.isSidechain === true) return null;
+  const msg = rec.message as Record<string, unknown> | undefined;
+  if (msg === undefined || msg === null || typeof msg !== "object") return null;
+  if (typeof rec.timestamp !== "string") return null;
+  const at = Date.parse(rec.timestamp);
+  if (!Number.isFinite(at)) return null;
+  if (!countsAsAnswer(msg.content)) return null;
+  const text = extractText(msg.content);
+  if (msg.model === "<synthetic>" && text.trim() === "No response requested.") return null;
+  return { at, quiet: isNoReplyText(text) };
+}
+
+/**
+ * Judge the turn that finished at `finishedAt`. `sinceFinish` is the newest
+ * finish already recorded (null when none), used to find earlier real turns.
+ */
+export function judgeFinishedTurn(
+  tailContents: string,
+  finishedAt: number,
+  sinceFinish: number | null,
+): QuietTurnVerdict {
+  // Each turn's final answer so far; index 0 is whatever precedes the first
+  // prompt start in the tail.
+  const turns: Array<Answer | null> = [null];
   for (const line of tailContents.split("\n")) {
     if (line.trim() === "") continue;
     let obj: unknown;
@@ -47,15 +88,31 @@ export function turnEndedQuiet(tailContents: string, finishedAt: number): boolea
     }
     if (obj === null || typeof obj !== "object" || Array.isArray(obj)) continue;
     const rec = obj as Record<string, unknown>;
-    if (rec.type !== "assistant" || rec.isSidechain === true) continue;
-    const msg = rec.message as Record<string, unknown> | undefined;
-    if (msg === undefined || msg === null || typeof msg !== "object") continue;
-    if (msg.model === "<synthetic>") continue;
-    if (typeof rec.timestamp !== "string") continue;
-    const at = Date.parse(rec.timestamp);
-    if (!Number.isFinite(at) || at > finishedAt + FINISH_SLACK_MS) continue;
-    if (!countsAsAnswer(msg.content)) continue;
-    last = msg.content;
+    if (isPromptStart(rec)) {
+      const at = typeof rec.timestamp === "string" ? Date.parse(rec.timestamp) : NaN;
+      // A prompt after the finish starts the next turn; nothing past it matters.
+      if (Number.isFinite(at) && at > finishedAt) break;
+      turns.push(null);
+      continue;
+    }
+    const answer = answerOf(rec);
+    if (answer === null || answer.at > finishedAt + FINISH_SLACK_MS) continue;
+    turns[turns.length - 1] = answer;
   }
-  return last !== undefined && isNoReplyText(extractText(last));
+
+  const final = turns[turns.length - 1];
+  if (final === null) return { kind: "undetermined" };
+  if (!final.quiet) return { kind: "real" };
+
+  let earlierRealAt: number | null = null;
+  for (let i = turns.length - 2; i >= 0; i--) {
+    const t = turns[i];
+    if (t === null) continue;
+    if (sinceFinish !== null && t.at <= sinceFinish) break;
+    if (!t.quiet) {
+      earlierRealAt = t.at;
+      break;
+    }
+  }
+  return { kind: "quiet", earlierRealAt };
 }

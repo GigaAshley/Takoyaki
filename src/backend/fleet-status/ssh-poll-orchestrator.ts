@@ -83,7 +83,7 @@ import { resolveSweepTails, sweepCommand } from "./sweep-tail-store.js";
 // (D-08); only the in-file `derivedLastMessageAt` derivation retires from it.
 import { getIdentityLastSend } from "./identity-send-log-store.js";
 import { getTurnFinishStore, type TurnFinishStore } from "../attention/turn-finish-store.js";
-import { turnEndedQuiet } from "../attention/quiet-turn-scan.js";
+import { judgeFinishedTurn } from "../attention/quiet-turn-scan.js";
 import { getReadStateStore, type ReadStateStore } from "../attention/read-state-store.js";
 import { scanTailForLatestUserReply } from "../attention/user-reply-scan.js";
 import {
@@ -1419,36 +1419,57 @@ export function createSshPollOrchestrator(
   // the end, so its length and last bytes tell whether anything changed.
   const replyScanMemo = new Map<string, { sig: string; replyAt: number | null }>();
 
-  // `${hostId}::${identity}` → the last finish judged for NO_REPLY, so each
-  // finished turn's tail is scanned once rather than every tick.
-  const quietFinishMemo = new Map<string, { finishedAt: number; quiet: boolean }>();
+  // `${hostId}::${identity}` → the newest finish judged for NO_REPLY: what to
+  // record for it once settled, and when this server first saw it.
+  const finishJudgeMemo = new Map<
+    string,
+    { finishedAt: number; firstSeenAt: number; settled: boolean; record: number | null }
+  >();
+  // How long a finish whose answer isn't readable yet waits before it is
+  // recorded anyway (fail-open: the mark lights).
+  const QUIET_JUDGE_WAIT_MS = 30_000;
 
-  // A turn whose final answer is NO_REPLY finished quietly: it never becomes
-  // the stored finished turn, so it can't light the unread mark. Only a finish
-  // newer than the stored one is judged (record() ignores the rest anyway).
-  const isQuietFinish = (
+  // Which finish to record for a newly seen Stop, given NO_REPLY: the finish
+  // itself after a real answer; nothing after a quiet one (or the end of an
+  // earlier real turn the poll never saw on its own); nothing yet while the
+  // tail can't tell, until the wait runs out. Each finish is judged until
+  // settled, then remembered.
+  const finishToRecord = (
     hostId: string,
     identityName: string,
     finishedAt: number,
     jsonlTail: string | null,
-  ): boolean => {
+  ): number | null => {
     const stored = turnFinishStore.get(hostId, identityName);
-    if (stored !== null && finishedAt <= stored) return false;
-    if (jsonlTail === null) return false;
+    if (stored !== null && finishedAt <= stored) return null;
     const key = `${hostId}::${identityName}`;
-    const memo = quietFinishMemo.get(key);
-    if (memo !== undefined && memo.finishedAt === finishedAt) return memo.quiet;
-    const quiet = turnEndedQuiet(jsonlTail, finishedAt);
-    quietFinishMemo.set(key, { finishedAt, quiet });
-    if (quiet) {
+    let memo = finishJudgeMemo.get(key);
+    if (memo === undefined || memo.finishedAt !== finishedAt) {
+      memo = { finishedAt, firstSeenAt: deps.now(), settled: false, record: null };
+      finishJudgeMemo.set(key, memo);
+    }
+    if (memo.settled) return memo.record;
+    const verdict = jsonlTail === null ? null : judgeFinishedTurn(jsonlTail, finishedAt, stored);
+    if (verdict === null || verdict.kind === "undetermined") {
+      if (deps.now() - memo.firstSeenAt < QUIET_JUDGE_WAIT_MS) return null;
+      memo.settled = true;
+      memo.record = finishedAt;
+      return finishedAt;
+    }
+    memo.settled = true;
+    if (verdict.kind === "real") {
+      memo.record = finishedAt;
+    } else {
+      memo.record = verdict.earlierRealAt;
       systemLogger.info("attention quiet turn not marked unread", {
         operation: "attention_quiet_turn",
         fleetHostId: hostId,
         identityName,
         finishedAt,
+        earlierRealAt: verdict.earlierRealAt,
       });
     }
-    return quiet;
+    return memo.record;
   };
 
   // A user reply (typed in Skynet or relayed by an orchestrator) newer than
@@ -3400,11 +3421,15 @@ export function createSshPollOrchestrator(
     // Sidebar unread marks: the Stop-file mtime is this identity's finished-
     // turn time. Record it durably (monotonic) so it outlives this session,
     // then publish the stored value. Omitted from the frame when unknown.
-    // A turn that ended in NO_REPLY is never recorded (isQuietFinish).
+    // A turn that ended in NO_REPLY is never recorded (finishToRecord).
     let lastFinishAt: number | null = null;
     if (tmuxSession !== null) {
-      if (derivedLastStopAt !== null && !isQuietFinish(host.id, tmuxSession, derivedLastStopAt, fetched.jsonlTail)) {
-        turnFinishStore.record(host.id, tmuxSession, derivedLastStopAt);
+      const toRecord =
+        derivedLastStopAt === null
+          ? null
+          : finishToRecord(host.id, tmuxSession, derivedLastStopAt, fetched.jsonlTail);
+      if (toRecord !== null) {
+        turnFinishStore.record(host.id, tmuxSession, toRecord);
       }
       lastFinishAt = turnFinishStore.get(host.id, tmuxSession);
       if (lastFinishAt !== null && fetched.jsonlTail !== null) {

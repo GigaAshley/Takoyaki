@@ -5046,13 +5046,20 @@ describe("ssh-poll-orchestrator Phase 59 — lastStopAt + lastStatusChangeAt der
 
     const orchestrator = createSshPollOrchestrator(deps);
     await orchestrator.start();
+    const poll = deps.setIntervalFns.find((f) => f.ms === 2000);
+    // No transcript to tell a quiet turn from a real one: the finish waits,
+    // then is recorded anyway.
+    expect(turnFinishStore.record).not.toHaveBeenCalled();
+    clock.now += 30_000;
+    await poll?.fn();
     expect(turnFinishStore.record).toHaveBeenCalledWith("host-1", "tina", 1730000000000);
     expect(deps.registry.publishedStates.at(-1)?.state.lastFinishAt).toBe(1730000000000);
 
     // A later Stop advances it.
     channel.setResponse(PER_SESSION_STOP_PATTERN, "1730000100\n");
     clock.now += 2000;
-    const poll = deps.setIntervalFns.find((f) => f.ms === 2000);
+    await poll?.fn();
+    clock.now += 30_000;
     await poll?.fn();
     expect(deps.registry.publishedStates.at(-1)?.state.lastFinishAt).toBe(1730000100000);
     orchestrator.stop();
@@ -5120,19 +5127,58 @@ describe("ssh-poll-orchestrator Phase 59 — lastStopAt + lastStatusChangeAt der
       expect(deps.registry.publishedStates.at(-1)?.state.lastFinishAt).toBe(1730000100000);
       orchestrator.stop();
     });
+
+    it("a real turn the poll never saw on its own, just before a quiet one, is still recorded", async () => {
+      const userLine = (content: string, ts: number) =>
+        JSON.stringify({ type: "user", message: { role: "user", content }, timestamp: new Date(ts).toISOString() });
+      const t = [
+        userLine("how's the deploy?", 1729999990000),
+        agentLine("Deploy finished.", 1729999992000),
+        userLine("<task-notification>\n<summary>wake</summary>\n</task-notification>", 1729999995000),
+        agentLine("NO_REPLY", 1729999999500),
+      ].join("\n") + "\n";
+      const { deps, turnFinishStore } = setup(t);
+      const orchestrator = createSshPollOrchestrator(deps);
+      await orchestrator.start();
+      expect(turnFinishStore.record).toHaveBeenCalledWith("host-1", "tina", 1729999992000);
+      expect(turnFinishStore.record).toHaveBeenCalledTimes(1);
+      orchestrator.stop();
+    });
+
+    it("a finish whose answer isn't in the tail yet waits for it instead of guessing", async () => {
+      const { channel, deps, turnFinishStore, clock } = setup("");
+      const orchestrator = createSshPollOrchestrator(deps);
+      await orchestrator.start();
+      expect(turnFinishStore.record).not.toHaveBeenCalled();
+      channel.setResponse("discovered.jsonl", agentLine("NO_REPLY", 1729999999500) + "\n");
+      clock.now += 2000;
+      await deps.setIntervalFns.find((f) => f.ms === 2000)?.fn();
+      clock.now += 60_000;
+      await deps.setIntervalFns.find((f) => f.ms === 2000)?.fn();
+      expect(turnFinishStore.record).not.toHaveBeenCalled();
+      orchestrator.stop();
+    });
   });
 
   describe("a user reply marks the finished turn seen", () => {
     const JSONL = "~/.claude/projects/-home-ubuntu-skynet-tina/discovered.jsonl";
     const userLine = (content: string, ts: number) =>
       JSON.stringify({ type: "user", message: { role: "user", content }, timestamp: new Date(ts).toISOString() });
+    // The finished turn's own answer, so the finish is recorded at once.
+    const answerLine =
+      JSON.stringify({
+        type: "assistant",
+        message: { role: "assistant", content: [{ type: "text", text: "Done." }] },
+        timestamp: new Date(1729999999000).toISOString(),
+      }) + "\n";
 
-    function setup(tail: string) {
+    // `before` precedes the finished turn's answer, `after` follows it.
+    function setup(before: string, after = "") {
       const channel = new MockSshChannel();
       wirePhase59Base(channel);
       channel.setResponse(PER_SESSION_STOP_PATTERN, "1730000000\n"); // finished at 1730000000000
       channel.setResponse(HISTORY_SCRIPT_MARKER, historyStdout("tina", JSONL));
-      channel.setResponse("discovered.jsonl", tail);
+      channel.setResponse("discovered.jsonl", before + answerLine + after);
       const readStateStore = {
         markSeenForAllUsers: vi.fn((): string[] => ["u1"]),
       } as unknown as ReadStateStore & { markSeenForAllUsers: ReturnType<typeof vi.fn> };
@@ -5150,7 +5196,7 @@ describe("ssh-poll-orchestrator Phase 59 — lastStopAt + lastStatusChangeAt der
     }
 
     it("a reply after the last finished turn marks it seen once and tells the user's tabs", async () => {
-      const { deps, readStateStore } = setup(userLine("go ahead", 1730000005000) + "\n");
+      const { deps, readStateStore } = setup("", userLine("go ahead", 1730000005000) + "\n");
       const orchestrator = createSshPollOrchestrator(deps);
       await orchestrator.start();
       expect(readStateStore.markSeenForAllUsers).toHaveBeenCalledWith("host-1", "tina", 1730000000000);
@@ -5170,7 +5216,8 @@ describe("ssh-poll-orchestrator Phase 59 — lastStopAt + lastStatusChangeAt der
       const ambient =
         "<task-notification>\n<summary>Ambient watcher event (tina) — delivered by agent-supervisor</summary>\n</task-notification>";
       const { deps, readStateStore } = setup(
-        [userLine("earlier answer", 1729999990000), userLine(ambient, 1730000005000)].join("\n") + "\n",
+        userLine("earlier answer", 1729999990000) + "\n",
+        userLine(ambient, 1730000005000) + "\n",
       );
       const orchestrator = createSshPollOrchestrator(deps);
       await orchestrator.start();
@@ -5186,7 +5233,7 @@ describe("ssh-poll-orchestrator Phase 59 — lastStopAt + lastStatusChangeAt der
       await orchestrator.start();
       await deps.setIntervalFns.find((f) => f.ms === 2000)?.fn();
       expect(readStateStore.markSeenForAllUsers).not.toHaveBeenCalled();
-      channel.setResponse("discovered.jsonl", before + userLine("go ahead", 1730000005000) + "\n");
+      channel.setResponse("discovered.jsonl", before + answerLine + userLine("go ahead", 1730000005000) + "\n");
       await deps.setIntervalFns.find((f) => f.ms === 2000)?.fn();
       expect(readStateStore.markSeenForAllUsers).toHaveBeenCalledWith("host-1", "tina", 1730000000000);
       orchestrator.stop();

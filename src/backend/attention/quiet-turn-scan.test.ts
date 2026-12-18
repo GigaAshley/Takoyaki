@@ -1,68 +1,80 @@
 import { describe, expect, it } from "vitest";
-import { turnEndedQuiet } from "./quiet-turn-scan.js";
+import { judgeFinishedTurn } from "./quiet-turn-scan.js";
 
 const at = (iso: string) => Date.parse(iso);
+const ts = (s: number) => new Date(at("2026-12-18T00:00:00.000Z") + s * 1000).toISOString();
 
-function agent(ts: string, content: unknown, extra: Record<string, unknown> = {}): string {
-  return JSON.stringify({ type: "assistant", timestamp: ts, message: { role: "assistant", content }, ...extra });
+function agent(s: number, content: unknown, extra: Record<string, unknown> = {}): string {
+  return JSON.stringify({ type: "assistant", timestamp: ts(s), message: { role: "assistant", content }, ...extra });
 }
-function user(ts: string, content: string): string {
-  return JSON.stringify({ type: "user", timestamp: ts, message: { content } });
+function prompt(s: number, content = "<task-notification>…</task-notification>"): string {
+  return JSON.stringify({ type: "user", timestamp: ts(s), message: { role: "user", content } });
 }
 const text = (t: string) => [{ type: "text", text: t }];
+const tool = [{ type: "tool_use", id: "t1", name: "Bash", input: {} }];
 const tail = (...lines: string[]) => lines.join("\n") + "\n";
+const finish = at(ts(10));
 
-describe("turnEndedQuiet", () => {
-  const finish = at("2026-12-18T00:00:10.000Z");
-
+describe("judgeFinishedTurn", () => {
   it("a turn whose final answer is NO_REPLY is quiet", () => {
-    const t = tail(user("2026-12-18T00:00:01.000Z", "<task-notification>…</task-notification>"),
-      agent("2026-12-18T00:00:09.500Z", text("NO_REPLY")));
-    expect(turnEndedQuiet(t, finish)).toBe(true);
+    expect(judgeFinishedTurn(tail(prompt(1), agent(9.5, text("NO_REPLY"))), finish, null)).toEqual({
+      kind: "quiet",
+      earlierRealAt: null,
+    });
   });
 
   it("a visible note earlier in the turn doesn't stop it being quiet", () => {
-    const t = tail(agent("2026-12-18T00:00:02.000Z", text("Checking the logs now.")),
-      agent("2026-12-18T00:00:03.000Z", [{ type: "tool_use", id: "t1", name: "Bash", input: {} }]),
-      agent("2026-12-18T00:00:09.000Z", text("NO_REPLY")));
-    expect(turnEndedQuiet(t, finish)).toBe(true);
+    const t = tail(prompt(1), agent(2, text("Checking the logs now.")), agent(3, tool),
+      prompt(3.5, [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] as unknown as string),
+      agent(9, text("NO_REPLY")));
+    expect(judgeFinishedTurn(t, finish, null).kind).toBe("quiet");
   });
 
-  it("a real final answer is not quiet", () => {
-    const t = tail(agent("2026-12-18T00:00:05.000Z", text("NO_REPLY")),
-      agent("2026-12-18T00:00:09.000Z", text("Deploy finished.")));
-    expect(turnEndedQuiet(t, finish)).toBe(false);
+  it("a real final answer is real", () => {
+    expect(judgeFinishedTurn(tail(prompt(1), agent(5, text("NO_REPLY")), agent(9, text("Deploy finished."))), finish, null))
+      .toEqual({ kind: "real" });
   });
 
-  it("a message mentioning NO_REPLY is not quiet", () => {
-    expect(turnEndedQuiet(tail(agent("2026-12-18T00:00:09.000Z", text("I'd say NO_REPLY here."))), finish)).toBe(false);
+  it("a message mentioning NO_REPLY is real", () => {
+    expect(judgeFinishedTurn(tail(prompt(1), agent(9, text("I'd say NO_REPLY here."))), finish, null).kind).toBe("real");
   });
 
-  it("a turn stopped on a tool call (waiting on permission) is not quiet", () => {
-    const t = tail(agent("2026-12-18T00:00:05.000Z", text("NO_REPLY")),
-      user("2026-12-18T00:00:06.000Z", "<task-notification>…</task-notification>"),
-      agent("2026-12-18T00:00:09.000Z", [{ type: "tool_use", id: "t2", name: "Bash", input: {} }]));
-    expect(turnEndedQuiet(t, finish)).toBe(false);
+  it("a turn stopped on a tool call (waiting on permission) is real", () => {
+    expect(judgeFinishedTurn(tail(prompt(1), agent(9, tool)), finish, null).kind).toBe("real");
   });
 
-  it("messages from the next turn, written after the finish, are ignored", () => {
-    const t = tail(agent("2026-12-18T00:00:09.000Z", text("NO_REPLY")),
-      user("2026-12-18T00:00:30.000Z", "hello"),
-      agent("2026-12-18T00:00:31.000Z", text("Hi!")));
-    expect(turnEndedQuiet(t, finish)).toBe(true);
+  it("an API error ending the turn is a real, visible answer", () => {
+    const err = agent(9, text("API Error: 529"), { message: { model: "<synthetic>", role: "assistant", content: text("API Error: 529") } });
+    expect(judgeFinishedTurn(tail(prompt(1), agent(2, text("NO_REPLY")), prompt(5, "are you there?"), err), finish, null).kind)
+      .toBe("real");
   });
 
-  it("thinking-only, synthetic and sub-agent entries are passed over", () => {
-    const t = tail(agent("2026-12-18T00:00:08.000Z", text("NO_REPLY")),
-      agent("2026-12-18T00:00:08.500Z", [{ type: "thinking", thinking: "hm" }]),
-      agent("2026-12-18T00:00:09.000Z", text("sub-agent report"), { isSidechain: true }),
-      JSON.stringify({ type: "assistant", timestamp: "2026-12-18T00:00:09.500Z",
+  it("a previous turn's NO_REPLY never stands in for a turn with no answer yet", () => {
+    const t = tail(prompt(1), agent(2, text("NO_REPLY")), prompt(5, "are you there?"), agent(6, [{ type: "thinking", thinking: "hm" }]));
+    expect(judgeFinishedTurn(t, finish, null)).toEqual({ kind: "undetermined" });
+  });
+
+  it("the next turn, begun after the finish, is ignored even within the slack", () => {
+    const t = tail(prompt(1), agent(9.8, text("Deploy finished.")), prompt(10.2), agent(10.9, text("NO_REPLY")));
+    expect(judgeFinishedTurn(t, finish, null).kind).toBe("real");
+  });
+
+  it("a real turn finished after the stored finish, just before a quiet one, is reported", () => {
+    const t = tail(prompt(1), agent(3, text("Here's the report.")), prompt(5), agent(9, text("NO_REPLY")));
+    expect(judgeFinishedTurn(t, finish, null)).toEqual({ kind: "quiet", earlierRealAt: at(ts(3)) });
+    expect(judgeFinishedTurn(t, finish, at(ts(4)))).toEqual({ kind: "quiet", earlierRealAt: null });
+  });
+
+  it("sub-agent entries and the harness's 'No response requested.' are passed over", () => {
+    const t = tail(prompt(1), agent(8, text("NO_REPLY")),
+      agent(8.5, text("sub-agent report"), { isSidechain: true }),
+      JSON.stringify({ type: "assistant", timestamp: ts(9.5),
         message: { model: "<synthetic>", role: "assistant", content: text("No response requested.") } }));
-    expect(turnEndedQuiet(t, finish)).toBe(true);
+    expect(judgeFinishedTurn(t, finish, null).kind).toBe("quiet");
   });
 
-  it("an empty or unreadable tail is not quiet", () => {
-    expect(turnEndedQuiet("", finish)).toBe(false);
-    expect(turnEndedQuiet("{not json\n", finish)).toBe(false);
+  it("an empty or unreadable tail is undetermined", () => {
+    expect(judgeFinishedTurn("", finish, null).kind).toBe("undetermined");
+    expect(judgeFinishedTurn("{not json\n", finish, null).kind).toBe("undetermined");
   });
 });
