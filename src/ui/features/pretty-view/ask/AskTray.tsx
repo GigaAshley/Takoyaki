@@ -5,10 +5,10 @@
 // them, with any typed words as the note (shape-ask-tray-refinements). Look:
 // ask.css.
 import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronUp, FileText, MessageCircleQuestion } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronUp, Eye, EyeOff, FileText, KeyRound, MessageCircleQuestion } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fileNameOfPath } from "../file-url";
-import { faceUrl, initialDraft, isAnswered, isUntouchedDefault, numberProblem, splitLeft, type Draft } from "./tray-helpers";
+import { faceUrl, initialDraft, isAnswered, isUntouchedDefault, numberProblem, secretSummary, splitLeft, type Draft } from "./tray-helpers";
 import { formatSlotTime, type AskOption, type AskQuestion } from "./ask-format";
 import { formatMoney } from "./answer-format";
 import type { OpenAsk } from "./open-ask";
@@ -173,7 +173,8 @@ function QuestionBody(props: BodyProps) {
   return (
     <>
       {body}
-      {multi && (
+      {/* A secret has no Something else: typed there it would go into the chat. */}
+      {multi && q.kind !== "secret" && (
         <div className="pv-ask-other">
           {otherOpen ? (
             <AskFieldMic
@@ -418,7 +419,75 @@ function KindBody({ q, draft, hostName, onOpenFile, onPickOne, onDraft, onEnter,
     }
     case "split":
       return <SplitField q={q} draft={draft} onDraft={onDraft} />;
+    case "secret":
+      return <SecretField q={q} draft={draft} onDraft={onDraft} onEnter={onEnter} disabled={disabled} />;
   }
+}
+
+/**
+ * shape-tray-secrets: masked, multi-line, no dictation. Shift+Enter (or a
+ * paste) keeps line breaks; Enter sends. Hidden, the field shows only how
+ * much is there. Once written onto the machine it shows that instead, with
+ * Replace to type a new one.
+ */
+function SecretField({ q, draft, onDraft, onEnter, disabled }: { q: AskQuestion; draft: Draft; onDraft: (d: Draft) => void; onEnter: () => void; disabled?: boolean }) {
+  const [shown, setShown] = useState(false);
+  const text = draft?.kind === "secret" ? draft.text : "";
+  const delivered = draft?.kind === "secret-delivered";
+  const hint = <span className="pv-ask-secret-hint">Kept out of the chat — the agent gets a file, not the text.</span>;
+  if (delivered) {
+    return (
+      <div className="pv-ask-secret">
+        <div className="pv-ask-secret-done" data-testid="ask-secret-delivered">
+          <KeyRound aria-hidden="true" />
+          <span>On the agent&apos;s machine — goes with your next Send</span>
+          <button type="button" className="pv-ask-link" onClick={() => onDraft(null)} disabled={disabled}>Replace</button>
+        </div>
+        {hint}
+      </div>
+    );
+  }
+  return (
+    <div className="pv-ask-secret">
+      <div className="pv-ask-secret-box" data-hidden={shown ? undefined : "true"}>
+        <textarea
+          className="pv-ask-input pv-ask-secret-input"
+          aria-label={q.question}
+          placeholder={q.placeholder ?? "Paste or type the secret"}
+          value={text}
+          rows={shown && text.includes("\n") ? 5 : 1}
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-testid="ask-secret-input"
+          disabled={disabled}
+          onChange={(e) => onDraft(e.target.value === "" ? null : { kind: "secret", text: e.target.value })}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              onEnter();
+            }
+          }}
+        />
+        {!shown && text !== "" && (
+          <span className="pv-ask-secret-mask" aria-hidden="true" data-testid="ask-secret-summary">{secretSummary(text)} hidden</span>
+        )}
+        <button
+          type="button"
+          className="pv-ask-secret-eye"
+          aria-label={shown ? "Hide the secret" : "Show the secret"}
+          aria-pressed={shown}
+          onClick={() => setShown((v) => !v)}
+        >
+          {shown ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+        </button>
+      </div>
+      {hint}
+    </div>
+  );
 }
 
 function NumberField({ q, draft, onDraft, onEnter }: { q: AskQuestion; draft: Draft; onDraft: (d: Draft) => void; onEnter: () => void }) {

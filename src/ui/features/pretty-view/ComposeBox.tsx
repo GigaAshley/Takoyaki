@@ -8,6 +8,7 @@ import {
   putComposeDraft,
 } from "@/api/compose-drafts-api";
 import { flushAskPicksKeepalive, getAskPicks, putAskPicks } from "@/api/ask-picks-api";
+import { deliverAskSecret } from "@/api/ask-secrets-api";
 import { stampIdentitySendLog } from "@/api/identity-send-log-api";
 import { seedSessionLastMessageAt } from "@/state/session-working-store";
 import type { StagedAttachmentLike } from "./AttachmentChipStrip";
@@ -31,7 +32,7 @@ import { MicPill } from "./MicPill";
 import { appendVoiceLabel } from "./voice-label";
 import { AskTray } from "./ask/AskTray";
 import { isSkillCommand, parseAnswerMessage, trayWrapReply } from "./ask/answer-format";
-import { anyAnswered, answersToSend, initialDraft, type Draft } from "./ask/tray-helpers";
+import { anyAnswered, answersToSend, initialDraft, pendingSecrets, picksForSaving, type Draft } from "./ask/tray-helpers";
 import type { OpenAsk } from "./ask/open-ask";
 import { blockedCommandIn, COMMAND_REFUSED_MESSAGE, isBlockedSkillName } from "@/types/blocked-commands";
 import { markTextAreaSend, type TextAreaSendKind } from "./text-area-sends";
@@ -414,6 +415,10 @@ export interface ComposeBoxProps {
   // above the composer; a tray answer sends with the typed text as its note,
   // and a typed send while it is open tells the agent it was answered in words.
   openAsk?: OpenAsk | null;
+  // shape-tray-secrets: the agent's own name (its folder on the machine),
+  // where a secret answered in the tray is written. Null outside an agent's
+  // own conversation — a secret can't be given there.
+  agentKey?: string | null;
   // Target host name — the tray resolves picture / file options given as paths.
   hostName?: string;
   onOpenAskFile?: (url: string, filename: string) => void;
@@ -668,6 +673,7 @@ export function ComposeBox({
   voiceModeFeed,
   className,
   openAsk = null,
+  agentKey = null,
   hostName,
   onOpenAskFile,
   starter,
@@ -1467,7 +1473,8 @@ export function ComposeBox({
     if (!openAskKey) return;
     const next = { key: openAskKey, drafts };
     setTrayPicks(next);
-    savePicks(next);
+    // A typed secret stays in this tab only — never saved on the server.
+    savePicks({ key: openAskKey, drafts: picksForSaving(drafts) });
   };
   // Saved picks for this conversation come back when it opens.
   useEffect(() => {
@@ -1522,7 +1529,83 @@ export function ComposeBox({
     }
     return wrapped;
   };
-  const funnelSend: typeof funnel.send = (payload, opts) => funnel.send(trayWrap(payload), opts);
+  // shape-tray-secrets: a typed secret is written onto the agent's machine
+  // before anything is sent; the answer then names only where it landed. If
+  // any write fails nothing is sent, the line under the box says which, and
+  // the typed secret stays in the tray for another try.
+  const secretsBusyRef = useRef(false);
+  const [secretsBusy, setSecretsBusy] = useState(false);
+  const hasPendingSecrets = (): boolean => {
+    const open = openAskRef.current;
+    return !!open && pendingSecrets(open.ask.questions, trayDraftsRef.current).length > 0;
+  };
+  const deliverSecrets = async (): Promise<boolean> => {
+    const open = openAskRef.current;
+    if (!open) return true;
+    const key = `${open.eventId}:${open.ask.id}`;
+    const pending = pendingSecrets(open.ask.questions, trayDraftsRef.current);
+    if (pending.length === 0) return true;
+    if (!agentKey) {
+      setErrorMessage("A secret can only be given in an agent's own conversation — nothing was sent");
+      return false;
+    }
+    secretsBusyRef.current = true;
+    setSecretsBusy(true);
+    const drafts = trayDraftsRef.current.slice();
+    const commit = () => {
+      trayDraftsRef.current = drafts;
+      setTrayPicks({ key, drafts });
+      savePicks({ key, drafts: picksForSaving(drafts) }, true);
+    };
+    try {
+      for (const i of pending) {
+        const d = drafts[i];
+        if (d?.kind !== "secret") continue;
+        const q = open.ask.questions[i];
+        try {
+          const path = await deliverAskSecret({
+            hostId,
+            identityName: agentKey,
+            askId: open.ask.id,
+            questionIndex: i,
+            questionCount: open.ask.questions.length,
+            value: d.text,
+          });
+          drafts[i] = { kind: "secret-delivered", path };
+          console.info(`[ask] secret-delivered hostId=${hostId} tmuxSession=${tmuxSession ?? "null"} ask=${open.ask.id} question=${i + 1}`);
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : "the write failed";
+          console.warn(`[ask] secret-failed hostId=${hostId} tmuxSession=${tmuxSession ?? "null"} ask=${open.ask.id} question=${i + 1} reason=${reason}`);
+          commit();
+          const which = open.ask.questions.length > 1 ? ` for "${q.header}"` : "";
+          setErrorMessage(`Couldn't put the secret${which} on the agent's machine (${reason}) — nothing was sent`);
+          return false;
+        }
+      }
+      // A newer question took the tray while the secrets were written: its
+      // answer isn't this one, so nothing goes.
+      const now = openAskRef.current;
+      if (!now || `${now.eventId}:${now.ask.id}` !== key) return false;
+      commit();
+      return true;
+    } finally {
+      secretsBusyRef.current = false;
+      setSecretsBusy(false);
+    }
+  };
+  const funnelSend: typeof funnel.send = (payload, opts) => {
+    // Quick replies and voice mode come straight here. The secrets go first;
+    // if they can't, words that were sent come back to an empty box.
+    if (hasPendingSecrets()) {
+      if (secretsBusyRef.current) return false;
+      void deliverSecrets().then((ok) => {
+        if (ok) funnel.send(trayWrap(payload), opts);
+        else if (payload.trim()) setText((t) => (t === "" ? payload : t));
+      });
+      return true;
+    }
+    return funnel.send(trayWrap(payload), opts);
+  };
 
   // Patch #135: auto-grow the textarea with its CONTENTS (not just newlines).
   // The prior newline-count `rows` heuristic left long single-line messages
@@ -1675,6 +1758,18 @@ export function ComposeBox({
       console.info(`[compose] start hostId=${hostId} bodyLen=${trimmed.length} attachmentCount=${stagedAttachments?.length ?? 0} trigger=${trigger}`);
       startedTextRef.current = overridePayload ?? text;
       starter.onStart(normalizeNewlinesForSend(trimmed));
+      return;
+    }
+
+    // shape-tray-secrets: secrets in the tray are written onto the machine
+    // first; this same send then runs again with them in place. The words
+    // and files stay in the box until it does.
+    if (hasPendingSecrets()) {
+      if (secretsBusyRef.current) return;
+      setErrorMessage(null);
+      void deliverSecrets().then((ok) => {
+        if (ok) handleSend(overridePayload, trigger, textArea);
+      });
       return;
     }
 
@@ -2134,7 +2229,7 @@ export function ComposeBox({
         hostName={hostName}
         onOpenFile={onOpenAskFile}
         voiceLogContext={{ hostId: hostId ?? undefined, sessionId: tmuxSession ?? undefined }}
-        disabled={reconnectingActive === true || canSend === false}
+        disabled={reconnectingActive === true || canSend === false || secretsBusy}
       />
     )}
     <div

@@ -170,6 +170,7 @@ import {
 } from "./routes/pretty-view-fetch-host-file.js";
 import messageQueueRoutes from "./routes/message-queue.js";
 import composeDraftsRoutes from "./routes/compose-drafts.js";
+import askSecretsRoutes from "./routes/ask-secrets.js";
 // Phase 85 (D-01, D-05, D-10): send-log POST /stamp — auth-gated backend
 // authority for middle-zone recency signal (called by frontend compose-send
 // funnel on every send-attempt, fire-and-forget). Router owns its own
@@ -2218,6 +2219,7 @@ app.use("/apps-archive", appsArchiveListRoutes);
 app.use("/apps", appsRoutes);
 app.use("/message-queue", messageQueueRoutes);
 app.use("/compose-drafts", composeDraftsRoutes);
+app.use("/ask-secrets", askSecretsRoutes);
 app.use("/identity-send-log", identitySendLogRoutes);
 app.use("/attention", attentionRoutes);
 app.use("/sessions", sessionsRoutes);

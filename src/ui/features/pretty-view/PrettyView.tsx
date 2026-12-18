@@ -5620,6 +5620,7 @@ export function PrettyView({
             // useComposeSend); the "room" sentinel keeps relay sends
             // non-empty-gated the same way an identity displayName does.
             identityName={source.kind === "relay" ? "room" : pvIdentity?.displayName}
+            agentKey={source.kind !== "relay" && pvIdentity && !archived ? pvIdentityKey : null}
             onGoodToGo={jumpToBottom}
             restoreRequest={restoreRequest}
             onRestoreApplied={handleRestoreApplied}

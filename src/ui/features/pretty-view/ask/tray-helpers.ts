@@ -40,7 +40,10 @@ export function isAnswered(q: AskQuestion, d: Draft): boolean {
   switch (d.kind) {
     case "other":
     case "text":
+    case "secret":
       return d.text.trim().length > 0;
+    case "secret-delivered":
+      return true;
     case "options":
       return d.picked.length > 0;
     case "order":
@@ -70,12 +73,38 @@ export function anyAnswered(questions: readonly AskQuestion[], drafts: readonly 
   return questions.some((q, i) => isAnswered(q, drafts[i] ?? null));
 }
 
-/** What the next send carries: each answered question's answer, null for the rest. */
+/**
+ * What the next send carries: each answered question's answer, null for the
+ * rest. A secret not yet written onto the machine is never carried — the
+ * compose box delivers secrets before it sends (pendingSecrets).
+ */
 export function answersToSend(questions: readonly AskQuestion[], drafts: readonly Draft[]): Array<QuestionAnswer | null> {
   return questions.map((q, i) => {
     const d = drafts[i] ?? null;
+    if (d?.kind === "secret") return null;
     return d && isAnswered(q, d) ? d : null;
   });
+}
+
+/** The questions holding a typed secret that still has to be written onto the machine. */
+export function pendingSecrets(questions: readonly AskQuestion[], drafts: readonly Draft[]): number[] {
+  return questions.filter((q, i) => {
+    const d = drafts[i] ?? null;
+    return d?.kind === "secret" && isAnswered(q, d);
+  }).map((q) => q.index);
+}
+
+/** Picks as they may be saved on the server: a typed secret never is. */
+export function picksForSaving(drafts: readonly Draft[]): Draft[] {
+  return drafts.map((d) => (d?.kind === "secret" ? null : d));
+}
+
+/** "4 lines · 1.7 KB" — what a hidden secret field shows instead of the text. */
+export function secretSummary(text: string): string {
+  const bytes = new TextEncoder().encode(text).byteLength;
+  const lines = text === "" ? 0 : text.split("\n").length;
+  const size = bytes < 1024 ? `${bytes} ${bytes === 1 ? "byte" : "bytes"}` : `${(bytes / 1024).toFixed(1)} KB`;
+  return lines > 1 ? `${lines} lines · ${size}` : size;
 }
 
 /** Why a typed number won't count yet, or null when it's fine (or empty). */

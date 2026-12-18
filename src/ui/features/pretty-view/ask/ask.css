@@ -242,3 +242,28 @@ select.pv-ask-input { appearance: auto; }
 .pv-answer-chip[data-unanswered] { opacity: 0.55; font-style: italic; font-weight: 500; background: transparent; border: 1px dashed currentColor; }
 .pv-answer-chip-n { font-size: 11.5px; color: var(--k-t2); font-variant-numeric: tabular-nums; }
 .pv-answer-note { white-space: pre-wrap; }
+
+/* A secret (shape-tray-secrets): masked until the eye shows it. Hidden, the
+   text is drawn invisible and a summary sits over it. */
+.pv-ask-secret { display: flex; flex-direction: column; gap: 6px; }
+.pv-ask-secret-box { position: relative; }
+.pv-ask-secret-input { display: block; resize: none; padding-right: 42px; line-height: 1.45; font-family: var(--font-mono, ui-monospace, monospace); font-size: 13.5px; }
+.pv-ask-secret-box[data-hidden] .pv-ask-secret-input { color: transparent; caret-color: var(--k-t1); -webkit-text-security: disc; overflow: hidden; white-space: nowrap; }
+.pv-ask-secret-box[data-hidden] .pv-ask-secret-input::selection { color: transparent; background: transparent; }
+.pv-ask-secret-mask {
+  position: absolute; left: 12px; top: 50%; transform: translateY(-50%); pointer-events: none;
+  font-size: 13px; color: var(--k-t2); font-style: italic;
+}
+.pv-ask-secret-eye {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; border-radius: 999px; padding: 0;
+  border: 0; background: transparent; color: var(--k-t2);
+}
+.pv-ask-secret-box:not([data-hidden]) .pv-ask-secret-eye { top: 6px; transform: none; }
+.pv-ask-secret-eye:hover { color: var(--k-t1); }
+.pv-ask-secret-eye svg { width: 16px; height: 16px; }
+.pv-ask-secret-hint { font-size: 12px; color: var(--k-t3); }
+.pv-ask-secret-done { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--k-t1); }
+.pv-ask-secret-done svg { width: 16px; height: 16px; color: #7fd49a; flex-shrink: 0; }
+.pv-ask-secret-done span { flex: 1; min-width: 0; }

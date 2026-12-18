@@ -37,6 +37,8 @@ export function mountTray(body: string, extra: Partial<AskTrayProps> = {}) {
     onSubmit,
     /** What the next send would carry, one per question (null = unanswered). */
     answers: () => answersToSend(ask.questions, current),
+    /** The picks as held, before any send filtering. */
+    drafts: () => current,
     /** Something is picked, so Send would carry it. */
     sendable: () => anyAnswered(ask.questions, current),
     setDisabled: (disabled: boolean) => view.rerender(<Harness disabled={disabled} />),

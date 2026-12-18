@@ -17,11 +17,12 @@ export type AskKind =
   | "date"
   | "dropdown"
   | "slider"
-  | "split";
+  | "split"
+  | "secret";
 
 export const ASK_KINDS: readonly AskKind[] = [
   "pick-one", "pick-several", "order", "decide",
-  "text", "long-text", "number", "money", "date", "dropdown", "slider", "split",
+  "text", "long-text", "number", "money", "date", "dropdown", "slider", "split", "secret",
 ];
 
 export type AskLayout = "list" | "grid" | "week";
@@ -85,6 +86,7 @@ const KIND_ALIASES: Record<string, AskKind> = {
   select: "dropdown",
   range: "slider",
   "must-sum": "split", allocate: "split",
+  password: "secret", credential: "secret", token: "secret", "api-key": "secret",
 };
 
 function normKind(raw: unknown): AskKind | null {
@@ -240,6 +242,10 @@ function parseQuestion(raw: unknown, index: number, multi: boolean): AskQuestion
   if (kind === "decide" && (choices.length < 2 || choices.length > 4)) throw new Error(`${where}: decide needs two to four choices`);
   if (layout === "week" && !options.every((o) => o.time)) throw new Error(`${where}: every option in a week layout needs a time`);
   if (layout === "week" && new Set(options.map((o) => o.time)).size !== options.length) throw new Error(`${where}: two options share a time`);
+
+  // A secret is typed, never picked: nothing to choose from, no default to show.
+  if (kind === "secret" && options.length > 0) throw new Error(`${where}: a secret question has no options`);
+  if (kind === "secret" && q.default !== undefined) throw new Error(`${where}: a secret question has no default`);
 
   const total = num(q.total);
   if (kind === "split" && total === undefined) throw new Error(`${where}: split needs a total`);

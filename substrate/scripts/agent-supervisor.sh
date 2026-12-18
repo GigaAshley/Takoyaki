@@ -1669,7 +1669,30 @@ retire_identity() {
   # run without the change lock. Only the folder move (step 4b) takes it, briefly. No lock: the
   # claim stays and the next pass retries.
   _retire_identity_prepare "$name" "$iddir"
+
+  # STEP 4a⅔: delete the secrets the user gave this agent through the tray (shape-tray-secrets).
+  # They never go into the archive, so they can't come back on un-archive. A failure stops the
+  # retire here — claim kept, the next pass retries — rather than carry them along.
+  if ! delete_identity_secrets "$name" "$iddir"; then
+    RETIRE_ERROR="couldn't delete the secrets given to it"
+    return 1
+  fi
+
   with_change_lock _retire_identity_move "$name" "$iddir" "$archdir"
+}
+
+# delete_identity_secrets <name> <iddir> — remove <iddir>/secrets, where the app writes secrets
+# answered in the tray. Returns 1 only when the folder is still there afterwards.
+delete_identity_secrets() {
+  local name="$1" iddir="$2"
+  [ -e "$iddir/secrets" ] || return 0
+  rm -rf -- "${iddir:?}/secrets" 2>/dev/null
+  if [ -e "$iddir/secrets" ]; then
+    log "ERROR: '$name' retire step 4a⅔ (tray secrets) FAILED: $iddir/secrets could not be deleted — claim kept, next pass retries"
+    return 1
+  fi
+  log "'$name' retire step 4a⅔ (tray secrets) success: deleted"
+  return 0
 }
 
 # _retire_identity_prepare <name> <iddir> — retire_identity steps 4a¼–4a½, before the folder move

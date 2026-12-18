@@ -17,7 +17,18 @@ export type QuestionAnswer =
   | { kind: "text"; text: string }
   | { kind: "number"; value: number }
   | { kind: "date"; value: string } // YYYY-MM-DD
-  | { kind: "split"; parts: Array<{ item: AskOption; amount: number }> };
+  | { kind: "split"; parts: Array<{ item: AskOption; amount: number }> }
+  // A secret as typed: lives only in the open tab, never saved or sent.
+  | { kind: "secret"; text: string }
+  // A secret already written onto the agent's machine: only where it is.
+  | { kind: "secret-delivered"; path: string };
+
+/** What the answer says for a secret — the user's bubble shows it too. */
+export const SECRET_ANSWER = "Secret provided — kept out of the chat";
+/** Told to the agent with every secret it gets. */
+export const SECRET_HANDLING =
+  "The secret is in this file, not in this conversation. Use it without printing or reading it out: anything you print lands in the conversation. " +
+  "When you're done, move it to where it belongs or delete the file. If you'll need it again, you can keep using the file.";
 
 export const TRAY_NOTICE_PREFIX = "[tray] ";
 
@@ -161,6 +172,15 @@ function answerEntry(q: AskQuestion, a: QuestionAnswer): Record<string, unknown>
       if (!sameAll(a.parts.map((p) => p.item))) e.value = machine;
       break;
     }
+    case "secret":
+      // The typed value never goes into a message: it must be written onto
+      // the machine first (secret-delivered) or not sent at all.
+      throw new Error("a secret must be delivered before it is answered");
+    case "secret-delivered":
+      e.answer = SECRET_ANSWER;
+      e.file = a.path;
+      e.handling = SECRET_HANDLING;
+      break;
   }
   return e;
 }
