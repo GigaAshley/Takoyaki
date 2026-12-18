@@ -104,9 +104,12 @@ export function VoicePicker({
 
   useEffect(() => {
     if (!focusCurrentRef.current) return;
+    // A host that disables the list while it saves: a disabled button can't
+    // take focus, so wait until the save is through.
+    if (disabled) return;
     focusCurrentRef.current = false;
     (currentPlayRef.current ?? currentRowRef.current)?.focus();
-  }, [value]);
+  }, [value, disabled]);
 
   function stop(): void {
     seqRef.current++;

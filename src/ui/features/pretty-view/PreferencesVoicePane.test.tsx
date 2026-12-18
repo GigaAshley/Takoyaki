@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, fireEvent, act } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, act, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PreferencesVoicePane, SPEED_SAVE_DEBOUNCE_MS } from "./PreferencesVoicePane";
 import type { UserPreferences } from "@/api/open-tabs-api";
@@ -103,6 +103,16 @@ describe("PreferencesVoicePane", () => {
     // The list stays and the highlight moves.
     expect(currentVoice()).toBe("Joanna");
     expect(screen.getByTestId("voice-picker-list")).toBeTruthy();
+  });
+
+  it("case 3b: after Use, keyboard focus lands on the chosen voice once it's saved", async () => {
+    const user = userEvent.setup();
+    render(<PreferencesVoicePane userId="user1" userPrefs={makePrefs({ fallbackVoice: null })} />);
+
+    await user.click(await screen.findByLabelText("Use Joanna"));
+
+    const current = screen.getByTestId("voice-picker-current");
+    await waitFor(() => expect(document.activeElement).toBe(within(current).getByTestId("voice-picker-play")));
   });
 
   it("case 4: Use on Default saves null not empty string", async () => {

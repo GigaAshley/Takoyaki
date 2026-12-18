@@ -415,6 +415,18 @@ describe("VoicePicker — choosing", () => {
     expect(document.activeElement).toBe(within(current).getByTestId("voice-picker-play"));
   });
 
+  it("after Use, focus waits for a host that disables the list while saving", async () => {
+    const onChange = vi.fn();
+    const { rerender } = await renderLoaded(<VoicePicker value="" onChange={onChange} />);
+
+    fireEvent.click(within(rowFor("Ruth")).getByTestId("voice-picker-use"));
+    rerender(<VoicePicker value="Ruth" onChange={onChange} disabled />);
+    rerender(<VoicePicker value="Ruth" onChange={onChange} />);
+
+    const current = screen.getByTestId("voice-picker-current");
+    expect(document.activeElement).toBe(within(current).getByTestId("voice-picker-play"));
+  });
+
   it("Use stops a sample that's playing", async () => {
     await renderLoaded(<VoicePicker value="" onChange={vi.fn()} />);
     fireEvent.click(playButton("Ruth"));
