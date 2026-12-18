@@ -188,7 +188,7 @@ export default function SkillsEditorModal({
   // machine to write the skill back: then they edit the host's copy, and the
   // sync carries the change to the skill's other machines.
   const [instanceWide, setInstanceWide] = useState<InstanceWideList | null>(null);
-  const hostsSaves = useHostsSaves(setInstanceWide);
+  const hostsSaves = useHostsSaves("skill", setInstanceWide);
   const { overlay: overlayHostsSaves, start: startHostsSave } = hostsSaves;
   const [selectedIsInstance, setSelectedIsInstance] = useState(false);
   const apiHostId = selectedIsInstance ? INSTANCE_HOST_ID : selectedHostId;

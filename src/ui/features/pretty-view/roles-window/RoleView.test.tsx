@@ -30,6 +30,7 @@ import { RoleSkillAlreadyExistsError } from "@/api/role-skills-api";
 import { NEW_CONVERSATION_REQUEST_EVENT, type NewConversationRequest } from "@/lib/new-conversation-request";
 import { DEFAULT_ROLE_FILE, m, machineRoleFile, resetRolesWindowMocks, store } from "./roles-window.test-mocks";
 import { FileChangedError } from "@/api/file-changed-error";
+import { __resetHostsSavesForTests } from "../use-hosts-saves";
 import {
   ALLY,
   BOX,
@@ -59,6 +60,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   __resetKitDialogsForTests();
+  __resetHostsSavesForTests();
 });
 
 /** Open the role view straight onto a role and wait for its file. */
@@ -635,6 +637,22 @@ describe("role view — ⋯ menu", () => {
     await waitFor(() => expect(opened).toEqual([{ alpha: true, boreal: false }, { alpha: true, boreal: true }]));
     answerSave({ targets: "all", writeBack: ["1", "2"] });
     await waitFor(() => expect(screen.getByTestId("role-view-facts").textContent).not.toContain("saving hosts…"));
+  });
+
+  it("admin: the roles window closed and opened afresh during a waiting save still shows it", async () => {
+    m.listInstanceWide.mockResolvedValue({ isAdmin: true, items: [{ ...SUPPORT_ITEM, targets: "all", writeBack: ["1"] }] });
+    m.saveMachines.mockImplementation(() => new Promise(() => {}));
+    const opened: Array<{ alpha: boolean; boreal: boolean }> = [];
+    answerHostsPicker(opened);
+    await openRole("support-bot");
+    await openHosts();
+    await waitFor(() => expect(m.saveMachines).toHaveBeenCalled());
+    // Torn down and built again (as one place that opens it does); the server still has the old lists.
+    cleanup();
+    await openRole("support-bot");
+    await waitFor(() => expect(screen.getByTestId("role-view-facts").textContent).toContain("saving hosts…"));
+    await openHosts();
+    await waitFor(() => expect(opened[1]).toEqual({ alpha: true, boreal: true }));
   });
 
   it("admin: a save that fails puts the old ticks back and says so", async () => {

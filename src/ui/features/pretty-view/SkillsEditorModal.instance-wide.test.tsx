@@ -120,6 +120,7 @@ import SkillsEditorModal from "./SkillsEditorModal";
 import * as skillsApi from "@/api/skills-api";
 import * as iwApi from "@/api/instance-wide-api";
 import { autoAnswerKitDialogs, __resetKitDialogsForTests } from "@/components/kit";
+import { __resetHostsSavesForTests } from "./use-hosts-saves";
 
 // ── Shared fixture ────────────────────────────────────────────────────────────
 
@@ -261,6 +262,7 @@ describe("SkillsEditorModal — shared skills", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     __resetKitDialogsForTests();
+    __resetHostsSavesForTests();
   });
 
   it("admin: shared skills have their own section and edit the master copy (hostId 0)", async () => {
@@ -562,6 +564,7 @@ describe("SkillsEditorModal — fleet-distributed section", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     __resetKitDialogsForTests();
+    __resetHostsSavesForTests();
   });
 
   it("asks for distributed skills and lists them in their own section", async () => {

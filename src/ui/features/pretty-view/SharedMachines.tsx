@@ -397,13 +397,15 @@ export async function editSharedMachines(opts: {
     });
     return { saved, leftHere };
   } catch (err) {
-    // Shown as picked while it waited: back to how they were.
-    pending?.failed();
+    // Shown as picked while it waited: back to what the server has.
+    const asTheyWere = pending?.failed();
     const reason = err instanceof Error ? err.message : undefined;
-    void kitAlert({
-      title: "Couldn't save the hosts",
-      body: pending ? [reason, "The hosts are as they were."].filter(Boolean).join("\n\n") : reason,
-    });
+    const after = !pending
+      ? undefined
+      : asTheyWere
+        ? "The hosts are as they were."
+        : "Another change to these hosts is still being saved.";
+    void kitAlert({ title: "Couldn't save the hosts", body: [reason, after].filter(Boolean).join("\n\n") || undefined });
     return null;
   }
 }

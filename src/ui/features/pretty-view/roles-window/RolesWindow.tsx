@@ -159,7 +159,7 @@ export function RolesWindow({
   //    says whether you're an admin), this host's roles, its archived roles ──
   const [instanceWide, setInstanceWide] = useState<InstanceWideList | null>(null);
   const [iwKey, setIwKey] = useState(0);
-  const hostsSaves = useHostsSaves(setInstanceWide);
+  const hostsSaves = useHostsSaves("role", setInstanceWide);
   const { overlay } = hostsSaves;
   useEffect(() => {
     if (!open || hostId == null) {
