@@ -40,8 +40,9 @@ export function isAnswered(q: AskQuestion, d: Draft): boolean {
   switch (d.kind) {
     case "other":
     case "text":
-    case "secret":
       return d.text.trim().length > 0;
+    case "secret":
+      return d.text.length > 0;
     case "secret-delivered":
       return true;
     case "options":

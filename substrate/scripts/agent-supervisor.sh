@@ -1793,6 +1793,11 @@ _retire_identity_move() {
     return 1
   fi
 
+  # A tray secret written in the moment before the move went along with it: delete it there too.
+  if [ -e "$archdir/secrets" ]; then
+    rm -rf -- "${archdir:?}/secrets" 2>/dev/null || log "ERROR: '$name' retire: tray secrets that arrived during the move could not be deleted from $archdir/secrets"
+  fi
+
   log "'$name' retire complete (matrix + graceful-exit + tmux + sentinel-delete + folder-move)"
   return 0
 }

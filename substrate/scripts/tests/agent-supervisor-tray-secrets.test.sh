@@ -92,6 +92,11 @@ elif [ -z "$move_line" ] || [ "$del_line" -ge "$move_line" ]; then fail "secrets
 elif ! printf '%s\n' "$body" | grep -q 'if ! delete_identity_secrets'; then fail "a failed delete doesn't stop the retire"
 else pass; fi
 
+# ---- T-05 ----
+CURRENT_TEST="T-05 static: secrets that arrived during the move are deleted from the archive"
+if ! declare -f _retire_identity_move | grep -q 'archdir:?}/secrets'; then fail "the folder move never deletes \$archdir/secrets"
+else pass; fi
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 if [ "$FAIL" -gt 0 ]; then
   printf '  %s\n' "${FAILURES[@]}" >&2

@@ -31,16 +31,32 @@ export const SECRET_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 /** Room for keys, certificates and settings files; anything bigger is refused. */
 export const MAX_SECRET_BYTES = 64 * 1024;
 const SFTP_CHUNK = 32 * 1024;
+/** A remote write that stalls longer than this fails (nothing is sent). */
+const REMOTE_WRITE_TIMEOUT_MS = 20_000;
 
-/** The slug for one question's secret: the ask's id, plus the question number in a several-question ask. */
+/**
+ * The file name for one question's secret: the ask's id, plus `__<n>` for the
+ * question in a several-question ask. An id that had to be changed to be a
+ * safe name gets a short hash of the original, so two different ids never
+ * share a file; a safe id can't contain "__", so the question suffix can't
+ * collide with another id either.
+ */
 export function secretSlug(askId: string, questionIndex: number, questionCount: number): string {
-  const base = askId
+  const cleaned = askId
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/_{2,}/g, "_")
     .replace(/^[-_]+/, "")
-    .replace(/-+$/, "")
-    .slice(0, 72) || "secret";
-  return questionCount > 1 ? `${base}-${questionIndex + 1}` : base;
+    .replace(/[-_]+$/, "")
+    .slice(0, 60);
+  const base = !cleaned ? `secret-${shortHash(askId)}` : cleaned === askId ? cleaned : `${cleaned}-${shortHash(askId)}`;
+  return questionCount > 1 ? `${base}__${questionIndex + 1}` : base;
+}
+
+function shortHash(text: string): string {
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
+  return h.toString(36).padStart(7, "0").slice(-7);
 }
 
 /** Where the agent finds the file, as it would type it. */
@@ -84,7 +100,11 @@ export async function writeIdentitySecret(
       throw new IdentityBeingArchivedError(name);
     }
     const dir = path.join(idDir, SECRETS_DIR);
-    await fs.mkdir(dir, { mode: 0o700, recursive: true });
+    // Never recursive: if the agent's folder went away meanwhile this fails
+    // rather than recreating it.
+    await fs.mkdir(dir, { mode: 0o700 }).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== "EEXIST") throw err;
+    });
     await fs.chmod(dir, 0o700);
     const tmp = path.join(dir, tmpName);
     // "wx" + 0600: created private, and never over something already there.
@@ -97,11 +117,17 @@ export async function writeIdentitySecret(
       throw err;
     }
     await fh.close();
+    const final = path.join(dir, slug);
     try {
-      await fs.rename(tmp, path.join(dir, slug));
+      await fs.rename(tmp, final);
     } catch (err) {
       await fs.unlink(tmp).catch(() => {});
       throw err;
+    }
+    // An archive claimed while this was written: take the secret back out.
+    if (await fs.stat(path.join(idDir, ".archiving")).then(() => true, () => false)) {
+      await fs.unlink(final).catch(() => {});
+      throw new IdentityBeingArchivedError(name);
     }
     logWritten(opts.hostId, name, slug, buf.byteLength, "local");
     return secretDisplayPath(name, slug);
@@ -114,15 +140,36 @@ export async function writeIdentitySecret(
     opts.conn,
     `if [ ! -d ${shellSingleQuote(idRel)} ]; then echo gone; ` +
       `elif [ -e ${shellSingleQuote(`${idRel}/.archiving`)} ]; then echo archiving; ` +
-      `else mkdir -p -m 700 ${shellSingleQuote(dirRel)} && chmod 700 ${shellSingleQuote(dirRel)} && echo ok; fi`,
+      `else { mkdir -m 700 ${shellSingleQuote(dirRel)} 2>/dev/null || [ -d ${shellSingleQuote(dirRel)} ]; } && chmod 700 ${shellSingleQuote(dirRel)} && echo ok; fi`,
   );
   const said = probe.trim();
   if (said === "gone") throw new IdentityGoneError(name);
   if (said === "archiving") throw new IdentityBeingArchivedError(name);
   if (said !== "ok") throw new Error("couldn't prepare the secrets folder");
 
+  const conn = opts.conn;
+  await withTimeout(writeRemote(conn, dirRel, tmpName, slug, buf), REMOTE_WRITE_TIMEOUT_MS, "the agent's machine stopped responding");
+  // An archive claimed while this was written: take the secret back out.
+  const after = await execCommand(
+    conn,
+    `if [ -e ${shellSingleQuote(`${idRel}/.archiving`)} ]; then rm -f ${shellSingleQuote(`${dirRel}/${slug}`)}; echo archiving; else echo ok; fi`,
+  );
+  if (after.trim() === "archiving") throw new IdentityBeingArchivedError(name);
+  logWritten(opts.hostId, name, slug, buf.byteLength, "remote");
+  return secretDisplayPath(name, slug);
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
+}
+
+async function writeRemote(conn: SSHClientType, dirRel: string, tmpName: string, slug: string, buf: Buffer): Promise<void> {
   const sftp: SFTPWrapper = await new Promise<SFTPWrapper>((resolve, reject) => {
-    opts.conn!.sftp((err, s) => (err ? reject(err) : resolve(s)));
+    conn.sftp((err, s) => (err ? reject(err) : resolve(s)));
   });
   const tmp = `${dirRel}/${tmpName}`;
   try {
@@ -149,13 +196,11 @@ export async function writeIdentitySecret(
       sftp.ext_openssh_rename(tmp, `${dirRel}/${slug}`, (err) => (err ? reject(err) : resolve()));
     });
   } catch (err) {
-    sftp.unlink(tmp, () => {});
+    await new Promise<void>((resolve) => sftp.unlink(tmp, () => resolve()));
     throw err;
   } finally {
     sftp.end();
   }
-  logWritten(opts.hostId, name, slug, buf.byteLength, "remote");
-  return secretDisplayPath(name, slug);
 }
 
 function logWritten(hostId: number, name: string, slug: string, bytes: number, branch: "local" | "remote"): void {

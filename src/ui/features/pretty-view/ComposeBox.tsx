@@ -1534,6 +1534,9 @@ export function ComposeBox({
   // any write fails nothing is sent, the line under the box says which, and
   // the typed secret stays in the tray for another try.
   const secretsBusyRef = useRef(false);
+  // handleSend is a function declaration (hoisted), so this always holds this render's.
+  const handleSendRef = useRef(handleSend);
+  handleSendRef.current = handleSend;
   const [secretsBusy, setSecretsBusy] = useState(false);
   const hasPendingSecrets = (): boolean => {
     const open = openAskRef.current;
@@ -1585,7 +1588,10 @@ export function ComposeBox({
       // A newer question took the tray while the secrets were written: its
       // answer isn't this one, so nothing goes.
       const now = openAskRef.current;
-      if (!now || `${now.eventId}:${now.ask.id}` !== key) return false;
+      if (!now || `${now.eventId}:${now.ask.id}` !== key) {
+        setErrorMessage("A newer question arrived while the secret was being saved — nothing was sent");
+        return false;
+      }
       commit();
       return true;
     } finally {
@@ -1767,8 +1773,10 @@ export function ComposeBox({
     if (hasPendingSecrets()) {
       if (secretsBusyRef.current) return;
       setErrorMessage(null);
+      // The latest handleSend: it sends what the box holds once the
+      // secrets have landed.
       void deliverSecrets().then((ok) => {
-        if (ok) handleSend(overridePayload, trigger, textArea);
+        if (ok) handleSendRef.current(overridePayload, trigger, textArea);
       });
       return;
     }

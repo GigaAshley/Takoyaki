@@ -19,11 +19,23 @@ import { IdentityBeingArchivedError, IdentityGoneError } from "./per-identity-fi
 describe("secretSlug", () => {
   it("is the ask id, plus the question number when the ask has several", () => {
     expect(secretSlug("db-password", 0, 1)).toBe("db-password");
-    expect(secretSlug("setup", 1, 3)).toBe("setup-2");
+    expect(secretSlug("setup", 1, 3)).toBe("setup__2");
   });
-  it("keeps only safe characters", () => {
-    expect(secretSlug("../Etc/Passwd!", 0, 1)).toBe("etc-passwd");
-    expect(secretSlug("...", 0, 1)).toBe("secret");
+  it("keeps only safe characters, and a changed id carries a hash of the original", () => {
+    expect(secretSlug("../Etc/Passwd!", 0, 1)).toMatch(/^etc-passwd-[0-9a-z]{7}$/);
+    expect(secretSlug("...", 0, 1)).toMatch(/^secret-[0-9a-z]{7}$/);
+  });
+  it("never gives two different ids, or two questions, the same file", () => {
+    const slugs = [
+      secretSlug("aws-key", 0, 1),
+      secretSlug("AWS Key", 0, 1),
+      secretSlug("AWS-KEY", 0, 1),
+      secretSlug("foo__2", 0, 1),
+      secretSlug("foo", 1, 2),
+      secretSlug("ключ", 0, 1),
+      secretSlug("密钥", 0, 1),
+    ];
+    expect(new Set(slugs).size).toBe(slugs.length);
   });
 });
 
@@ -117,7 +129,8 @@ describe("writeIdentitySecret — another machine", () => {
     const value = "k".repeat(40 * 1024) + "\nend";
     const where = await writeIdentitySecret("ava", "deploy-key", value, { hostId: 7, conn: m.conn });
     expect(where).toBe("~/fleet/identities/ava/secrets/deploy-key");
-    expect(execCommand.mock.calls[0][1]).toContain("mkdir -p -m 700 'fleet/identities/ava/secrets'");
+    expect(execCommand.mock.calls[0][1]).toContain("mkdir -m 700 'fleet/identities/ava/secrets'");
+    expect(execCommand.mock.calls[0][1]).not.toContain("mkdir -p");
     expect(m.calls[0]).toMatch(/^open fleet\/identities\/ava\/secrets\/\.deploy-key\.[0-9a-f]+\.tmp wx 600$/);
     expect(m.calls[1]).toMatch(/-> fleet\/identities\/ava\/secrets\/deploy-key$/);
     expect(m.sftp.write.mock.calls.length).toBeGreaterThan(1);
@@ -132,6 +145,13 @@ describe("writeIdentitySecret — another machine", () => {
     execCommand.mockResolvedValueOnce("archiving\n");
     await expect(writeIdentitySecret("ava", "t", "x", { hostId: 7, conn: m.conn })).rejects.toBeInstanceOf(IdentityBeingArchivedError);
     expect(m.sftp.open).not.toHaveBeenCalled();
+  });
+
+  it("takes the secret back out when an archive was claimed during the write", async () => {
+    execCommand.mockResolvedValueOnce("ok\n").mockResolvedValueOnce("archiving\n");
+    const m = mockConn();
+    await expect(writeIdentitySecret("ava", "t", "x", { hostId: 7, conn: m.conn })).rejects.toBeInstanceOf(IdentityBeingArchivedError);
+    expect(execCommand.mock.calls[1][1]).toContain("rm -f 'fleet/identities/ava/secrets/t'");
   });
 
   it("cleans up the temporary file when the rename fails", async () => {
