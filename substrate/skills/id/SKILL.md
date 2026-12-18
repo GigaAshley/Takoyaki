@@ -917,7 +917,7 @@ feedback is switched on (as does a thumbs-down on an agent's message).
 
 - **Work indicator** (below the last message) — an orb in the agent's
   colour while it works, beside a short line on where it is in the job,
-  with a **bell** at the row's far end. The bell offers **Notify me** and
+  with a **bell** right after the words. The bell offers **Notify me** and
   **Call me** (Call me only with a phone number on file), which send
   `/notify-me` or `/call-me` (§ Notifying the user).
   *Agent-side:* you don't write that line — a small model writes it from
