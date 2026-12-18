@@ -27,7 +27,7 @@ Never possible, at any level:
 
 A person can be in several networks. One is the organisation's own; the others (partner or client networks) have people from outside in them. Every action takes an optional `network` (an id from `networks`); without it you're in the organisation's own. **In any other network you can only read** (`outside`).
 
-Even in the organisation's own network, nothing you do reaches people from outside it: everyone you name (in a private post, a private comment, as an assignee, invitee, follower or new member) must be one of the organisation's own people, and a group with clients or guests in it is left alone (`outside`).
+In the organisation's own network, everyone you name (in a private post, a private comment, as an assignee, invitee, follower or new member) must be one of the organisation's own people, and a group with clients or guests in it is left alone (`outside`).
 
 ## Invocation
 
@@ -69,7 +69,7 @@ Ids are digits, given as strings. Days are `2026-12-31`; times are `2026-12-31T0
 | `my_tasks` / `all_tasks` | `query`, `page` | tasks assigned to them / every task they can see |
 | `checklist` | `task` | a task's checklist |
 | `time_sheet` | `task`, `person` | time logged on a task |
-| `events` / `event` | `group`, `from`, `to`, `page` / `event` | upcoming events / one event |
+| `events` / `event` | `group`, `from`, `to` (days, counted in UTC), `page` / `event` | upcoming events / one event |
 | `forum_posts` / `forum_post` | `category`, `page` / `forum_post` | forum posts / one |
 | `town_halls` | `when` (`live`, `upcoming`, `completed`), `cursor` | town halls |
 | `town_hall` / `town_hall_posts` | `town_hall` (+ `cursor`) | one town hall / its questions and posts |
@@ -80,7 +80,7 @@ Ids are digits, given as strings. Days are `2026-12-31`; times are `2026-12-31T0
 | `my_articles` | — | articles they wrote |
 | `tags` | `search`, `page` | tags (ids for `tag_article`) |
 | `notifications` / `notification_count` | `cursor` / — | their notifications / how many are unread |
-| `download` | `url` (a file's `downloadUrl` or `url` from an answer) | the file, from their own Connect only |
+| `download` | `url` (a file's `downloadUrl` or `url` from an answer) | the file, from their own Connect only; only file addresses |
 
 ## Taking part (Work)
 
@@ -109,7 +109,7 @@ Ids are digits, given as strings. Days are `2026-12-31`; times are `2026-12-31T0
 | `add_event` | `title`, `start`, `end`, `all_day`, `description`, `location`, `group`, `invite` (colleagues), `rsvp`, `--file` |
 | `update_event` | `event` and what changes (their own events) |
 | `write_forum_post` | `title`, `content`, `categories`, `publish` (default: kept as a draft) |
-| `edit_forum_post` / `publish_forum_post` | `forum_post` (+ `title`, `content`) |
+| `edit_forum_post` / `publish_forum_post` | `forum_post` (+ `title`, `content`) — their own |
 | `create_manual` | `name`, `description` — an empty manual; the person writes its articles in Connect |
 | `publish_article` | `article`, `publish` (`true` or `false` to unpublish), `note` |
 | `tag_article` / `untag_article` | `article`, `tag` |

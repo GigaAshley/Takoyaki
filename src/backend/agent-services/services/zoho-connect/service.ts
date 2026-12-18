@@ -15,7 +15,7 @@
  *
  * Nothing is deleted (Connect has no bin), agents change only the person's
  * own words (tasks excepted), every network but the organisation's own is
- * read-only, and no one from outside the organisation is named or reached
+ * read-only, and outsiders are never named and their groups left alone
  * (connect.ts). Zoho's article editor has no API: agents can't write an
  * article's text. Never offered at any level: network and user
  * administration, audiences, moderation, locking or moving posts, group and
@@ -112,7 +112,7 @@ export function createZohoConnectService(deps: ZohoConnectDeps = { fetch: (url, 
           value: "work",
           label: "Work",
           description:
-            "Read, plus taking part in the organisation's own network: posts, questions, ideas and comments, boards and tasks, events, forum posts, Manuals (new manuals; publishing, tagging and following articles) and groups. Agents edit only what the person wrote (tasks excepted), delete nothing, and act nowhere people from outside the organisation are.",
+            "Read, plus taking part in the organisation's own network: posts, questions, ideas and comments, boards and tasks, events, forum posts, Manuals (new manuals; publishing, tagging and following articles) and groups. Agents edit only what the person wrote (tasks excepted) and delete nothing. Partner and client networks stay read-only, and agents never name outsiders or act in groups that have outsiders in them.",
           scopes: WORK_SCOPES,
         },
         {
@@ -166,10 +166,12 @@ export function createZohoConnectService(deps: ZohoConnectDeps = { fetch: (url, 
       const named = "files" in input && input.files ? input.files : [];
       const missing = named.filter((f) => !ctx.attachments[f.slot]);
       if (missing.length > 0) return fail("invalid_request", `no file came with ${missing.map((f) => f.name).join(", ")}; send each with --file`);
-      let mine = known.get(userId);
+      // Kept per Zoho account, not just per person: reconnecting as someone else starts afresh.
+      const whose = `${userId}|${account.region}|${account.address ?? ""}`;
+      let mine = known.get(whose);
       if (!stillKnown(mine, ctx.now())) {
         mine = { at: ctx.now() };
-        known.set(userId, mine);
+        known.set(whose, mine);
       }
       const files: ServiceOutputFile[] = [];
       const m: ConnectCtx = {

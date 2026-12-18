@@ -102,7 +102,19 @@ export class ConnectApi {
     const length = Number(res.headers?.get("content-length") ?? NaN);
     if (Number.isFinite(length) && length > maxBytes) throw new ZohoError("too_large", `over ${maxBytes} bytes`, null);
     const bytes = await readCapped(res, maxBytes);
-    return { bytes, type: res.headers?.get("content-type") ?? null, disposition: res.headers?.get("content-disposition") ?? null };
+    const type = res.headers?.get("content-type") ?? null;
+    // Connect answers a refused download with its usual JSON failure, under a 200.
+    if (/json/i.test(type ?? "")) {
+      let body: unknown = null;
+      try {
+        body = JSON.parse(bytes.toString("utf8"));
+      } catch {
+        // a JSON file, not an answer
+      }
+      const refused = failureIn(body);
+      if (refused) throw errorOfCode(res.status, refused.code, refused.detail);
+    }
+    return { bytes, type, disposition: res.headers?.get("content-disposition") ?? null };
   }
 
   private send(c: Call): Promise<ResponseLike> {
@@ -211,7 +223,8 @@ export function errorOfCode(status: number, code: string | null, detail: string 
   }
   if (/NOT_FOUND|NOT_EXIST|INVALID_URL_PATTERN/.test(c)) return new ZohoError("not_found", detail, status, code);
   if (/FILE_SIZE|SIZE_EXCEEDED/.test(c) || status === 413) return new ZohoError("too_large", detail, status, code);
-  if (status === 401) return code === null ? new ZohoError("refused", detail, status) : new ZohoError("no_access", detail, status, code);
+  // Connect answers a 401 only for the access itself (a missing permission is a 200 failure or a 403).
+  if (status === 401) return new ZohoError("refused", detail, status, code);
   if (status === 403) return new ZohoError("no_access", detail, status, code);
   if (status === 404) return new ZohoError("not_found", detail, status, code);
   if (status >= 500) return new ZohoError("unavailable", detail, status, code);

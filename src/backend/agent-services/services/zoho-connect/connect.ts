@@ -2,9 +2,10 @@
  * zoho-connect/connect.ts — what each action does in the person's Connect.
  *
  * - Reading never changes anything, in any network the person belongs to.
- * - Every change happens in the organisation's own network, and only where
- *   no one from outside it can see: named colleagues must be the
- *   organisation's own people, and a group with clients in it is left alone.
+ * - Every change happens in the organisation's own network: named colleagues
+ *   must be the organisation's own people, and a group with clients or
+ *   guests in it is left alone. The network's feed, boards and town halls
+ *   are the network's own, outsiders or not (Ashley, at the shape's close).
  * - Agents change only the person's own words: a post, comment, event or
  *   forum post someone else wrote is refused, admin or not. Tasks are shared
  *   work and are updated whoever made them.
@@ -51,6 +52,8 @@ export interface Known {
   networks?: Network[];
   me?: Map<string, string>;
   members?: Map<string, { corporate: Set<string>; outsiders: Set<string> }>;
+  /** Each group's check, by network and group. */
+  groups?: Map<string, Failure | null>;
 }
 
 export interface ConnectCtx {
@@ -80,11 +83,18 @@ const no = (...args: Parameters<typeof fail>) => fail(...args) as Failure;
 
 async function networks(m: ConnectCtx): Promise<Network[]> {
   if (m.known.networks) return m.known.networks;
-  const r = await m.api.call({ method: "GET", path: "/allScopes" });
-  const all = list(((r.allScopes ?? {}) as Json).scopes);
-  // The organisation's intranet is the one Zoho ties to the organisation
-  // (it carries the organisation's id); partner and client networks don't.
-  const intranet = all.find((s) => str(s.zoid) && s.isDefault === "true") ?? all.find((s) => str(s.zoid));
+  let all: Json[] = [];
+  try {
+    const r = await m.api.call({ method: "GET", path: "/allScopes" });
+    all = list(((r.allScopes ?? {}) as Json).scopes);
+  } catch (err) {
+    if (!(err instanceof ZohoError && err.code === "NO_NETWORKS_FOUND")) throw err;
+  }
+  // The organisation's own network is the person's default intranet: the one
+  // Zoho flags as theirs and ties to an organisation. Partner and client
+  // networks carry no organisation; another company's intranet isn't their
+  // default. Without that flag nothing counts as their own.
+  const intranet = all.find((s) => str(s.zoid) && s.isDefault === "true");
   m.known.networks = all.map((s) => ({ id: str(s.id) ?? "", name: str(s.name), url: str(s.url), own: s === intranet }));
   return m.known.networks;
 }
@@ -154,6 +164,15 @@ async function groupInside(m: ConnectCtx, net: string, group: string | undefined
   if (!group) return null;
   const { outsiders } = await members(m, net);
   if (outsiders.size === 0) return null; // the network has no one from outside at all
+  m.known.groups ??= new Map();
+  const key = `${net}:${group}`;
+  if (m.known.groups.has(key)) return m.known.groups.get(key)!;
+  const found = await groupCheck(m, net, group, outsiders);
+  m.known.groups.set(key, found);
+  return found;
+}
+
+async function groupCheck(m: ConnectCtx, net: string, group: string, outsiders: Set<string>): Promise<Failure | null> {
   for (let page = 0; page < GROUP_PAGES; page++) {
     const r = await m.api.call({ method: "GET", path: "/groupMembers", params: { scopeID: net, partitionId: group, pageIndex: page } });
     const users = list(r.usersDetails);
@@ -181,7 +200,9 @@ async function placeInside(m: ConnectCtx, net: string, post: string): Promise<Fa
   if (outsiders.size === 0) return null;
   const s = await postOf(m, net, post);
   const part = (s.partition ?? {}) as Json;
-  return str(part.id) ? groupInside(m, net, str(part.id)!) : null;
+  // Groups are where outsiders are let in; boards, town halls and the feed
+  // are the network's (outsiders there are accepted: see the shape's close-out).
+  return str(part.id) && (str(part.type) ?? "GROUP").toUpperCase() === "GROUP" ? groupInside(m, net, str(part.id)!) : null;
 }
 
 const notOwn = (what: string) => no("not_own", `that ${what} was written by someone else; agents change only what this person wrote`);
@@ -409,8 +430,24 @@ async function download(m: ConnectCtx, input: In<"download">): Promise<Outcome> 
   if (where.origin !== new URL(m.api.host).origin || where.username || where.password) {
     return no("invalid_request", "only files on this person's own Connect can be downloaded");
   }
+  // Only file addresses: never one of Connect's own actions, which would go
+  // out with the person's access and skip every check here.
+  if (!isFileAddress(where.pathname)) return no("invalid_request", "that isn't a file's address (use the downloadUrl or url Connect gave for the file)");
   const got = await m.api.bytes(`${where.pathname}${where.search}`, MAX_DOWNLOAD_BYTES);
   return done({ file: m.addFile(extOf(got.disposition), got.bytes), size: got.bytes.byteLength });
+}
+
+/** Connect's file addresses: its file viewer and download pages, never anything under its action API. */
+export function isFileAddress(pathname: string): boolean {
+  let p: string;
+  try {
+    p = decodeURIComponent(pathname).toLowerCase();
+  } catch {
+    return false;
+  }
+  if (p.includes("..") || p.includes("//") || p.includes("\\")) return false;
+  if (/^\/pulse\/api(\/|$)/.test(p) || /^\/(connect|community)\/api(\/|$)/.test(p)) return false;
+  return /^\/pulse\/(viewfile\.do|downloadfile\.do|download[a-z]*\.do|file\/download)/.test(p);
 }
 
 const STATUS = { open: 0, started: 1, in_progress: 2, for_review: 3 } as const;
@@ -601,7 +638,13 @@ async function change(m: ConnectCtx, net: string, input: ZohoConnectInput): Prom
         const task = (made.addTask ?? made) as Json;
         const taskId = str(task.id) ?? str(((task.stream ?? task.task ?? {}) as Json).id);
         if (!taskId) return done({ ...made, files_attached: false, note: "the task was made, but Zoho didn't say its id; attach the files with attach_to_task" });
-        await attachToTask(m, net, taskId);
+        try {
+          await attachToTask(m, net, taskId);
+        } catch (err) {
+          // The task exists either way: say so, rather than fail and invite a second one.
+          const why = err instanceof ZohoError ? { reason: err.kind, ...(err.detail ? { zoho_says: err.detail } : {}) } : { reason: "unavailable" };
+          return done({ ...made, files_attached: false, attach_failed: why, note: "the task was made, but its files weren't attached; try attach_to_task" });
+        }
         return done({ ...made, files_attached: true });
       });
     }
@@ -713,14 +756,13 @@ async function change(m: ConnectCtx, net: string, input: ZohoConnectInput): Prom
       );
     case "edit_forum_post": {
       if (input.title === undefined && input.content === undefined) return no("invalid_request", "give a title, content, or both");
-      const r = await get(m, "/singleBlog", { ...s, blogId: input.forum_post, fetchComment: false });
-      const blog = (r.singleBlog ?? {}) as Json;
-      const by = authorOf(blog) ?? authorOf((blog.blog ?? {}) as Json);
-      if (by !== (await myId(m, net))) return notOwn("forum post");
+      if ((await forumAuthor(m, net, input.forum_post)) !== (await myId(m, net))) return notOwn("forum post");
       return done(await post(m, "/updateBlog", { ...s, blogId: input.forum_post, title: input.title, content: input.content }));
     }
-    case "publish_forum_post":
+    case "publish_forum_post": {
+      if ((await forumAuthor(m, net, input.forum_post)) !== (await myId(m, net))) return notOwn("forum post");
       return done(await post(m, "/publishBlog", { ...s, blogId: input.forum_post }));
+    }
 
     // ── manuals ──
     case "create_manual":
@@ -835,6 +877,12 @@ async function change(m: ConnectCtx, net: string, input: ZohoConnectInput): Prom
     default:
       return no("invalid_request", "unknown action");
   }
+}
+
+async function forumAuthor(m: ConnectCtx, net: string, blogId: string): Promise<string | null> {
+  const r = await get(m, "/singleBlog", { scopeID: net, blogId, fetchComment: false });
+  const blog = (r.singleBlog ?? {}) as Json;
+  return authorOf(blog) ?? authorOf((blog.blog ?? {}) as Json);
 }
 
 async function attachToTask(m: ConnectCtx, net: string, task: string): Promise<Json> {

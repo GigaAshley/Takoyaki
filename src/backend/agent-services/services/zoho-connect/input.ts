@@ -165,7 +165,7 @@ export const zohoConnectInput = z.discriminatedUnion("action", [
     task: id,
     /** One change per call, as Connect takes them. */
     title: z.string().min(1).max(3000).optional(),
-    description: z.string().max(50_000).optional(),
+    description: z.string().min(1).max(50_000).optional(),
     start: when.optional(),
     due: when.optional(),
     priority: z.enum(["None", "Low", "Medium", "High"]).optional(),

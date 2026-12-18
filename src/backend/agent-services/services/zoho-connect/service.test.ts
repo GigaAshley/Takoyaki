@@ -280,6 +280,21 @@ describe("zoho-connect: Read changes nothing", () => {
     expect(w.z.calls).toEqual([]);
   });
 
+  it("counts no network as the organisation's own unless Zoho flags it as the person's intranet", async () => {
+    const t = setup({
+      routes: { "GET /pulse/api/allScopes": () => ({ json: { allScopes: { scopes: [{ id: "5000000000008", name: "Other Co", zoid: "999" }, { id: PARTNER, name: "Partners" }] } } }) },
+    });
+    expect(failed(await t.call({ action: "write_post", content: "hi" })).code).toBe("no_network");
+    expect(failed(await t.call({ action: "write_post", network: "5000000000008", content: "hi" })).code).toBe("outside");
+    okResult(await t.call({ action: "feed", network: "5000000000008" }));
+    expect(writes(t.z.calls)).toEqual([]);
+  });
+
+  it("says so plainly when the person is in no network", async () => {
+    const t = setup({ routes: { "GET /pulse/api/allScopes": () => ({ json: { allScopes: { result: "failure", errorCode: "NO_NETWORKS_FOUND" } } }) } });
+    expect(failed(await t.call({ action: "feed" })).code).toBe("no_network");
+  });
+
   it("refuses a network the person isn't in", async () => {
     expect(failed(await setup({ level: "read" }).call({ action: "feed", network: "999" })).code).toBe("not_found");
   });
@@ -348,6 +363,23 @@ describe("zoho-connect: only the person's own words", () => {
     okResult(await t.call({ action: "update_event", event: "7001", title: "x" }));
     okResult(await t.call({ action: "edit_forum_post", forum_post: "8001", title: "x" }));
     expect(writes(t.z.calls).map((c) => c.url.pathname)).toEqual(["/pulse/api/updateComment", "/pulse/api/updateEvent", "/pulse/api/updateBlog"]);
+  });
+
+  it("publishes only the person's own forum drafts", async () => {
+    const t = setup();
+    expect(failed(await t.call({ action: "publish_forum_post", forum_post: "8002" })).code).toBe("not_own");
+    okResult(await t.call({ action: "publish_forum_post", forum_post: "8001" }));
+    expect(writes(t.z.calls).map((c) => c.url.pathname)).toEqual(["/pulse/api/publishBlog"]);
+  });
+
+  it("never blanks a task's description", () => {
+    expect(zohoConnectInput.safeParse({ action: "update_task", task: "12", description: "" }).success).toBe(false);
+  });
+
+  it("checks only groups for outsiders, not a post's board or town hall", async () => {
+    const t = setup({ clients: true, routes: { "GET /pulse/api/v1/singleStream": () => ({ json: stream("5004", COLLEAGUE, { partition: { id: "11", type: "BOARD" } }) }) } });
+    okResult(await t.call({ action: "write_comment", post: "5004", content: "on it" }));
+    expect(to(t.z.calls, "/groupMembers")).toEqual([]);
   });
 
   it("updates anyone's task, one change at a time", async () => {
@@ -438,6 +470,37 @@ describe("zoho-connect: posting, files and downloads", () => {
     expect(r.files![0]).toEqual({ ext: "pdf", bytes: Buffer.from("%PDF-1") });
     expect(failed(await t.call({ action: "download", url: "https://evil.example/pulse/viewFile.do" })).code).toBe("invalid_request");
     expect(failed(await t.call({ action: "download", url: "//evil.example/x" })).code).toBe("invalid_request");
+  });
+
+  it("never sends one of Connect's own actions dressed as a download", async () => {
+    const t = setup();
+    for (const url of [
+      "/pulse/api/deleteStream?scopeID=3000000000008&streamId=5002",
+      "https://connect.zoho.com/pulse/api/addAnnouncement?partitionID=1",
+      "/pulse/API/deleteArticle?articleId=1",
+      "/pulse/%61pi/deleteStream?streamId=1",
+      "/pulse/viewFile.do/../api/deleteStream",
+      "/community/api/deleteArticle",
+      "/pulse/sendDraftReminder",
+    ]) {
+      expect(failed(await t.call({ action: "download", url })).code).toBe("invalid_request");
+    }
+    // Only the person's networks were looked up; nothing else was sent.
+    expect(t.z.calls.map((c) => c.url.pathname)).toEqual(["/pulse/api/allScopes"]);
+  });
+
+  it("reads Connect's refusal of a download as a refusal, not a file", async () => {
+    const t = setup({ routes: { "GET /pulse/viewFile.do": () => ({ json: { result: "failure", reason: "Access denied" } }) } });
+    expect(failed(await t.call({ action: "download", url: "/pulse/viewFile.do?id=1" })).code).toBe("no_access");
+  });
+
+  it("says a task was made even when its files couldn't be attached, and keeps it counted", async () => {
+    const t = setup({ settings: { post_cap: "20" }, routes: { "POST /pulse/api/addTaskAttachment": () => ({ status: 429, json: {} }) } });
+    const r = okResult(await t.call({ action: "add_task", board: "11", section: "1", title: "T", files: slots("a.pdf") }, sent(1)));
+    expect(r.result.files_attached).toBe(false);
+    expect(r.result.attach_failed.reason).toBe("rate_limited");
+    for (let i = 0; i < 19; i++) okResult(await t.call({ action: "write_post", content: "x" }));
+    expect(failed(await t.call({ action: "write_post", content: "x" })).code).toBe("post_limit");
   });
 
   it("makes groups as ordinary groups, and adds people only as members", async () => {
