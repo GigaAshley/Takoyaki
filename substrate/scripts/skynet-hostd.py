@@ -32,6 +32,11 @@ Behavior:
     * When stdin closes (Skynet hung up or the channel dropped) every running
       command's process group is killed and the helper exits — nothing is
       left behind on the host.
+    * A helper that hears nothing from Skynet for IDLE_EXIT_S shuts down the
+      same way. On a bad connection the hang-up itself can be lost, leaving
+      the helper waiting on stdin for hours while Skynet opens new ones; a
+      live Skynet pings every 10 s, and any arriving bytes count, so a busy
+      or slow-but-alive channel is never cut.
 
 Distribution: not installed anywhere. The backend reads this file from the
 image and, on each channel open, starts a one-line `python3 -c` loader and
@@ -57,6 +62,9 @@ OUTPUT_CAP = 8 * 1024 * 1024
 KILL_GRACE_S = 2.0
 DEFAULT_TIMEOUT_MS = 30 * 60 * 1000
 READ_CHUNK = 65536
+# Hearing nothing for this long means Skynet is gone. Many times its 10 s
+# ping interval (hostd-channel.ts PING_INTERVAL_MS). The override is for tests.
+IDLE_EXIT_S = float(os.environ.get("SKYNET_HOSTD_IDLE_EXIT_S") or 60)
 
 _out_lock = threading.Lock()
 _running_lock = threading.Lock()
@@ -264,6 +272,32 @@ def shutdown():
         kill_group(p, signal.SIGKILL)
 
 
+def watch_idle(last_heard):
+    while True:
+        time.sleep(min(5.0, IDLE_EXIT_S / 4))
+        if time.monotonic() - last_heard[0] > IDLE_EXIT_S:
+            shutdown()
+            os._exit(0)
+
+
+def handle(line, received_at, jobs):
+    try:
+        req = json.loads(line)
+    except ValueError:
+        emit({"t": "error", "id": None, "msg": "bad json"})
+        return
+    if not isinstance(req, dict):
+        emit({"t": "error", "id": None, "msg": "not an object"})
+        return
+    kind = req.get("t")
+    if kind == "ping":
+        emit({"t": "pong", "id": req.get("id")})
+    elif kind == "exec" and isinstance(req.get("cmd"), str) and req.get("id") is not None:
+        jobs.put((req, received_at))
+    else:
+        emit({"t": "error", "id": req.get("id"), "msg": "unknown request"})
+
+
 def main():
     # A dropped channel can deliver SIGHUP/SIGPIPE before stdin EOF; handle
     # both the same way as EOF.
@@ -275,29 +309,33 @@ def main():
     for _ in range(MAX_RUNNING):
         threading.Thread(target=worker, args=(jobs,), daemon=True).start()
 
+    # Bytes, not whole lines, are what count as hearing from Skynet, so a
+    # large stdin body arriving slowly keeps the helper alive.
+    last_heard = [time.monotonic()]
+    threading.Thread(target=watch_idle, args=(last_heard,), daemon=True).start()
+
     emit({"t": "hello", "v": PROTOCOL_VERSION, "pid": os.getpid()})
 
     stdin = sys.stdin.buffer
+    pending = bytearray()
+    scanned = 0  # bytes of `pending` already known to hold no newline
     while True:
-        line = stdin.readline()
-        if not line:
+        chunk = stdin.read1(READ_CHUNK)
+        if not chunk:
             break
-        received_at = time.monotonic()
-        try:
-            req = json.loads(line)
-        except ValueError:
-            emit({"t": "error", "id": None, "msg": "bad json"})
-            continue
-        if not isinstance(req, dict):
-            emit({"t": "error", "id": None, "msg": "not an object"})
-            continue
-        kind = req.get("t")
-        if kind == "ping":
-            emit({"t": "pong", "id": req.get("id")})
-        elif kind == "exec" and isinstance(req.get("cmd"), str) and req.get("id") is not None:
-            jobs.put((req, received_at))
-        else:
-            emit({"t": "error", "id": req.get("id"), "msg": "unknown request"})
+        last_heard[0] = time.monotonic()
+        pending += chunk
+        start = 0
+        while True:
+            nl = pending.find(b"\n", max(start, scanned))
+            if nl < 0:
+                break
+            handle(bytes(pending[start:nl]), time.monotonic(), jobs)
+            start = nl + 1
+        del pending[:start]
+        scanned = len(pending)
+    if pending:
+        handle(bytes(pending), time.monotonic(), jobs)
 
     shutdown()
     os._exit(0)
