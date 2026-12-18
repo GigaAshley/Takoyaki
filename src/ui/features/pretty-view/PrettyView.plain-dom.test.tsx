@@ -23,11 +23,10 @@
  *            WipBubble mounts inside the outer scroll container as a sibling
  *            of the message-list wrapper (post-Phase-27 layout invariant
  *            preserved). WaitingBubble uses the same structural slot.
- *   Test 5 — all five wire-frame bubble types render: message / image /
- *            relay_outbound / relay_inbound / malformed_line each land inside
- *            their own `[data-pv-bubble]` wrapper with the correct bubble
- *            component subtree (verified by presence + characteristic text
- *            content).
+ *   Test 5 — wire-frame bubble types render: message / image /
+ *            malformed_line each land inside their own `[data-pv-bubble]`
+ *            wrapper with the correct bubble component subtree; relay
+ *            messages between agents draw nothing.
  *   Test 6 — data-event-id preserved on each bubble: after firing 5 frames
  *            with unique eventIds, every rendered `[data-pv-bubble]` has a
  *            matching `data-event-id` attribute equal to the frame's eventId.
@@ -41,7 +40,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, act, waitFor, fireEvent, screen } from "@testing-library/react";
+import { render, act, waitFor } from "@testing-library/react";
 import {
   publishFleetStatusSessionState,
   __resetForTest as resetWorkingStore,
@@ -536,7 +535,7 @@ describe("PrettyView plain-DOM render — Phase 43 Plan 43-07a", () => {
     expect(sizedWrappers.length).toBe(0);
   });
 
-  it("Test 5: all five wire-frame bubble types render inside their own [data-pv-bubble] wrappers", async () => {
+  it("Test 5: every wire-frame bubble type renders inside its own [data-pv-bubble] wrapper; relay messages between agents draw nothing", async () => {
     const { container } = render(
       <PrettyView hostId={1} tmuxSession="s1" onSend={() => true} isVisible={true} />,
     );
@@ -582,10 +581,11 @@ describe("PrettyView plain-DOM render — Phase 43 Plan 43-07a", () => {
       ts: 1_000_004,
     });
 
-    // All five must render as [data-pv-bubble] children.
+    // The received relay message gets no row; the agent's own send (not to
+    // the viewer) gets an empty one, which conversation.css collapses.
     await waitFor(() => {
       const bubbles = container.querySelectorAll("[data-pv-bubble]");
-      expect(bubbles.length).toBe(5);
+      expect(bubbles.length).toBe(4);
     });
 
     // Each bubble carries the frame's eventId as data-event-id.
@@ -593,18 +593,9 @@ describe("PrettyView plain-DOM render — Phase 43 Plan 43-07a", () => {
       container.querySelectorAll("[data-pv-bubble]"),
     ).map((b) => (b as HTMLElement).getAttribute("data-event-id"));
     expect(new Set(eventIds)).toEqual(
-      new Set(["evt-msg", "evt-img", "evt-rout", "evt-rin", "evt-malformed"]),
+      new Set(["evt-msg", "evt-img", "evt-rout", "evt-malformed"]),
     );
-
-    // RelayInbound / RelayOutbound bubbles start collapsed (quick-260829-qb9;
-    // ChatMessage assistant reverted to always-expanded in quick-260830-e6i) —
-    // expand each relay so its body text renders below.
-    for (const header of screen.queryAllByTestId("relay-inbound-header")) {
-      act(() => { fireEvent.click(header); });
-    }
-    for (const header of screen.queryAllByTestId("relay-outbound-header")) {
-      act(() => { fireEvent.click(header); });
-    }
+    expect(container.querySelector('[data-event-id="evt-rout"]')?.childElementCount).toBe(0);
 
     // Characteristic text content is present somewhere in the DOM (proves
     // each bubble component was mounted with its payload, not just an
@@ -612,9 +603,9 @@ describe("PrettyView plain-DOM render — Phase 43 Plan 43-07a", () => {
     expect(container.textContent).toContain("hello chat message");
     // Image bubbles render caption text.
     expect(container.textContent).toContain("img-caption");
-    // Relay bubbles render body text.
-    expect(container.textContent).toContain("relay-out-body");
-    expect(container.textContent).toContain("relay-in-body");
+    // Relay messages between agents aren't drawn.
+    expect(container.textContent).not.toContain("relay-out-body");
+    expect(container.textContent).not.toContain("relay-in-body");
     // Malformed bubbles render the raw bytes payload somewhere in the tree.
     expect(container.textContent).toContain("not-json-garbage");
 
@@ -667,83 +658,41 @@ describe("PrettyView plain-DOM render — Phase 43 Plan 43-07a", () => {
     }
   });
 
-  // ── Test 7 (2026-09-01, tina): relay_inbound matrixEventId dedup ────────
-  // Locks the fix for user's report that peer relay messages sometimes
-  // show up as 2-4 duplicate bubbles. A Matrix message arriving during a
-  // busy turn can produce up to three distinct jsonl envelopes
-  // (queue-operation enqueue / attachment queued_command / user
-  // task-notification — see session-file-parser.ts § detectRelayInbound).
-  // Each carries a distinct uuid → distinct wire-frame eventId → not
-  // caught by the eventId dedup. matrixEventId is stable across all three
-  // envelopes for the same physical Matrix event; the dedup in
-  // appendDedup / appendDedupWithCap uses that as a second key so only
-  // the first arrival renders.
-  it("Test 7: relay_inbound with the same matrixEventId across distinct eventIds renders as a SINGLE bubble", async () => {
+  // ── Test 7: relay messages the agent received are never drawn ──────────
+  // An agent's conversation leaves them out entirely — however many envelopes
+  // one arrives in (queue-operation enqueue / attachment queued_command /
+  // user task-notification), and whoever sent it.
+  it("Test 7: relay_inbound frames render no bubble at all", async () => {
     const { container } = render(
       <PrettyView hostId={1} tmuxSession="s1" onSend={() => true} isVisible={true} />,
     );
     const ws = getCurrentWs();
     flipToStreaming(ws);
 
-    // Simulate the three envelopes a busy-turn arrival can produce for the
-    // SAME physical Matrix message — same matrixEventId, distinct outer
-    // jsonl uuids (surfaces as distinct wire eventIds).
     const sharedMatrixEventId = "$deadbeef:example.org";
+    for (const [i, eventId] of ["evt-inbound-envelope-user", "evt-inbound-envelope-queue-op", "evt-inbound-envelope-attachment"].entries()) {
+      fireWsMessage(ws, {
+        type: "relay_inbound",
+        room: "!room:example.org",
+        sender: "@quinn:chat.example.org",
+        matrixEventId: sharedMatrixEventId,
+        body: "hey nicole, ready for the next patch?",
+        raw: `raw-line-${i + 1}`,
+        eventId,
+        ts: 1_000_000 + i,
+      });
+    }
     fireWsMessage(ws, {
-      type: "relay_inbound",
-      room: "!room:example.org",
-      sender: "@quinn:chat.example.org",
-      matrixEventId: sharedMatrixEventId,
-      body: "hey nicole, ready for the next patch?",
-      raw: "raw-line-1",
-      eventId: "evt-inbound-envelope-user",
-      ts: 1_000_000,
-    });
-    fireWsMessage(ws, {
-      type: "relay_inbound",
-      room: "!room:example.org",
-      sender: "@quinn:chat.example.org",
-      matrixEventId: sharedMatrixEventId,
-      body: "hey nicole, ready for the next patch?",
-      raw: "raw-line-2",
-      eventId: "evt-inbound-envelope-queue-op",
-      ts: 1_000_001,
-    });
-    fireWsMessage(ws, {
-      type: "relay_inbound",
-      room: "!room:example.org",
-      sender: "@quinn:chat.example.org",
-      matrixEventId: sharedMatrixEventId,
-      body: "hey nicole, ready for the next patch?",
-      raw: "raw-line-3",
-      eventId: "evt-inbound-envelope-attachment",
-      ts: 1_000_002,
+      type: "message",
+      role: "assistant",
+      content: "after the relay",
+      eventId: "evt-after",
+      ts: 1_000_010,
     });
 
-    // Only ONE inbound bubble should render — the first arrival wins.
-    await waitFor(() => {
-      const bubbles = container.querySelectorAll("[data-pv-bubble]");
-      expect(bubbles.length).toBe(1);
-    });
-    const [only] = Array.from(container.querySelectorAll("[data-pv-bubble]"));
-    expect(only?.getAttribute("data-event-id")).toBe("evt-inbound-envelope-user");
-
-    // Sanity: an unrelated inbound with a DIFFERENT matrixEventId still
-    // renders (dedup is per-matrixEventId, not "any inbound blocks all
-    // later inbounds").
-    fireWsMessage(ws, {
-      type: "relay_inbound",
-      room: "!room:example.org",
-      sender: "@quinn:chat.example.org",
-      matrixEventId: "$different:example.org",
-      body: "second message",
-      raw: "raw-line-4",
-      eventId: "evt-inbound-second",
-      ts: 1_000_003,
-    });
-    await waitFor(() => {
-      const bubbles = container.querySelectorAll("[data-pv-bubble]");
-      expect(bubbles.length).toBe(2);
-    });
+    await waitFor(() => expect(container.textContent).toContain("after the relay"));
+    const bubbles = Array.from(container.querySelectorAll("[data-pv-bubble]"));
+    expect(bubbles.map((b) => b.getAttribute("data-event-id"))).toEqual(["evt-after"]);
+    expect(container.textContent).not.toContain("ready for the next patch");
   });
 });

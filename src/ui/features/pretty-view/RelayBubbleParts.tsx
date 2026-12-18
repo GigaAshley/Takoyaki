@@ -1,18 +1,16 @@
 import React, { useState } from "react";
-import { Volume2, Loader2, Pause, Play, ChevronRight, Mail } from "lucide-react";
-import { partyText, type RelayAddressing, type RelayParty } from "./relay-addressing";
+import { Volume2, Loader2, Pause, Play, Mail } from "lucide-react";
+import type { RelayParty } from "./relay-addressing";
 import type { SpeakState } from "./useSpeakPlayback";
 import { QUOTE_NAME_ATTR, QUOTE_SOURCE_ATTR } from "./quote-selection";
 
 // Shared chrome for the two relay bubbles (RelayInboundBubble /
-// RelayOutboundBubble). Three shapes (shape-conversation-view):
+// RelayOutboundBubble). Two shapes:
 //
-//   RelayDmCard      — agents messaging each other, seen in an agent's own
-//                      conversation: a quiet neutral card, "Aster → Tina" plus
-//                      a one-line preview; tap to open.
 //   RelayToYouBubble — the agent messaging YOU over the relay: an ordinary
 //                      agent bubble, always open, marked with the sidebar's red
-//                      envelope (it also reached the user's phone).
+//                      envelope (it also reached the user's phone). The only
+//                      relay message an agent's conversation shows.
 //   RelayChatBubble  — a relay room the user opened themselves: the room IS
 //                      the pane, so the sender's name over its bubble.
 //
@@ -61,51 +59,6 @@ export function RelaySpeakButton({
   );
 }
 
-function initialOf(name: string): string {
-  const ch = name.trim()[0];
-  return ch ? ch.toUpperCase() : "?";
-}
-
-function RelayAvatar({
-  name,
-  hue,
-  avatarUrl,
-}: {
-  name: string;
-  hue: number;
-  avatarUrl?: string | null;
-}) {
-  // A broken image falls back to the initial rather than a broken-image glyph.
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const showImage = !!avatarUrl && failedUrl !== avatarUrl;
-  return (
-    <span
-      aria-hidden="true"
-      data-testid="relay-avatar"
-      className="pv-relay-avatar"
-      style={{
-        background: `linear-gradient(150deg, hsl(${hue},65%,55%), hsl(${hue},60%,38%))`,
-      }}
-    >
-      {showImage ? (
-        <img
-          src={avatarUrl}
-          alt=""
-          data-testid="relay-avatar-img"
-          className="w-full h-full object-cover"
-          draggable={false}
-          onError={() => {
-            console.warn(`[relay-avatar] image failed; falling back to initial name=${name} url=${avatarUrl}`);
-            setFailedUrl(avatarUrl);
-          }}
-        />
-      ) : (
-        initialOf(name)
-      )}
-    </span>
-  );
-}
-
 /**
  * "⚠ not sent" — tap (or focus + Enter) to read why; the reason was only a
  * hover title before, out of reach on touch and for screen readers.
@@ -129,142 +82,6 @@ function NotSent({ reason }: { reason: string }) {
       </button>
       {open && <span className="block whitespace-normal">{reason}</span>}
     </span>
-  );
-}
-
-/** An agent by its task line (cut to fit), its name in brackets; a person by name. */
-function PartyName({ party }: { party: RelayParty }) {
-  const task = party.task?.trim();
-  // The card can cut the line further with an ellipsis, so the hover always has it whole.
-  return <b title={task ? `${task} (${party.name})` : party.name}>{partyText(party)}</b>;
-}
-
-/** "Relay fix (Aster) → Pantheon: setup plan (Tina)" / "… → group with …" / "… sent a DM". */
-function WhoLine({
-  sender,
-  addressing,
-  failed,
-}: {
-  sender: RelayParty;
-  addressing: RelayAddressing;
-  /** The send failed (error text, shown on hover): a "not sent" marker. */
-  failed?: string | null;
-}) {
-  // In the card's header (itself the open/close control) just the mark; the
-  // reason shows in the opened card.
-  const notSent = failed ? (
-    <span data-testid="relay-not-sent" title={failed} className="pv-relay-notsent">
-      ⚠ not sent
-    </span>
-  ) : null;
-  const arrow = <span aria-hidden="true">→</span>;
-  return (
-    <span data-testid="relay-who-line" className="pv-agent-card-who">
-      <PartyName party={sender} />
-      {addressing.kind === "dm" ? (
-        <>
-          {arrow}
-          <PartyName party={addressing.to} />
-          {notSent}
-        </>
-      ) : addressing.kind === "group" ? (
-        <>
-          {arrow}
-          <span className="truncate">
-            group with{" "}
-            {addressing.to.map((p, i) => (
-              <React.Fragment key={`${p.name}-${i}`}>
-                {i > 0 && ", "}
-                <PartyName party={p} />
-              </React.Fragment>
-            ))}
-          </span>
-          {notSent}
-        </>
-      ) : (
-        <>
-          <span>sent a DM</span>
-          {notSent}
-        </>
-      )}
-    </span>
-  );
-}
-
-export interface RelayDmCardProps {
-  /** testid prefix — "relay-inbound" | "relay-outbound". */
-  testIdPrefix: string;
-  sender: RelayParty;
-  addressing: RelayAddressing;
-  /** Folded one-liner; empty hides the preview row. */
-  preview: string;
-  /** Exact timestamp as a hover title (not shown inline). */
-  ts?: number;
-  open: boolean;
-  onToggle: () => void;
-  /** Opened content — rendered only while open. */
-  children: React.ReactNode;
-  speak?: { speakState: SpeakState; onClick: (e: React.MouseEvent) => void } | null;
-  /** Error text when the send failed; the card then reads "not sent". */
-  failed?: string | null;
-}
-
-export function RelayDmCard({
-  testIdPrefix,
-  sender,
-  addressing,
-  preview,
-  ts,
-  open,
-  onToggle,
-  children,
-  speak,
-  failed = null,
-}: RelayDmCardProps) {
-  const hue = sender.hue ?? FALLBACK_HUE;
-  return (
-    <div className="flex justify-start" data-testid={`${testIdPrefix}-wrap`}>
-      <div
-        data-testid={`${testIdPrefix}-bubble`}
-        data-bubble-hue={hue}
-        title={ts !== undefined ? new Date(ts).toLocaleString() : undefined}
-        className="pv-agent-card"
-      >
-        <div
-          role="button"
-          tabIndex={0}
-          data-testid={`${testIdPrefix}-header`}
-          aria-expanded={open}
-          aria-label={open ? "Collapse message" : "Expand message"}
-          onClick={onToggle}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              onToggle();
-            }
-          }}
-          className="pv-agent-card-head"
-        >
-          <RelayAvatar name={sender.name} hue={hue} avatarUrl={sender.avatarUrl} />
-          <span className="min-w-0 block">
-            <WhoLine sender={sender} addressing={addressing} failed={failed} />
-            {!open && preview && (
-              <span data-testid={`${testIdPrefix}-preview`} className="pv-agent-card-preview">
-                {preview}
-              </span>
-            )}
-          </span>
-          <ChevronRight aria-hidden="true" />
-        </div>
-        {open && (
-          <div data-testid={`${testIdPrefix}-body`} className="pv-agent-card-body">
-            {children}
-            {failed && <NotSent reason={failed} />}
-            {speak && <RelaySpeakButton speakState={speak.speakState} onClick={speak.onClick} />}
-          </div>
-        )}
-      </div>
-    </div>
   );
 }
 

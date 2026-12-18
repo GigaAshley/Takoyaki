@@ -1,24 +1,25 @@
-import { useState, type MouseEvent } from "react";
+import type { MouseEvent } from "react";
 import type { RelayOutboundEvent, RelaySendResultEvent } from "@/api/claude-session-api";
 import type { Identity } from "@/api/identities-api";
 import { useIdentities } from "@/state/identities-store";
 import { speakVoiceCandidates } from "./voice-candidates";
 import { useSpeakPlayback } from "./useSpeakPlayback";
-import { addressingFor, mxidLocalpart, partyForAddressee, previewLine, type RelayParty } from "./relay-addressing";
+import { addressingFor, mxidLocalpart, partyForAddressee, type RelayParty } from "./relay-addressing";
 import { useViewingUserMxid } from "@/state/viewing-user-store";
 import { useRelayRoomMembers } from "./relay-room-members";
-import { RelayChatBubble, RelayDmCard, RelayToYouBubble } from "./RelayBubbleParts";
+import { RelayChatBubble, RelayToYouBubble } from "./RelayBubbleParts";
 import { RoomFileChip } from "./RoomFileChip";
 import { buildRoomFileUrl } from "./room-file";
 import { linkifyText } from "./linkify-text";
 
-// RelayOutboundBubble — a relay message this pane's agent sent. Harness view
-// renders a folded RelayDmCard ("Aster → Tina [DM]"). The recipient comes
-// from the room's members when the send named a room; a relay-mcp send to a
-// person carries `to`, which names them directly ("Aster → You"), and once its
-// result arrives the result's room gives the exact members. A failed relay-mcp
-// send reads "not sent" (never "notified"). Otherwise the card reads "Aster
-// sent a DM".
+// RelayOutboundBubble — a relay message this pane's agent sent. In the
+// agent's conversation only a message to the user is drawn (the red notified
+// bubble); its messages to anyone else aren't shown at all. The recipient
+// comes from the room's members when the send named a room; a relay-mcp send
+// to a person carries `to`, which names them directly, and once its result
+// arrives the result's room gives the exact members. A failed relay-mcp send
+// to the user reads "not sent" (never "notified"). In a relay room the user
+// opened, every send is a plain chat bubble.
 //
 // A relay-mcp file send shows the posted file itself (pictures inline) once
 // its result names the post, the same chip a relay room shows; until then,
@@ -26,7 +27,7 @@ import { linkifyText } from "./linkify-text";
 // "📎 name" text.
 //
 // The raw send command is never shown. When the message text couldn't be
-// extracted from the command, the card says so in plain words.
+// extracted from the command, the bubble says so in plain words.
 //
 // Security: body renders as a React text child, never
 // dangerouslySetInnerHTML.
@@ -66,7 +67,6 @@ export function RelayOutboundBubble({
 }: RelayOutboundBubbleProps) {
   const { byKey } = useIdentities();
   const viewerMxid = useViewingUserMxid();
-  const [open, setOpen] = useState(alwaysExpanded);
   const members = useRelayRoomMembers(
     alwaysExpanded ? null : room ?? (result?.ok ? result.roomId : null),
     hostId,
@@ -149,29 +149,14 @@ export function RelayOutboundBubble({
     );
   }
 
+  // An agent's conversation shows only its messages to the user, read in
+  // place; its messages to anyone else aren't drawn. Until the recipient is
+  // known (room members load async) nothing shows, so nothing flickers away.
+  if (addressing.kind !== "dm" || !addressing.to.you) return null;
   const failed = result && !result.ok ? result.error ?? "the send failed" : null;
-  // A message to the user is read in place — never folded behind a header.
-  if (addressing.kind === "dm" && addressing.to.you) {
-    return (
-      <RelayToYouBubble testIdPrefix="relay-outbound" sender={sender} ts={ts} speak={speak} failed={failed}>
-        {content}
-      </RelayToYouBubble>
-    );
-  }
-
   return (
-    <RelayDmCard
-      testIdPrefix="relay-outbound"
-      sender={sender}
-      addressing={addressing}
-      preview={body !== null ? previewLine(body) : ""}
-      ts={ts}
-      open={open}
-      onToggle={() => setOpen((v) => !v)}
-      speak={speak}
-      failed={failed}
-    >
+    <RelayToYouBubble testIdPrefix="relay-outbound" sender={sender} ts={ts} speak={speak} failed={failed}>
       {content}
-    </RelayDmCard>
+    </RelayToYouBubble>
   );
 }

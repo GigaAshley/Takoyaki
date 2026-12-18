@@ -580,7 +580,19 @@ function appendDedupWithCap<T extends { eventId: string; line?: number; ts?: num
       c.splice(idx, 0, next);
       return c;
     })();
-  if (withNew.length > cap) {
+  // Relay messages don't count toward the cap — only the ones addressed to
+  // the user show (session-file-window.ts counts the same way). They go once
+  // they're older than the oldest counted message kept.
+  const counts = (m: T) => {
+    const t = (m as { type?: unknown }).type;
+    return t !== "relay_inbound" && t !== "relay_outbound";
+  };
+  let counted = 0;
+  for (const m of withNew) if (counts(m)) counted += 1;
+  if (counted > cap) {
+    let cut = 0;
+    for (let over = counted - cap; over > 0; cut += 1) if (counts(withNew[cut]!)) over -= 1;
+    while (cut < withNew.length && !counts(withNew[cut]!)) cut += 1;
     // pv-scroll (2026-08-23): cap-drop is the primary suspect for
     // user's "message bubble area suddenly jumps up" report — when the
     // pane holds `cap` messages and a new one arrives, the oldest drops
@@ -594,7 +606,7 @@ function appendDedupWithCap<T extends { eventId: string; line?: number; ts?: num
       `[pv-scroll] cap-drop prevLen=${prev.length} cap=${cap} droppedEid=${dropped.eventId.slice(0, 8)} newAddedEid=${next.eventId.slice(0, 8)}`,
     );
     onCapDrop?.();
-    return withNew.slice(withNew.length - cap);
+    return withNew.slice(cut);
   }
   return withNew;
 }
@@ -1002,10 +1014,13 @@ export function PrettyView({
   // (nothing renderable sits between them); fold it into that divider and
   // drop the frame from the rendered list. Guidance with no divider just
   // above it in the file (a compact command that failed) shows nothing.
+  // An agent's conversation shows none of the relay messages it received
+  // (its sends show only when addressed to the user — RelayOutboundBubble).
   const { renderedMessages, condenseGuidance } = useMemo(() => {
     const guidance = new Map<string, string>();
     const rendered: Exclude<StreamEvent, CompactionGuidanceEvent>[] = [];
     for (const m of effectiveMessages) {
+      if (m.type === "relay_inbound" && source.kind !== "relay") continue;
       if (m.type === "compaction_guidance") {
         const prev = rendered[rendered.length - 1];
         const near =
@@ -1018,7 +1033,7 @@ export function PrettyView({
       rendered.push(m);
     }
     return { renderedMessages: rendered, condenseGuidance: guidance };
-  }, [effectiveMessages]);
+  }, [effectiveMessages, source.kind]);
   // The latest message says the turn is over — the harness's interrupted line
   // (shape-interrupt-button) or the assistant message that ended its turn
   // (stop_reason end_turn) — so the work indicator goes off at once, whatever
@@ -1883,8 +1898,8 @@ export function PrettyView({
     const containerTop = container.getBoundingClientRect().top;
     const bubbles = container.querySelectorAll<HTMLElement>(
       skipQueued
-        ? "[data-pv-bubble][data-event-id]:not([data-pv-queued])"
-        : "[data-pv-bubble][data-event-id]",
+        ? "[data-pv-bubble][data-event-id]:not([data-pv-queued]):not(:empty)"
+        : "[data-pv-bubble][data-event-id]:not(:empty)",
     );
     for (const b of bubbles) {
       const rect = b.getBoundingClientRect();
@@ -3491,16 +3506,8 @@ export function PrettyView({
           break;
         }
         case "relay_inbound": {
-          // RELAYBUB-02: inbound relay frame → RelayInboundBubble (sender-hue tinted, left-aligned — multi-user chat convention).
-          // Only the first read copy moves the bubble; later copies are dropped.
-          if (!parsed.queued) {
-            const sameEvent = messagesRef.current.filter(
-              (m) => m.type === "relay_inbound" && m.matrixEventId === parsed.matrixEventId,
-            );
-            if (sameEvent.length > 0 && sameEvent.every((m) => "queued" in m && m.queued)) {
-              holdPositionForMove();
-            }
-          }
+          // Kept for the conversation's own bookkeeping (queued pickups,
+          // dedup) but never drawn here — see renderedMessages.
           // Phase 43 Plan 43-07b — drop-oldest cap enforcement on live-append.
           setMessages((prev) =>
             capOffRef.current
@@ -4766,7 +4773,8 @@ export function PrettyView({
       {/* RELAYBUB-01/RELAYBUB-02/RELAYBUB-06: relay_* frames route to their own bubble variants;
           normal message frames stay on ChatMessage (locked interior per user 2026-07-23).
           hostId is drilled into RelayInboundBubble so its file-pointer fetch can identify
-          which pane's remote host to query. */}
+          which pane's remote host to query. A row whose bubble draws nothing
+          (an agent's relay send to someone else) collapses — conversation.css. */}
       {m.type === "image" &&
       m.role === "user" &&
       parseInjectedUserTurn(stripImagePasteMarkers(m.text)) ? (
@@ -4805,11 +4813,8 @@ export function PrettyView({
           hostId={hostId}
           selfIdentity={pvIdentity}
           fallbackVoice={userPrefs.fallbackVoice ?? null}
-          // Phase 97 UAT follow-up (2026-09-10): in relay-source view
-          // (source.kind === "relay" — user chatting IN a matrix room),
-          // bubbles render un-collapsed AND non-collapsible. In harness
-          // view (task-notification-triggered relay bubbles), preserve
-          // the default collapsed-with-toggle behavior.
+          // In a relay room the user opened, every send is a chat bubble; in
+          // an agent's conversation, only a send to the user shows.
           alwaysExpanded={source.kind === "relay"}
         />
       ) : m.type === "relay_inbound" ? (
@@ -4819,10 +4824,8 @@ export function PrettyView({
           body={m.body}
           ts={m.ts}
           hostId={hostId}
-          alwaysExpanded={source.kind === "relay"}
           eventId={m.eventId}
           fallbackVoice={userPrefs.fallbackVoice ?? null}
-          selfIdentity={pvIdentity}
           roomFile={m.roomFile}
           onOpenEditor={handleOpenEditor}
           fileDragOrigin={fileDragOrigin}

@@ -20,7 +20,6 @@ import {
   __reshapeParsedLineToWireFrameForTests as reshape,
 } from "./claude-session-server.js";
 import { agentBubbleText, userBubbleText } from "../../ui/features/pretty-view/bubble-text.js";
-import { detectFilePointer, pointerPreview } from "../../ui/features/pretty-view/relay-pointer-detect.js";
 
 const INDEXER = join(__dirname, "../../../substrate/scripts/search-index.py");
 
@@ -95,9 +94,9 @@ const CASES: Array<[string, string, Omit<JudgedLine, "relayFrom" | "relayTo"> & 
   ],
   ["harness filler", agent([{ type: "text", text: "No response requested." }], { message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: "No response requested." }] } }), null],
   [
-    "relay message in",
+    "relay message in (not shown)",
     user(pasted(ambient(relayEvent("@quinn:harbor.example", "ev1", "cheese is ready")))),
-    { speaker: "relay", text: "cheese is ready", relayFrom: "@quinn:harbor.example", relayTo: null },
+    null,
   ],
   [
     "same relay message, second envelope",
@@ -105,9 +104,9 @@ const CASES: Array<[string, string, Omit<JudgedLine, "relayFrom" | "relayTo"> & 
     null,
   ],
   [
-    "long relay message (file pointer)",
+    "long relay message in (not shown)",
     user(pasted(ambient(relayEvent("@quinn:harbor.example", "ev3", "[long message, 1640 chars — full text at /home/ubuntu/fleet/identities/finch/relay-state/messages/_ev3.txt — Read it] «Hi Finch — the cheese is…»")))),
-    { speaker: "relay", text: "Hi Finch — the cheese is", relayFrom: "@quinn:harbor.example", relayRoom: "!abcDEF:harbor.example" },
+    null,
   ],
   [
     "relay reply into a room",
@@ -126,24 +125,24 @@ const CASES: Array<[string, string, Omit<JudgedLine, "relayFrom" | "relayTo"> & 
   ],
   ["same message at dequeue", user("also add crackers"), null],
   [
-    "relay message arriving while busy",
+    "relay message arriving while busy (not shown)",
     JSON.stringify({ type: "queue-operation", operation: "enqueue", timestamp: ts(), content: pasted(ambient(relayEvent("@kraken:harbor.example", "ev2", "crackers too"))) }),
-    { speaker: "relay", text: "crackers too", relayFrom: "@kraken:harbor.example", relayTo: null },
+    null,
   ],
 ];
 
 /**
- * The conversation's own verdict for each line, in order. Two steps here are
+ * The conversation's own verdict for each line, in order. Steps here are
  * written out rather than called, because the conversation does them outside
- * the backend pipeline: the browser drops a relay message seen a second time
- * (same relay event) and shows a long relay message's quoted preview, and
- * search leaves out the "Interrupted" status bubble — a status marker, not
- * something anyone said (agreed with the owner 2026-10-25). The queued-send
- * repeat runs on one fixed clock, as opening a conversation replays the file.
+ * the backend pipeline: it draws none of the relay messages the agent
+ * received, and search leaves out the "Interrupted" status bubble — a status
+ * marker, not something anyone said. The agent's relay sends show only when
+ * addressed to the viewer; that per-viewer step is conversation-search's, so
+ * here every send counts as shown. The queued-send repeat runs on one fixed
+ * clock, as opening a conversation replays the file.
  */
 function conversationView(lines: string[]): Array<{ speaker: string; text: string } | null> {
   const dedup = new Map<string, number>();
-  const seenRelay = new Set<string>();
   return lines.map((line, i) => {
     const parsed = parseSessionLine(line);
     const frame = reshape(parsed, line, i + 1);
@@ -158,12 +157,6 @@ function conversationView(lines: string[]): Array<{ speaker: string; text: strin
         speaker: frame.role === "user" ? "user" : "agent",
         text: frame.role === "user" ? userBubbleText(content) : agentBubbleText(content),
       };
-    }
-    if (frame.type === "relay_inbound") {
-      if (seenRelay.has(frame.matrixEventId)) return null;
-      seenRelay.add(frame.matrixEventId);
-      const pointer = detectFilePointer(frame.body);
-      return { speaker: "relay", text: pointer ? pointerPreview(pointer.pointerLine) : frame.body };
     }
     if (frame.type === "relay_outbound") return frame.body ? { speaker: "relay", text: frame.body } : null;
     return null;

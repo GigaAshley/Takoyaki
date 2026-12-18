@@ -321,6 +321,11 @@ describe("visibleItemKey", () => {
     expect(visibleItemKey(reply("a1"))).toBe("a1");
     expect(visibleItemKey(toolUse("t1"))).toBeNull();
   });
+
+  it("doesn't count relay messages — an agent's conversation shows only those to the user", () => {
+    const send = JSON.stringify({ type: "assistant", uuid: "r1", timestamp: TS, message: { role: "assistant", content: [{ type: "tool_use", id: "toolu_r1", name: "mcp__relay__send", input: { to: "tina", body: "hi" } }] } });
+    expect(visibleItemKey(send)).toBeNull();
+  });
 });
 
 describe("background-work history search", () => {

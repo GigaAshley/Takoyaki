@@ -392,16 +392,17 @@ describe("PrettyView — queued messages settle where the agent read them", () =
     );
   });
 
-  it("another agent's queued message moves to where it was read", async () => {
+  it("another agent's message shows neither while queued nor once read", async () => {
     const { container } = await mountStreaming();
     const ws = getCurrentWs();
     sendWsFrame(ws, agent("a1", 1));
     sendWsFrame(ws, relay("r-q", 2, { queued: true }));
     sendWsFrame(ws, agent("a2", 3));
-    await waitFor(() => expect(bubbleIds(container)).toEqual(["a1", "r-q", "a2"]));
+    await waitFor(() => expect(bubbleIds(container)).toEqual(["a1", "a2"]));
     sendWsFrame(ws, relay("r-p", 4));
     sendWsFrame(ws, relay("r-p2", 5));
-    await waitFor(() => expect(bubbleIds(container)).toEqual(["a1", "a2", "r-p"]));
+    sendWsFrame(ws, agent("a3", 6));
+    await waitFor(() => expect(bubbleIds(container)).toEqual(["a1", "a2", "a3"]));
   });
 
   it("older history keeps the message at its pickup, never doubled", async () => {

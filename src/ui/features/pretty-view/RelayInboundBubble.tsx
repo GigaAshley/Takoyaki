@@ -1,23 +1,20 @@
 import { useEffect, useState, type MouseEvent } from "react";
 import type { RelayInboundEvent } from "@/api/claude-session-api";
-import type { Identity } from "@/api/identities-api";
 import { useIdentities } from "@/state/identities-store";
 import { resolveMxidToIdentity } from "./relay-mxid-resolve";
 import { detectFilePointer, pointerPreview } from "./relay-pointer-detect";
 import { speakVoiceCandidates } from "./voice-candidates";
 import { stampedFetch } from "@/lib/stamped-fetch";
 import { useSpeakPlayback } from "./useSpeakPlayback";
-import { addressingFor, mxidLocalpart, partyForMxid, previewLine } from "./relay-addressing";
-import { useRelayRoomMembers } from "./relay-room-members";
-import { RelayChatBubble, RelayDmCard } from "./RelayBubbleParts";
+import { partyForMxid } from "./relay-addressing";
+import { RelayChatBubble } from "./RelayBubbleParts";
 import { RoomFileChip } from "./RoomFileChip";
 import type { RoomFileRef } from "@/api/claude-session-api";
 import { linkifyText } from "./linkify-text";
 
-// RelayInboundBubble — a relay message this pane's agent received (harness
-// view, folded RelayDmCard: "Tina → Aster [DM]"), or a message from someone
-// else in a relay room the user opened (relay-source view, plain
-// RelayChatBubble).
+// RelayInboundBubble — a message from someone else in a relay room the user
+// opened: a plain RelayChatBubble. (An agent's own conversation doesn't draw
+// the relay messages it received — PrettyView leaves them out.)
 //
 // Long messages arrive as a file-pointer line from recv.sh; the bubble
 // fetches the full text via /relay-pointer when opened and never shows the
@@ -45,13 +42,8 @@ export type RelayInboundBubbleProps = Pick<
   fallbackVoice?: string | null;
   /** ms-epoch timestamp; shown as a hover title. */
   ts?: number;
-  /** Relay-source view (user chatting IN the room): plain chat bubble,
-   * always open. Harness view: folded card, tap to open. */
-  alwaysExpanded?: boolean;
   /** Matrix event id. Accepted for callers; unused since auto-speak retired. */
   eventId?: string;
-  /** The pane's own agent — the receiver of this message in harness view. */
-  selfIdentity?: Identity | null;
   /** A file or picture post: shown as a file chip instead of text. */
   roomFile?: RoomFileRef;
   /** Opens a file chip's file window. */
@@ -66,9 +58,7 @@ export function RelayInboundBubble({
   body,
   ts,
   hostId,
-  alwaysExpanded = false,
   fallbackVoice = null,
-  selfIdentity = null,
   roomFile,
   onOpenEditor,
   fileDragOrigin = null,
@@ -77,29 +67,10 @@ export function RelayInboundBubble({
   const { identity } = resolveMxidToIdentity(sender, byKey);
   const senderParty = partyForMxid(sender, byKey);
   const speakVoices = speakVoiceCandidates(identity, fallbackVoice);
-  const [open, setOpen] = useState(alwaysExpanded);
-
-  const members = useRelayRoomMembers(alwaysExpanded ? null : room, hostId);
-  const addressing = addressingFor(
-    mxidLocalpart(sender),
-    members,
-    byKey,
-    selfIdentity
-      ? {
-          name: selfIdentity.displayName,
-          hue: selfIdentity.colorHue,
-          you: false,
-          avatarUrl: selfIdentity.avatarUrl || null,
-          task: selfIdentity.task ?? null,
-        }
-      : null,
-  );
-
   const pointer = roomFile ? null : detectFilePointer(body);
   const [fetchState, setFetchState] = useState<FetchState>({ kind: "idle" });
 
   useEffect(() => {
-    if (!open) return;
     if (!pointer) return;
     setFetchState({ kind: "loading" });
     stampedFetch(`/relay-pointer?hostId=${hostId}&path=${encodeURIComponent(pointer.pointerPath)}`, { credentials: "include" })
@@ -118,7 +89,7 @@ export function RelayInboundBubble({
         console.warn(`[relay-inbound] pointer fetch error hostId=${hostId} error=${msg}`);
         setFetchState({ kind: "error", indicator: msg });
       });
-  }, [pointer?.pointerPath, hostId, open]);
+  }, [pointer?.pointerPath, hostId]);
 
   const shortText = pointer ? pointerPreview(pointer.pointerLine) : body;
   const fullText = fetchState.kind === "done" ? fetchState.text : shortText;
@@ -151,26 +122,9 @@ export function RelayInboundBubble({
 
   const speak = { speakState, onClick: (e: MouseEvent) => { void onSpeakClick(e); } };
 
-  if (alwaysExpanded) {
-    return (
-      <RelayChatBubble testIdPrefix="relay-inbound" sender={senderParty} ts={ts} speak={speak}>
-        {content}
-      </RelayChatBubble>
-    );
-  }
-
   return (
-    <RelayDmCard
-      testIdPrefix="relay-inbound"
-      sender={senderParty}
-      addressing={addressing}
-      preview={previewLine(shortText)}
-      ts={ts}
-      open={open}
-      onToggle={() => setOpen((v) => !v)}
-      speak={speak}
-    >
+    <RelayChatBubble testIdPrefix="relay-inbound" sender={senderParty} ts={ts} speak={speak}>
       {content}
-    </RelayDmCard>
+    </RelayChatBubble>
   );
 }

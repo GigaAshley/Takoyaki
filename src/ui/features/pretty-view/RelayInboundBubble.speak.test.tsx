@@ -1,7 +1,7 @@
 /**
  * Phase 97 UAT batch #6 (2026-09-10) — RelayInboundBubble speak tests.
  *
- * Mirror of ChatMessage.speak.test.tsx for the relay-source (alwaysExpanded=true)
+ * Mirror of ChatMessage.speak.test.tsx for the relay-room
  * left-side bubbles. Truths 5, 6, 8, 9 from PLAN.md.
  *
  * Mock rules (mirror ChatMessage.speak.test.tsx):
@@ -121,34 +121,21 @@ afterEach(() => {
 });
 
 // ---------------------------------------------------------------------------
-// Truth 5 + Truth 7 partial: presence / absence of speak button per mode.
+// Truth 5: the speak button is present.
 // ---------------------------------------------------------------------------
 
 describe("RelayInboundBubble speak apparatus (Phase 97 UAT batch #6)", () => {
-  it("Truth 5 — alwaysExpanded=true renders exactly one speak button", () => {
+  it("Truth 5 — renders exactly one speak button", () => {
     render(
       <RelayInboundBubble
         room="!roomAlias:server.tld"
         sender="@tina:matrix.example.com"
         body="Speak this text"
         hostId={1}
-        alwaysExpanded={true}
       />,
     );
     const buttons = screen.queryAllByLabelText(/speak message/i);
     expect(buttons).toHaveLength(1);
-  });
-
-  it("Truth 7 partial — alwaysExpanded=false renders NO speak button", () => {
-    render(
-      <RelayInboundBubble
-        room="!roomAlias:server.tld"
-        sender="@tina:matrix.example.com"
-        body="Speak this text"
-        hostId={1}
-      />,
-    );
-    expect(screen.queryByLabelText(/speak message/i)).toBeNull();
   });
 
   it("Truth 5 — clicking speak calls postSpeakStream", async () => {
@@ -158,7 +145,6 @@ describe("RelayInboundBubble speak apparatus (Phase 97 UAT batch #6)", () => {
         sender="@tina:matrix.example.com"
         body="Speak this text"
         hostId={1}
-        alwaysExpanded={true}
       />,
     );
     const btn = screen.getByLabelText(/speak message/i);
@@ -181,7 +167,6 @@ describe("RelayInboundBubble speak apparatus (Phase 97 UAT batch #6)", () => {
         sender="@tina:matrix.example.com"
         body="Loading test"
         hostId={1}
-        alwaysExpanded={true}
       />,
     );
     const btn = screen.getByLabelText(/speak message/i);
@@ -226,7 +211,6 @@ describe("RelayInboundBubble speak apparatus (Phase 97 UAT batch #6)", () => {
         sender="@tina:matrix.example.com"
         body="Hello Tina"
         hostId={1}
-        alwaysExpanded={true}
       />,
     );
 
@@ -258,7 +242,6 @@ describe("RelayInboundBubble speak apparatus (Phase 97 UAT batch #6)", () => {
         sender="@unknown:matrix.example.com"
         body="A message from nobody"
         hostId={1}
-        alwaysExpanded={true}
       />,
     );
 
@@ -289,7 +272,6 @@ describe("RelayInboundBubble speak apparatus (Phase 97 UAT batch #6)", () => {
           sender="@tina:matrix.example.com"
           body="Second bubble (relay inbound)"
           hostId={1}
-          alwaysExpanded={true}
         />
       </div>,
     );
@@ -328,7 +310,6 @@ describe("RelayInboundBubble speak apparatus (Phase 97 UAT batch #6)", () => {
           sender="@tina:matrix.example.com"
           body="First bubble (relay inbound)"
           hostId={1}
-          alwaysExpanded={true}
         />
         <ChatMessage role="assistant" content="Second bubble (assistant)" />
       </div>,

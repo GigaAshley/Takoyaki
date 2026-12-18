@@ -36,9 +36,9 @@
  *           (drop-oldest math: first 20 dropped from the front).
  *   Test B: live-append respects cap after cap reached — one more frame after
  *           filling to cap keeps count at 20 (oldest shifts forward by 1).
- *   Test C: cap uniform across all 5 wire-frame types — 30 mixed frames
- *           (message + image + relay_outbound + relay_inbound + malformed_line)
- *           yield 20 bubbles.
+ *   Test C: relay frames don't count toward the cap — an agent's
+ *           conversation shows only its relay messages to the user, so
+ *           relay traffic never pushes shown messages out.
  *   Test D: dedup within cap — same eventId fired twice = one bubble
  *           (appendDedupWithCap dedups; cap unaffected by would-be-duplicates).
  *   Test E: openClaudeSessionSocket called with ZERO arguments — locks
@@ -333,7 +333,7 @@ describe("PrettyView — hydration cap (Phase 45)", () => {
     void bubbles;
   });
 
-  it("Test C: cap is uniform across all 5 wire-frame types (message, image, relay_outbound, relay_inbound, malformed_line) — 30 mixed frames yield 20 bubbles", async () => {
+  it("Test C: relay messages don't count toward the cap — 20 shown messages stay however much relay traffic arrives", async () => {
     const { container } = render(
       <PrettyView
         hostId={1}
@@ -345,97 +345,55 @@ describe("PrettyView — hydration cap (Phase 45)", () => {
     const ws = getCurrentWs();
     flipToStreaming(ws);
 
-    // 6 message + 6 image + 6 relay_outbound + 6 relay_inbound +
-    // 6 malformed_line = 30 total, unique eventIds 0..29.
     let idx = 0;
+    const fire = (frame: Record<string, unknown>) =>
+      ws.onmessage?.(
+        new MessageEvent("message", {
+          data: JSON.stringify({ ...frame, eventId: String(idx++), ts: 1_000_000 + idx }),
+        }),
+      );
+    const relayPair = (i: number) => {
+      fire({ type: "relay_outbound", room: "!r:example.org", rawCommand: "curl x", body: `rout ${i}` });
+      fire({ type: "relay_inbound", room: "!r:example.org", sender: "@s:example.org", body: `rin ${i}` });
+    };
+    // eventIds: 0..1 relay, then per kind 6 message / image / malformed with a
+    // relay pair after each — 18 counted frames, 20 relay frames, 38 in all.
     act(() => {
+      relayPair(0);
       for (let i = 0; i < 6; i++) {
-        ws.onmessage?.(
-          new MessageEvent("message", {
-            data: JSON.stringify({
-              type: "message",
-              role: "assistant",
-              content: `m ${i}`,
-              eventId: String(idx++),
-              ts: 1_000_000 + idx,
-            }),
-          }),
-        );
+        fire({ type: "message", role: "assistant", content: `m ${i}` });
+        relayPair(i + 1);
       }
-      for (let i = 0; i < 6; i++) {
-        ws.onmessage?.(
-          new MessageEvent("message", {
-            data: JSON.stringify({
-              type: "image",
-              role: "user",
-              images: ["/tmp/img.png"],
-              text: `img ${i}`,
-              eventId: String(idx++),
-              ts: 1_000_000 + idx,
-            }),
-          }),
-        );
-      }
-      for (let i = 0; i < 6; i++) {
-        ws.onmessage?.(
-          new MessageEvent("message", {
-            data: JSON.stringify({
-              type: "relay_outbound",
-              room: "!r:example.org",
-              rawCommand: "curl x",
-              body: `rout ${i}`,
-              eventId: String(idx++),
-              ts: 1_000_000 + idx,
-            }),
-          }),
-        );
-      }
-      for (let i = 0; i < 6; i++) {
-        ws.onmessage?.(
-          new MessageEvent("message", {
-            data: JSON.stringify({
-              type: "relay_inbound",
-              room: "!r:example.org",
-              sender: "@s:example.org",
-              body: `rin ${i}`,
-              eventId: String(idx++),
-              ts: 1_000_000 + idx,
-            }),
-          }),
-        );
-      }
-      for (let i = 0; i < 6; i++) {
-        ws.onmessage?.(
-          new MessageEvent("message", {
-            data: JSON.stringify({
-              type: "malformed_line",
-              bytes: `malformed ${i}`,
-              eventId: String(idx++),
-              ts: 1_000_000 + idx,
-            }),
-          }),
-        );
-      }
+      for (let i = 0; i < 6; i++) fire({ type: "image", role: "user", images: ["/tmp/img.png"], text: `img ${i}` });
+      for (let i = 0; i < 6; i++) fire({ type: "malformed_line", bytes: `malformed ${i}` });
+      for (let i = 7; i < 9; i++) relayPair(i);
     });
 
+    // Under the cap: every shown frame stays, and so does every relay frame.
+    // Received ones get no row; sends get an empty (collapsed) one.
     await waitFor(() => {
-      const bubbles = container.querySelectorAll("[data-pv-bubble]");
-      expect(bubbles.length).toBe(20);
+      expect(container.textContent).toContain("malformed 5");
     });
+    const rows = () => Array.from(container.querySelectorAll<HTMLElement>("[data-pv-bubble]"));
+    const shown = () => rows().filter((r) => r.childElementCount > 0);
+    expect(shown()).toHaveLength(18);
+    expect(rows()).toHaveLength(18 + 9);
+    expect(container.textContent).toContain("m 0");
 
-    // First 10 frames (eventIds 0..9) dropped from the front: the cap ate them
-    // uniformly regardless of frame type (spanning message + image types).
-    // First surviving eventId is "10".
-    const bubbles = container.querySelectorAll("[data-pv-bubble]");
-    expect(
-      (bubbles[0] as HTMLElement).getAttribute("data-event-id"),
-    ).toBe("10");
-    // Last surviving eventId is "29" (last malformed_line).
-    expect(
-      (bubbles[bubbles.length - 1] as HTMLElement).getAttribute(
-        "data-event-id",
-      ),
-    ).toBe("29");
+    // Four more shown frames push the count to 22: the two oldest shown frames
+    // go, and with them every relay frame older than the oldest one kept.
+    act(() => {
+      for (let i = 6; i < 10; i++) fire({ type: "message", role: "assistant", content: `m ${i}` });
+    });
+    await waitFor(() => {
+      expect(container.textContent).toContain("m 9");
+    });
+    expect(shown()).toHaveLength(20);
+    expect(container.textContent).not.toContain("m 0");
+    expect(container.textContent).not.toContain("m 1");
+    expect(shown()[0]!.textContent).toContain("m 2");
+    // Relay sends before "m 2" (pairs 0..2) are gone; pairs 3..8 remain.
+    expect(rows()).toHaveLength(20 + 6);
   });
 
   it("Test D: dedup within cap — same eventId fired twice produces exactly one bubble (cap unaffected by would-be-duplicates)", async () => {

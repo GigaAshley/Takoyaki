@@ -468,60 +468,9 @@ button.pv-float:focus-visible { outline: 2px solid var(--k-acc); outline-offset:
   100% { box-shadow: 0 0 0 10px rgba(229, 72, 77, 0); }
 }
 
-/* Messages between agents: a quiet neutral card, folded. */
-.pv-agent-card {
-  width: min(78%, 520px);
-  background: linear-gradient(180deg, #1e2025, #1a1c20);
-  border: 1px solid var(--k-hair2);
-  border-radius: 14px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 1px 2px rgba(0, 0, 0, 0.4);
-  color: var(--k-t1);
-}
-.pv-agent-card-head {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: 13px;
-  cursor: pointer;
-}
-.pv-agent-card-head:hover { background: rgba(255, 255, 255, 0.035); }
-.pv-agent-card-head:focus-visible { outline: 2px solid var(--k-acc); outline-offset: -2px; }
-.pv-agent-card-head > svg { width: 15px; height: 15px; color: var(--k-t3); transition: transform 0.15s; }
-.pv-agent-card-head[aria-expanded="true"] > svg { transform: rotate(90deg); }
-.pv-agent-card-who { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 13px; color: var(--k-t3); white-space: nowrap; }
-.pv-agent-card-who > * { flex-shrink: 0; }
-.pv-agent-card-who b { color: var(--k-t1); font-weight: 600; }
-/* Long task lines shrink to an ellipsis inside the card rather than spilling past it. */
-.pv-agent-card-who > b,
-.pv-agent-card-who > .truncate { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.pv-agent-card-preview { display: block; margin-top: 1px; font-size: 13px; color: var(--k-t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pv-agent-card-body {
-  position: relative;
-  margin: 0 10px;
-  padding: 10px 34px 11px 4px;
-  border-top: 1px solid var(--k-hair);
-  font-size: var(--pv-b-fs);
-  line-height: var(--pv-b-lh);
-  color: #e9e5dc;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.pv-agent-card-body .pv-speak-col { top: 8px; right: -6px; bottom: 8px; }
-.pv-agent-card-body .pv-speak-btn { opacity: 0.55; }
-.pv-relay-avatar {
-  width: 28px;
-  height: 28px;
-  border-radius: 999px;
-  overflow: hidden;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: #fff;
-}
+/* A row whose bubble draws nothing (an agent's relay send to someone else)
+   takes no space — not even its inter-bubble padding. */
+[data-pv-bubble]:empty { display: none; }
 .pv-relay-notsent { color: var(--k-danger-text); font-size: 12px; }
 /* In a relay room, each agent's name sits on top of its bubble. */
 .pv-bubble-name { font-size: 12.5px; font-weight: 650; margin-bottom: 1px; letter-spacing: 0.005em; color: hsl(var(--pv-b-hue, var(--pv-id-hue)), 75%, 80%); }

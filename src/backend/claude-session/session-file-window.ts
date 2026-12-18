@@ -40,12 +40,15 @@ import { HIDDEN_IMAGE_FILTER } from "./hidden-image-filter.js";
  * when N is unknown). Slow but correct; logged at warn.
  */
 
-/** Parsed kinds that become a counted item in the client's twenty. */
+/**
+ * Parsed kinds that become a counted item in the client's twenty. Relay
+ * messages don't count: an agent's conversation shows only the ones addressed
+ * to the user, so counting them could open a busy agent nearly empty. The
+ * ones inside the window still replay.
+ */
 const VISIBLE_KINDS = new Set([
   "message",
   "image",
-  "relay_outbound",
-  "relay_inbound",
   "compaction",
   "compaction_guidance",
   "malformed",

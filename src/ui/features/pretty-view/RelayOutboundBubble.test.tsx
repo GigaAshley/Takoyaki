@@ -1,11 +1,12 @@
 /**
  * RelayOutboundBubble — a relay message the pane's agent sent.
  *
- * Folded card "Aster → Tina" (no DM tag — shape-conversation-view) when the
- * room's members are known, "Aster sent a DM" in plain words when not. A
- * message to the viewing user is an open agent bubble (RelayToYouBubble):
- * the sidebar's red envelope when it went out, a "⚠ not sent" mark when it
- * failed. The raw send command is never rendered.
+ * In the agent's conversation only a message to the viewing user is drawn:
+ * an open agent bubble (RelayToYouBubble) with the sidebar's red envelope
+ * when it went out, a "⚠ not sent" mark when it failed. A message to anyone
+ * else draws nothing — nor does one whose recipient isn't known yet. In a
+ * relay room the user opened, every send is a plain chat bubble. The raw send
+ * command is never rendered.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import "@testing-library/jest-dom/vitest";
@@ -79,16 +80,14 @@ function renderOut(props: Partial<React.ComponentProps<typeof RelayOutboundBubbl
 }
 
 describe("RelayOutboundBubble", () => {
-  it("members unknown → 'Aster sent a DM' with preview, folded", () => {
-    renderOut();
-    const who = screen.getByTestId("relay-who-line").textContent ?? "";
-    expect(who).toContain("Aster");
-    // Unresolvable addressing still reads as plain words.
-    expect(who).toContain("sent a DM");
-    expect(screen.getByTestId("relay-outbound-preview").textContent).toBe(
-      "Hey Tina, is the fix deployed yet?",
-    );
-    expect(screen.queryByTestId("relay-outbound-body")).toBeNull();
+  // Messages to anyone but the viewer aren't drawn in the agent's conversation.
+  function expectNothing(container: HTMLElement) {
+    expect(container).toBeEmptyDOMElement();
+  }
+
+  it("recipient not known yet → nothing drawn", () => {
+    const { container } = renderOut();
+    expectNothing(container);
   });
 
   it("looks up members for the resolved room on the pane's host", () => {
@@ -96,20 +95,26 @@ describe("RelayOutboundBubble", () => {
     expect(membersMock).toHaveBeenCalledWith("!abc:harbor.example", 42);
   });
 
-  it("members known → 'Aster → Tina', no DM tag", () => {
+  it("DM to another agent → nothing drawn", () => {
     membersMock.mockReturnValue([
       { mxid: "@aster:harbor.example", kind: "agent", displayName: null },
       { mxid: "@tina:harbor.example", kind: "agent", displayName: null },
     ]);
-    renderOut();
-    const who = screen.getByTestId("relay-who-line").textContent ?? "";
-    expect(who).toMatch(/Aster\s*→\s*Tina/);
-    expect(who).not.toContain("DM");
-    expect(screen.queryByTestId("relay-dm-explainer")).toBeNull();
+    const { container } = renderOut();
+    expectNothing(container);
   });
 
-  // A message to the viewing user is read in place: an open agent bubble,
-  // never a folded card (shape-conversation-view).
+  it("group room → nothing drawn, even with the viewer in it", () => {
+    membersMock.mockReturnValue([
+      { mxid: "@aster:harbor.example", kind: "agent", displayName: null },
+      { mxid: "@tina:harbor.example", kind: "agent", displayName: null },
+      { mxid: "@robin:harbor.example", kind: "you", displayName: "Robin" },
+    ]);
+    const { container } = renderOut();
+    expectNothing(container);
+  });
+
+  // A message to the viewing user is read in place: an open agent bubble.
   function expectToYouBubble() {
     const bubble = screen.getByTestId("relay-outbound-bubble");
     expect(bubble).toHaveAttribute("data-to-you", "true");
@@ -119,10 +124,7 @@ describe("RelayOutboundBubble", () => {
     expect(bubble).not.toHaveClass("pv-hue-surface");
     expect(screen.getByTestId("relay-envelope")).toBeTruthy();
     expect(screen.getByTestId("relay-outbound-body").textContent).toContain("Hey Tina, is the fix deployed yet?");
-    // No who-line / header / preview / "notified" label.
-    expect(screen.queryByTestId("relay-who-line")).toBeNull();
     expect(screen.queryByTestId("relay-outbound-header")).toBeNull();
-    expect(screen.queryByTestId("relay-outbound-preview")).toBeNull();
     expect(bubble.textContent ?? "").not.toContain("notified");
   }
 
@@ -149,11 +151,19 @@ describe("RelayOutboundBubble", () => {
     expectToYouBubble();
   });
 
-  it("relay-mcp send to an agent by identity name → that agent, no notified marker", () => {
-    renderOut({ room: null, to: "tina" });
-    const who = screen.getByTestId("relay-who-line").textContent ?? "";
-    expect(who).toMatch(/Aster\s*→\s*Tina/);
-    expect(who).not.toContain("notified");
+  it("relay-mcp send to the viewer before the viewer is known → nothing yet, then the bubble", () => {
+    viewerMxidMock.mockReturnValueOnce(null);
+    const { container, rerender } = renderOut({ room: null, to: "@robin:harbor.example" });
+    expectNothing(container);
+    rerender(
+      <RelayOutboundBubble room={null} to="@robin:harbor.example" body="Hey Tina, is the fix deployed yet?" hostId={42} selfIdentity={aster} />,
+    );
+    expectToYouBubble();
+  });
+
+  it("relay-mcp send to an agent by identity name → nothing drawn", () => {
+    const { container } = renderOut({ room: null, to: "tina" });
+    expectNothing(container);
   });
 
   it("failed relay-mcp send to the viewer → still an open bubble, no envelope, '⚠ not sent' with the reason on tap", () => {
@@ -165,7 +175,6 @@ describe("RelayOutboundBubble", () => {
     const bubble = screen.getByTestId("relay-outbound-bubble");
     // Never folded — the words stay readable.
     expect(screen.getByTestId("relay-outbound-body").textContent).toContain("Hey Tina, is the fix deployed yet?");
-    expect(screen.queryByTestId("relay-who-line")).toBeNull();
     // It never reached the phone: no envelope, no data-to-you.
     expect(bubble).not.toHaveAttribute("data-to-you");
     // Never notified, so not red: the sender's colour.
@@ -184,17 +193,13 @@ describe("RelayOutboundBubble", () => {
     expect(notSent.textContent).toContain("relay error: boom");
   });
 
-  it("failed relay-mcp send to an agent → folded card marked '⚠ not sent' (reason on hover), reason in the opened body", () => {
-    renderOut({
+  it("failed relay-mcp send to an agent → nothing drawn", () => {
+    const { container } = renderOut({
       room: null,
       to: "tina",
       result: { type: "relay_send_result", toolUseId: "t1", ok: false, roomId: null, error: "relay error: boom", eventId: "r1", ts: 0 },
     });
-    expect(screen.getByTestId("relay-who-line").textContent ?? "").toMatch(/Aster\s*→\s*Tina/);
-    expect(screen.getByTestId("relay-not-sent")).toHaveAttribute("title", "relay error: boom");
-    expect(screen.queryByTestId("relay-not-sent-reason")).toBeNull();
-    fireEvent.click(screen.getByTestId("relay-outbound-header"));
-    expect(screen.getByTestId("relay-not-sent-reason")).toBeTruthy();
+    expectNothing(container);
   });
 
   it("successful relay-mcp send → members looked up for the result's room", () => {
@@ -204,44 +209,34 @@ describe("RelayOutboundBubble", () => {
       result: { type: "relay_send_result", toolUseId: "t1", ok: true, roomId: "!dm:harbor.example", error: null, eventId: "r1", ts: 0 },
     });
     expect(membersMock).toHaveBeenCalledWith("!dm:harbor.example", 42);
-    expect(screen.queryByTestId("relay-not-sent")).toBeNull();
   });
 
   it("room members win over `to` when both are known", () => {
     membersMock.mockReturnValue([
       { mxid: "@aster:harbor.example", kind: "agent", displayName: null },
-      { mxid: "@sam:harbor.example", kind: "human", displayName: "Sam" },
+      { mxid: "@robin:harbor.example", kind: "you", displayName: "Robin" },
     ]);
     renderOut({ to: "tina" });
-    expect(screen.getByTestId("relay-who-line").textContent ?? "").toMatch(/Aster\s*→\s*Sam/);
+    expectToYouBubble();
   });
 
-  it("DM to another person → their display name, no notified marker", () => {
+  it("DM to another person → nothing drawn", () => {
     membersMock.mockReturnValue([
       { mxid: "@aster:harbor.example", kind: "agent", displayName: null },
       { mxid: "@sam:harbor.example", kind: "human", displayName: "Sam" },
     ]);
-    renderOut();
-    const who = screen.getByTestId("relay-who-line").textContent ?? "";
-    expect(who).toMatch(/Aster\s*→\s*Sam/);
-    expect(who).not.toContain("notified");
+    const { container } = renderOut({ to: "@robin:harbor.example" });
+    expectNothing(container);
   });
 
-  it("open shows the message and a speak button; no raw command, no transport text", () => {
-    renderOut({ room: "$RID" });
-    fireEvent.click(screen.getByTestId("relay-outbound-header"));
-    expect(screen.getByTestId("relay-outbound-body").textContent).toContain(
-      "Hey Tina, is the fix deployed yet?",
-    );
-    expect(screen.getByRole("button", { name: "Speak message" })).toBeTruthy();
+  it("no raw command, no transport text", () => {
+    renderOut({ room: "$RID", to: "@robin:harbor.example" });
     const text = screen.getByTestId("relay-outbound-bubble").textContent ?? "";
     expect(text).not.toMatch(/\$RID|curl|raw command|relay send|unknown room/);
   });
 
-  it("unextractable body → plain-language note, no preview, no speak button", () => {
-    renderOut({ body: null });
-    expect(screen.queryByTestId("relay-outbound-preview")).toBeNull();
-    fireEvent.click(screen.getByTestId("relay-outbound-header"));
+  it("unextractable body → plain-language note, no speak button", () => {
+    renderOut({ body: null, room: null, to: "@robin:harbor.example" });
     expect(screen.getByTestId("relay-outbound-body").textContent).toBe(
       "A message was sent here, but its text couldn't be shown.",
     );
@@ -253,15 +248,11 @@ describe("RelayOutboundBubble", () => {
     expect(screen.getByTestId("relay-outbound-header").textContent).toBe("You");
   });
 
-  it("card uses the pane agent's hue", () => {
-    renderOut();
-    expect(screen.getByTestId("relay-outbound-bubble").getAttribute("data-bubble-hue")).toBe("32");
-  });
-
-  it("alwaysExpanded → plain chat bubble, no member lookup", () => {
+  it("relay-source view: plain chat bubble in the agent's hue, no member lookup", () => {
     renderOut({ alwaysExpanded: true });
     expect(screen.getByTestId("relay-outbound-header").textContent).toBe("Aster");
     expect(screen.getByTestId("relay-outbound-body").textContent).toContain("Hey Tina");
+    expect(screen.getByTestId("relay-outbound-bubble").getAttribute("data-bubble-hue")).toBe("32");
     expect(membersMock).toHaveBeenCalledWith(null, 42);
   });
 });

@@ -120,6 +120,9 @@ import {
   type RawCosmetics,
 } from "../../fleet-status/identity-appearance.js";
 import { getUsernameForUserId } from "../../utils/host-user-counter.js";
+import { eq } from "drizzle-orm";
+import { db } from "../db/index.js";
+import { users } from "../db/schema.js";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -467,6 +470,41 @@ class CancelVerdicts {
   }
 }
 
+/**
+ * An agent's conversation shows a relay message only when the agent sent it
+ * to the viewer, so only those are findable. `to` is as the agent wrote it:
+ * a full mxid, or a bare name matched against the viewer's localpart.
+ * Received messages (older index rows still hold some) never are.
+ */
+export function relayHitShown(
+  hit: { relayFrom: string | null; relayTo: string | null },
+  viewerMxid: string | null,
+): boolean {
+  if (hit.relayFrom !== null || !hit.relayTo || !viewerMxid) return false;
+  const to = hit.relayTo.trim().toLowerCase();
+  const viewer = viewerMxid.toLowerCase();
+  return to.startsWith("@") ? to === viewer : to === viewer.slice(1).split(":")[0];
+}
+
+async function lookupViewerMxid(userId: string): Promise<string | null> {
+  try {
+    const rows = (await db
+      .select({ mxid: users.mxid })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1)) as Array<{ mxid: string | null }>;
+    const mxid = rows[0]?.mxid;
+    return typeof mxid === "string" && mxid.length > 0 ? mxid : null;
+  } catch (err) {
+    systemLogger.warn("conversation-search: viewer mxid lookup failed — relay messages unfindable", {
+      operation: "search_viewer_mxid_error",
+      userId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+}
+
 /** A stored bubble as the line judge described it, for the snippet helpers. */
 function judgedOf(hit: IndexHit): JudgedLine {
   const judged: JudgedLine = { speaker: hit.speaker, text: hit.text };
@@ -491,12 +529,14 @@ async function rowsFromHits(
   hostName: string,
   query: string,
   cancels: CancelVerdicts,
+  viewerMxid: string | null,
 ): Promise<{ rows: ConversationSearchResult[]; byPath: Map<string, IndexHit[]> }> {
   const byPath = new Map<string, IndexHit[]>();
   const capped = new Set<string>();
   const counts = new Map<string, number>();
   for (const hit of hits) {
     counts.set(hit.path, (counts.get(hit.path) ?? 0) + 1);
+    if (hit.speaker === "relay" && !relayHitShown(hit, viewerMxid)) continue;
     if (!judgedMatches(judgedOf(hit), query)) continue;
     const list = byPath.get(hit.path) ?? [];
     list.push(hit);
@@ -643,6 +683,7 @@ router.post(
     // short-circuits on null (see its docblock). Distinct from the per-HIT
     // fail-closed behavior for individual frontmatter read errors.
     const callerUsername = await getUsernameForUserId(userId);
+    const viewerMxid = await lookupViewerMxid(userId);
     if (callerUsername === null) {
       systemLogger.warn(
         "Phase 129: POST /conversation-search callerUsername lookup failed — gate disabled for this request",
@@ -707,7 +748,7 @@ router.post(
                   // said a moment ago is findable.
                   await catchUpHost(exec, machineKeyFor(resolved));
                   const hits = await queryHost(exec, query, HITS_PER_CONVERSATION);
-                  const { rows, byPath } = await rowsFromHits(hits, hostId, hostName, query, cancels);
+                  const { rows, byPath } = await rowsFromHits(hits, hostId, hostName, query, cancels, viewerMxid);
                   // Phase 129 Plan 129-04: D-7 deep-gate seam #4 — batched
                   // frontmatter fetch, fail-CLOSED filter. Applied BEFORE
                   // flatten so hidden hits never enter the aggregated response.

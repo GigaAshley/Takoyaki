@@ -105,6 +105,7 @@ vi.mock("../db/index.js", () => {
     select: () => chain,
     from: () => chain,
     where: () => chain,
+    limit: () => [],
     all: () => [],
   };
   return { db: chain };
@@ -208,7 +209,7 @@ vi.mock("../../utils/host-user-counter.js", () => ({
 // Import router AFTER all mocks are declared
 // ---------------------------------------------------------------------------
 
-import conversationSearchRoutes from "./conversation-search.js";
+import conversationSearchRoutes, { relayHitShown } from "./conversation-search.js";
 
 // ---------------------------------------------------------------------------
 // Host folders and transcripts
@@ -822,5 +823,24 @@ describe("Phase 129: search-surface visibility gate", () => {
       (c) => (c[1] as { operation?: string })?.operation === "search_gate_username_missing",
     );
     expect(warn).toBeTruthy();
+  });
+});
+
+describe("relay messages in search", () => {
+  const viewer = "@sam:harbor.example";
+  const sent = (relayTo: string | null) => ({ relayFrom: null, relayTo });
+
+  it("finds the agent's messages to the viewer, by full address or bare name", () => {
+    expect(relayHitShown(sent("@sam:harbor.example"), viewer)).toBe(true);
+    expect(relayHitShown(sent("@SAM:harbor.example"), viewer)).toBe(true);
+    expect(relayHitShown(sent("sam"), viewer)).toBe(true);
+  });
+
+  it("never finds what the conversation doesn't show", () => {
+    expect(relayHitShown(sent("tina"), viewer)).toBe(false);
+    expect(relayHitShown(sent("@sam:other.example"), viewer)).toBe(false);
+    expect(relayHitShown(sent(null), viewer)).toBe(false);
+    expect(relayHitShown({ relayFrom: "@tina:harbor.example", relayTo: null }, viewer)).toBe(false);
+    expect(relayHitShown(sent("sam"), null)).toBe(false);
   });
 });

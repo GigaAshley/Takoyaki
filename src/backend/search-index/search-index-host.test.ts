@@ -304,7 +304,7 @@ describe("search index — privacy", () => {
 describe("search index — rules version", () => {
   it("is a fingerprint of the line judge and everything it pulls in, logging aside", () => {
     const files = rulesFiles().map((f) => path.basename(f));
-    for (const f of ["search-line-judge.ts", "session-file-parser.ts", "queue-dedup.ts", "bubble-text.ts", "relay-pointer-detect.ts"]) {
+    for (const f of ["search-line-judge.ts", "session-file-parser.ts", "queue-dedup.ts", "bubble-text.ts"]) {
       expect(files).toContain(f);
     }
     expect(files).not.toContain("logger.ts");

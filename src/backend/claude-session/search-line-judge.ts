@@ -9,9 +9,8 @@
  * conversation hides judges to null; a line it shows judges to the words its
  * bubble displays and who the bubble belongs to.
  *
- * One judge per transcript, fed lines in file order — the dedup steps are
- * stateful (a queued send appears twice; a relay message can arrive in more
- * than one envelope).
+ * One judge per transcript, fed lines in file order — the queued-send dedup
+ * is stateful (a queued send appears twice).
  *
  * One thing a single line can't tell: whether the user later cancelled a
  * message (the conversation learns that from the next prompt). Callers that
@@ -26,13 +25,9 @@ import {
   agentBubbleText,
   userBubbleText,
 } from "../../ui/features/pretty-view/bubble-text.js";
-import {
-  detectFilePointer,
-  pointerPreview,
-} from "../../ui/features/pretty-view/relay-pointer-detect.js";
 
-/** Whose bubble a match is in. `relay` = a relay message in or out; the
- *  frontend names the parties the way the conversation's relay cards do. */
+/** Whose bubble a match is in. `relay` = a relay message the agent sent;
+ *  only those addressed to the viewer are kept (conversation-search.ts). */
 export type SearchSpeaker = "user" | "agent" | "relay";
 
 export interface JudgedLine {
@@ -61,17 +56,14 @@ export interface SearchLineJudge {
 export interface SearchLineJudgeState {
   /** Queued sends still waiting for their dequeue repeat. */
   queued: Array<[string, number]>;
-  /** Relay events already shown. */
-  relayEvents: string[];
 }
 
 export function createSearchLineJudge(from?: SearchLineJudgeState | null): SearchLineJudge {
   const queueDedup = new Map<string, number>(from?.queued ?? []);
-  const seenRelayEvents = new Set<string>(from?.relayEvents ?? []);
 
   return {
     state(): SearchLineJudgeState {
-      return { queued: [...queueDedup], relayEvents: [...seenRelayEvents] };
+      return { queued: [...queueDedup] };
     },
     judge(rawLine: string): JudgedLine | null {
       const parsed = parseSessionLineQuietly(rawLine);
@@ -102,20 +94,12 @@ export function createSearchLineJudge(from?: SearchLineJudgeState | null): Searc
         return { speaker: parsed.role === "user" ? "user" : "agent", text };
       }
 
-      if (parsed.kind === "relay_inbound") {
-        // The conversation shows one bubble per relay event.
-        if (parsed.matrixEventId) {
-          if (seenRelayEvents.has(parsed.matrixEventId)) return null;
-          seenRelayEvents.add(parsed.matrixEventId);
-        }
-        // A long message arrives as a pointer to a file; the bubble shows the
-        // preview the pointer line quotes.
-        const pointer = detectFilePointer(parsed.body);
-        const text = pointer ? pointerPreview(pointer.pointerLine) : parsed.body;
-        if (text.trim().length === 0) return null;
-        return { speaker: "relay", text, relayFrom: parsed.sender, relayTo: null, relayRoom: parsed.room };
-      }
+      // An agent's conversation doesn't show the relay messages it received.
+      if (parsed.kind === "relay_inbound") return null;
 
+      // Its sends show only when addressed to the user — who that is the
+      // judge can't know, so search keeps them and drops the rest per viewer
+      // (conversation-search.ts).
       if (parsed.kind === "relay_outbound") {
         // A send whose body couldn't be read shows no words to match.
         if (parsed.body === null || parsed.body.trim().length === 0) return null;
