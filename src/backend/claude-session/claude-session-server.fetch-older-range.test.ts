@@ -616,4 +616,41 @@ describe("handleFetchOlderRange", () => {
     expect(sent[0].oldestLine).toBe(25);
     expect(sent[0].hasMore).toBe(false);
   });
+
+  it("Test 13: relay frames don't count toward the 20 — a relay-heavy range still brings back 20 shown messages", async () => {
+    // An agent's conversation draws only its relay messages to the user, so a
+    // batch counted in relay frames could come back with nothing visible.
+    // FIRST read lines 101..120: 20 relay sends to another agent. Refill lines
+    // 1..100: skips, then 22 messages on lines 79..100.
+    const relaySend = (n: number) =>
+      JSON.stringify({
+        type: "assistant",
+        uuid: `relay-${n}`,
+        timestamp: "2026-08-20T00:00:00.000Z",
+        message: { role: "assistant", content: [{ type: "tool_use", id: `toolu_${n}`, name: "mcp__relay__send", input: { to: "tina", body: `hi ${n}` } }] },
+      });
+    const batch1Lines: string[] = [];
+    for (let i = 0; i < 20; i++) batch1Lines.push(relaySend(101 + i));
+    const batch2Lines: string[] = [];
+    for (let line = 1; line <= 100; line++) {
+      batch2Lines.push(line >= 79 ? makeUserMessageLine(`evt-${line}`, `msg-${line}`) : makeSkipLine());
+    }
+    vi.mocked(readSessionFileRange)
+      .mockResolvedValueOnce({ lines: batch1Lines, totalLines: 500 })
+      .mockResolvedValueOnce({ lines: batch2Lines, totalLines: 500 });
+
+    await __handleFetchOlderRangeForTests(
+      wsStub as unknown as import("ws").WebSocket,
+      { type: "fetch_older_range", beforeLine: 121, count: 20 },
+      validDeps,
+    );
+
+    expect(sent).toHaveLength(1);
+    const msgs = sent[0].messages as Array<{ type: string; line?: number }>;
+    expect(msgs.filter((m) => m.type === "message")).toHaveLength(20);
+    expect(msgs.filter((m) => m.type === "relay_outbound")).toHaveLength(20);
+    // The two oldest messages (lines 79, 80) were trimmed off the front.
+    expect(sent[0].oldestLine).toBe(81);
+    expect(sent[0].hasMore).toBe(true);
+  });
 });

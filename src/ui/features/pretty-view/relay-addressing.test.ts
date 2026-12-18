@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { Identity } from "@/api/identities-api";
-import { addressingFor, friendlyMxidName, partyForAddressee, previewLine } from "./relay-addressing";
+import { addressingFor, friendlyMxidName, partyForAddressee } from "./relay-addressing";
 
 const ident = (identityKey: string, displayName: string, colorHue: number) =>
   ({ identityKey, displayName, colorHue }) as Identity;
@@ -83,9 +83,5 @@ describe("relay-addressing", () => {
     expect(addressingFor("tina", null, byKey, self)).toEqual({ kind: "dm", to: self });
     expect(addressingFor("aster", null, byKey, null)).toEqual({ kind: "unknown" });
     expect(addressingFor("aster", [{ mxid: "@aster:x", kind: "agent", displayName: null }], byKey, null)).toEqual({ kind: "unknown" });
-  });
-
-  it("previewLine collapses whitespace", () => {
-    expect(previewLine("  Hi\n\nthere   you ")).toBe("Hi there you");
   });
 });

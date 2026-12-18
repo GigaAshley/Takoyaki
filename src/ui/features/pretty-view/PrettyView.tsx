@@ -603,7 +603,7 @@ function appendDedupWithCap<T extends { eventId: string; line?: number; ts?: num
     // geometry timeline emitted by use-auto-scroll.ts.
     const dropped = withNew[0]!;
     console.info(
-      `[pv-scroll] cap-drop prevLen=${prev.length} cap=${cap} droppedEid=${dropped.eventId.slice(0, 8)} newAddedEid=${next.eventId.slice(0, 8)}`,
+      `[pv-scroll] cap-drop prevLen=${prev.length} cap=${cap} droppedCount=${cut} droppedEid=${dropped.eventId.slice(0, 8)} newAddedEid=${next.eventId.slice(0, 8)}`,
     );
     onCapDrop?.();
     return withNew.slice(cut);

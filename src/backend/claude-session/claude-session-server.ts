@@ -2772,6 +2772,12 @@ export async function handleFetchOlderRange(
   };
 
   const accumulator: StreamEvent[] = [];
+  // Relay frames don't count toward the 20: an agent's conversation shows
+  // only its relay messages to the user (same rule as the opening window,
+  // session-file-window.ts), so counting them could return a batch with
+  // nothing visible in it.
+  const counts = (f: StreamEvent) => f.type !== "relay_inbound" && f.type !== "relay_outbound";
+  const countedIn = (frames: StreamEvent[]) => frames.reduce((n, f) => n + (counts(f) ? 1 : 0), 0);
   let currentBefore = beforeLine;
   let lastStartLine = startLine;
   let refillIterations = 0;
@@ -2793,7 +2799,7 @@ export async function handleFetchOlderRange(
   // JSONL lines are skip frames, so 20-line slices meant a dozen serial SSH
   // round-trips (2-4s) per click on a typical session.
   const REFILL_SLICE_LINES = 200;
-  while (accumulator.length < 20 && currentBefore > 1) {
+  while (countedIn(accumulator) < 20 && currentBefore > 1) {
     const nextStartLine = Math.max(1, currentBefore - REFILL_SLICE_LINES);
     const nextRangeCount = Math.min(REFILL_SLICE_LINES, currentBefore - 1);
     try {
@@ -2820,11 +2826,16 @@ export async function handleFetchOlderRange(
     );
   }
 
-  // Cap at the NEWEST 20 wire frames. The accumulator is chronological
-  // oldest-first after each prepend, so slice(-20) keeps the frames closest
-  // to the client's cursor — the client's `[...batch, ...prev]` prepend is
-  // then contiguous with what it already has.
-  const messages = accumulator.slice(-20);
+  // Cap at the NEWEST 20 counted frames, with the relay frames among them.
+  // The accumulator is chronological oldest-first after each prepend, so
+  // cutting from the front keeps the frames closest to the client's cursor —
+  // the client's `[...batch, ...prev]` prepend is then contiguous with what
+  // it already has. Relay frames older than the oldest kept counted frame
+  // go with the cut.
+  let cut = 0;
+  for (let over = countedIn(accumulator) - 20; over > 0; cut++) if (counts(accumulator[cut]!)) over--;
+  if (cut > 0) while (cut < accumulator.length && !counts(accumulator[cut]!)) cut++;
+  const messages = accumulator.slice(cut);
   // Prefer the actual first surviving frame's line number so
   // `oldestLoadedLine` on the client seeks to a REAL message on the next
   // click, not a skip line the reader would re-scan. Fall back to

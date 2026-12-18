@@ -120,8 +120,7 @@ function highlightAll(text: string, query: string): Array<string | JSX.Element> 
   return out;
 }
 
-/** "Sender → To" / "Sender → group with A, B" / "Sender sent a DM" — the
- *  relay card's who-line as text. */
+/** "Sender → To" / "Sender → group with A, B" / "Sender sent a DM". */
 function whoLine(sender: RelayParty, addressing: RelayAddressing): string {
   const from = partyText(sender);
   if (addressing.kind === "dm") return `${from} → ${partyText(addressing.to)}`;
@@ -132,9 +131,9 @@ function whoLine(sender: RelayParty, addressing: RelayAddressing): string {
 }
 
 /** The passage's label: "You", "Agent" for the conversation's own agent (the
- *  result's title already says which), and relay messages named the way the
- *  relay cards name their parties, from the room's members when they're known
- *  (`members`), else the same fallbacks. */
+ *  result's title already says which). Search only returns the agent's relay
+ *  messages to the viewer, which read "Agent"; should the room's members
+ *  (`members`) say otherwise, the parties are named instead. */
 export function speakerLabel(
   passage: ConversationSearchPassage,
   agent: { name: string; key: string; task?: string | null },

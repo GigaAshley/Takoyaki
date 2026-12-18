@@ -102,7 +102,6 @@ function shellEscape(s: string): string {
 export function visibleItemKey(line: string, sessionId?: string): string | null {
   const parsed = parseSessionLineQuietly(line, sessionId);
   if (!VISIBLE_KINDS.has(parsed.kind)) return null;
-  if (parsed.kind === "relay_inbound" && parsed.matrixEventId) return `mx:${parsed.matrixEventId}`;
   const id = (parsed as { eventId?: unknown }).eventId;
   return typeof id === "string" && id !== "" ? id : `raw:${line.length}:${line.slice(0, 64)}`;
 }

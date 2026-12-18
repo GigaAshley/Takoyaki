@@ -11,12 +11,12 @@ export interface RelayParty {
   you: boolean;
   /** Identity avatar URL; absent/empty falls back to the initial letter. */
   avatarUrl?: string | null;
-  /** The agent's task line: folded agent-to-agent cards lead with it, the name in brackets. */
+  /** The agent's task line: a party's label leads with it, the name in brackets. */
   task?: string | null;
 }
 
 /**
- * A party as folded agent-to-agent cards name it: an agent by its task line (cut
+ * A party as conversation search names it: an agent by its task line (cut
  * to fit), its name in brackets — "Relay fix (Aster)"; a person, or an agent with
  * no task line, by name.
  */
@@ -132,9 +132,4 @@ export function partyForAddressee(
   }
   if (viewerMxid && key === mxidLocalpart(viewerMxid)) return you;
   return { name: raw.length > 0 ? raw[0].toUpperCase() + raw.slice(1) : raw, hue: null, you: false };
-}
-
-/** First line of a message, whitespace-collapsed, for the folded preview. */
-export function previewLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
 }

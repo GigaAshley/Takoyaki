@@ -474,7 +474,10 @@ class CancelVerdicts {
  * An agent's conversation shows a relay message only when the agent sent it
  * to the viewer, so only those are findable. `to` is as the agent wrote it:
  * a full mxid, or a bare name matched against the viewer's localpart.
- * Received messages (older index rows still hold some) never are.
+ * Received messages (older index rows still hold some) never are. The
+ * conversation trusts the room's members over `to` when it can look them up;
+ * search goes by `to` alone, so a send the agent addressed to the viewer but
+ * posted into a group room is findable though not shown — rare, accepted.
  */
 export function relayHitShown(
   hit: { relayFrom: string | null; relayTo: string | null },
