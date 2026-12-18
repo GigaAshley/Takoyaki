@@ -17,6 +17,9 @@
  *      Ensure ~/.claude/settings.json has every fleet-required key set:
  *        - permissions.deny includes "AskUserQuestion" (pretty-view hangs
  *          indefinitely on deferred-journaled MCQ tool_use)
+ *        - permissions.deny includes "SendUserFile" (it delivers files over
+ *          Claude Code's own channel, which the app never shows, and uploads
+ *          them to Anthropic; agents share file URLs instead)
  *        - askUserQuestionTimeout: "never" (belt-and-braces same)
  *        - env.DISABLE_AUTOUPDATER: "1" (prevents silent mid-session CLI upgrade)
  *        - env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "1" (fleet-wide feature enable)
@@ -438,7 +441,7 @@ export async function writePeopleFileOverSsh(
 }
 
 export const SETTINGS_MERGE_JQ =
-  `.permissions = ((.permissions // {}) | .deny = (((.deny // []) + ["AskUserQuestion"]) | unique))` +
+  `.permissions = ((.permissions // {}) | .deny = (((.deny // []) + ["AskUserQuestion", "SendUserFile"]) | unique))` +
   `  | .askUserQuestionTimeout = "never"` +
   `  | .env = ((.env // {}) | .DISABLE_AUTOUPDATER = "1" | .CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS = "1" | .CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = "${AUTOCOMPACT_PCT}" | .CLAUDE_CODE_AUTO_COMPACT_WINDOW = "1000000" | del(.DISABLE_AUTO_COMPACT))` +
   `  | .idleCompaction = false` +
@@ -477,7 +480,7 @@ export const SETTINGS_CHECK_JQ =
   `  and (.crossSessionInbound == "refuse")` +
   `  and (.enableArtifact == false)` +
   `  and (.cleanupPeriodDays == ${TRANSCRIPT_RETENTION_DAYS})` +
-  `  and ((.permissions.deny // []) | contains(["AskUserQuestion"]))` +
+  `  and ((.permissions.deny // []) | contains(["AskUserQuestion", "SendUserFile"]))` +
   `  and (.env.DISABLE_AUTOUPDATER == "1")` +
   `  and (.env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS == "1")` +
   `  and (.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE == "${AUTOCOMPACT_PCT}")` +
@@ -1043,6 +1046,7 @@ export async function runBootstrapForHost(
   //         is set. Idempotent: skip if all correct. Preserves all other keys.
   //         The keys (rationale in file docblock):
   //           - permissions.deny includes "AskUserQuestion"
+  //           - permissions.deny includes "SendUserFile"
   //           - askUserQuestionTimeout: "never"
   //           - env.DISABLE_AUTOUPDATER: "1"
   //           - env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "1"

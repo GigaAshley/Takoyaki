@@ -298,6 +298,7 @@ describe("runBootstrapForHost", () => {
 
     // All 7 keys must appear in the MERGE side (what gets written to disk).
     expect(settingsCmd).toContain(`"AskUserQuestion"`);
+    expect(settingsCmd).toContain(`"SendUserFile"`);
     expect(settingsCmd).toContain(`.askUserQuestionTimeout = "never"`);
     expect(settingsCmd).toContain(`.DISABLE_AUTOUPDATER = "1"`);
     expect(settingsCmd).toContain(`.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS = "1"`);
@@ -342,7 +343,7 @@ describe("runBootstrapForHost", () => {
     expect(settingsCmd).toContain(`.enableArtifact == false`);
     expect(settingsCmd).toContain(`.cleanupPeriodDays == ${TRANSCRIPT_RETENTION_DAYS}`);
     expect(settingsCmd).toContain(`.askUserQuestionTimeout == "never"`);
-    expect(settingsCmd).toContain(`.permissions.deny // []) | contains(["AskUserQuestion"])`);
+    expect(settingsCmd).toContain(`.permissions.deny // []) | contains(["AskUserQuestion", "SendUserFile"])`);
     expect(settingsCmd).toContain(`.env.DISABLE_AUTOUPDATER == "1"`);
     expect(settingsCmd).toContain(`.env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS == "1"`);
     expect(settingsCmd).toContain(`.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE == "${AUTOCOMPACT_PCT}"`);

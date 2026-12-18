@@ -714,6 +714,7 @@ describe("BR2 — bootstrap patches settings.json + runs gsd-context-monitor cle
     expect(parsed.cleanupPeriodDays).toBe(TRANSCRIPT_RETENTION_DAYS);
     expect(parsed.askUserQuestionTimeout).toBe("never");
     expect(parsed.permissions.deny).toContain("AskUserQuestion");
+    expect(parsed.permissions.deny).toContain("SendUserFile");
     expect(parsed.env.DISABLE_AUTOUPDATER).toBe("1");
     expect(parsed.env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS).toBe("1");
     expect(parsed.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE).toBe(AUTOCOMPACT_PCT);
@@ -897,7 +898,7 @@ describe("BR2 — bootstrap patches settings.json + runs gsd-context-monitor cle
     const claudeDir = path.join(tmpRoot, ".claude");
     await fs.mkdir(claudeDir, { recursive: true });
     const seed = {
-      permissions: { deny: ["AskUserQuestion"] },
+      permissions: { deny: ["AskUserQuestion", "SendUserFile"] },
       askUserQuestionTimeout: "never",
       env: {
         DISABLE_AUTOUPDATER: "1",
@@ -980,7 +981,7 @@ describe("BR2 — bootstrap patches settings.json + runs gsd-context-monitor cle
     const claudeDir = path.join(tmpRoot, ".claude");
     await fs.mkdir(claudeDir, { recursive: true });
     const seed = {
-      permissions: { deny: ["AskUserQuestion"] },
+      permissions: { deny: ["AskUserQuestion", "SendUserFile"] },
       askUserQuestionTimeout: "never",
       env: {
         DISABLE_AUTOUPDATER: "1",
@@ -1226,7 +1227,7 @@ describe("BR2 — bootstrap patches settings.json + runs gsd-context-monitor cle
     // Seed settings.json with all 7 keys AND a lingering gsd-context-monitor
     // PostToolUse entry, so step 2 sees "already correct" and step 3 does the strip.
     const seed = {
-      permissions: { deny: ["AskUserQuestion"] },
+      permissions: { deny: ["AskUserQuestion", "SendUserFile"] },
       askUserQuestionTimeout: "never",
       env: {
         DISABLE_AUTOUPDATER: "1",
