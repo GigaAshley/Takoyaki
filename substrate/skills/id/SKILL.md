@@ -883,8 +883,8 @@ feedback is switched on (as does a thumbs-down on an agent's message).
   button; the agent's task list (its checklist while it works through
   steps) is a slim card above the composer. A message the agent
   used to **notify the user** (§ Notifying the user) is a bright red bubble
-  with a small red **envelope** ("Notified you"). Messages **between
-  agents** are folded grey cards ("Finch → Bilbo"). Selecting words in a
+  with a small red **envelope** ("Notified you"). The agent's relay
+  messages with anyone else aren't shown. Selecting words in a
   bubble offers **Quote**. Where the conversation was **compacted**
   (§ Compacting yourself), a slim divider reads "Conversation compacted ·
   <time>" and opens to the guidance and the summary.
@@ -1165,8 +1165,8 @@ looking at your conversation. Rules of use:
   need them, reach them that way (a call: the `agent-phone` skill), saying
   what happened.
 - A DM you send them normally shows in your own conversation as one of your
-  bubbles, but can show as a folded "<you> sent a DM" card instead — so
-  still say in your reply that you sent it.
+  bubbles, but may not show right away — so still say in your reply that
+  you sent it.
 
 ---
 
