@@ -11,6 +11,7 @@
 
 import { useState } from "react";
 import { Download, Upload } from "lucide-react";
+import type { HostsSave } from "./use-hosts-saves";
 import { KitCell, KitCheckbox, KitChip, KitSettingsGroup, KitSettingsRow, KitSwitch, kitAlert, kitConfirm } from "@/components/kit";
 import {
   clashLines,
@@ -294,6 +295,8 @@ export async function editSharedMachines(opts: {
   current: SharedLists;
   /** Names of the agents on a machine holding this role (roles only). */
   agentsOn?: (machine: SharedMachine) => string[];
+  /** The save is starting (it can wait on the server): show `lists` until it answers. */
+  onSaving?: (lists: SharedLists) => HostsSave;
 }): Promise<{ saved: SharedLists | null; leftHere: boolean; unshared?: boolean } | null> {
   const machines = await loadMachines();
   if (!machines) return null;
@@ -366,6 +369,7 @@ export async function editSharedMachines(opts: {
       return null;
   }
 
+  let pending: HostsSave | null = null;
   try {
     const clashes = await previewMachines(opts.kind, opts.name, lists.targets);
     const warn = clashLines(opts.kind, opts.name, clashes);
@@ -379,7 +383,10 @@ export async function editSharedMachines(opts: {
       }))
     )
       return null;
+    const leftHere = here !== undefined && losing.includes(here);
+    pending = opts.onSaving?.(lists) ?? null;
     const saved = await saveMachines(opts.kind, opts.name, lists);
+    pending?.saved(saved, leftHere);
     console.info({
       operation: "shared_item_machines_saved",
       kind: opts.kind,
@@ -388,9 +395,15 @@ export async function editSharedMachines(opts: {
       writeBack: saved.writeBack.join(","),
       removedFrom: losing.map((m) => m.machineId).join(","),
     });
-    return { saved, leftHere: here !== undefined && losing.includes(here) };
+    return { saved, leftHere };
   } catch (err) {
-    void kitAlert({ title: "Couldn't save the hosts", body: err instanceof Error ? err.message : undefined });
+    // Shown as picked while it waited: back to how they were.
+    pending?.failed();
+    const reason = err instanceof Error ? err.message : undefined;
+    void kitAlert({
+      title: "Couldn't save the hosts",
+      body: pending ? [reason, "The hosts are as they were."].filter(Boolean).join("\n\n") : reason,
+    });
     return null;
   }
 }

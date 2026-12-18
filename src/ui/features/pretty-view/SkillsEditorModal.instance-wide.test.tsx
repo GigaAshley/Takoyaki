@@ -477,6 +477,36 @@ describe("SkillsEditorModal — shared skills", () => {
     await waitFor(() => expect(seen).toEqual([false, true, false]));
   });
 
+  it("admin: while a save waits on the server, Hosts… shows what was picked and the skill says it's saving", async () => {
+    vi.mocked(iwApi.saveMachines).mockImplementation(() => new Promise(() => {}));
+    vi.mocked(iwApi.listInstanceWide).mockResolvedValue({
+      isAdmin: true,
+      items: [{ ...IW_ITEM, targets: "all" as const, writeBack: [] }],
+    });
+    const opened: boolean[] = [];
+    autoAnswerKitDialogs({
+      confirm: (opts) => {
+        if (opts.title !== 'Hosts for "shared-skill"') return true;
+        const { container, unmount } = render(<>{opts.body}</>);
+        const beta = container.querySelector('[data-testid="shared-machines-writeback-2"]') as HTMLInputElement;
+        opened.push(beta.checked);
+        const first = opened.length === 1;
+        if (first) fireEvent.click(beta);
+        unmount();
+        return first;
+      },
+    });
+    renderModal();
+    await selectSkill("shared-skill");
+    await openSkillMenu();
+    await userEvent.setup().click(screen.getByTestId("skills-editor-modal-machines"));
+    await waitFor(() => expect(iwApi.saveMachines).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByTestId("skills-editor-modal-reach").textContent).toContain("saving hosts…"));
+    await openSkillMenu();
+    await userEvent.setup().click(screen.getByTestId("skills-editor-modal-machines"));
+    await waitFor(() => expect(opened).toEqual([false, true]));
+  });
+
   it("admin: a shared skill on a fixed list says how many hosts it's on", async () => {
     vi.mocked(iwApi.listInstanceWide).mockResolvedValue({
       isAdmin: true,

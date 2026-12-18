@@ -58,10 +58,10 @@ import {
   listInstanceWide,
   reachLabel,
   removeInstanceWide,
-  withSavedLists,
   type InstanceWideList,
 } from "@/api/instance-wide-api";
 import { InstanceWideSyncStatus } from "./InstanceWideStatus";
+import { useHostsSaves } from "./use-hosts-saves";
 import { editSharedMachines, shareWithMachines } from "./SharedMachines";
 import { isBlockedSkillName, SKILL_NAME_REFUSED_MESSAGE } from "@/types/blocked-commands";
 import { promptNewSkill, skillNameError } from "./new-skill-flow";
@@ -188,6 +188,8 @@ export default function SkillsEditorModal({
   // machine to write the skill back: then they edit the host's copy, and the
   // sync carries the change to the skill's other machines.
   const [instanceWide, setInstanceWide] = useState<InstanceWideList | null>(null);
+  const hostsSaves = useHostsSaves(setInstanceWide);
+  const { overlay: overlayHostsSaves, start: startHostsSave } = hostsSaves;
   const [selectedIsInstance, setSelectedIsInstance] = useState(false);
   const apiHostId = selectedIsInstance ? INSTANCE_HOST_ID : selectedHostId;
   const iwItems = instanceWide?.items ?? [];
@@ -239,14 +241,14 @@ export default function SkillsEditorModal({
       mountedRef.current && selectedHostIdRef.current === forHost && iwFetchSeqRef.current === seq;
     try {
       const list = await listInstanceWide("skill", forHost ?? undefined);
-      if (current()) setInstanceWide(list);
+      if (current()) setInstanceWide(overlayHostsSaves(list));
       return list;
     } catch {
       const empty = { isAdmin: false, items: [] };
       if (current()) setInstanceWide(empty);
       return empty;
     }
-  }, []);
+  }, [overlayHostsSaves]);
 
   // Skills are read by agents, so only machines that can host agents.
   const flatHosts = useMemo(
@@ -1092,16 +1094,16 @@ export default function SkillsEditorModal({
   const handleMachines = useCallback(async (): Promise<void> => {
     if (!selectedIsInstance || selectedSkillName == null || !selectedIwItem?.targets) return;
     const name = selectedSkillName;
+    const current = { targets: selectedIwItem.targets, writeBack: selectedIwItem.writeBack ?? [] };
     const result = await editSharedMachines({
       kind: "skill",
       name,
       label: `"${name}"`,
       hostId: selectedHostId,
-      current: { targets: selectedIwItem.targets, writeBack: selectedIwItem.writeBack ?? [] },
+      current,
+      onSaving: (lists) => startHostsSave(name, lists, current),
     });
     if (!result) return;
-    const saved = result.saved;
-    if (saved) setInstanceWide((prev) => (prev ? withSavedLists(prev, name, saved, result.leftHere) : prev));
     await refreshInstanceWide();
     // Taken off this machine (on its way out here), or no longer shared.
     if (result.leftHere || result.unshared) {
@@ -1110,7 +1112,7 @@ export default function SkillsEditorModal({
         setSkills({ status: "ready", data: await listSkills(selectedHostId, { includeDistributed: true }) });
       }
     }
-  }, [selectedIsInstance, selectedSkillName, selectedIwItem, selectedHostId, refreshInstanceWide, clearSkillSelection]);
+  }, [selectedIsInstance, selectedSkillName, selectedIwItem, selectedHostId, refreshInstanceWide, clearSkillSelection, startHostsSave]);
 
   // "Delete skill…" on a shared skill (admins): deletes it from every machine it's on.
   const handleRemoveInstance = useCallback(async (): Promise<void> => {
@@ -1674,6 +1676,7 @@ export default function SkillsEditorModal({
         {selectedIwItem && isAdmin && selectedIwItem.targets ? (
           <span className="text-[12.5px] text-[var(--k-t3)]" data-testid="skills-editor-modal-reach">
             {reachLabel(selectedIwItem, true)}
+            {hostsSaves.saving.has(selectedIwItem.name) ? " · saving hosts…" : null}
           </span>
         ) : null}
         {selectedIwItem && isAdmin ? <InstanceWideSyncStatus item={selectedIwItem} /> : null}

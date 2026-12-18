@@ -41,6 +41,7 @@ import { ABSENT_VERSION, FileChangedError } from "@/api/file-changed-error";
 import { askReloadOrKeep, keptNote } from "@/lib/changed-file-prompt";
 import { reachLabel, reachText, removeInstanceWide, type InstanceWideItem, type SharedLists } from "@/api/instance-wide-api";
 import { editSharedMachines, shareWithMachines } from "../SharedMachines";
+import type { HostsSave } from "../use-hosts-saves";
 import { confirmAndArchiveRole, confirmAndDeleteRoleSkill } from "./role-actions";
 import {
   createRoleSkill,
@@ -120,8 +121,11 @@ export interface RoleViewProps {
   onOpenSkill: (skill: string, description?: string) => void;
   onRoleChanged: (patch: Partial<RoleSummary>) => void;
   onHueDraft: (hue: number | null) => void;
-  /** With `saved`, the role's new machine lists, shown before the refetch lands. */
-  onSharingChanged: (saved?: { lists: SharedLists; leftHere: boolean }) => void;
+  onSharingChanged: () => void;
+  /** A save of the role's hosts is starting; it shows until the save answers. */
+  onHostsSaving: (lists: SharedLists, previous: SharedLists) => HostsSave;
+  /** A save of the role's hosts is still waiting on the server. */
+  hostsSaving: boolean;
   onArchived: () => void;
   onStartConversation: () => void | Promise<void>;
   /** The "N scheduled tasks" shortcut: the window closes and the scheduled
@@ -147,6 +151,8 @@ export function RoleView({
   onRoleChanged,
   onHueDraft,
   onSharingChanged,
+  onHostsSaving,
+  hostsSaving,
   onArchived,
   onStartConversation,
   onOpenScheduledTasks,
@@ -585,19 +591,21 @@ export function RoleView({
 
   const handleMachines = async (): Promise<void> => {
     if (!instanceWideItem?.targets) return;
+    const current = { targets: instanceWideItem.targets, writeBack: instanceWideItem.writeBack ?? [] };
     const result = await editSharedMachines({
       kind: "role",
       name,
       label,
       hostId,
-      current: { targets: instanceWideItem.targets, writeBack: instanceWideItem.writeBack ?? [] },
+      current,
+      onSaving: (lists) => onHostsSaving(lists, current),
       agentsOn: (m) =>
         agents
           .filter((a) => a.hostId != null && m.hostRowIds.includes(String(a.hostId)))
           .map((a) => agentInSentence(a)),
     });
     if (!result) return;
-    onSharingChanged(result.saved ? { lists: result.saved, leftHere: result.leftHere } : undefined);
+    onSharingChanged();
     // Taken off the machine this window is looking at (on its way out here),
     // or no longer shared at all: back to the list.
     if (result.leftHere || result.unshared) onBack();
@@ -692,6 +700,7 @@ export function RoleView({
       : `${plural(agents.length, "agent")} ${agents.length === 1 ? "holds" : "hold"} this role`,
     // Admins see how far it reaches; everyone else just that it's shared.
     shared ? reachLabel(instanceWideItem, isAdmin) : null,
+    shared && hostsSaving ? "saving hosts…" : null,
   ]
     .filter(Boolean)
     .join(" · ");

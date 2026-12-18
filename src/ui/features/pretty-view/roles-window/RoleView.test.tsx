@@ -600,6 +600,60 @@ describe("role view — ⋯ menu", () => {
     await waitFor(() => expect(reopened).toEqual([{ alpha: true, boreal: true }]));
   });
 
+  /** Answer the Hosts… picker: tick/untick host 2's write-back on the first open; record each open's ticks. */
+  function answerHostsPicker(opened: Array<{ alpha: boolean; boreal: boolean }>) {
+    return autoAnswerKitDialogs({
+      confirm: (opts) => {
+        if (opts.title !== "Hosts for Support Bot") return true;
+        const { container, unmount } = render(<>{opts.body}</>);
+        const writes = (id: string) =>
+          container.querySelector(`[data-testid="shared-machines-writeback-${id}"]`) as HTMLInputElement;
+        opened.push({ alpha: writes("1").checked, boreal: writes("2").checked });
+        const first = opened.length === 1;
+        if (first) fireEvent.click(writes("2"));
+        unmount();
+        return first;
+      },
+    });
+  }
+
+  async function openHosts(): Promise<void> {
+    fireEvent.click(within(await openMenu("role-view-menu")).getByTestId("role-view-machines"));
+  }
+
+  it("admin: while a save waits on the server, Hosts… shows what was picked and the role says it's saving", async () => {
+    m.listInstanceWide.mockResolvedValue({ isAdmin: true, items: [{ ...SUPPORT_ITEM, targets: "all", writeBack: ["1"] }] });
+    let answerSave: (lists: unknown) => void = () => {};
+    m.saveMachines.mockImplementation(() => new Promise((r) => (answerSave = r)));
+    const opened: Array<{ alpha: boolean; boreal: boolean }> = [];
+    answerHostsPicker(opened);
+    await openRole("support-bot");
+    await openHosts();
+    await waitFor(() => expect(m.saveMachines).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByTestId("role-view-facts").textContent).toContain("saving hosts…"));
+    await openHosts();
+    await waitFor(() => expect(opened).toEqual([{ alpha: true, boreal: false }, { alpha: true, boreal: true }]));
+    answerSave({ targets: "all", writeBack: ["1", "2"] });
+    await waitFor(() => expect(screen.getByTestId("role-view-facts").textContent).not.toContain("saving hosts…"));
+  });
+
+  it("admin: a save that fails puts the old ticks back and says so", async () => {
+    m.listInstanceWide.mockResolvedValue({ isAdmin: true, items: [{ ...SUPPORT_ITEM, targets: "all", writeBack: ["1"] }] });
+    m.saveMachines.mockRejectedValue(new Error("Host list is busy"));
+    const opened: Array<{ alpha: boolean; boreal: boolean }> = [];
+    const dialogs = answerHostsPicker(opened);
+    await openRole("support-bot");
+    await openHosts();
+    await waitFor(() => expect(dialogs.calls.some((c) => c.kind === "alert")).toBe(true));
+    const alert = dialogs.calls.find((c) => c.kind === "alert")!;
+    expect(alert.opts.title).toBe("Couldn't save the hosts");
+    expect(String(alert.opts.body)).toContain("Host list is busy");
+    expect(String(alert.opts.body)).toContain("The hosts are as they were.");
+    expect(screen.getByTestId("role-view-facts").textContent).not.toContain("saving hosts…");
+    await openHosts();
+    await waitFor(() => expect(opened[1]).toEqual({ alpha: true, boreal: false }));
+  });
+
   it("Archive role… is one confirm naming the agents that hold it; yes archives and returns to the library", async () => {
     store.identities = [
       agent("tabitha", ["box-maintainer"], HOST_ID, "Fix the printer"),

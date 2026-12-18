@@ -17,7 +17,7 @@ import { Modal, escBelongsElsewhere } from "@/components/modal";
 import type { Host, HostFolder } from "@/types/ui-types";
 import { collectAgentHosts } from "@/lib/agent-hosts";
 import { listRolesForHost, type RoleSummary } from "@/api/identities-api";
-import { listInstanceWide, withSavedLists, type InstanceWideList } from "@/api/instance-wide-api";
+import { listInstanceWide, type InstanceWideList } from "@/api/instance-wide-api";
 import { listArchivedRoles, type ArchivedRoleListEntry } from "@/api/roles-archive-list-api";
 import { useIdentities } from "@/state/identities-store";
 import { identityRoles } from "@/lib/identity-roles";
@@ -26,6 +26,7 @@ import { requestNewConversation } from "@/lib/new-conversation-request";
 import type { TabState } from "../IdentityFileTab";
 import { RolesLibraryView } from "./RolesLibraryView";
 import { RoleView, type RoleTab } from "./RoleView";
+import { useHostsSaves } from "../use-hosts-saves";
 import { RoleSkillView } from "./RoleSkillView";
 import { requestOpenScheduledTasks } from "@/features/pretty-conversations/open-scheduled-tasks";
 import { NewRoleView } from "./NewRoleView";
@@ -158,6 +159,8 @@ export function RolesWindow({
   //    says whether you're an admin), this host's roles, its archived roles ──
   const [instanceWide, setInstanceWide] = useState<InstanceWideList | null>(null);
   const [iwKey, setIwKey] = useState(0);
+  const hostsSaves = useHostsSaves(setInstanceWide);
+  const { overlay } = hostsSaves;
   useEffect(() => {
     if (!open || hostId == null) {
       setInstanceWide(null);
@@ -165,12 +168,12 @@ export function RolesWindow({
     }
     let cancelled = false;
     listInstanceWide("role", hostId)
-      .then((list) => !cancelled && setInstanceWide(list))
+      .then((list) => !cancelled && setInstanceWide(overlay(list)))
       .catch(() => !cancelled && setInstanceWide({ isAdmin: false, items: [] }));
     return () => {
       cancelled = true;
     };
-  }, [open, hostId, iwKey]);
+  }, [open, hostId, iwKey, overlay]);
   const isAdmin = instanceWide?.isAdmin ?? false;
 
   const [roles, setRoles] = useState<TabState<RoleSummary[]>>({ status: "loading" });
@@ -400,11 +403,9 @@ export function RolesWindow({
         onOpenSkill={(skill, description) => void go({ view: "skill", role: nav.role, skill, description })}
         onRoleChanged={(patch) => patchRole(nav.role.name, patch)}
         onHueDraft={setHueOverride}
-        onSharingChanged={(saved) => {
-          if (saved) {
-            const roleName = nav.role.name;
-            setInstanceWide((prev) => (prev ? withSavedLists(prev, roleName, saved.lists, saved.leftHere) : prev));
-          }
+        onHostsSaving={(lists, previous) => hostsSaves.start(nav.role.name, lists, previous)}
+        hostsSaving={hostsSaves.saving.has(nav.role.name)}
+        onSharingChanged={() => {
           setIwKey((k) => k + 1);
           setRolesKey((k) => k + 1);
         }}
