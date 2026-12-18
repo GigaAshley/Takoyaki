@@ -10,6 +10,7 @@
  *                 a record's owner, deleting into the recycle bin and
  *                 restoring from it
  *   work_email  + email from a record, from the person's own CRM address
+ *                 (never the organisation's shared ones)
  *
  * Agents reach exactly what the person can reach in CRM: Zoho and the
  * organisation's CRM admin decide that. A connection never carries more than
@@ -109,7 +110,7 @@ export function createZohoCrmService(deps: ZohoCrmDeps = { fetch: (url, init) =>
         },
       ],
     },
-    attachments: { file: { extensions: ["*"], maxBytes: MAX_FILE_BYTES } },
+    attachments: Object.fromEntries([1, 2, 3, 4, 5].map((i) => [`file${i}`, { extensions: ["*"], maxBytes: MAX_FILE_BYTES }])),
     settings: {
       request_cap: {
         label: "CRM requests per person per day",
@@ -152,7 +153,7 @@ export function createZohoCrmService(deps: ZohoCrmDeps = { fetch: (url, init) =>
       const userId = ctx.user!.id;
       const requestCap = Number(ctx.settings.request_cap) || 500;
       const files: ServiceOutputFile[] = [];
-      const sent = ctx.attachments.file;
+      const named = "files" in input && input.files ? input.files : [];
       const m: CrmCtx = {
         api: new CrmApi(deps.fetch, host, account.accessToken, () => requests.reserve(userId, requestCap, ctx.now())),
         userId,
@@ -161,7 +162,7 @@ export function createZohoCrmService(deps: ZohoCrmDeps = { fetch: (url, init) =>
         requestsUsed: () => requests.used(userId, ctx.now()),
         emailCap: Number(ctx.settings.email_cap) || 20,
         emails,
-        sentFile: sent ? { bytes: sent.bytes, name: "file" in input && input.file ? input.file.name : sent.filename } : null,
+        sentFiles: named.flatMap((f) => (ctx.attachments[f.slot] ? [{ bytes: ctx.attachments[f.slot].bytes, name: f.name }] : [])),
         now: () => ctx.now(),
         addFile: (ext, bytes) => files.push({ ext, bytes }) - 1,
       };

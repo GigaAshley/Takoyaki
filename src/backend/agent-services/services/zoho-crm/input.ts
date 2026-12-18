@@ -21,6 +21,12 @@ const fieldList = z.array(fieldName).min(1).max(50);
 const perPage = z.number().int().min(1).max(200).optional();
 const pageToken = z.string().regex(/^[A-Za-z0-9_\-.=]{1,500}$/, "must be the next_page_token from the last answer").optional();
 const address = z.string().refine((a) => plainAddress(a) !== null, "must be one plain email address");
+/** Files sent with the request (--file, up to five), in slots file1..file5, with their real names; the command fills this in. */
+const sentFiles = z
+  .array(z.strictObject({ slot: z.string().regex(/^file[1-5]$/), name: z.string().min(1).max(200) }))
+  .min(1)
+  .max(5)
+  .refine((f) => new Set(f.map((x) => x.slot)).size === f.length, "each file has its own slot");
 
 /**
  * A record's fields to set, by API name. Never the record's id or CRM's own
@@ -127,8 +133,8 @@ export const zohoCrmInput = z.discriminatedUnion("action", [
     /** A link to attach instead of a file. */
     link: z.string().url().max(1000).refine((u) => /^https?:\/\//i.test(u), "must be an http(s) link").optional(),
     title: z.string().min(1).max(200).optional(),
-    /** The file to attach (sent with --file; the command fills this in). */
-    file: z.strictObject({ slot: z.literal("file"), name: z.string().min(1).max(200) }).optional(),
+    /** The file to attach (one, sent with --file). */
+    files: sentFiles.optional(),
   }),
   z.strictObject({ action: z.literal("link"), module: apiName, id, related: apiName, related_id: id, fields: recordFields.optional() }),
   z.strictObject({ action: z.literal("unlink"), module: apiName, id, related: apiName, related_id: id }),
@@ -142,7 +148,7 @@ export const zohoCrmInput = z.discriminatedUnion("action", [
     action: z.literal("send_email"),
     module: apiName,
     id,
-    /** One of from_addresses (default: the person's primary). */
+    /** One of the person's own from_addresses (default: their primary). */
     from: address.optional(),
     /** Default: the record's own email address. */
     to: z.array(address).min(1).max(10).optional(),
@@ -151,8 +157,8 @@ export const zohoCrmInput = z.discriminatedUnion("action", [
     content: z.string().min(1).max(100_000).optional(),
     format: z.enum(["html", "text"]).optional(),
     template: id.optional(),
-    /** A file to attach (sent with --file; the command fills this in). */
-    file: z.strictObject({ slot: z.literal("file"), name: z.string().min(1).max(200) }).optional(),
+    /** Files to attach (up to five, 10 MB in all, sent with --file). */
+    files: sentFiles.optional(),
   }),
 ]);
 

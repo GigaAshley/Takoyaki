@@ -12,7 +12,7 @@ Works in the CRM of the person you act for, through their own Zoho account. They
 | --- | --- |
 | Read | Look only: records in every module they can see, notes, attachments, related records, search, queries, modules, fields, colleagues. Nothing changes. |
 | Work | Also create and update records (one at a time), add and change notes, attach files and links, link and unlink related records, convert leads, change a record's owner, delete a record into the recycle bin, restore from it. |
-| Work and email | Also email from a record, from the person's own CRM address. |
+| Work and email | Also email from a record, from the person's own CRM address (never the organisation's shared ones). |
 
 `zoho-crm me` tells you their level and how many CRM requests are left today. Asking for more than the level allows gets `not_allowed`.
 
@@ -27,7 +27,7 @@ zoho-crm add_attachment '{"module":"Deals","id":"5725767000000412001"}' --file q
 ```
 
 - Fields are one JSON object; `action` comes from the first argument.
-- `--file <path>`: a file to attach or email (one per request; 20 MB to attach, 10 MB to email). Its name is kept.
+- `--file <path>`: a file to attach (one, up to 20 MB) or email (repeat `--file` for up to five, 10 MB in all). Its name is kept.
 - `--as <username>`: the person to act for, when several people registered this machine (you get `ambiguous_user` naming them otherwise).
 - Answer: JSON on stdout. Any `file` in it is a path under `~/fleet/zoho-crm-outputs/`.
 
@@ -80,9 +80,9 @@ Lists cut long text fields short; `record` gives them whole.
 
 | Action | Fields |
 | --- | --- |
-| `from_addresses` | — (the addresses the person may send from) |
+| `from_addresses` | — (the person's own addresses you may send from) |
 | `email_templates` | `module` (the organisation's CRM email templates) |
-| `send_email` | `module`, `id`, `subject` + `content` (with `format` `text` or `html`) or `template`; `from` (default their primary address), `to` (default the record's own email), `cc`, plus `--file` to attach |
+| `send_email` | `module`, `id`, `subject` + `content` (with `format` `text` or `html`) or `template`; `from` (one of their own addresses; default their primary), `to` (up to 10; default the record's own email), `cc` (up to 10), plus `--file` (up to five) to attach |
 
 The email is logged on the record, as CRM does. It goes to whoever `to` names, usually a customer outside the organisation. **It's the person speaking.** Send only what they asked for or clearly agreed to; when unsure, draft it in your answer and ask. Each person's agents can send only so many an hour (`send_limit`, with `next_free`).
 

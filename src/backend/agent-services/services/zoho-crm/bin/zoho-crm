@@ -56,14 +56,13 @@ action="$1"; shift
 fields=""
 fields_file=""
 as_user=""
-file=""
+files=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --file)
       [ $# -ge 2 ] || die "--file needs a path"
       [ -f "$2" ] || die "file not found: $2"
-      [ -z "$file" ] || die "one --file per request"
-      file="$2"; shift 2;;
+      files+=("$2"); shift 2;;
     --as)
       [ $# -ge 2 ] || die "--as needs a username"
       as_user="$2"; shift 2;;
@@ -81,6 +80,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -z "$fields" ] || [ -z "$fields_file" ] || die "give the fields inline OR from a file, not both"
+[ "${#files[@]}" -le 5 ] || die "at most 5 files per request"
 
 command -v jq >/dev/null 2>&1 || die "jq is required but not installed (apt install jq)"
 
@@ -98,17 +98,23 @@ trap 'rm -rf -- "$work"' EXIT
 
 args=(call zoho-crm --input - --timeout "$TIMEOUT_SEC" --out-dir "$OUT_DIR")
 [ -n "$as_user" ] && args+=(--as "$as_user")
-if [ -n "$file" ]; then
-  name=$(basename -- "$file")
+names='[]'
+i=0
+for path in "${files[@]}"; do
+  i=$((i + 1))
+  name=$(basename -- "$path")
   ext="${name##*.}"
   ext="${ext,,}"
   # The service takes any file, its real name sent alongside; the client
   # needs a plain path with a plain extension, so link one up.
   [ "$ext" != "${name,,}" ] && [[ "$ext" =~ ^[a-z0-9]{1,8}$ ]] || ext="bin"
-  send_path="$work/file.$ext"
-  ln -s -- "$(readlink -f -- "$file")" "$send_path" || die "couldn't read $file"
-  args+=(--attach "file=$send_path")
-  input=$(jq -c --arg n "$name" '. + {file: {slot: "file", name: $n}}' <<<"$input")
+  send_path="$work/file$i.$ext"
+  ln -s -- "$(readlink -f -- "$path")" "$send_path" || die "couldn't read $path"
+  args+=(--attach "file$i=$send_path")
+  names=$(jq -c --arg s "file$i" --arg n "$name" '. + [{slot: $s, name: $n}]' <<<"$names")
+done
+if [ "$i" -gt 0 ]; then
+  input=$(jq -c --argjson n "$names" '. + {files: $n}' <<<"$input")
 fi
 
 response=$(printf '%s' "$input" | "$FLEET_SERVICE" "${args[@]}")

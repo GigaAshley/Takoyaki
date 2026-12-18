@@ -8,8 +8,9 @@
  *   deletes would skip the bin is refused before anything is sent. Notes and
  *   attachments are added and changed, never removed (they go to the bin and
  *   come back with their record).
- * - Email from a record: from one of the person's own CRM addresses, under
- *   the hourly email cap, held before anything goes out.
+ * - Email from a record: from one of the person's own CRM addresses (never
+ *   the organisation's shared ones), under the hourly email cap, held before
+ *   anything goes out.
  */
 
 import { fail, type ServiceResult } from "../../engine/types.js";
@@ -22,6 +23,8 @@ import type { In, ZohoCrmInput } from "./input.js";
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 /** The most this service downloads in one go. */
 export const MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024;
+/** CRM's limit on one email's attachments together. */
+const MAX_EMAIL_BYTES = 10 * 1024 * 1024;
 const QUERY_PAGE = 200;
 
 export interface CrmCtx {
@@ -32,7 +35,8 @@ export interface CrmCtx {
   requestsUsed: () => number;
   emailCap: number;
   emails: SendLog;
-  sentFile: { bytes: Buffer; name: string } | null;
+  /** Files sent with the request, in the order given. */
+  sentFiles: { bytes: Buffer; name: string }[];
   now: () => number;
   /** Adds an output file; returns its place in the answer's files. */
   addFile: (ext: string, bytes: Buffer) => number;
@@ -404,13 +408,15 @@ async function updateNote(m: CrmCtx, input: In<"update_note">): Promise<Outcome>
 
 async function addAttachment(m: CrmCtx, input: In<"add_attachment">): Promise<Outcome> {
   const form = new FormData();
-  if (input.link && m.sentFile) return fail("invalid_request", "attach a file or a link, not both");
+  if (input.link && m.sentFiles.length > 0) return fail("invalid_request", "attach a file or a link, not both");
+  if (m.sentFiles.length > 1) return fail("invalid_request", "one file per attachment: send each with its own add_attachment");
+  const sent = m.sentFiles[0];
   if (input.link) {
     form.set("attachmentUrl", input.link);
     if (input.title) form.set("title", input.title);
-  } else if (m.sentFile) {
-    if (m.sentFile.bytes.byteLength > MAX_FILE_BYTES) return fail("too_large", "CRM takes attachments up to 20 MB");
-    form.set("file", new Blob([new Uint8Array(m.sentFile.bytes)]), m.sentFile.name);
+  } else if (sent) {
+    if (sent.bytes.byteLength > MAX_FILE_BYTES) return fail("too_large", "CRM takes attachments up to 20 MB");
+    form.set("file", new Blob([new Uint8Array(sent.bytes)]), sent.name);
   } else {
     return fail("invalid_request", "send a file with --file, or give a link");
   }
@@ -460,11 +466,12 @@ interface FromAddress {
   type: string | null;
 }
 
+/** The person's own addresses: never the organisation's shared ones (sales@ and the like). */
 async function fromAddressList(m: CrmCtx): Promise<FromAddress[]> {
   const r = await m.api.call({ method: "GET", path: "/settings/emails/actions/from_addresses" });
   return list(r.from_addresses)
     .map((a) => ({ name: str(a.user_name), email: plainAddress(str(a.email) ?? "") ?? "", type: str(a.type) }))
-    .filter((a) => a.email !== "");
+    .filter((a) => a.email !== "" && a.type !== "org_email");
 }
 
 async function fromAddresses(m: CrmCtx): Promise<Outcome> {
@@ -498,7 +505,7 @@ async function recordAddress(m: CrmCtx, module: string, id: string): Promise<str
 
 async function sendEmail(m: CrmCtx, input: In<"send_email">): Promise<Outcome> {
   if (!input.template && !(input.subject && input.content)) return fail("invalid_request", "give a template, or a subject and content");
-  if (m.sentFile && m.sentFile.bytes.byteLength > 10 * 1024 * 1024) return fail("too_large", "CRM sends attachments up to 10 MB");
+  if (m.sentFiles.reduce((n, f) => n + f.bytes.byteLength, 0) > MAX_EMAIL_BYTES) return fail("too_large", "CRM sends up to 10 MB of attachments with one email");
 
   // ── the hourly cap, held before anything goes out ──
   const reservedAt = m.now();
@@ -516,7 +523,7 @@ async function sendEmail(m: CrmCtx, input: In<"send_email">): Promise<Outcome> {
     if (!from) {
       m.emails.release(m.userId, reservedAt);
       return input.from
-        ? fail("invalid_request", "that isn't one of this person's CRM from-addresses (see from_addresses)")
+        ? fail("invalid_request", "that isn't one of this person's own CRM addresses (see from_addresses)")
         : fail("no_address", "this person has no from-address in CRM");
     }
     const to = input.to ? input.to.map((a) => plainAddress(a)!) : [await recordAddress(m, input.module, input.id)].filter((a): a is string => a !== null);
@@ -524,23 +531,30 @@ async function sendEmail(m: CrmCtx, input: In<"send_email">): Promise<Outcome> {
       m.emails.release(m.userId, reservedAt);
       return fail("no_address", "the record has no email address; give one in to");
     }
-    let fileId: string | null = null;
-    if (m.sentFile) {
+    const fileIds: string[] = [];
+    if (m.sentFiles.length > 0) {
+      // One upload for all of them: CRM keeps them and hands back an id each.
       const form = new FormData();
-      form.set("file", new Blob([new Uint8Array(m.sentFile.bytes)]), m.sentFile.name);
-      const up = await m.api.call({ method: "POST", path: "/files", form });
-      fileId = idOf(firstItem(up));
-      if (!fileId) throw new ZohoError("unavailable", "Zoho didn't say where it kept the file", null);
+      for (const f of m.sentFiles) form.append("file", new Blob([new Uint8Array(f.bytes)]), f.name);
+      const up = await m.api.call<{ data?: Json[] }>({ method: "POST", path: "/files", form });
+      const items = list(up.data);
+      for (let i = 0; i < m.sentFiles.length; i++) {
+        const item = items[i];
+        if (!item) throw new ZohoError("unavailable", "Zoho didn't say where it kept every file", null);
+        const fid = idOf(firstItem({ data: [item] }));
+        if (!fid) throw new ZohoError("unavailable", "Zoho didn't say where it kept every file", null);
+        fileIds.push(fid);
+      }
     }
     const mail: Json = {
       from: { user_name: from.name ?? from.email, email: from.email },
       to: to.map((email) => ({ email })),
       ...(input.cc?.length ? { cc: input.cc.map((a) => ({ email: plainAddress(a)! })) } : {}),
-      org_email: from.type === "org_email",
+      org_email: false,
       ...(input.subject ? { subject: input.subject } : {}),
       ...(input.content ? { content: input.content, mail_format: input.format ?? "text" } : {}),
       ...(input.template ? { template: { id: input.template } } : {}),
-      ...(fileId ? { attachments: [{ id: fileId }] } : {}),
+      ...(fileIds.length > 0 ? { attachments: fileIds.map((fid) => ({ id: fid })) } : {}),
     };
     sent = true; // from here a failure may still have gone out
     const r = await m.api.call({ method: "POST", path: `/${input.module}/${input.id}/actions/send_mail`, json: { data: [mail] } });

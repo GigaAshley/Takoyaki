@@ -169,7 +169,9 @@ const failed = (r: ServiceResult) => {
 };
 const writes = (calls: Call[]) => calls.filter((c) => c.method !== "GET" && !c.url.pathname.endsWith("/coql"));
 const bodyOf = (c: { body: unknown }) => JSON.parse(String(c.body));
-const file = (name = "file.pdf") => ({ file: { filename: name, ext: "pdf", bytes: Buffer.from("%PDF-1") } });
+const sent = (n = 1, bytes = Buffer.from("%PDF-1")) =>
+  Object.fromEntries(Array.from({ length: n }, (_, i) => [`file${i + 1}`, { filename: `file${i + 1}.pdf`, ext: "pdf", bytes }]));
+const slots = (...names: string[]) => names.map((name, i) => ({ slot: `file${i + 1}`, name }));
 
 describe("zoho-crm: levels and what Zoho is asked for", () => {
   const svc = createZohoCrmService({ fetch: standIn().fetch });
@@ -327,12 +329,13 @@ describe("zoho-crm: changing, one record at a time", () => {
     okResult(await t.call({ action: "update_note", note: "7001", content: "Spoke twice" }));
     expect(bodyOf(t.z.calls.at(-1)!)).toEqual({ data: [{ Note_Content: "Spoke twice" }] });
 
-    okResult(await t.call({ action: "add_attachment", module: "Leads", id: "1001", file: { slot: "file", name: "quote.pdf" } }, file()));
+    okResult(await t.call({ action: "add_attachment", module: "Leads", id: "1001", files: slots("quote.pdf") }, sent()));
     const form = t.z.calls.at(-1)!.body as FormData;
     expect((form.get("file") as File).name).toBe("quote.pdf");
     okResult(await t.call({ action: "add_attachment", module: "Leads", id: "1001", link: "https://example.org/doc", title: "Doc" }));
     expect((t.z.calls.at(-1)!.body as FormData).get("attachmentUrl")).toBe("https://example.org/doc");
     expect(failed(await t.call({ action: "add_attachment", module: "Leads", id: "1001" })).code).toBe("invalid_request");
+    expect(failed(await t.call({ action: "add_attachment", module: "Leads", id: "1001", files: slots("a.pdf", "b.pdf") }, sent(2))).code).toBe("invalid_request");
   });
 
   it("links and unlinks related records", async () => {
@@ -397,19 +400,46 @@ describe("zoho-crm: email from a record", () => {
     });
   });
 
-  it("sends a template from the organisation's address, with a file", async () => {
-    const t = setup();
-    okResult(
-      await t.call({ action: "send_email", module: "Leads", id: "1001", template: "5001", from: "Sales@org.example", to: ["ann@client.example"], file: { slot: "file", name: "brochure.pdf" } }, file()),
-    );
-    const upload = t.z.calls.find((c) => c.url.pathname === "/crm/v8/files")!;
-    expect(((upload.body as FormData).get("file") as File).name).toBe("brochure.pdf");
-    expect(bodyOf(t.z.calls.at(-1)!).data[0]).toMatchObject({
-      from: { email: "sales@org.example" },
-      org_email: true,
-      template: { id: "5001" },
-      attachments: [{ id: "zfs123" }],
+  it("sends a template to several people, with up to five files in one upload", async () => {
+    const t = setup({
+      routes: {
+        "POST /crm/v8/files": () => ({
+          json: { data: ["z1", "z2", "z3"].map((id) => ({ code: "SUCCESS", details: { id }, status: "success" })) },
+        }),
+      },
     });
+    okResult(
+      await t.call(
+        { action: "send_email", module: "Leads", id: "1001", template: "5001", to: ["ann@client.example", "bo@client.example"], cc: ["sam@org.example"], files: slots("a.pdf", "b.pdf", "c.pdf") },
+        sent(3),
+      ),
+    );
+    const uploads = t.z.calls.filter((c) => c.url.pathname === "/crm/v8/files");
+    expect(uploads).toHaveLength(1);
+    expect(((uploads[0].body as FormData).getAll("file") as File[]).map((f) => f.name)).toEqual(["a.pdf", "b.pdf", "c.pdf"]);
+    expect(bodyOf(t.z.calls.at(-1)!).data[0]).toMatchObject({
+      from: { email: "pat@org.example" },
+      to: [{ email: "ann@client.example" }, { email: "bo@client.example" }],
+      cc: [{ email: "sam@org.example" }],
+      org_email: false,
+      template: { id: "5001" },
+      attachments: [{ id: "z1" }, { id: "z2" }, { id: "z3" }],
+    });
+    expect(() => zohoCrmInput.parse({ action: "send_email", module: "Leads", id: "1", template: "1", files: slots("1", "2", "3", "4", "5", "6") })).toThrow();
+  });
+
+  it("sends only from the person's own addresses, never the organisation's shared one", async () => {
+    const t = setup();
+    expect(okResult(await t.call({ action: "from_addresses" })).result.from_addresses).toEqual([{ name: "Pat Lee", email: "pat@org.example", type: "primary" }]);
+    expect(failed(await t.call({ action: "send_email", module: "Leads", id: "1001", from: "sales@org.example", subject: "a", content: "b" })).code).toBe("invalid_request");
+    expect(t.z.calls.filter((c) => c.url.pathname.endsWith("send_mail"))).toEqual([]);
+  });
+
+  it("refuses more than 10 MB of attachments on one email, sending nothing", async () => {
+    const t = setup();
+    const big = Buffer.alloc(6 * 1024 * 1024);
+    expect(failed(await t.call({ action: "send_email", module: "Leads", id: "1001", subject: "a", content: "b", files: slots("a.bin", "b.bin") }, sent(2, big))).code).toBe("too_large");
+    expect(t.z.calls).toEqual([]);
   });
 
   it("refuses an address that isn't the person's, a record with no address, and an empty email", async () => {
