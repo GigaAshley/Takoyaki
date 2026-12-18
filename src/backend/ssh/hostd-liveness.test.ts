@@ -7,6 +7,7 @@ import {
   HostdUnavailableError,
   SILENCE_LIMIT_MS,
   STALL_LIMIT_MS,
+  transferCapMs,
   __resetHostdForTests,
   enableHostd,
   hostdChannelFor,
@@ -168,6 +169,50 @@ describe("hostd channel liveness", () => {
     await heartbeatFor(s, 10_000, () => before - 1);
     expect(ch.isDead).toBe(false);
     expect(outcome).not.toHaveBeenCalled();
+  });
+
+  it("lets a large result take minutes to come back once the helper says it's on its way", async () => {
+    const { ch, s } = await readyChannel();
+    const outcome = vi.fn();
+    void ch.run("cat big", 1_000).then(
+      (r) => outcome("ok", r.stdout.length),
+      (e: Error) => outcome("err", e.name),
+    );
+    const id = s.requests()[0].id;
+    s.say({ t: "got", id });
+    await vi.advanceTimersByTimeAsync(500);
+    const out = Buffer.alloc(3_000_000, 7).toString("base64");
+    const line = JSON.stringify({ t: "result", id, code: 0, out, err: "", ms: 400, timeout: false, truncated: false }) + "\n";
+    s.say({ t: "sending", id, bytes: line.length });
+    // Three minutes of result trickling in. No heartbeat can get past it, and
+    // our pings keep going out unconfirmed: neither counts as a stall.
+    const pieces = 36;
+    const size = Math.ceil(line.length / pieces);
+    for (let i = 0; i < pieces - 1; i++) {
+      await vi.advanceTimersByTimeAsync(5_000);
+      s.emit("data", Buffer.from(line.slice(i * size, (i + 1) * size)));
+    }
+    expect(outcome).not.toHaveBeenCalled();
+    expect(ch.isDead).toBe(false);
+    s.emit("data", Buffer.from(line.slice((pieces - 1) * size)));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(outcome).toHaveBeenCalledWith("ok", 3_000_000);
+  });
+
+  it("still gives up on a request the helper never acknowledges", async () => {
+    const { ch, s } = await readyChannel();
+    const outcome = vi.fn();
+    void ch.run("true", 1_000).then(
+      () => outcome("ok"),
+      (e: Error) => outcome("err", e),
+    );
+    const cap = transferCapMs(s.bytes());
+    // Heartbeats keep coming and every byte has arrived, but no "got".
+    await heartbeatFor(s, cap - 5_000, () => s.bytes());
+    expect(outcome).not.toHaveBeenCalled();
+    await heartbeatFor(s, 10_000, () => s.bytes());
+    expect(outcome).toHaveBeenCalledWith("err", expect.any(HostdDeadlineError));
+    expect(ch.isDead).toBe(false);
   });
 
   it("a request queued while the helper starts still fails fast if it never starts", async () => {

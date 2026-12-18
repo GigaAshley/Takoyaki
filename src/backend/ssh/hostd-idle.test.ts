@@ -179,6 +179,36 @@ describe("skynet-hostd idle exit", () => {
 });
 
 describe("skynet-hostd heartbeat and arrival", () => {
+  it("keeps reading requests while a large result is stuck going out, and announces it first", async () => {
+    const h = startHelper({ heartbeatS: "0.2" });
+    // Stop draining its stdout, as a slow channel would.
+    h.child.stdout!.pause();
+    h.child.stdin!.write(JSON.stringify({ t: "exec", id: "big", cmd: "head -c 6000000 /dev/zero", timeout_ms: 10_000 }) + "\n");
+    // Pings every 0.3 s for 3 s — three times the 1 s idle limit. A helper
+    // blocked writing would stop reading them and idle-exit.
+    let exited = false;
+    void h.exited.then(() => (exited = true));
+    for (let i = 0; i < 10; i++) {
+      h.child.stdin!.write(JSON.stringify({ t: "ping", id: `p${i}` }) + "\n");
+      await sleep(300);
+    }
+    expect(exited).toBe(false);
+    h.child.stdout!.resume();
+    const result = await until(() => h.lines.find((l) => l.t === "result" && l.id === "big"), 8000);
+    expect(Buffer.from(String(result!.out), "base64").length).toBe(6_000_000);
+    const sending = h.lines.findIndex((l) => l.t === "sending" && l.id === "big");
+    expect(sending).toBeGreaterThanOrEqual(0);
+    expect(sending).toBeLessThan(h.lines.indexOf(result!));
+    expect(Number(h.lines[sending].bytes)).toBeGreaterThan(8_000_000);
+  }, 15_000);
+
+  it("doesn't announce small results", async () => {
+    const h = startHelper();
+    h.child.stdin!.write(JSON.stringify({ t: "exec", id: "s", cmd: "echo hi", timeout_ms: 10_000 }) + "\n");
+    await until(() => h.lines.find((l) => l.t === "result" && l.id === "s"));
+    expect(h.lines.some((l) => l.t === "sending")).toBe(false);
+  }, 10_000);
+
   it("says a request has arrived as soon as its line is in, before it runs", async () => {
     const h = startHelper();
     h.child.stdin!.write(JSON.stringify({ t: "exec", id: "s", cmd: "sleep 0.5; echo done", timeout_ms: 10_000 }) + "\n");

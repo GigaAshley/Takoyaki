@@ -43,6 +43,19 @@ describe("createSemaphoredExecChannel", () => {
     });
   });
 
+  it("gives up (null) on waiting for a slot past opts.acquireTimeoutMs, and waits without it", async () => {
+    const sem = makeSemaphore(1);
+    const { ch, execCommand } = setup({ semaphore: sem });
+    let release!: () => void;
+    execCommand.mockImplementationOnce(() => new Promise<string>((r) => (release = () => r("first"))));
+    const first = ch.exec("hold");
+    expect(await ch.exec("queued", undefined, { acquireTimeoutMs: 20 })).toBeNull();
+    const patient = ch.exec("patient");
+    release();
+    expect(await first).toBe("first");
+    expect(await patient).toBe("out:patient");
+  });
+
   it("resolves null on exec failure, and logs subsystem + timeout on ExecTimeoutError", async () => {
     const warn = vi.spyOn(systemLogger, "warn").mockImplementation(() => {});
     const { ch, execCommand } = setup({ defaultTimeoutMs: 8_000 });

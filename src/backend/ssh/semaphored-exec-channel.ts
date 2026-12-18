@@ -33,6 +33,9 @@ export interface ChannelExecOptions {
   /** Ceiling for this exec, closing the channel (and freeing the slot) on
    *  expiry. Defaults to the adapter's subsystem default. */
   timeoutMs?: number;
+  /** How long to wait for a free slot on the host's pool before failing
+   *  (null). Absent = wait as long as it takes. */
+  acquireTimeoutMs?: number;
 }
 
 export interface SemaphoredExecChannel {
@@ -70,10 +73,12 @@ export function createSemaphoredExecChannel(
     exec: async (command, stdinBody, opts) => {
       const timeoutMs = opts?.timeoutMs ?? defaultTimeoutMs;
       try {
-        return await sem.run(() =>
-          stdinBody === undefined
-            ? run(client, command, { timeoutMs })
-            : runStdin(client, command, stdinBody, { timeoutMs }),
+        return await sem.run(
+          () =>
+            stdinBody === undefined
+              ? run(client, command, { timeoutMs })
+              : runStdin(client, command, stdinBody, { timeoutMs }),
+          opts?.acquireTimeoutMs === undefined ? {} : { acquireTimeoutMs: opts.acquireTimeoutMs },
         );
       } catch (err) {
         if (err instanceof ExecTimeoutError) {

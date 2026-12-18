@@ -45,19 +45,33 @@ const HELLO_TIMEOUT_MS = 10_000;
 // being sent and on a slow link that can take minutes.
 export const PING_INTERVAL_MS = 10_000;
 /**
- * Liveness comes from the helper's own heartbeat (every HEARTBEAT_S = 5 s,
- * sent on its clock, so it never queues behind our requests): hearing
- * nothing from the helper for this long means it or the connection is gone.
+ * Liveness comes from hearing from the helper: its heartbeat (every
+ * HEARTBEAT_S = 5 s, sent on its own clock, so it never queues behind our
+ * requests) or any output arriving. Nothing for this long means it or the
+ * connection is gone.
  */
 export const SILENCE_LIMIT_MS = 20_000;
 /**
  * A request still being sent counts as moving while the heartbeat's byte
- * count keeps rising; no rise for this long means the upload is stuck.
+ * count keeps rising; no rise for this long means the upload is stuck. (A
+ * heartbeat can't overtake a result line the helper is part-way through
+ * sending, so that counts as moving too.)
  */
 export const STALL_LIMIT_MS = 60_000;
 const CHECK_INTERVAL_MS = 5_000;
 /** Client-side grace past the helper's own time limit before we give up. */
 const CLIENT_DEADLINE_GRACE_MS = 5_000;
+/**
+ * Outer bound on moving a request or a large result over the wire: the
+ * liveness checks normally decide, this only stops a request the helper
+ * never acknowledges from waiting forever. Generous: a link this slow
+ * (2 KB/s) is barely usable.
+ */
+const TRANSFER_BASE_MS = 120_000;
+const TRANSFER_FLOOR_BYTES_PER_S = 2_048;
+export function transferCapMs(bytes: number): number {
+  return TRANSFER_BASE_MS + Math.ceil((bytes / TRANSFER_FLOOR_BYTES_PER_S) * 1000);
+}
 /** Sanity cap on a stdin body (sent base64 inside one JSON line). */
 export const HOSTD_MAX_STDIN_BYTES = 64 * 1024 * 1024;
 /** After this many channel deaths within DEATH_WINDOW_MS, fail fast instead
@@ -139,9 +153,14 @@ export class HostdDeadlineError extends Error {
 interface Pending {
   resolve: (r: HostdResult) => void;
   reject: (e: Error) => void;
-  /** The time limit's clock: armed when the helper says the request arrived. */
+  /**
+   * The current clock: a transfer cap while the request is on its way, the
+   * time limit once the helper says it arrived, a transfer cap again once
+   * it says a large result is on its way back.
+   */
   timer: ReturnType<typeof setTimeout> | null;
   timeoutMs: number;
+  phase: "sending" | "running" | "returning";
   preview: string;
 }
 
@@ -159,6 +178,8 @@ export class HostdChannel {
   private state: State = "starting";
   private stream: ClientChannel | null = null;
   private buf = "";
+  /** Chars of `buf` already known to hold no newline. */
+  private scanned = 0;
   private stderrTail = "";
   private pending = new Map<string, Pending>();
   private queuedUntilReady: Queued[] = [];
@@ -229,11 +250,16 @@ export class HostdChannel {
     this.lastHeardAt = Date.now();
     this.buf += d.toString("utf-8");
     let nl: number;
-    while ((nl = this.buf.indexOf("\n")) >= 0) {
+    while ((nl = this.buf.indexOf("\n", this.scanned)) >= 0) {
       const line = this.buf.slice(0, nl);
       this.buf = this.buf.slice(nl + 1);
+      this.scanned = 0;
       if (line.trim()) this.onLine(line);
     }
+    this.scanned = this.buf.length;
+    // Part-way through a line from the helper: its heartbeats are queued
+    // behind it, so a still-unconfirmed upload isn't evidence of a stall.
+    if (this.buf.length > 0) this.rxMovedAt = Date.now();
   }
 
   private onLine(line: string): void {
@@ -290,12 +316,17 @@ export class HostdChannel {
       case "got": {
         const id = String(msg.id);
         const p = this.pending.get(id);
-        if (!p || p.timer) return;
-        p.timer = setTimeout(() => {
-          this.pending.delete(id);
-          p.reject(new HostdDeadlineError(p.timeoutMs));
-        }, p.timeoutMs + CLIENT_DEADLINE_GRACE_MS);
-        p.timer.unref?.();
+        if (!p || p.phase !== "sending") return;
+        p.phase = "running";
+        this.arm(id, p, p.timeoutMs + CLIENT_DEADLINE_GRACE_MS);
+        return;
+      }
+      case "sending": {
+        const id = String(msg.id);
+        const p = this.pending.get(id);
+        if (!p || p.phase === "returning") return;
+        p.phase = "returning";
+        this.arm(id, p, transferCapMs(typeof msg.bytes === "number" ? msg.bytes : 0));
         return;
       }
       case "result": {
@@ -338,6 +369,17 @@ export class HostdChannel {
     this.write(JSON.stringify({ t: "ping", id: `p${this.nextId++}` }));
   }
 
+  /** (Re)start a request's clock; running out fails it with HostdDeadlineError. */
+  private arm(id: string, p: Pending, ms: number): void {
+    if (p.timer) clearTimeout(p.timer);
+    p.timer = setTimeout(() => {
+      this.pending.delete(id);
+      this.queuedUntilReady = this.queuedUntilReady.filter((q) => q.id !== id);
+      p.reject(new HostdDeadlineError(p.timeoutMs));
+    }, ms);
+    p.timer.unref?.();
+  }
+
   private checkAlive(now = Date.now()): void {
     if (this.state !== "ready") return;
     if (now - this.lastHeardAt > SILENCE_LIMIT_MS) {
@@ -347,6 +389,10 @@ export class HostdChannel {
     }
   }
 
+  /**
+   * Every byte after the source frame goes through here: the stall check
+   * needs sentBytes to count exactly what the helper's rx counts.
+   */
   private write(line: string): void {
     // Caught up until now: the stall clock starts with this write.
     if (this.sentBytes <= this.helperRx) this.rxMovedAt = Date.now();
@@ -369,11 +415,12 @@ export class HostdChannel {
     const req: Record<string, unknown> = { t: "exec", id, cmd: command, timeout_ms: timeoutMs };
     if (stdin) req.stdin = stdin.toString("base64");
     const line = JSON.stringify(req);
-    // No clock yet: the time limit starts when the helper says the request
-    // arrived. Until then the channel's own checks (hello, silence, stall)
-    // decide whether it's still on its way.
+    // The time limit starts when the helper says the request arrived. Until
+    // then the channel's own checks (hello, silence, stall) decide whether
+    // it's still on its way, with a generous transfer cap as the backstop.
     return new Promise<HostdResult>((resolve, reject) => {
-      const pending: Pending = { resolve, reject, timer: null, timeoutMs, preview: command.slice(0, 80) };
+      const pending: Pending = { resolve, reject, timer: null, timeoutMs, phase: "sending", preview: command.slice(0, 80) };
+      this.arm(id, pending, transferCapMs(Buffer.byteLength(line)));
       if (this.state === "starting") {
         this.queuedUntilReady.push({ line, id, pending });
       } else {

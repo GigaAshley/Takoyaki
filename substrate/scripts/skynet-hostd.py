@@ -13,6 +13,7 @@ Protocol — one compact JSON object per line, both directions:
     helper -> Skynet, on start:  {"t":"hello","v":2,"pid":N}
     Skynet -> helper:            {"t":"exec","id":S,"cmd":S,"timeout_ms":N,"stdin":B64?}
     helper -> Skynet:            {"t":"got","id":S}     (the exec line has fully arrived)
+    helper -> Skynet, ahead of a large result: {"t":"sending","id":S,"bytes":N}
     helper -> Skynet:            {"t":"result","id":S,"code":N|null,"out":B64,"err":B64,
                                   "ms":N,"timeout":bool,"truncated":bool}
     Skynet -> helper:            {"t":"ping","id":S}
@@ -46,6 +47,11 @@ Behavior:
       count in it judges whether a request it is still sending is moving.
       "got" tells Skynet a request has fully arrived: the time limit counts
       from then on both sides, so upload time on a slow link never eats it.
+      "sending" ahead of a large result tells Skynet the command is done and
+      its output is on the way, so download time doesn't eat it either.
+    * Output goes through one writer thread, so a large result still being
+      written to a slow channel never stops the helper reading requests (and
+      counting what it has received).
 
 Distribution: not installed anywhere. The backend reads this file from the
 image and, on each channel open, starts a one-line `python3 -c` loader and
@@ -71,6 +77,8 @@ OUTPUT_CAP = 8 * 1024 * 1024
 KILL_GRACE_S = 2.0
 DEFAULT_TIMEOUT_MS = 30 * 60 * 1000
 READ_CHUNK = 65536
+# Results at least this long are announced with "sending" first.
+LARGE_RESULT_BYTES = 65536
 # Hearing nothing for this long means Skynet is gone. Many times its 10 s
 # ping interval (hostd-channel.ts PING_INTERVAL_MS). The override is for tests.
 def _idle_exit_s():
@@ -94,7 +102,7 @@ def _heartbeat_s():
 # The override is for tests.
 HEARTBEAT_S = _heartbeat_s()
 
-_out_lock = threading.Lock()
+_out_q = queue.Queue()
 _running_lock = threading.Lock()
 _running = {}  # id -> Popen
 _shutting_down = threading.Event()
@@ -115,14 +123,28 @@ HOME = os.environ.get("HOME") or os.path.expanduser("~")
 
 
 def emit(obj):
-    line = json.dumps(obj, separators=(",", ":")) + "\n"
-    with _out_lock:
+    _out_q.put(json.dumps(obj, separators=(",", ":")) + "\n")
+
+
+def writer():
+    """The only thing that writes stdout; never blocks a caller of emit()."""
+    while True:
+        line = _out_q.get()
         try:
             sys.stdout.write(line)
             sys.stdout.flush()
         except (BrokenPipeError, OSError):
             # Skynet is gone; stdin EOF will drive the shutdown.
             _shutting_down.set()
+        finally:
+            _out_q.task_done()
+
+
+def flush_out(timeout_s):
+    """Give queued output a moment to go out before the helper exits."""
+    deadline = time.monotonic() + timeout_s
+    while _out_q.unfinished_tasks and time.monotonic() < deadline:
+        time.sleep(0.02)
 
 
 def b64(data):
@@ -266,7 +288,7 @@ def run_command(req, received_at):
         _running.pop(req_id, None)
 
     code = proc.poll()
-    emit({
+    result = {
         "t": "result",
         "id": req_id,
         "code": None if timed_out else code,
@@ -275,7 +297,11 @@ def run_command(req, received_at):
         "ms": int((time.monotonic() - received_at) * 1000),
         "timeout": timed_out,
         "truncated": truncated[0],
-    })
+    }
+    line = json.dumps(result, separators=(",", ":")) + "\n"
+    if len(line) >= LARGE_RESULT_BYTES:
+        emit({"t": "sending", "id": req_id, "bytes": len(line)})
+    _out_q.put(line)
 
 
 def worker(jobs):
@@ -312,6 +338,7 @@ def watch_idle(last_heard):
         time.sleep(min(5.0, IDLE_EXIT_S / 4))
         if time.monotonic() - last_heard[0] > IDLE_EXIT_S:
             shutdown()
+            flush_out(1.0)
             os._exit(0)
 
 
@@ -347,6 +374,7 @@ def main():
     signal.signal(signal.SIGHUP, lambda *_: (shutdown(), os._exit(0)))
     signal.signal(signal.SIGTERM, lambda *_: (shutdown(), os._exit(0)))
 
+    threading.Thread(target=writer, daemon=True).start()
     jobs = queue.Queue()
     for _ in range(MAX_RUNNING):
         threading.Thread(target=worker, args=(jobs,), daemon=True).start()
@@ -383,6 +411,7 @@ def main():
         handle(bytes(pending), time.monotonic(), jobs)
 
     shutdown()
+    flush_out(2.0)
     os._exit(0)
 
 

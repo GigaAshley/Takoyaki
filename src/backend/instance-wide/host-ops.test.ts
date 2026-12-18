@@ -10,7 +10,7 @@ describe("host-ops exec timeout", () => {
     expect([...out]).toEqual(["fleet/skills/a"]);
     expect(exec).toHaveBeenCalledTimes(1);
     expect((exec.mock.calls[0] as unknown[])[1]).toBeUndefined();
-    expect((exec.mock.calls[0] as unknown[])[2]).toEqual({ timeoutMs: 60_000 });
+    expect((exec.mock.calls[0] as unknown[])[2]).toEqual({ timeoutMs: 60_000, acquireTimeoutMs: 60_000 });
   });
 });
 

@@ -80,9 +80,11 @@ export function localChannel(): SshChannel {
       return new Promise((resolve) => {
         let child;
         try {
+          // Own process group, so a timeout can stop the whole pipeline.
           child = spawn("bash", ["-c", command], {
             env: { ...process.env, HOME: home },
             stdio: ["pipe", "pipe", "pipe"],
+            detached: true,
           });
         } catch {
           resolve(null);
@@ -91,7 +93,11 @@ export function localChannel(): SshChannel {
         // Honour the caller's time limit (host-ops relies on the channel for it).
         const timer = opts?.timeoutMs
           ? setTimeout(() => {
-              child.kill("SIGKILL");
+              try {
+                if (child.pid) process.kill(-child.pid, "SIGKILL");
+              } catch {
+                /* already gone */
+              }
               resolve(null);
             }, opts.timeoutMs)
           : undefined;

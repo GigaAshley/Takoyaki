@@ -241,9 +241,13 @@ export function __resetSweepResultCacheForTests(): void {
  * promise. Adapters fall back to a per-subsystem ceiling when omitted
  * (FLEET_STATUS_EXEC_TIMEOUT_MS here). Local (child_process) channels may
  * ignore it.
+ *
+ * `acquireTimeoutMs` bounds the wait for a free slot on the host's shared
+ * exec pool; running out fails the exec (null). Absent = wait for a slot.
  */
 export interface SshChannelExecOptions {
   timeoutMs?: number;
+  acquireTimeoutMs?: number;
 }
 
 /**

@@ -31,6 +31,8 @@ import { STANDIN_MARKER_LINE } from "../utils/skill-standin.js";
  * catch an upload that stops moving).
  */
 const EXEC_TIMEOUT_MS = 60_000;
+/** How long a command may wait for a free slot on the machine's exec pool. */
+const ACQUIRE_TIMEOUT_MS = 60_000;
 /** Keep each command well under the remote argv cap (~128 KB). */
 const MAX_PATHS_PER_COMMAND = 200;
 
@@ -52,7 +54,10 @@ const PRELUDE =
   `case "$r" in "$D"/*) return 0;; *) return 1;; esac; }; `;
 
 async function run(ch: SshChannel, cmd: string, stdin?: Buffer): Promise<string> {
-  const out = await ch.exec(PRELUDE + cmd, stdin, { timeoutMs: EXEC_TIMEOUT_MS });
+  const out = await ch.exec(PRELUDE + cmd, stdin, {
+    timeoutMs: EXEC_TIMEOUT_MS,
+    acquireTimeoutMs: ACQUIRE_TIMEOUT_MS,
+  });
   if (out === null) throw new Error(`host command failed: ${cmd.slice(0, 60)}`);
   return out;
 }
