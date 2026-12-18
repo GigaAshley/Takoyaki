@@ -4047,7 +4047,8 @@ export function PrettyView({
         // the timer path. reason encodes where in the split-send the throw
         // landed (exec_throw_body / exec_throw_enter / exec_throw).
         case "permission_prompt_state":
-        case "permission_answer_result": {
+        case "permission_answer_result":
+        case "dialog_answer_result": {
           permissionFrameRef.current(parsed);
           break;
         }
@@ -4077,7 +4078,7 @@ export function PrettyView({
             flipToFailed(
               parsed.mqid,
               parsed.reason ?? "send_keys_error",
-              parsed.reason === "too_large" ? parsed.message : undefined,
+              parsed.reason === "too_large" || parsed.reason === "dialog_open" ? parsed.message : undefined,
             );
           }
           break;
@@ -5359,12 +5360,15 @@ export function PrettyView({
             ...(waitingFor !== null && !permissionPrompt.hidden
               ? [
                   <WaitingBubble
-                    key={`pv-waiting-${permissionPrompt.prompt?.fingerprint ?? "presence"}`}
+                    key={`pv-waiting-${permissionPrompt.prompt?.fingerprint ?? permissionPrompt.dialog?.fingerprint ?? "presence"}`}
                     reason={waitingFor}
                     prompt={permissionPrompt.prompt}
                     secondsLeft={permissionPrompt.secondsLeft}
                     answer={permissionPrompt.answer}
                     onAnswer={permissionPrompt.onAnswer}
+                    dialog={permissionPrompt.dialog}
+                    dialogAnswer={permissionPrompt.dialogAnswer}
+                    onDialogAnswer={permissionPrompt.onDialogAnswer}
                   />,
                 ]
               : []),
@@ -5608,6 +5612,12 @@ export function PrettyView({
             // in-flight); renderedState="error" covers the terminal ladder-
             // exhausted state.
             reconnectingActive={composeReconnecting}
+            // Any dialog open on the agent's screen (permission prompt,
+            // usage-limit menu, anything else) holds sending — typed text
+            // would land in the dialog. Relay rooms have no harness.
+            // Released when probes keep finding only the plain input box (a
+            // waiting state that outlived its dialog), so nobody is stuck.
+            dialogOpen={source.kind !== "relay" && waitingFor !== null && !permissionPrompt.screenIdle}
             // Phase 56 (2026-08-23): dormantActive prop DELETED. Compose stays
             // enabled on dormant panes — send triggers invisible wake at the
             // backend send-path (Plan 56-01) with widened watchdog (Plan 56-02).

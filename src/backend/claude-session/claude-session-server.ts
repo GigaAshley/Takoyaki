@@ -143,6 +143,11 @@ import {
   parsePermissionPromptScreen,
   type PermissionPromptScreen,
 } from "./permission-prompt-screen.js";
+import {
+  isIdleInputScreen,
+  parseHarnessDialogScreen,
+  type HarnessDialogScreen,
+} from "./harness-dialog-screen.js";
 
 /**
  * Live Claude-session WebSocket server on port 30011.
@@ -3258,6 +3263,13 @@ export async function __applyInputMessageForTests(deps: {
   // before) — see probePaneForSend.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   paneProbe?: (conn: any, name: string) => Promise<PaneSendProbe | null>;
+  // Is a dialog (permission prompt, usage-limit menu, any other) open on the
+  // pane right now? The composer holds sends while fleet-status says so, but
+  // that signal lags the screen by a poll; typed into an open menu, a message
+  // starting with a digit would pick an option. Null when the check fails
+  // (the send then goes ahead).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  dialogProbe?: (conn: any, name: string) => Promise<boolean | null>;
 }): Promise<void> {
   const { sshConn, currentTmuxSession, currentHostId, execCommand: exec } = deps;
   // Diagnostic drop: pv-claude-session-ws-zombie-after-tmux-teardown — forensic drop log
@@ -3343,6 +3355,26 @@ export async function __applyInputMessageForTests(deps: {
   // rationale (currentTmuxSession is connection-scoped from connectToPane
   // discovery; client-supplied hostId/tmuxSession are IGNORED at the helper).
   let wasDormant = deps.dormantLastEmitted?.() === true;
+  if (!wasDormant && deps.dialogProbe && data.replace(/\r$/, "").length > 0) {
+    const dialogOpen = await deps.dialogProbe(sshConn, currentTmuxSession);
+    if (dialogOpen === true) {
+      sshLogger.info("[pv-input] send refused — a dialog is open on the pane", {
+        operation: "pv_input_dialog_open_refused",
+        hostId: currentHostId,
+        tmuxSession: currentTmuxSession,
+        mqid: mqid || "none",
+      });
+      if (mqid !== "") {
+        deps.wsSend?.({
+          type: "send_keys_error",
+          mqid,
+          reason: "dialog_open",
+          message: "Not sent: the agent has a dialog open. Answer it, then send again.",
+        });
+      }
+      return;
+    }
+  }
   if (!wasDormant && deps.paneProbe && data.replace(/\r$/, "").length > 0) {
     const probe = await deps.paneProbe(sshConn, currentTmuxSession);
     if (probe && probe.isIdentity && (probe.dormantSentinel || !probe.claudeRunning)) {
@@ -3811,10 +3843,30 @@ export async function __applyInterruptMessageForTests(deps: {
 // pane: an answer is only typed when the SAME prompt (by fingerprint) is still
 // on screen, so a late click can never leak a stray digit into the compose
 // line. Target pane comes from the connection-scoped tmux session only.
+//
+// When the screen holds some other dialog instead (the usage-limit menu, or
+// one the app has no bubble for), the probe reply carries it as `dialog`, and
+// `dialog_answer` picks "stop and wait" or backs out of it with Escape — same
+// re-read-before-typing rule.
 
 export type PermissionPromptStateFrame = {
   type: "permission_prompt_state";
   prompt: PermissionPromptScreen | null;
+  /** Any other dialog on screen; always null when `prompt` is set. */
+  dialog: HarnessDialogScreen | null;
+  /**
+   * The screen shows the plain input box and nothing else — no dialog is
+   * open, whatever fleet-status still says. Lets the composer release a lock
+   * left behind by a waiting state that never cleared.
+   */
+  idle: boolean;
+};
+
+export type DialogAnswerResultFrame = {
+  type: "dialog_answer_result";
+  action: "stop" | "dismiss";
+  fingerprint: string;
+  status: "sent" | "gone" | "error";
 };
 
 export type PermissionAnswerResultFrame = {
@@ -3833,11 +3885,30 @@ async function capturePermissionPrompt(
   tmuxSession: string,
   exec: (conn: unknown, cmd: string) => Promise<string>,
 ): Promise<PermissionPromptScreen | null> {
+  return (await captureWaitingScreen(sshConn, tmuxSession, exec)).prompt;
+}
+
+/**
+ * What's waiting on the pane: a permission prompt, another dialog, or
+ * neither. `fallback` (only when Claude Code reports a dialog open) reads an
+ * unrecognised screen that isn't the idle input box as a dialog too.
+ */
+async function captureWaitingScreen(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  sshConn: any,
+  tmuxSession: string,
+  exec: (conn: unknown, cmd: string) => Promise<string>,
+  opts: { fallback?: boolean } = {},
+): Promise<{ prompt: PermissionPromptScreen | null; dialog: HarnessDialogScreen | null; idle: boolean }> {
   const target = shellQuote(tmuxSession);
   const capture = () => exec(sshConn, `tmux capture-pane -p -t ${target}`);
   const screen = await capture();
   const parsed = parsePermissionPromptScreen(screen);
-  if (parsed || !isCutOffPermissionPrompt(screen)) return parsed;
+  if (parsed) return { prompt: parsed, dialog: null, idle: false };
+  if (!isCutOffPermissionPrompt(screen)) {
+    const dialog = parseHarnessDialogScreen(screen, opts);
+    return { prompt: null, dialog, idle: dialog === null && isIdleInputScreen(screen) };
+  }
 
   // The prompt is taller than the pane, so its top isn't anywhere in tmux
   // (Claude Code redraws without scrollback). A session nobody is attached
@@ -3858,8 +3929,54 @@ async function capturePermissionPrompt(
     rows,
     output: resized ? undefined : out.trim().slice(0, 200),
   });
-  if (!resized) return null;
-  return parsePermissionPromptScreen(await capture());
+  if (!resized) return { prompt: null, dialog: null, idle: false };
+  return { prompt: parsePermissionPromptScreen(await capture()), dialog: null, idle: false };
+}
+
+// Each dialog the app reads is logged once per pane when it first shows (the
+// probe runs every 2s from every open tab), so the log says which dialogs
+// come up — unknown ones with their text, to judge which deserve a bubble.
+// The same dialog showing again after a while (next week's usage-limit menu)
+// is logged again; entries for panes long gone are swept.
+const lastLoggedDialog = new Map<string, { fingerprint: string; at: number }>();
+const DIALOG_RELOG_MS = 10 * 60 * 1000;
+const DIALOG_LOG_TEXT_MAX = 800;
+
+function logDialogSeen(
+  hostId: number | null,
+  tmuxSession: string,
+  dialog: HarnessDialogScreen | null,
+): void {
+  const paneKey = `${hostId ?? "?"}:${tmuxSession}`;
+  if (dialog === null) {
+    lastLoggedDialog.delete(paneKey);
+    return;
+  }
+  const now = Date.now();
+  const last = lastLoggedDialog.get(paneKey);
+  if (last && last.fingerprint === dialog.fingerprint && now - last.at < DIALOG_RELOG_MS) return;
+  for (const [key, entry] of lastLoggedDialog) {
+    if (now - entry.at >= DIALOG_RELOG_MS) lastLoggedDialog.delete(key);
+  }
+  lastLoggedDialog.set(paneKey, { fingerprint: dialog.fingerprint, at: now });
+  if (dialog.kind === "unknown") {
+    sshLogger.info("harness dialog the app has no bubble for", {
+      operation: "harness_dialog_unknown",
+      hostId,
+      tmuxSession,
+      fingerprint: dialog.fingerprint,
+      text: dialog.text.slice(0, DIALOG_LOG_TEXT_MAX),
+    });
+  } else {
+    sshLogger.info("harness usage-limit menu on screen", {
+      operation: "harness_dialog_usage_limit",
+      hostId,
+      tmuxSession,
+      fingerprint: dialog.fingerprint,
+      limit: dialog.limit,
+      resets: dialog.resets,
+    });
+  }
 }
 
 export async function applyPermissionProbe(deps: {
@@ -3871,11 +3988,15 @@ export async function applyPermissionProbe(deps: {
 }): Promise<PermissionPromptStateFrame> {
   const { sshConn, currentTmuxSession, currentHostId, execCommand: exec } = deps;
   if (!sshConn || !currentTmuxSession) {
-    return { type: "permission_prompt_state", prompt: null };
+    return { type: "permission_prompt_state", prompt: null, dialog: null, idle: false };
   }
   try {
-    const prompt = await capturePermissionPrompt(sshConn, currentTmuxSession, exec);
-    return { type: "permission_prompt_state", prompt };
+    // Probes run only while Claude Code reports the pane waiting.
+    const { prompt, dialog, idle } = await captureWaitingScreen(sshConn, currentTmuxSession, exec, {
+      fallback: true,
+    });
+    logDialogSeen(currentHostId, currentTmuxSession, dialog);
+    return { type: "permission_prompt_state", prompt, dialog, idle };
   } catch (err) {
     sshLogger.warn("permission probe capture failed", {
       operation: "permission_probe_error",
@@ -3883,7 +4004,7 @@ export async function applyPermissionProbe(deps: {
       tmuxSession: currentTmuxSession,
       error: err instanceof Error ? err.message : String(err),
     });
-    return { type: "permission_prompt_state", prompt: null };
+    return { type: "permission_prompt_state", prompt: null, dialog: null, idle: false };
   }
 }
 
@@ -3898,6 +4019,136 @@ const PERMISSION_ANSWER_DEDUP_MS = 3000;
 export function __resetPermissionAnswerStateForTests(): void {
   permissionAnswerChains.clear();
   recentPermissionAnswers.clear();
+  lastLoggedDialog.clear();
+}
+
+/** Runs `fn` after any answer already in flight for the same pane. */
+function chainPerPane<T>(paneKey: string, fn: () => Promise<T>): Promise<T> {
+  const prev = permissionAnswerChains.get(paneKey) ?? Promise.resolve();
+  const run = prev.then(fn);
+  const tail = run.catch(() => undefined);
+  permissionAnswerChains.set(paneKey, tail);
+  void tail.then(() => {
+    if (permissionAnswerChains.get(paneKey) === tail) {
+      permissionAnswerChains.delete(paneKey);
+    }
+  });
+  return run;
+}
+
+/**
+ * Answers a non-permission dialog: "stop" picks "Stop and wait for limit to
+ * reset" on the usage-limit menu (only when the same menu is still on
+ * screen); "dismiss" sends Escape while some dialog the app reads as one is
+ * still open — never into the idle input box or a permission prompt. A
+ * dismiss goes through even if the dialog's text changed since the bubble
+ * drew it (a dialog with a ticking line would otherwise never close).
+ */
+export async function applyDialogAnswer(deps: {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  sshConn: any | null;
+  currentTmuxSession: string | null;
+  currentHostId: number | null;
+  execCommand: (conn: unknown, cmd: string) => Promise<string>;
+  action: unknown;
+  fingerprint: unknown;
+}): Promise<DialogAnswerResultFrame | null> {
+  const { sshConn, currentTmuxSession, currentHostId, execCommand: exec } = deps;
+  if (deps.action !== "stop" && deps.action !== "dismiss") return null;
+  if (typeof deps.fingerprint !== "string" || deps.fingerprint.length === 0) {
+    return null;
+  }
+  const action = deps.action;
+  const fingerprint = deps.fingerprint;
+  const result = (status: DialogAnswerResultFrame["status"]) =>
+    ({ type: "dialog_answer_result", action, fingerprint, status }) as const;
+  if (!sshConn || !currentTmuxSession) return result("gone");
+  const tmuxSession = currentTmuxSession;
+  const paneKey = `${currentHostId ?? "?"}:${tmuxSession}`;
+  return chainPerPane(paneKey, answerOnce);
+
+  async function answerOnce(): Promise<DialogAnswerResultFrame> {
+    const recent = recentPermissionAnswers.get(paneKey);
+    if (
+      recent &&
+      recent.fingerprint === fingerprint &&
+      Date.now() - recent.at < PERMISSION_ANSWER_DEDUP_MS
+    ) {
+      sshLogger.info("dialog answer dropped — already answered", {
+        operation: "dialog_answer_duplicate",
+        hostId: currentHostId,
+        tmuxSession,
+        action,
+        fingerprint,
+      });
+      // The first click's key already went; this one isn't a closed dialog.
+      return result("sent");
+    }
+    try {
+      // Answers only come from a bubble shown while the pane was waiting.
+      const { dialog } = await captureWaitingScreen(sshConn, tmuxSession, exec, { fallback: true });
+      let keys: string | null = null;
+      if (action === "stop") {
+        if (dialog?.kind === "usage_limit" && dialog.fingerprint === fingerprint) {
+          keys = dialog.stopKey;
+        }
+      } else if (dialog !== null) {
+        keys = "Escape";
+      }
+      if (keys === null) {
+        sshLogger.info("dialog answer dropped — dialog no longer on screen", {
+          operation: "dialog_answer_gone",
+          hostId: currentHostId,
+          tmuxSession,
+          action,
+          fingerprint,
+          onScreenKind: dialog?.kind ?? null,
+          onScreenFingerprint: dialog?.fingerprint ?? null,
+        });
+        return result("gone");
+      }
+      // The parser only yields single digits; re-check before it reaches a shell.
+      if (keys !== "Escape" && !/^\d$/.test(keys)) return result("error");
+      const target = shellQuote(tmuxSession);
+      const out = await exec(
+        sshConn,
+        `if [ "$(tmux display-message -p -t ${target} '#{pane_in_mode}')" = "0" ]; then tmux send-keys -t ${target} ${keys} && echo sent; else echo in_mode; fi`,
+      );
+      if (out.trim() !== "sent") {
+        sshLogger.warn("dialog answer not sent — pane not in normal mode", {
+          operation: "dialog_answer_pane_in_mode",
+          hostId: currentHostId,
+          tmuxSession,
+          action,
+          fingerprint,
+          output: out.trim().slice(0, 200),
+        });
+        return result("error");
+      }
+      recentPermissionAnswers.set(paneKey, { fingerprint, at: Date.now() });
+      sshLogger.info("dialog answer sent", {
+        operation: "dialog_answer_sent",
+        hostId: currentHostId,
+        tmuxSession,
+        action,
+        keys,
+        fingerprint,
+        dialogKind: dialog!.kind,
+        sameDialog: dialog!.fingerprint === fingerprint,
+      });
+      return result("sent");
+    } catch (err) {
+      sshLogger.warn("dialog answer failed", {
+        operation: "dialog_answer_error",
+        hostId: currentHostId,
+        tmuxSession,
+        action,
+        fingerprint,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return result("error");
+    }
+  }
 }
 
 export async function applyPermissionAnswer(deps: {
@@ -3921,16 +4172,7 @@ export async function applyPermissionAnswer(deps: {
   if (!sshConn || !currentTmuxSession) return result("gone");
   const tmuxSession = currentTmuxSession;
   const paneKey = `${currentHostId ?? "?"}:${tmuxSession}`;
-  const prev = permissionAnswerChains.get(paneKey) ?? Promise.resolve();
-  const run = prev.then(() => answerOnce());
-  const tail = run.catch(() => undefined);
-  permissionAnswerChains.set(paneKey, tail);
-  void tail.then(() => {
-    if (permissionAnswerChains.get(paneKey) === tail) {
-      permissionAnswerChains.delete(paneKey);
-    }
-  });
-  return run;
+  return chainPerPane(paneKey, answerOnce);
 
   async function answerOnce(): Promise<PermissionAnswerResultFrame> {
     const recent = recentPermissionAnswers.get(paneKey);
@@ -6802,6 +7044,14 @@ wss.on("connection", async (ws: WebSocket, req) => {
             now: () => Date.now(),
             paneProbe: (conn: unknown, name: string) =>
               probePaneForSend(conn, name, execCommand as (c: unknown, cmd: string) => Promise<string>),
+            dialogProbe: async (conn: unknown, name: string) => {
+              try {
+                const w = await captureWaitingScreen(conn, name, execCommand as (c: unknown, cmd: string) => Promise<string>);
+                return w.prompt !== null || w.dialog !== null;
+              } catch {
+                return null;
+              }
+            },
           });
         } catch (err) {
           // Catch inside the chain so one failed handler doesn't reject the
@@ -6889,17 +7139,27 @@ wss.on("connection", async (ws: WebSocket, req) => {
     }
 
     // WaitingBubble: read the on-screen permission prompt / answer it.
-    if (msg.type === "permission_probe" || msg.type === "permission_answer") {
+    if (
+      msg.type === "permission_probe" ||
+      msg.type === "permission_answer" ||
+      msg.type === "dialog_answer"
+    ) {
       const deps = { sshConn, currentTmuxSession, currentHostId, execCommand };
-      const answer = msg as { choice?: unknown; fingerprint?: unknown };
+      const answer = msg as { choice?: unknown; action?: unknown; fingerprint?: unknown };
       const frame =
         msg.type === "permission_probe"
           ? await applyPermissionProbe(deps)
-          : await applyPermissionAnswer({
-              ...deps,
-              choice: answer.choice,
-              fingerprint: answer.fingerprint,
-            });
+          : msg.type === "dialog_answer"
+            ? await applyDialogAnswer({
+                ...deps,
+                action: answer.action,
+                fingerprint: answer.fingerprint,
+              })
+            : await applyPermissionAnswer({
+                ...deps,
+                choice: answer.choice,
+                fingerprint: answer.fingerprint,
+              });
       if (frame && ws.readyState === WebSocket.OPEN) {
         try {
           ws.send(JSON.stringify(frame));

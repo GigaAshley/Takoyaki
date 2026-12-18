@@ -591,9 +591,25 @@ export type PermissionPromptInfo = {
   fingerprint: string;
 };
 
+// Any other dialog on screen (harness-dialog-screen.ts): the usage-limit menu,
+// or one the app has no bubble for, carried with its text.
+export type HarnessDialogInfo =
+  | {
+      kind: "usage_limit";
+      limit: string | null;
+      resets: string | null;
+      stopKey: string;
+      fingerprint: string;
+    }
+  | { kind: "unknown"; text: string; fingerprint: string };
+
 export type PermissionPromptStateEvent = {
   type: "permission_prompt_state";
   prompt: PermissionPromptInfo | null;
+  /** Null when `prompt` is set; optional for servers from before dialogs. */
+  dialog?: HarnessDialogInfo | null;
+  /** The screen shows only the plain input box — no dialog is open. */
+  idle?: boolean;
 };
 
 // Reply to {type:"permission_answer", choice, fingerprint}. "gone" = the
@@ -601,6 +617,15 @@ export type PermissionPromptStateEvent = {
 export type PermissionAnswerResultEvent = {
   type: "permission_answer_result";
   choice: "allow" | "deny";
+  fingerprint: string;
+  status: "sent" | "gone" | "error";
+};
+
+// Reply to {type:"dialog_answer", action, fingerprint}: "stop" picked stop and
+// wait on the usage-limit menu, "dismiss" sent Escape. "gone" = nothing sent.
+export type DialogAnswerResultEvent = {
+  type: "dialog_answer_result";
+  action: "stop" | "dismiss";
   fingerprint: string;
   status: "sent" | "gone" | "error";
 };
@@ -758,6 +783,7 @@ export type ClaudeSessionServerEvent =
   // WaitingBubble Allow / Deny
   | PermissionPromptStateEvent
   | PermissionAnswerResultEvent
+  | DialogAnswerResultEvent
   // Phase 47 (load-more button) — response to FetchOlderRangePayload
   | FetchOlderRangeBatchEvent
   // shape-interrupt-button

@@ -379,6 +379,12 @@ export interface ComposeBoxProps {
   //
   // Value from PrettyView: `status === "error"`.
   reconnectingActive?: boolean;
+  // The agent has a dialog open (a permission prompt, the usage-limit menu,
+  // anything else): sending is held exactly as in the reconnect window — text
+  // stays typeable and is kept, but nothing goes out, since a message typed
+  // into an open menu would land in the menu (a lone digit picks an option).
+  // A line under the box says why. Value from PrettyView: waitingFor !== null.
+  dialogOpen?: boolean;
   /**
    * Hands-free voice mode feed (2026-10-06). When supplied, the aux row shows
    * the voice-mode button and its pill (see useVoiceMode, VoiceModeControl).
@@ -667,7 +673,8 @@ export function ComposeBox({
   onRetryBatch,
   asideActive,
   onAsideDismiss,
-  reconnectingActive,
+  reconnectingActive: reconnectingProp,
+  dialogOpen = false,
   agentWorking = false,
   quickSendRef,
   voiceModeFeed,
@@ -678,6 +685,18 @@ export function ComposeBox({
   onOpenAskFile,
   starter,
 }: ComposeBoxProps) {
+  // Nothing can go out right now: between sockets, or a dialog is open.
+  const sendHeld = reconnectingProp === true || dialogOpen;
+  // Live value for sends that land after a wait (dictation's transcription):
+  // a dialog can open in between.
+  const dialogOpenRef = useRef(dialogOpen);
+  dialogOpenRef.current = dialogOpen;
+  /** True (and logged) when a dialog is open, so the send must not go. */
+  const heldByDialog = (trigger: string): boolean => {
+    if (!dialogOpenRef.current) return false;
+    console.info(`[compose] send-held reason=dialog_open hostId=${hostId} tmuxSession=${tmuxSession ?? "null"} trigger=${trigger}`);
+    return true;
+  };
   // Drafts are kept per conversation; a relay room or a conversation that
   // hasn't started yet has none to keep them under.
   const keepsDraft = mode !== "relay" && starter === undefined;
@@ -766,7 +785,7 @@ export function ComposeBox({
     skillsHere &&
     canSend !== false &&
     asideActive !== true &&
-    reconnectingActive !== true &&
+    sendHeld !== true &&
     slashToken !== null &&
     slashTypedText === text &&
     slashDismissedText !== text &&
@@ -1600,12 +1619,17 @@ export function ComposeBox({
     }
   };
   const funnelSend: typeof funnel.send = (payload, opts) => {
+    // Every text send ends here; a dialog open on the agent's screen would
+    // swallow the keystrokes, so nothing leaves while one is. (handleSend and
+    // handleQuickSend check first, so the box keeps its text.)
+    if (heldByDialog(opts?.trigger ?? "unknown")) return false;
     // Quick replies and voice mode come straight here. The secrets go first;
     // if they can't, words that were sent come back to an empty box.
     if (hasPendingSecrets()) {
       if (secretsBusyRef.current) return false;
       void deliverSecrets().then((ok) => {
-        if (ok) funnel.send(trayWrap(payload), opts);
+        // A dialog may have opened while the secrets were written.
+        if (ok && !heldByDialog(opts?.trigger ?? "unknown")) funnel.send(trayWrap(payload), opts);
         else if (payload.trim()) setText((t) => (t === "" ? payload : t));
       });
       return true;
@@ -1733,6 +1757,10 @@ export function ComposeBox({
     // D-16-05: use override payload if provided (voice send path), otherwise
     // derive from current text state (normal typed-send path).
     const trimmed = overridePayload !== undefined ? overridePayload.trim() : text.trim();
+
+    // A dialog is open on the agent's screen: nothing goes (attachments
+    // included) and the box keeps everything.
+    if (!starter && heldByDialog(trigger)) return;
 
     // A relay room's staged file that can't be sent (too big for the room)
     // holds the whole send until the user removes it — nothing is skipped.
@@ -1920,7 +1948,7 @@ export function ComposeBox({
       const glued = rebaseGluedOnPrimary(result.glued, baseText);
       // A dictated blocked command is dropped: the box keeps what it holds
       // now and the line says why.
-      if (!reconnectingActive && mode !== "relay" && blockedCommandIn(glued) !== null) {
+      if (!sendHeld && mode !== "relay" && blockedCommandIn(glued) !== null) {
         console.info(`[compose] command-refused hostId=${hostId} tmuxSession=${tmuxSession ?? "null"} command=${blockedCommandIn(glued)} source=spoken trigger=queue-item`);
         setErrorMessage(COMMAND_REFUSED_MESSAGE);
         return;
@@ -1928,7 +1956,7 @@ export function ComposeBox({
       setTextProgrammatic(glued);
       scheduleAutosave(glued);
       // Reconnect window: text lands, no auto-send while WS is between sockets.
-      if (!reconnectingActive) {
+      if (!sendHeld) {
         // D-16-05: route through the SAME handleSend — attachment branching,
         // newline normalization, Phase 50 D-18 optimistic-bubble seeding
         // all still apply.
@@ -1961,6 +1989,7 @@ export function ComposeBox({
   // draft resets to '' so a reload doesn't resurrect it. Failed
   // dispatch leaves both intact.
   function handleQuickSend(rawQuickText: string, options?: { bubbleTextOverride?: string }) {
+    if (!starter && heldByDialog("quick-reply")) return;
     setErrorMessage(null);
     // Not started yet: a skill starts the conversation with it. Words already
     // in the box go along after it, as the skill's words — the box is about
@@ -2017,7 +2046,7 @@ export function ComposeBox({
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     // Reconnect window: Send is disabled (via sendDisabled below) but the
     // textarea stays typeable; swallow Enter so it can't slip past.
-    if (reconnectingActive) return;
+    if (sendHeld) return;
     if (handleSlashKey(e)) return;
     // Touch devices: Enter inserts a newline (browser default); Send button sends.
     if (isTouchDevice === true) return;
@@ -2060,7 +2089,7 @@ export function ComposeBox({
   const sendDisabled = starter
     ? !starter.canStart || starter.busy || (starter.allowText !== false && text.trim() === "" && !hasAttachments)
     : relaySendBlocked ||
-    reconnectingActive === true ||
+    sendHeld === true ||
     (canSend === false && !hasAttachments) ||
     (text.trim() === "" && !hasAttachments && !hasPicks);
 
@@ -2079,7 +2108,7 @@ export function ComposeBox({
     send: (transcript, heardNote) => {
       // Same gate as handleVoiceSend's auto-send: no dispatch while the pane
       // is between sockets — onUndelivered parks the words.
-      if (reconnectingActive) return false;
+      if (sendHeld) return false;
       const payload = normalizeNewlinesForSend(transcript.trim());
       if (!payload) return true;
       // A refused command is dropped (no sound, voice mode carries on); the
@@ -2183,7 +2212,7 @@ export function ComposeBox({
   // Relay rooms get only the mic and Send. No Stop here (shape-stop-on-orb): the working orb is the Stop.
   const harness = mode !== "relay";
   const hasDraft = text.trim() !== "" || hasAttachments || showTranscribingSend || hasPicks;
-  const quickDisabled = asideActive === true || reconnectingActive === true;
+  const quickDisabled = asideActive === true || sendHeld === true;
   const mainAction: "resume" | "send" | "thumbs" = asideActive
     ? "resume"
     : hasDraft || !harness || recordingHere || starter || agentWorking
@@ -2199,7 +2228,7 @@ export function ComposeBox({
     if (!quickSendRef) return;
     quickSendRef.current = (quickText: string) => {
       if (quickDisabled) {
-        console.info(`[compose] quick-send-ref refused hostId=${hostId} reason=${asideActive ? "aside" : "reconnecting"}`);
+        console.info(`[compose] quick-send-ref refused hostId=${hostId} reason=${asideActive ? "aside" : dialogOpen ? "dialog_open" : "reconnecting"}`);
         return;
       }
       onGoodToGo?.();
@@ -2237,7 +2266,7 @@ export function ComposeBox({
         hostName={hostName}
         onOpenFile={onOpenAskFile}
         voiceLogContext={{ hostId: hostId ?? undefined, sessionId: tmuxSession ?? undefined }}
-        disabled={reconnectingActive === true || canSend === false || secretsBusy}
+        disabled={sendHeld === true || canSend === false || secretsBusy}
       />
     )}
     <div
@@ -2361,7 +2390,7 @@ export function ComposeBox({
             // end the manual recording's track).
             disabled={
               asideActive === true ||
-              reconnectingActive === true ||
+              sendHeld === true ||
               manualRecordingAnywhere ||
               (voiceMode.phase === "off" && voiceModeAnywhere)
             }
@@ -2423,7 +2452,7 @@ export function ComposeBox({
               asideActive
                 ? false
                 : recordingHere
-                  ? voice.state !== "recording" || reconnectingActive === true
+                  ? voice.state !== "recording" || sendHeld === true
                   : (sendDisabled || showTranscribingSend)
             }
             aria-label={asideActive ? "Resume" : starter ? (starter.busy ? "Starting the conversation" : "Start the conversation") : "Send"}
@@ -2463,6 +2492,11 @@ export function ComposeBox({
           : VOICE_MODE_LABEL[voiceMode.phase]}
       </span>
       {/* Phase 16: displayError merges compose errors and voice errors. */}
+      {dialogOpen && (
+        <div className="pv-compose-hold" data-testid="compose-dialog-hold">
+          Sending is paused while the agent has a dialog open.
+        </div>
+      )}
       {displayError && <div className="pv-compose-error">{displayError}</div>}
     </div>
     </>

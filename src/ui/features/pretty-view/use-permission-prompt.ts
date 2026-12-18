@@ -17,15 +17,32 @@
 // Same-looking prompts: a retry of the identical command has the same
 // fingerprint. A prompt counts as a NEW one when the screen showed no prompt
 // in between, or when its countdown jumped back up.
+//
+// Other dialogs: the same probe reply carries any other dialog on screen
+// (the usage-limit menu, or one the app has no bubble for). Answering one
+// sends {type:"dialog_answer", action:"stop"|"dismiss", fingerprint}. A
+// "stop and wait" stays shown as answered until the pane stops waiting; after
+// a Dismiss, a dialog still on screen (some take two Escapes) re-arms the
+// button, and so does a usage-limit menu still there two probes after OK.
+//
+// Stale waiting: when probes keep finding only the plain input box (the
+// waiting state outlived its dialog), `screenIdle` turns true so the composer
+// can drop its lock.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
+  DialogAnswerResultEvent,
+  HarnessDialogInfo,
   PermissionAnswerResultEvent,
   PermissionPromptInfo,
   PermissionPromptStateEvent,
 } from "../../api/claude-session-api";
 
 export const PROBE_INTERVAL_MS = 2000;
+/** Probes in a row that must see the plain input box before screenIdle. */
+export const IDLE_PROBES_TO_RELEASE = 2;
+/** Probes past a sent OK that still show the same menu before OK re-arms. */
+const STOP_REARM_PROBES = 2;
 /** After the countdown runs out, how long a blank screen keeps the bubble hidden. */
 export const EXPIRY_GRACE_MS = 5000;
 /** A probe with no reply for this long no longer blocks the next one. */
@@ -40,6 +57,12 @@ export type PermissionAnswerState = {
   status: "sending" | "sent" | "gone" | "error";
 };
 
+export type DialogAnswerState = {
+  fingerprint: string;
+  action: "stop" | "dismiss";
+  status: "sending" | "sent" | "gone" | "error";
+};
+
 export interface UsePermissionPromptResult {
   prompt: PermissionPromptInfo | null;
   /** Whole seconds until auto-deny, or null when no countdown is shown. */
@@ -48,8 +71,14 @@ export interface UsePermissionPromptResult {
   hidden: boolean;
   answer: PermissionAnswerState | null;
   onAnswer: (choice: "allow" | "deny") => void;
+  /** Any other dialog on screen; null while a permission prompt shows. */
+  dialog: HarnessDialogInfo | null;
+  dialogAnswer: DialogAnswerState | null;
+  onDialogAnswer: (action: "stop" | "dismiss") => void;
+  /** Probes keep seeing only the plain input box: no dialog is really open. */
+  screenIdle: boolean;
   handleFrame: (
-    frame: PermissionPromptStateEvent | PermissionAnswerResultEvent,
+    frame: PermissionPromptStateEvent | PermissionAnswerResultEvent | DialogAnswerResultEvent,
   ) => void;
 }
 
@@ -65,6 +94,16 @@ export function usePermissionPrompt(
   const [answer, setAnswer] = useState<PermissionAnswerState | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [graceOver, setGraceOver] = useState(false);
+  const [dialog, setDialog] = useState<HarnessDialogInfo | null>(null);
+  const [dialogAnswer, setDialogAnswer] = useState<DialogAnswerState | null>(null);
+  const dialogRef = useRef(dialog);
+  dialogRef.current = dialog;
+  const dialogAnswerRef = useRef(dialogAnswer);
+  dialogAnswerRef.current = dialogAnswer;
+  const [screenIdle, setScreenIdle] = useState(false);
+  const idleProbesRef = useRef(0);
+  // Probes since OK was sent that still showed the same menu.
+  const stopStillOpenRef = useRef(0);
 
   const sendRef = useRef(send);
   sendRef.current = send;
@@ -85,6 +124,11 @@ export function usePermissionPrompt(
     setDeadline(null);
     setExpiredFingerprint(null);
     setAnswer(null);
+    setDialog(null);
+    setDialogAnswer(null);
+    setScreenIdle(false);
+    idleProbesRef.current = 0;
+    stopStillOpenRef.current = 0;
     closedSinceShownRef.current = false;
     probeSentAtRef.current = null;
   }, [waiting]);
@@ -134,7 +178,19 @@ export function usePermissionPrompt(
   }, [expiredFingerprint]);
 
   const handleFrame = useCallback(
-    (frame: PermissionPromptStateEvent | PermissionAnswerResultEvent) => {
+    (frame: PermissionPromptStateEvent | PermissionAnswerResultEvent | DialogAnswerResultEvent) => {
+      if (frame.type === "dialog_answer_result") {
+        const current = dialogAnswerRef.current;
+        if (!current || current.fingerprint !== frame.fingerprint) return;
+        console.info({
+          operation: "dialog_answer_result",
+          action: frame.action,
+          status: frame.status,
+          fingerprint: frame.fingerprint,
+        });
+        setDialogAnswer({ ...current, status: frame.status });
+        return;
+      }
       if (frame.type === "permission_answer_result") {
         const current = answerRef.current;
         if (!current || current.fingerprint !== frame.fingerprint) return;
@@ -148,6 +204,9 @@ export function usePermissionPrompt(
         return;
       }
       probeSentAtRef.current = null;
+      idleProbesRef.current = frame.idle === true ? idleProbesRef.current + 1 : 0;
+      setScreenIdle(idleProbesRef.current >= IDLE_PROBES_TO_RELEASE);
+      applyDialog(frame.prompt === null ? (frame.dialog ?? null) : null);
       const next = frame.prompt;
       const current = promptRef.current;
       if (next === null) {
@@ -191,6 +250,57 @@ export function usePermissionPrompt(
     [],
   );
 
+  // Inside handleFrame: the probe's view of any other dialog.
+  function applyDialog(next: HarnessDialogInfo | null) {
+    const current = dialogRef.current;
+    const answered = dialogAnswerRef.current;
+    if (next === null) {
+      // Keep an answered dialog up (its "Stopped" line) until the pane stops
+      // waiting; an unanswered one goes.
+      if (answered !== null && answered.status !== "error") return;
+      if (current !== null) setDialog(null);
+      return;
+    }
+    if (current === null || current.fingerprint !== next.fingerprint) {
+      console.info({
+        operation: "harness_dialog_seen",
+        kind: next.kind,
+        fingerprint: next.fingerprint,
+      });
+      stopStillOpenRef.current = 0;
+      setDialogAnswer(null);
+    } else if (answered?.action === "dismiss" && answered.status !== "sending") {
+      // Still open after a Dismiss — let it be pressed again.
+      setDialogAnswer(null);
+    } else if (answered?.action === "stop" && answered.status === "sent") {
+      // OK went but the same menu is still there: let it be pressed again.
+      stopStillOpenRef.current += 1;
+      if (stopStillOpenRef.current >= STOP_REARM_PROBES) {
+        console.info({ operation: "harness_dialog_stop_rearmed", fingerprint: next.fingerprint });
+        stopStillOpenRef.current = 0;
+        setDialogAnswer(null);
+      }
+    }
+    setDialog(next);
+  }
+
+  const onDialogAnswer = useCallback((action: "stop" | "dismiss") => {
+    const current = dialogRef.current;
+    const prior = dialogAnswerRef.current;
+    if (!current || (prior !== null && (prior.status === "sending" || prior.status === "sent"))) return;
+    if (action === "stop" && current.kind !== "usage_limit") return;
+    const ok = sendRef.current({
+      type: "dialog_answer",
+      action,
+      fingerprint: current.fingerprint,
+    });
+    setDialogAnswer({
+      fingerprint: current.fingerprint,
+      action,
+      status: ok ? "sending" : "error",
+    });
+  }, []);
+
   const onAnswer = useCallback((choice: "allow" | "deny") => {
     const current = promptRef.current;
     const prior = answerRef.current;
@@ -214,5 +324,16 @@ export function usePermissionPrompt(
   const secondsLeft =
     deadline === null ? null : Math.max(0, Math.ceil((deadline - now) / 1000));
 
-  return { prompt, secondsLeft, hidden, answer, onAnswer, handleFrame };
+  return {
+    prompt,
+    secondsLeft,
+    hidden,
+    answer,
+    onAnswer,
+    dialog,
+    dialogAnswer,
+    onDialogAnswer,
+    screenIdle,
+    handleFrame,
+  };
 }
