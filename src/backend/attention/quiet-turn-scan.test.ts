@@ -65,6 +65,11 @@ describe("judgeFinishedTurn", () => {
     expect(judgeFinishedTurn(t, finish, at(ts(4)))).toEqual({ kind: "quiet", earlierRealAt: null });
   });
 
+  it("the already-recorded turn isn't reported again when its finish was stored in whole seconds", () => {
+    const t = tail(prompt(1), agent(3.157, text("Here's the report.")), prompt(5), agent(9, text("NO_REPLY")));
+    expect(judgeFinishedTurn(t, finish, at(ts(3)))).toEqual({ kind: "quiet", earlierRealAt: null });
+  });
+
   it("sub-agent entries and the harness's 'No response requested.' are passed over", () => {
     const t = tail(prompt(1), agent(8, text("NO_REPLY")),
       agent(8.5, text("sub-agent report"), { isSidechain: true }),

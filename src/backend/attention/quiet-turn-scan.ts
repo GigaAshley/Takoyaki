@@ -108,7 +108,9 @@ export function judgeFinishedTurn(
   for (let i = turns.length - 2; i >= 0; i--) {
     const t = turns[i];
     if (t === null) continue;
-    if (sinceFinish !== null && t.at <= sinceFinish) break;
+    // An answer is stamped just before its own finish, which may be stored in
+    // whole seconds: within the slack of the stored finish, it is that turn.
+    if (sinceFinish !== null && t.at <= sinceFinish + FINISH_SLACK_MS) break;
     if (!t.quiet) {
       earlierRealAt = t.at;
       break;
