@@ -1076,6 +1076,7 @@ options:
   | `date` | picks a day | `default` (YYYY-MM-DD) |
   | `dropdown` | chooses from a long list | `options` |
   | `split` | splits `total` across `items`; Send waits until it adds up | `items`, `total`, `unit` |
+  | `secret` | types or pastes a password, key or token, kept out of the chat | `placeholder` |
 
 - `grid` lays options out as tiles (good for colours and pictures). `week`
   lays out time slots: give each option `time: YYYY-MM-DDTHH:MM` (local); when
@@ -1083,6 +1084,10 @@ options:
 - **Several questions:** `questions:` holding up to four entries, each with
   its own `question`, a one-or-two-word `header` (its tab), and its own kind
   and options. One Send covers them all.
+- **Secrets.** Whenever you need a password, key or token from the user, ask
+  with `kind: secret`. Never ask them to paste one into the chat. A secret
+  question has no options and no default, and can sit among ordinary
+  questions.
 - **One ask per reply.** Only the last top-level `ask` block reaches the
   tray; an earlier one, or one inside a quote, list or another code block,
   shows as plain text (that's how you show the format without asking).
@@ -1113,6 +1118,10 @@ after lunch is fine
   (with no `answer`) marks a question the user skipped.
 - Several questions come back as `answers:`, a list of `question` / `answer`
   entries in order. The question is always restated.
+- A secret comes back as `answer: Secret provided — kept out of the chat`,
+  with `file:` (where it was written on your machine, readable only by your
+  user) and `handling:`. Follow the handling note every time. Asking again
+  with the same `id` overwrites the file; archiving you deletes it.
 - Lines starting `[tray]` at the top of a user message come from the app:
   "I replied in words instead of using the tray for your question …" means
   their words are the answer, not a refusal. "Your earlier question … was
