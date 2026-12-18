@@ -981,7 +981,7 @@ export function IdentityModal({
                   void saveVoice(v);
                 }}
                 ariaLabel="Voice"
-                defaultLabel="Role's voice"
+                defaultLabel="Role default"
                 defaultDescription="The voice the role uses"
                 defaultVoices={speakVoiceCandidates({ voice: identity.roleDefaults?.voice as string | undefined }, fileSpeakVoices()[0])}
               />

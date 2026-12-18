@@ -12,7 +12,7 @@
  *   Test 5: voice button reads the voice name when identity.voice is set
  *   Test 6: click voice chip → popover opens with the voice list
  *   Test 7: Use → updateIdentity called with { voice }, popover closes
- *   Test 8: the "Role's voice" row plays the role's voice, then the user's
+ *   Test 8: the "Role default" row plays the role's voice, then the user's
  *
  * Stays-awake NOT re-authored — Boost switch retired top-to-bottom.
  * Main structural coverage (tab count, no-scope-switch, jump-to-role) lives
@@ -347,7 +347,7 @@ describe("IdentityModal head — voice chip", () => {
     fireEvent.click(screen.getByTestId("identity-modal-voice-chip"));
     const popover = await screen.findByTestId("identity-modal-voice-popover");
     const current = within(popover).getByTestId("voice-picker-current");
-    expect(current.textContent).toContain("Role's voice");
+    expect(current.textContent).toContain("Role default");
     await within(popover).findByLabelText("Use Matthew");
   });
 
@@ -376,7 +376,7 @@ describe("IdentityModal head — voice chip", () => {
     expect(screen.queryByTestId("identity-modal-voice-popover")).toBeNull();
   });
 
-  it("Test 8: the Role's voice row plays the role's voice, then the user's own", async () => {
+  it("Test 8: the Role default row plays the role's voice, then the user's own", async () => {
     setFileSpeakVoice("Salli");
     try {
       renderModal({ voice: "Matthew", roleDefaults: { voice: "Ruth" } } as Partial<Identity>);
@@ -385,7 +385,7 @@ describe("IdentityModal head — voice chip", () => {
       });
       fireEvent.click(screen.getByTestId("identity-modal-voice-chip"));
       const popover = await screen.findByTestId("identity-modal-voice-popover");
-      fireEvent.click(await within(popover).findByLabelText("Play Role's voice"));
+      fireEvent.click(await within(popover).findByLabelText("Play Role default"));
       await waitFor(() =>
         expect(postSpeak).toHaveBeenCalledWith("Hi, this is your voice.", ["Ruth", "Salli"], expect.any(AbortSignal)),
       );
@@ -394,7 +394,7 @@ describe("IdentityModal head — voice chip", () => {
     }
   });
 
-  it("Test 9: an agent using its role's voice shows Role's voice as current, not the role's voice by name", async () => {
+  it("Test 9: an agent using its role's voice shows Role default as current, not the role's voice by name", async () => {
     // The merged voice is the role's (Ruth); the agent has none of its own.
     renderModal({ voice: "Ruth", ownVoice: null, roleDefaults: { voice: "Ruth" } } as Partial<Identity>);
     await waitFor(() => {
