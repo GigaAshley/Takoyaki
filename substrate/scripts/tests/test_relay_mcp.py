@@ -70,6 +70,7 @@ class World:
         self.hidden = set()  # profiles the relay won't show this account (403)
         self.unreachable = set()  # accounts this one can't invite
         self.frozen = set()  # rooms nobody can post in
+        self.door_refusal = None  # (reason, error): every request refused at the door
 
     def add_room(self, members, name="", last_ts=0):
         with self.lock:
@@ -154,6 +155,9 @@ class FakeHS(BaseHTTPRequestHandler):
         if (method, p) in w.fail:
             code, errcode = w.fail[(method, p)]
             return self._send(code, {"errcode": errcode, "error": "injected"})
+        if w.door_refusal:
+            reason, error = w.door_refusal
+            return self._send(403, {"errcode": "M_FORBIDDEN", "takoyaki_reason": reason, "error": error})
         with w.lock:
             if method == "GET" and p.startswith("/profile/"):
                 mx = p[len("/profile/"):]
@@ -519,6 +523,17 @@ def t_frozen_room_says_so(e):
     _, err = e.call("send", {"room": rid, "body": "x"})
     assert err and err.startswith("relay error: That room is frozen") and "read_room" in err, err
     assert "leave_room" in err and "homeserver said" not in err, err
+
+
+def t_door_refusals_say_why(e):
+    for reason, error in [
+        ("own_machine", "This account can only be used from its own machine."),
+        ("not_placed", "This agent isn't tied to a machine yet. An admin needs to place it."),
+    ]:
+        e.world.door_refusal = (reason, error)
+        _, err = e.call("send", {"to": BETA, "body": "x"})
+        assert err and error in err and "homeserver said" not in err, err
+    e.world.door_refusal = None
 
 
 def t_empty_lookup_mentions_other_machines(e):

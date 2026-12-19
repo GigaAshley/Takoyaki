@@ -15,6 +15,10 @@ vi.mock("../database/db/index.js", () => ({
     return drizzleDb;
   },
 }));
+vi.mock("../doors/door-key.js", () => ({
+  getDoorKey: async () => "door-key",
+  doorKeySha256: (k: string) => `sha256-of-${k}`,
+}));
 vi.mock("../utils/database-save-trigger.js", () => ({
   DatabaseSaveTrigger: { forceSave: vi.fn().mockResolvedValue(undefined), triggerSave: vi.fn().mockResolvedValue(undefined) },
 }));
@@ -120,7 +124,7 @@ describe("recording where agents live", () => {
     expect(await recordedMachineOf("@ace:s")).toBeNull();
   });
 
-  it("gathered inputs feed the reach list: agents, people, admin, directory rooms", async () => {
+  it("gathered inputs feed the reach list: agents, people, admin, directory rooms, doors", async () => {
     await recordAgentCreatedFor({ mxid: "@ace:s", hostId: 10, identityName: "ace" });
     await recordAgentCreatedFor({ mxid: "@ceo-agent:s", hostId: 30, identityName: "ceo-agent" });
     const list = computeReachList(await gatherReachInputs(async () => new Set()));
@@ -128,6 +132,11 @@ describe("recording where agents live", () => {
     expect(list.reach["@ceo-agent:s"]).toEqual(["@ceo_human:s"]);
     expect(list.exempt).toEqual(["@skynet-admin:s"]);
     expect(list.directory_rooms).toEqual(["!agents:s", "!humans:s"]);
+    // Doors: each agent's machine, who the people are, and the door key's hash for the relay.
+    expect(list.machines).toEqual({ "@ace:s": "10", "@ceo-agent:s": "30" });
+    expect(list.people).toEqual(expect.arrayContaining(["@ann_human:s", "@ben_human:s", "@ceo_human:s"]));
+    expect(list.people).not.toContain("@ace:s");
+    expect(list.door_key_sha256).toBe("sha256-of-door-key");
   });
 
   it("openings stored by admins reach the list", async () => {

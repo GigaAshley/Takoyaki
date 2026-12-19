@@ -96,8 +96,7 @@ Every answer carries exactly one `outcome`. Successful transcripts land under `c
 | lost               | The backend restarted during the call, so its outcome is gone; it was not placed again. **The phone may have rung**, so do NOT retry right away — tell the user by another channel. |
 | expired            | The request sat in the queue past 2 minutes and was dropped without dialing (usually because another call to the same person was in progress). The phone did not ring; retry. |
 | unreachable        | The backend couldn't be reached from this machine. The phone did not ring. Retry later; if it keeps happening, escalate to the operator. |
-| not_set_up         | This machine hasn't been given its service credential yet (it arrives within a minute of the machine being set up), or an admin revoked it. The phone did not ring. Retry in a minute; if it persists, escalate to the operator. |
-| revoked            | An admin revoked this machine's access to services. The phone did not ring. Not agent-retriable — tell the user an admin can issue it a new credential in Admin → Services. |
+| not_set_up         | This machine doesn't have its door to the app yet (it gets one within a minute of the app connecting to it). The phone did not ring. Retry in a minute; if it persists, escalate to the operator. |
 | not_configured     | Phone calls aren't set up yet (the Twilio keys are missing). Not agent-retriable — escalate to the operator; an admin sets them up in Admin → Services. |
 | not_enabled        | Phone calls aren't switched on for this machine. Not agent-retriable — tell the user an admin can switch them on in Admin → Services. |
 | queue_full         | Too many calls are queued. Try again later. |

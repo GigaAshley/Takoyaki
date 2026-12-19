@@ -14,6 +14,7 @@ import { db } from "../database/db/index.js";
 import { hosts, users } from "../database/db/schema.js";
 import { getMatrixAdminCreds } from "../matrix/matrix-admin-creds-store.js";
 import { getAgentsRegistryRoomId, getHumansRegistryRoomId } from "../relay-sessions/registry-rooms.js";
+import { doorKeySha256, getDoorKey } from "../doors/door-key.js";
 import type { ReachInputs } from "./reach.js";
 import { listAgentRecords, listOpenings } from "./store.js";
 
@@ -116,7 +117,7 @@ export function __resetSwitchedOffForTests(): void {
 export async function gatherReachInputs(
   switchedOff: () => Promise<ReadonlySet<string>> = () => switchedOffAccounts(),
 ): Promise<ReachInputs> {
-  const [agents, people, openings, creds, agentsRoom, humansRoom, off] = await Promise.all([
+  const [agents, people, openings, creds, agentsRoom, humansRoom, off, doorKey] = await Promise.all([
     listAgentRecords(),
     peopleWithMachineAccess(),
     listOpenings(),
@@ -124,6 +125,7 @@ export async function gatherReachInputs(
     getAgentsRegistryRoomId(),
     getHumansRegistryRoomId(),
     switchedOff(),
+    getDoorKey(),
   ]);
   return {
     agents: agents.filter((a) => !off.has(a.mxid)).map((a) => ({ mxid: a.mxid, machineId: a.machineId })),
@@ -131,5 +133,6 @@ export async function gatherReachInputs(
     openings,
     adminMxid: creds?.userId ?? null,
     directoryRooms: [agentsRoom, humansRoom].filter((r): r is string => typeof r === "string"),
+    doorKeySha256: doorKeySha256(doorKey),
   };
 }

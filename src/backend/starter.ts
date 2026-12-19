@@ -1985,13 +1985,24 @@ if (process.env.VITEST !== "true") {
 
     // =========================================================================
     // Agent services (agent-phone, image-gen, ...) — machines send requests
-    // straight to /agent-services; one engine validates, queues and answers,
-    // and each machine is kept holding its credential. See
+    // through their doors; one engine validates, queues and answers. See
     // src/backend/agent-services/README.md.
     // =========================================================================
     {
       const { startAgentServices } = await import("./agent-services/boot.js");
       await startAgentServices();
+    }
+
+    // Doors: every machine's agents reach the relay and services only through
+    // Takoyaki's own key-checked connection to that machine (src/backend/doors/).
+    {
+      const { startDoors } = await import("./doors/index.js");
+      await startDoors().catch((err) =>
+        systemLogger.error("doors: couldn't start; agents can't reach the relay or services", {
+          operation: "doors_start_failed",
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
     }
 
     // People's relay display names follow their names; a name saved while

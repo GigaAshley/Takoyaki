@@ -114,7 +114,7 @@ Failure: non-zero exit, `{reason, message?, ...}` on **stderr**.
 | not_configured / not_enabled | An admin hasn't set up Zoho or switched the service on for this machine (Admin → Services). |
 | expired / queue_full | Busy. Retry shortly. |
 | timeout | No answer within the wait; it may still finish. Get the answer with `fleet-service collect <id> --out-dir ~/fleet/zoho-cliq-outputs` (the id is in `message`). Never repost a `post` or `send_file` that timed out: collect it, or read the chat. |
-| unreachable / not_set_up / revoked | This machine can't reach the app or has no service credential. Retry later; if it persists, escalate to the operator. |
+| unreachable / not_set_up | This machine can't reach the app or has no door to it yet. Retry later; if it persists, escalate to the operator. |
 | internal | Escalate to the operator. |
 
 ## Care

@@ -62,6 +62,8 @@ interface MachineRow {
   pending_entries: string | null;
   rejected_keys: string | null;
   merged_into: number | null;
+  cut_off_at: string | null;
+  cut_off_by: string | null;
 }
 
 /** Ids above this are never an entry id or an old address-group id. */
@@ -84,6 +86,8 @@ export function applyHostTrustSchema(sqlite: Database): void {
   for (const [column, type] of [
     ["rejected_keys", "TEXT"],
     ["merged_into", "INTEGER"],
+    ["cut_off_at", "TEXT"],
+    ["cut_off_by", "TEXT"],
   ] as const) {
     const has = (sqlite.prepare("PRAGMA table_info(host_machines)").all() as Array<{ name: string }>).some(
       (c) => c.name === column,
@@ -336,10 +340,6 @@ function moveRecords(sqlite: Database, from: number, to: number): void {
       .run(a, b);
     sqlite.prepare(`UPDATE ${table} SET ${column} = ? WHERE ${column} = ?`).run(b, a);
   }
-  // The merged machine's own service credential goes; the survivor's stays.
-  if (tableExists(sqlite, "agent_service_machine_credentials")) {
-    sqlite.prepare("DELETE FROM agent_service_machine_credentials WHERE machine_id = ?").run(a);
-  }
   // Openings naming the merged machine now name the survivor.
   if (tableExists(sqlite, "relay_openings")) {
     sqlite.prepare("UPDATE relay_openings SET a = ? WHERE a = ? AND kind = 'machine-machine'").run(b, a);
@@ -376,6 +376,12 @@ export function acceptPendingKey(
     if (other && other.id !== m.id) {
       sqlite.prepare("UPDATE ssh_data SET key_machine_id = ? WHERE key_machine_id = ?").run(other.id, m.id);
       moveRecords(sqlite, m.id, other.id);
+      // A cut-off stays in force on the machine the two become.
+      if (m.cut_off_at) {
+        sqlite
+          .prepare("UPDATE host_machines SET cut_off_at = COALESCE(cut_off_at, ?), cut_off_by = COALESCE(cut_off_by, ?) WHERE id = ?")
+          .run(m.cut_off_at, m.cut_off_by, other.id);
+      }
       // Kept, so its id is never handed to another box (which would inherit
       // anything still filed under it).
       sqlite
@@ -454,6 +460,8 @@ export interface MachineForAdmin {
   entries: MachineEntry[];
   /** Distinct addresses its entries reach it by; more than one gets a note. */
   addresses: string[];
+  /** An admin cut the machine off: no door, so its agents reach neither the relay nor services. */
+  cutOff: null | { at: string; by: string | null };
   pending: null | {
     keyType: string;
     /** What accepting or keeping must name, so the admin acts on the key they saw. */
@@ -493,6 +501,7 @@ export function listMachines(sqlite: Database): MachineForAdmin[] {
       lastSeenAt: m.last_seen_at,
       entries: own.map((e) => ({ id: e.id, userId: e.user_id, name: e.name || `host ${e.id}`, address: addressOf(e.ip, e.port) })),
       addresses: [...new Set(own.map((e) => addressOf(e.ip, e.port)))].sort(),
+      cutOff: m.cut_off_at ? { at: m.cut_off_at, by: m.cut_off_by ?? null } : null,
       pending: m.pending_key_hex
         ? {
             keyType: m.pending_key_type ?? "unknown",
@@ -513,6 +522,26 @@ export function machineOfEntry(sqlite: Database, entryId: number): string | null
     | { key_machine_id: number | null }
     | undefined;
   return row?.key_machine_id != null ? String(row.key_machine_id) : null;
+}
+
+/**
+ * Cut a machine off, or reconnect it. A cut-off machine gets no door
+ * (doors/), so its agents reach neither the relay nor services. False when
+ * there's no such machine (or it was merged into another).
+ */
+export function setCutOff(sqlite: Database, machineId: number, cutOff: boolean, by: string | null, now: string = new Date().toISOString()): boolean {
+  const result = cutOff
+    ? sqlite
+        .prepare("UPDATE host_machines SET cut_off_at = COALESCE(cut_off_at, ?), cut_off_by = COALESCE(cut_off_by, ?) WHERE id = ? AND merged_into IS NULL")
+        .run(now, by, machineId)
+    : sqlite.prepare("UPDATE host_machines SET cut_off_at = NULL, cut_off_by = NULL WHERE id = ? AND merged_into IS NULL").run(machineId);
+  return result.changes > 0;
+}
+
+/** Machines an admin has cut off. */
+export function cutOffMachineIds(sqlite: Database): Set<string> {
+  const rows = sqlite.prepare("SELECT id FROM host_machines WHERE cut_off_at IS NOT NULL").all() as Array<{ id: number }>;
+  return new Set(rows.map((r) => String(r.id)));
 }
 
 /** Every machine id ever handed out, merged ones included. */

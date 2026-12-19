@@ -12,6 +12,9 @@
  *     agent↔machine, and "all machines" (every agent reaches every agent).
  *     Openings never give a person reach to a machine they lack access to.
  *   - The relay admin account is exempt. Any account not listed reaches nobody.
+ *   - Agents' accounts work only through their own machine's door (doors/):
+ *     the list names each placed agent's machine, which accounts are people's,
+ *     and the hash of the door key the relay checks.
  *
  * Pure: no DB, no network. Inputs come from inputs.ts.
  */
@@ -32,6 +35,8 @@ export interface ReachInputs {
   adminMxid: string | null;
   /** Takoyaki's internal directory rooms (joins unchecked, admin-only posts). */
   directoryRooms: readonly string[];
+  /** sha256 (hex) of the door key, or null before there is one. */
+  doorKeySha256: string | null;
 }
 
 /** The list handed to the relay, minus the version stamped at hand-off. */
@@ -41,6 +46,11 @@ export interface ReachList {
   exempt: string[];
   directory_rooms: string[];
   reach: Record<string, string[]>;
+  /** People's accounts: never tied to a machine. */
+  people: string[];
+  /** The machine each placed agent's requests must come through. */
+  machines: Record<string, string>;
+  door_key_sha256?: string;
 }
 
 export function computeReachList(inputs: ReachInputs): ReachList {
@@ -110,11 +120,18 @@ export function computeReachList(inputs: ReachInputs): ReachList {
 
   const sortedReach: Record<string, string[]> = {};
   for (const key of [...reach.keys()].sort()) sortedReach[key] = [...reach.get(key)!].sort();
+  const machines: Record<string, string> = {};
+  for (const { mxid, machineId } of [...inputs.agents].sort((a, b) => a.mxid.localeCompare(b.mxid))) {
+    machines[mxid] = machineId;
+  }
   return {
     open_all: openAll,
     agents: [...agentMxids].sort(),
     exempt: inputs.adminMxid ? [inputs.adminMxid] : [],
     directory_rooms: [...inputs.directoryRooms].sort(),
     reach: sortedReach,
+    people: people.map((p) => p.mxid).sort(),
+    machines,
+    ...(inputs.doorKeySha256 ? { door_key_sha256: inputs.doorKeySha256 } : {}),
   };
 }

@@ -28,12 +28,6 @@ vi.mock("../../utils/logger.js", () => {
   const stub = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
   return { databaseLogger: stub, systemLogger: stub, authLogger: stub, sshLogger: stub };
 });
-// Whether the admin has confirmed it's them recently (the real check reads the session).
-let recentlyConfirmed = true;
-vi.mock("../../utils/recent-auth.js", () => ({
-  requireRecentAuth: (_req: unknown, res: { status(n: number): { json(b: unknown): void } }, next: () => void) =>
-    recentlyConfirmed ? next() : res.status(403).json({ code: "REAUTH_REQUIRED" }),
-}));
 vi.mock("../../distributor/substrate-orchestrator-singleton.js", () => ({
   getSubstrateOrchestrator: () => null,
 }));
@@ -53,7 +47,6 @@ import { createParameterStoreKeyStore, type ParameterStoreClient } from "./param
 import { misconfiguredKeyStore } from "./choose-store.js";
 import { defaultServicesRouteDeps, registerServicesAdminRoutes, type ServicesRouteDeps } from "./routes.js";
 type ServicesRouteDepsKeyStore = ServicesRouteDeps["keyStore"];
-import { currentCredential, identifyMachine } from "../machine-credentials/store.js";
 import { carryOverSingleKey, connectionsForMachine, keyNameFor, listConnections, removeConnection } from "./named-connections.js";
 import { setKeyStore } from "./key-store.js";
 import { STT_SECRETS, STT_SETTINGS, loadSttEnv } from "../services/stt/setup.js";
@@ -83,10 +76,6 @@ const DDL = `
   CREATE TABLE agent_service_grants (
     service TEXT NOT NULL, machine_id TEXT NOT NULL,
     updated_at TEXT NOT NULL, updated_by TEXT, PRIMARY KEY (service, machine_id)
-  );
-  CREATE TABLE agent_service_machine_credentials (
-    machine_id TEXT PRIMARY KEY, token TEXT, token_hash TEXT, issued_at TEXT,
-    previous_hash TEXT, previous_valid_until TEXT, revoked_at TEXT, revoked_by TEXT
   );
   CREATE TABLE agent_service_usage (
     id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, service TEXT NOT NULL,
@@ -300,12 +289,9 @@ describe("Admin → Services routes", () => {
   let server: http.Server;
   let base: string;
   const resweep = vi.fn();
-  const deliverCredentials = vi.fn(async () => {});
 
   beforeEach(async () => {
     resweep.mockClear();
-    deliverCredentials.mockClear();
-    recentlyConfirmed = true;
     sqlite.prepare("INSERT INTO users (id, username) VALUES ('u-admin', 'pat'), ('u-zoey', 'zoey')").run();
     machine(1, "t1000");
     machine(2, "thenasty", 2);
@@ -324,7 +310,6 @@ describe("Admin → Services routes", () => {
       ...defaultServicesRouteDeps,
       services: () => SERVICES,
       resweep,
-      deliverCredentials,
     });
     app.use("/users", router);
     server = app.listen(0);
@@ -394,40 +379,6 @@ describe("Admin → Services routes", () => {
     expect(detail.lastFault).toMatchObject({ code: "provider_unavailable" });
     expect(detail.usage.byMachine).toEqual([expect.objectContaining({ name: "thenasty", requests: 1, failed: 1 })]);
     expect(detail.usage.recentErrors[0]).toMatchObject({ name: "thenasty", code: "provider_unavailable" });
-  });
-
-  it("lists each machine's credential, and an admin can revoke it and issue a new one", async () => {
-    const creds = async () => (await call("GET", "/admin/services")).body.machines;
-    expect(await creds()).toEqual([
-      { machineId: "4", name: "joe-agents", state: "pending", issuedAt: null, revokedAt: null, revokedBy: null },
-      { machineId: "1", name: "t1000", state: "pending", issuedAt: null, revokedAt: null, revokedBy: null },
-      { machineId: "2", name: "thenasty", state: "pending", issuedAt: null, revokedAt: null, revokedBy: null },
-    ]);
-    const issued = await currentCredential("2");
-    if (issued.kind !== "active") throw new Error("expected a credential");
-    const listed = await call("GET", "/admin/services");
-    expect(listed.text).not.toContain(issued.token);
-    expect(listed.body.machines[2]).toMatchObject({ state: "active", issuedAt: expect.any(String) });
-
-    expect((await call("POST", "/admin/service-machines/2/revoke")).body).toEqual({ ok: true });
-    expect(deliverCredentials).toHaveBeenCalledOnce();
-    expect(await identifyMachine(issued.token)).toEqual({ ok: false, reason: "revoked" });
-    expect((await creds())[2]).toMatchObject({ state: "revoked", revokedAt: expect.any(String), revokedBy: "pat" });
-
-    // Issuing a new credential puts a key on a machine: it needs a recent confirmation.
-    recentlyConfirmed = false;
-    expect((await call("POST", "/admin/service-machines/2/issue")).status).toBe(403);
-    expect((await creds())[2].state).toBe("revoked");
-    recentlyConfirmed = true;
-    expect((await call("POST", "/admin/service-machines/2/issue")).body).toEqual({ ok: true });
-    expect((await creds())[2]).toMatchObject({ state: "active", revokedAt: null });
-    expect(await identifyMachine(issued.token)).toEqual({ ok: false, reason: "unknown" });
-  });
-
-  it("refuses credential changes for machines that don't run agents, and from non-admins", async () => {
-    expect((await call("POST", "/admin/service-machines/99/revoke")).status).toBe(404);
-    expect((await call("POST", "/admin/service-machines/99/issue")).status).toBe(404);
-    expect((await call("POST", "/admin/service-machines/2/revoke", undefined, "u-zoey")).status).toBe(403);
   });
 
   it("ignores names that aren't the service's own (no inherited object names)", async () => {

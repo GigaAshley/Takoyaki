@@ -10,14 +10,26 @@ The list (POSTed by Takoyaki's relay admin account to /_synapse/client/takoyaki/
     "agents": [mxid],            which accounts are agents (open_all applies to these only)
     "exempt": [mxid],            reach anyone (Takoyaki's admin account)
     "directory_rooms": [roomid], Takoyaki's internal directory rooms
-    "reach": {mxid: [mxid]}      two-way by construction
+    "reach": {mxid: [mxid]},     two-way by construction
+    "people": [mxid],            people's accounts (not tied to any machine)
+    "machines": {mxid: machine}, the machine each placed agent is on
+    "door_key_sha256": hex       hash of the key only Takoyaki and the relay hold
   }
 
 A local account missing from the list reaches nobody. With no list at all, everyone is
 isolated. The last list survives relay restarts.
+
+Doors (shape-relay-account-machine-pinning): every agent request reaches the relay
+through the door on Takoyaki's connection to the agent's machine, and Takoyaki marks it
+with two lines: the door key and the machine it came through. Any account that isn't a
+person, the relay admin or a relay admin needs a valid key and a machine line naming the
+machine the account is on record for. An account with no machine on record is refused
+through any door.
 """
 
 import functools
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -38,6 +50,13 @@ UNREACHABLE = "You can't reach that account under the current relay rules."
 DIRECTORY_POST = "Only Takoyaki can post in its directory rooms."
 # Takoyaki's own new-room flow caps a room at 32 people besides its creator.
 MAX_STARTING_MEMBERS = 100
+DOOR_KEY_HEADER = b"X-Takoyaki-Door-Key"
+DOOR_MACHINE_HEADER = b"X-Takoyaki-Machine"
+OWN_MACHINE = "This account can only be used from its own machine."
+NOT_PLACED = "This agent isn't tied to a machine yet. An admin needs to place it."
+
+# The add-on instance, for the relay handlers wrapped in _guard_doors.
+_owner = None
 
 
 def _strings(value, what):
@@ -114,8 +133,68 @@ def _switch_off_side_doors():
     logger.info("takoyaki_reach: device messages, custom profile fields and device names switched off")
 
 
+def _header(request, name):
+    values = request.requestHeaders.getRawHeaders(name)
+    return values[0].decode("utf-8", "replace") if values else None
+
+
+def _login_user(request, server):
+    """The account a password login names, as a full id, or None."""
+    content = request.content
+    try:
+        content.seek(0)
+        body = json.loads(content.read() or b"{}")
+    except (ValueError, AttributeError):
+        return None
+    finally:
+        try:
+            content.seek(0)
+        except AttributeError:
+            pass
+    if not isinstance(body, dict):
+        return None
+    ident = body.get("identifier")
+    user = ident.get("user") if isinstance(ident, dict) else body.get("user")
+    if not isinstance(user, str) or not user:
+        return None
+    return user if user.startswith("@") else f"@{user.lower()}:{server}"
+
+
+def _guard_doors():
+    """Run the door check on every request that signs in or uses an account. The relay
+    has no add-on hook for this, so its own sign-in handlers are wrapped; the image pins
+    the relay version and docker/synapse/test/run.sh covers both."""
+    from synapse.api.auth.internal import InternalAuth
+    from synapse.rest.client.login import LoginRestServlet
+
+    if getattr(InternalAuth, "_takoyaki_doors", False):
+        return
+    original_auth = InternalAuth.get_user_by_req
+    original_login = LoginRestServlet.on_POST
+
+    @functools.wraps(original_auth)
+    async def get_user_by_req(self, request, *args, **kwargs):
+        requester = await original_auth(self, request, *args, **kwargs)
+        if _owner is not None:
+            await _owner.check_door(request, requester.user.to_string())
+        return requester
+
+    @functools.wraps(original_login)
+    async def on_POST(self, request):
+        if _owner is not None:
+            user = _login_user(request, _owner.server)
+            if user is not None:
+                await _owner.check_door(request, user)
+        return await original_login(self, request)
+
+    InternalAuth.get_user_by_req = get_user_by_req
+    LoginRestServlet.on_POST = on_POST
+    InternalAuth._takoyaki_doors = True
+
+
 class TakoyakiReach:
     def __init__(self, config: dict, api: ModuleApi):
+        global _owner
         self.api = api
         self.state_path = config["state_path"]
         self.server = api.server_name
@@ -125,7 +204,12 @@ class TakoyakiReach:
         self.exempt = frozenset()
         self.directory_rooms = frozenset()
         self.reach = {}
+        self.people = frozenset()
+        self.machines = {}
+        self.door_key_sha256 = None
         _switch_off_side_doors()
+        _guard_doors()
+        _owner = self
         if os.path.exists(self.state_path):
             try:
                 with open(self.state_path) as f:
@@ -177,6 +261,17 @@ class TakoyakiReach:
         agents = _strings(record.get("agents", []), "agents")
         exempt = _strings(record.get("exempt", []), "exempt")
         directory_rooms = _strings(record.get("directory_rooms", []), "directory_rooms")
+        people = _strings(record.get("people", []), "people")
+        raw_machines = record.get("machines", {})
+        if not isinstance(raw_machines, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in raw_machines.items()
+        ):
+            raise TypeError("machines must map accounts to machine names")
+        door_key_sha256 = record.get("door_key_sha256")
+        if door_key_sha256 is not None and (
+            not isinstance(door_key_sha256, str) or len(door_key_sha256) != 64
+        ):
+            raise TypeError("door_key_sha256 must be a sha256 hex digest")
         if self.version is not None and version <= self.version:
             return False
 
@@ -186,6 +281,9 @@ class TakoyakiReach:
         self.exempt = exempt
         self.directory_rooms = directory_rooms
         self.reach = reach
+        self.people = people
+        self.machines = dict(raw_machines)
+        self.door_key_sha256 = door_key_sha256.lower() if door_key_sha256 else None
         logger.info(
             "takoyaki_reach: reach list v%s in effect (open_all=%s, accounts=%d, exempt=%d)",
             version, open_all, len(reach), len(exempt),
@@ -196,6 +294,47 @@ class TakoyakiReach:
                 json.dump(record, f)
             os.replace(tmp, self.state_path)
         return True
+
+    # -- doors -------------------------------------------------------------------------
+
+    async def _is_admin(self, mxid):
+        # Account info rather than the admin lookup: the relay drops its cached account
+        # info when an account is made or changed, but keeps "not an admin" for an
+        # account looked up before it existed.
+        try:
+            info = await self.api.get_userinfo_by_id(mxid)
+        except Exception:
+            logger.exception("takoyaki_reach: couldn't check whether %s is a relay admin", mxid)
+            return False
+        return bool(info and info.is_admin)
+
+    def _key_ok(self, presented):
+        if presented is None or self.door_key_sha256 is None:
+            return False
+        digest = hashlib.sha256(presented.encode("utf-8")).hexdigest()
+        return hmac.compare_digest(digest, self.door_key_sha256)
+
+    async def check_door(self, request, mxid):
+        """Refuse a request for an account that didn't come through its own machine's
+        door. People and relay admins aren't checked."""
+        if mxid in self.people or mxid in self.exempt or not self._local(mxid):
+            return
+        if await self._is_admin(mxid):
+            return
+        machine = self.machines.get(mxid)
+        if not self._key_ok(_header(request, DOOR_KEY_HEADER)):
+            logger.info("takoyaki_reach: refused %s: not through a door", mxid)
+            raise AuthError(403, OWN_MACHINE, Codes.FORBIDDEN, {"takoyaki_reason": "own_machine"})
+        came_through = _header(request, DOOR_MACHINE_HEADER)
+        if came_through is None:
+            logger.info("takoyaki_reach: refused %s: no machine line", mxid)
+            raise AuthError(403, OWN_MACHINE, Codes.FORBIDDEN, {"takoyaki_reason": "own_machine"})
+        if machine is None:
+            logger.info("takoyaki_reach: refused %s through machine %s: not placed", mxid, came_through)
+            raise AuthError(403, NOT_PLACED, Codes.FORBIDDEN, {"takoyaki_reason": "not_placed"})
+        if came_through != machine:
+            logger.info("takoyaki_reach: refused %s through machine %s (its machine is %s)", mxid, came_through, machine)
+            raise AuthError(403, OWN_MACHINE, Codes.FORBIDDEN, {"takoyaki_reason": "own_machine"})
 
     def _local(self, mxid):
         return mxid.split(":", 1)[-1] == self.server

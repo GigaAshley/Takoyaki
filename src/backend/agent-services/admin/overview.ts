@@ -18,7 +18,6 @@ import type { InstanceKeyStore } from "./key-store.js";
 import type { ConnectionHealth, ServiceHealth, UsageSummary } from "./usage.js";
 import type { NamedConnection } from "./named-connections.js";
 import { keyNameFor } from "./named-connections.js";
-import type { MachineCredentialStatus } from "../machine-credentials/store.js";
 import type { AccountView } from "../accounts/status.js";
 
 export type ServiceState = "not_set_up" | "ready" | "failing";
@@ -40,8 +39,6 @@ export interface OverviewDeps {
   listAgentMachines(): Promise<AgentMachine[]>;
   serviceHealth(service: string, opts?: { connectionsApart?: boolean }): Promise<ServiceHealth>;
   usageSummary(service: string): Promise<UsageSummary>;
-  /** Each machine's service credential, without values. */
-  listMachineCredentialStatus(): Promise<MachineCredentialStatus[]>;
   listUsers(): Promise<Array<{ id: string; username: string }>>;
   listPersonKeyStatus(service: string): Promise<Array<{ userId: string; name: string; updatedAt: string }>>;
   /** Connected-account services: their provider app's missing pieces. */
@@ -120,19 +117,6 @@ export interface MachineView {
   machineId: string;
   name: string;
   enabled: boolean;
-}
-
-/** One machine's credential for calling services, as Admin → Services lists it. */
-export interface MachineCredentialView {
-  machineId: string;
-  name: string;
-  /** "pending" until the backend first issues one (within a minute of the machine appearing). */
-  state: "active" | "revoked" | "pending";
-  /** When the current credential was issued (replaced daily). */
-  issuedAt: string | null;
-  revokedAt: string | null;
-  /** Username of the admin who revoked it, when known. */
-  revokedBy: string | null;
 }
 
 export interface ServiceDetail extends ServiceSummary {
@@ -351,22 +335,4 @@ export async function serviceDetail(def: ServiceDefinition, deps: OverviewDeps):
     personKeys,
     account: def.account && deps.accountView ? await deps.accountView(def) : null,
   };
-}
-
-/** Every agent machine's service credential, by machine name. */
-export async function machineCredentials(deps: OverviewDeps): Promise<MachineCredentialView[]> {
-  const machines = await deps.listAgentMachines();
-  const status = new Map((await deps.listMachineCredentialStatus()).map((c) => [c.machineId, c]));
-  const usernames = new Map((await deps.listUsers()).map((u) => [u.id, u.username]));
-  return machines.map((m) => {
-    const c = status.get(m.machineId);
-    return {
-      machineId: m.machineId,
-      name: m.name,
-      state: c ? c.state : "pending",
-      issuedAt: c?.issuedAt ?? null,
-      revokedAt: c?.revokedAt ?? null,
-      revokedBy: c?.revokedBy ? (usernames.get(c.revokedBy) ?? null) : null,
-    };
-  });
 }

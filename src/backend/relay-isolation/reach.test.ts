@@ -31,6 +31,7 @@ function inputs(overrides: Partial<ReachInputs> = {}): ReachInputs {
     openings: [],
     adminMxid: "@skynet-admin:s",
     directoryRooms: ["!agents:s", "!humans:s"],
+    doorKeySha256: "ab".repeat(32),
     ...overrides,
   };
 }
@@ -160,5 +161,24 @@ describe("computeReachList — openings", () => {
     );
     expect(reaches(list, p, c1)).toBe(false);
     expect(list.reach["@ghost:s"]).toBeUndefined();
+  });
+});
+
+describe("computeReachList — doors", () => {
+  it("names each agent's machine, the people, and the door key's hash", () => {
+    const list = computeReachList(inputs());
+    expect(list.machines).toEqual({ [a1]: "m1", [a2]: "m1", [b1]: "m2", [c1]: "m3" });
+    expect(list.people).toEqual([boss, nobody, p, q, r]);
+    expect(list.door_key_sha256).toBe("ab".repeat(32));
+  });
+
+  it("an account placed as an agent is never also listed as a person", () => {
+    const list = computeReachList(inputs({ people: [...inputs().people, { mxid: a1, machineIds: ["m1"] }] }));
+    expect(list.people).not.toContain(a1);
+    expect(list.machines[a1]).toBe("m1");
+  });
+
+  it("no door key yet: none is handed over", () => {
+    expect(computeReachList(inputs({ doorKeySha256: null })).door_key_sha256).toBeUndefined();
   });
 });

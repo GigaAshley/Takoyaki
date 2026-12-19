@@ -17,6 +17,7 @@
  * CRITICAL: Do NOT modify identity-birth-orchestrator.ts (D-20).
  */
 
+import { DOOR_ADDRESS } from "../doors/door-manager.js";
 import { systemLogger } from "../utils/logger.js";
 import { connectOneShot } from "../ssh/ssh-one-shot.js";
 import { getHostSemaphore } from "../ssh/host-semaphore-registry.js";
@@ -676,10 +677,8 @@ const doBirth = async (item: PendingBirth, deps: WorkerDeps): Promise<void> => {
     matrixDeactivateUser: (mxid) => matrixDeactivateUser(mxid),
     matrixHomeserver: creds.homeserverBase,
     matrixServerName: creds.serverName,
-    // 2026-09-11: Host-reachable relay.json base — falls back to
-    // homeserverBase when hostSideBase column is null (single-URL fleets).
-    // Mirrors the identity-birth.ts primary deps wiring.
-    relayJsonHomeserverBase: creds.hostSideBase ?? creds.homeserverBase,
+    // Agents reach the relay only through their machine's door (doors/).
+    relayJsonHomeserverBase: DOOR_ADDRESS,
     buildRelayJsonBody: (bOpts) => buildRelayJsonBody(bOpts),
     matrixCountUsersMatching: (mxid) => matrixCountUsersMatching(mxid),
     // Phase 106 (D-05/D-06): wait-for-supervisor sensor. birthIdentity polls

@@ -1,7 +1,7 @@
 /**
  * The host-trust admin routes over a bare Express app and a real in-memory
- * database: admin only, machines listed changed-first with their owners, and
- * accepting or keeping a changed key.
+ * database: admin only, machines listed changed-first with their owners,
+ * accepting or keeping a changed key, and cutting a machine off.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
@@ -10,6 +10,8 @@ import type { AddressInfo } from "node:net";
 
 let isAdmin = true;
 const reach = vi.hoisted(() => ({ requestReachHandoff: vi.fn() }));
+const doors = vi.hoisted(() => ({ closeDoorNow: vi.fn(), doorsSoon: vi.fn() }));
+vi.mock("../doors/index.js", () => doors);
 
 vi.mock("../utils/auth-manager.js", () => ({
   AuthManager: {
@@ -50,7 +52,7 @@ vi.mock("../database/db/index.js", () => ({
 
 import Database from "better-sqlite3";
 import { applyMachineIdSchema } from "../database/db/machine-id-migration.js";
-import { applyHostTrustSchema, checkEntryKey } from "./machines.js";
+import { applyHostTrustSchema, checkEntryKey, cutOffMachineIds } from "./machines.js";
 import router from "./routes.js";
 
 let sqlite: Database.Database;
@@ -83,6 +85,8 @@ beforeEach(async () => {
   isAdmin = true;
   recentlyConfirmed = true;
   reach.requestReachHandoff.mockReset();
+  doors.closeDoorNow.mockReset();
+  doors.doorsSoon.mockReset();
   sqlite = new Database(":memory:");
   sqlite.exec(
     "CREATE TABLE ssh_data (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, name TEXT, ip TEXT NOT NULL, port INTEGER NOT NULL, host_key_fingerprint TEXT, host_key_type TEXT)",
@@ -108,6 +112,8 @@ describe("host-trust admin routes", () => {
     expect((await call("GET", "/host-trust/machines")).status).toBe(403);
     expect((await call("POST", "/host-trust/machines/1/accept")).status).toBe(403);
     expect((await call("POST", "/host-trust/machines/1/keep")).status).toBe(403);
+    expect((await call("POST", "/host-trust/machines/1/cut-off")).status).toBe(403);
+    expect((await call("POST", "/host-trust/machines/1/reconnect")).status).toBe(403);
   });
 
   it("list machines with a changed key first, with owners and both fingerprints", async () => {
@@ -158,5 +164,23 @@ describe("host-trust admin routes", () => {
     expect(checkEntryKey(sqlite, e, K1).verdict).toBe("ok");
     expect(checkEntryKey(sqlite, e, K2).verdict).toBe("changed");
     expect((await call("POST", "/host-trust/machines/abc/keep", { keyHex: "bb22" })).status).toBe(400);
+  });
+
+  it("cut a machine off (its door closes) and reconnect it", async () => {
+    const e = entry("u-ana", "zulu", "10.0.0.1");
+    checkEntryKey(sqlite, e, K1);
+    recentlyConfirmed = false;
+    expect((await call("POST", `/host-trust/machines/${e}/cut-off`)).status).toBe(403);
+    expect(cutOffMachineIds(sqlite).size).toBe(0);
+    recentlyConfirmed = true;
+    expect((await call("POST", `/host-trust/machines/${e}/cut-off`)).status).toBe(200);
+    expect(cutOffMachineIds(sqlite)).toEqual(new Set([String(e)]));
+    expect(doors.closeDoorNow).toHaveBeenCalledWith(String(e));
+    const listed = (await call("GET", "/host-trust/machines")).body.machines as Array<Record<string, unknown>>;
+    expect(listed[0].cutOff).toMatchObject({ by: "ana" });
+    expect((await call("POST", `/host-trust/machines/${e}/reconnect`)).status).toBe(200);
+    expect(cutOffMachineIds(sqlite).size).toBe(0);
+    expect(doors.doorsSoon).toHaveBeenCalled();
+    expect((await call("POST", "/host-trust/machines/999/cut-off")).status).toBe(404);
   });
 });

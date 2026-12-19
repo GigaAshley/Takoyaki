@@ -1,7 +1,7 @@
 /**
- * agent-services/http/production.ts — the /agent-services router as the app
- * mounts it (database.ts), wired to the real credential store and host
- * table. boot.ts hands it the running engine and job store.
+ * agent-services/http/production.ts — the /agent-services router as the door
+ * server mounts it (doors/), wired to the host table. boot.ts hands it the
+ * running engine and job store.
  */
 
 import { loadClaimedMachineIds, recordsMachineId } from "../../host-trust/ids.js";
@@ -9,7 +9,7 @@ import { asc, eq } from "drizzle-orm";
 import { getDb } from "../../database/db/index.js";
 import { hosts } from "../../database/db/schema.js";
 import type { RequestHost } from "../engine/engine.js";
-import { identifyMachine } from "../machine-credentials/store.js";
+import { doorMachineOf } from "../../doors/door-server.js";
 import { createAgentServicesRouter, type ServiceRuntime } from "./routes.js";
 
 let runtime: ServiceRuntime | null = null;
@@ -36,6 +36,6 @@ export async function hostForMachine(machineId: string): Promise<RequestHost | n
 
 export const agentServicesRouter = createAgentServicesRouter({
   runtime: () => runtime,
-  identifyMachine: (token) => identifyMachine(token),
+  doorMachine: (req) => doorMachineOf(req),
   hostForMachine,
 });

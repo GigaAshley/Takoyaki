@@ -954,22 +954,18 @@ it("Test 5: orchestrator called with body opts + userId + all required dep keys"
   // (WAIT_FOR_SUPERVISOR_POLL_MS) until it returns non-null or the 300s
   // (WAIT_FOR_SUPERVISOR_TIMEOUT_MS) ceiling is hit.
   expect(typeof d.discoverIdentitySessionFile).toBe("function");
-  // 2026-09-11: relayJsonHomeserverBase wired from creds.hostSideBase ??
-  // creds.homeserverBase. Default mock returns hostSideBase: null so the
-  // fallback branch fires — deps.relayJsonHomeserverBase must equal
-  // creds.homeserverBase.
-  expect(d.relayJsonHomeserverBase).toBe("http://mock.homeserver.local:8008");
+  // Agents reach the relay only through their machine's door (doors/).
+  expect(d.relayJsonHomeserverBase).toBe("http://127.0.0.1:38008");
   expect(d.matrixHomeserver).toBe("http://mock.homeserver.local:8008");
 });
 
 // ---------------------------------------------------------------------------
-// 2026-09-11: relayJsonHomeserverBase override branch — when hostSideBase
-// is set on the creds row, deps.relayJsonHomeserverBase must equal that
-// value (NOT homeserverBase), while deps.matrixHomeserver must remain
-// homeserverBase (Step 6's admin-API-URL consumer stays unchanged).
+// relay.json's base is the machine's door whatever address the relay was
+// once given for machines; matrixHomeserver (Step 6's admin-API URL) stays
+// the container-internal one.
 // ---------------------------------------------------------------------------
 
-it("Test 5a: deps.relayJsonHomeserverBase === creds.hostSideBase when set; matrixHomeserver unchanged", async () => {
+it("Test 5a: relay.json base is the door even when an old machine-facing relay address is set", async () => {
   getMatrixAdminCredsMock.mockResolvedValueOnce({
     homeserverBase: "http://synapse:8008",
     userId: "@mock-admin:boreal.example-tailnet.ts.net",
@@ -993,42 +989,9 @@ it("Test 5a: deps.relayJsonHomeserverBase === creds.hostSideBase when set; matri
   await httpPost(port, "/identities/birth", VALID_BODY);
 
   const d = capturedDeps as Record<string, unknown>;
-  // Override branch: relay.json base points at the host-reachable URL.
-  expect(d.relayJsonHomeserverBase).toBe("http://100.70.0.1:8008");
-  // matrixHomeserver (Step 6 admin-API URL) stays as the container-internal
-  // URL — the whole point of the split.
+  expect(d.relayJsonHomeserverBase).toBe("http://127.0.0.1:38008");
   expect(d.matrixHomeserver).toBe("http://synapse:8008");
-  // matrixServerName override also propagates so mxid derivation is stable.
   expect(d.matrixServerName).toBe("boreal.example-tailnet.ts.net");
-});
-
-it("Test 5b: deps.relayJsonHomeserverBase falls back to homeserverBase when hostSideBase is null", async () => {
-  getMatrixAdminCredsMock.mockResolvedValueOnce({
-    homeserverBase: "http://harbor.example-tailnet.ts.net:8008",
-    userId: "@mock-admin:harbor.example-tailnet.ts.net",
-    password: "p",
-    accessToken: "t",
-    serverName: null,
-    hostSideBase: null,
-  });
-
-  let capturedDeps: unknown;
-  mockBirthIdentity.mockImplementation(
-    async (
-      _opts: unknown,
-      _emit: unknown,
-      deps: unknown,
-    ) => {
-      capturedDeps = deps;
-    },
-  );
-
-  await httpPost(port, "/identities/birth", VALID_BODY);
-
-  const d = capturedDeps as Record<string, unknown>;
-  // Fallback branch: single-URL fleets get the same URL for both slots.
-  expect(d.relayJsonHomeserverBase).toBe("http://harbor.example-tailnet.ts.net:8008");
-  expect(d.matrixHomeserver).toBe("http://harbor.example-tailnet.ts.net:8008");
 });
 
 // ---------------------------------------------------------------------------

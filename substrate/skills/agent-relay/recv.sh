@@ -287,6 +287,13 @@ flush_pending_media(){
 }
 flush_pending_media   # left behind by a receiver that was stopped or killed mid-download
 while :; do
+  # The app rewrites relay.json's base when the relay's address changes (each machine
+  # reaches it through its own door); follow it without a restart.
+  NB=$(cred base)
+  if [ -n "$NB" ] && [ "$NB" != "$BASE" ]; then
+    BASE="$NB"; SROOT="${BASE%/_matrix/*}"; MROOT="${BASE%/_matrix/*}"
+    printf '%s' "$BASE" > "$STATE_DIR/base"
+  fi
   # Orphan-monitor guard: if Claude Code died, self-exit before touching Matrix state.
   # kill -0 sends no signal; it just tests process existence. Cheap check per iteration.
   # Exits without saving the cursor: a batch printed as the harness died was never delivered,

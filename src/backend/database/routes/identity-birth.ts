@@ -12,6 +12,7 @@
  * Must be mounted BEFORE the general /identities mount (more-specific path wins).
  */
 
+import { DOOR_ADDRESS } from "../../doors/door-manager.js";
 import express from "express";
 import type { Request, Response } from "express";
 import { exec } from "node:child_process";
@@ -922,9 +923,8 @@ router.post(
       matrixDeactivateUser: (mxid) => matrixDeactivateUser(mxid),
       matrixHomeserver: creds.homeserverBase,
       matrixServerName: creds.serverName,
-      // Host-reachable relay.json base — falls back to homeserverBase when
-      // the hostSideBase column is null (single-URL fleets).
-      relayJsonHomeserverBase: creds.hostSideBase ?? creds.homeserverBase,
+      // Agents reach the relay only through their machine's door (doors/).
+      relayJsonHomeserverBase: DOOR_ADDRESS,
       buildRelayJsonBody: (opts) => buildRelayJsonBody(opts),
       // Phase 80 Plan 80-03b — countUsersMatching primitive from plan 80-02.
       // Called by deriveMxidWithOrdinal inside Step 6 to find the first unused

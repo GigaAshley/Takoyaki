@@ -10,6 +10,8 @@ import {
   listMachines,
   claimedMachineIds,
   machineOfEntry,
+  setCutOff,
+  cutOffMachineIds,
 } from "./machines.js";
 
 let sqlite: Database.Database;
@@ -159,7 +161,6 @@ describe("a changed key", () => {
     sqlite.exec(`
       CREATE TABLE relay_agent_machines (mxid TEXT PRIMARY KEY, machine_id TEXT NOT NULL);
       CREATE TABLE agent_service_grants (service TEXT NOT NULL, machine_id TEXT NOT NULL, PRIMARY KEY (service, machine_id));
-      CREATE TABLE agent_service_machine_credentials (machine_id TEXT PRIMARY KEY, token TEXT);
       CREATE TABLE relay_openings (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, a TEXT, b TEXT);
     `);
     const a = entry("ana", "10.0.0.1");
@@ -169,7 +170,6 @@ describe("a changed key", () => {
     sqlite.exec(`
       INSERT INTO relay_agent_machines VALUES ('@x:s', '${a}'), ('@y:s', '${b}');
       INSERT INTO agent_service_grants VALUES ('phone', '${a}'), ('phone', '${b}'), ('image', '${a}');
-      INSERT INTO agent_service_machine_credentials VALUES ('${a}', 'old'), ('${b}', 'kept');
       INSERT INTO relay_openings (kind, a, b) VALUES ('machine-machine', '${a}', '99'), ('agent-machine', '@z:s', '${a}');
     `);
     checkEntryKey(sqlite, a, K2);
@@ -183,7 +183,6 @@ describe("a changed key", () => {
       { service: "image", machine_id: String(b) },
       { service: "phone", machine_id: String(b) },
     ]);
-    expect(all("SELECT * FROM agent_service_machine_credentials")).toEqual([{ machine_id: String(b), token: "kept" }]);
     expect(all("SELECT a, b FROM relay_openings ORDER BY id")).toEqual([
       { a: String(b), b: "99" },
       { a: "@z:s", b: String(b) },
@@ -295,5 +294,20 @@ describe("the upgrade", () => {
 describe("fingerprints", () => {
   it("match ssh-keygen's SHA256 form", () => {
     expect(fingerprintOf("00")).toBe("SHA256:bjQLnP+zepicpUTmu3gKLHiQHT+zNzh2hRGjBhevoB0");
+  });
+
+  it("a cut-off survives a merge, and only live machines can be cut off", () => {
+    const a = entry("ana", "10.0.0.1");
+    const b = entry("bob", "10.0.0.2");
+    checkEntryKey(sqlite, a, K1);
+    checkEntryKey(sqlite, b, K2);
+    expect(setCutOff(sqlite, a, true, "ann")).toBe(true);
+    expect(listMachines(sqlite).find((m) => m.machineId === String(a))?.cutOff).toMatchObject({ by: "ann" });
+    checkEntryKey(sqlite, a, K2);
+    acceptPendingKey(sqlite, a, "bb22");
+    expect(cutOffMachineIds(sqlite)).toEqual(new Set([String(a), String(b)]));
+    expect(setCutOff(sqlite, a, false, null)).toBe(false);
+    expect(setCutOff(sqlite, b, false, null)).toBe(true);
+    expect(setCutOff(sqlite, 424242, true, null)).toBe(false);
   });
 });

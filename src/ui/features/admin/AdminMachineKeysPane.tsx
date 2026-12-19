@@ -4,8 +4,10 @@
  * through any entry that sees the new key until an admin accepts the key
  * here (or keeps the old one). Both name the key the admin was shown. A machine reached at more than one address
  * gets a note, since two separate boxes with one key means one was copied.
+ * Any machine can be cut off: its agents lose the relay and services until
+ * an admin reconnects it (the machine gets no door, src/backend/doors/).
  *
- * Shape: shape-host-trust (campaign relay-isolation).
+ * Shapes: shape-host-trust, shape-relay-account-machine-pinning (campaign relay-isolation).
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -19,7 +21,14 @@ import {
   KitSettingsRow,
   kitConfirm,
 } from "@/components/kit";
-import { acceptMachineKey, getMachineKeys, keepMachineKey, type MachineKeyView } from "@/api/host-trust-api";
+import {
+  acceptMachineKey,
+  cutOffMachine,
+  getMachineKeys,
+  keepMachineKey,
+  reconnectMachine,
+  type MachineKeyView,
+} from "@/api/host-trust-api";
 import { adminErrorMessage, formatAdminDate } from "./admin-ui";
 
 const POLL_MS = 15_000;
@@ -96,12 +105,29 @@ function ChangedRow({
   );
 }
 
-function MachineRow({ machine }: { machine: MachineKeyView }) {
+function MachineRow({
+  machine,
+  busy,
+  onCutOff,
+  onReconnect,
+}: {
+  machine: MachineKeyView;
+  busy: string | null;
+  onCutOff: () => void;
+  onReconnect: () => void;
+}) {
+  const cut = machine.cutOff;
   return (
     <KitSettingsRow
       label={machine.name}
       description={
         <>
+          {cut ? (
+            <span className="block mb-0.5" data-testid={`machine-cut-off-${machine.machineId}`}>
+              <KitChip tone="danger">Cut off {formatAdminDate(cut.at)}</KitChip>
+              {cut.by ? ` by ${cut.by}` : ""}. Its agents can't use the relay or services.
+            </span>
+          ) : null}
           {machine.addresses.length > 1 ? (
             <span className="block mb-0.5" data-testid={`machine-key-two-addresses-${machine.machineId}`}>
               <KitChip tone="warn">Reached at {machine.addresses.length} addresses</KitChip>{" "}
@@ -111,6 +137,28 @@ function MachineRow({ machine }: { machine: MachineKeyView }) {
           <span className="block">{entriesLine(machine)}</span>
           <span className="block break-all">{machine.fingerprint}</span>
         </>
+      }
+      control={
+        cut ? (
+          <KitButton
+            size="sm"
+            busy={busy === `reconnect-${machine.machineId}`}
+            onClick={onReconnect}
+            data-testid={`machine-reconnect-${machine.machineId}`}
+          >
+            Reconnect
+          </KitButton>
+        ) : (
+          <KitButton
+            size="sm"
+            variant="danger-quiet"
+            busy={busy === `cut-off-${machine.machineId}`}
+            onClick={onCutOff}
+            data-testid={`machine-cut-off-button-${machine.machineId}`}
+          >
+            Cut off
+          </KitButton>
+        )
       }
       data-testid={`machine-key-${machine.machineId}`}
     />
@@ -180,6 +228,20 @@ export function AdminMachineKeysPane() {
     await act(`keep-${m.machineId}`, () => keepMachineKey(m.machineId, p.keyHex), "Couldn't keep the old key.");
   };
 
+  const cutOff = async (m: MachineKeyView) => {
+    const ok = await kitConfirm({
+      title: `Cut ${m.name} off?`,
+      body: "Its agents lose the relay and services until you reconnect it. Messages sent to them wait until then.",
+      confirmLabel: "Cut off",
+      destructive: true,
+    });
+    if (!ok) return;
+    await act(`cut-off-${m.machineId}`, () => cutOffMachine(m.machineId), "Couldn't cut the machine off.");
+  };
+  const reconnect = async (m: MachineKeyView) => {
+    await act(`reconnect-${m.machineId}`, () => reconnectMachine(m.machineId), "Couldn't reconnect the machine.");
+  };
+
   if (!machines) {
     return loadError ? (
       <KitBanner tone="danger" data-testid="machine-keys-load-error">
@@ -225,7 +287,15 @@ export function AdminMachineKeysPane() {
         {rest.length === 0 ? (
           <KitEmpty title="No machines yet" body="Machines appear here once the app has connected to them." />
         ) : (
-          rest.map((m) => <MachineRow key={m.machineId} machine={m} />)
+          rest.map((m) => (
+            <MachineRow
+              key={m.machineId}
+              machine={m}
+              busy={busy}
+              onCutOff={() => void cutOff(m)}
+              onReconnect={() => void reconnect(m)}
+            />
+          ))
         )}
       </KitSettingsGroup>
     </div>

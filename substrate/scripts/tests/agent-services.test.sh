@@ -8,7 +8,7 @@
 #
 # A fake backend (fixtures/fake-service-backend.py) plays the server's part
 # over HTTP on a local port: it records what it got (the request JSON,
-# attachments, every call and its credential) and answers from a list of
+# attachments, every call and any Authorization header) and answers from a list of
 # steps each test gives it.
 #
 # Every helper runs with HOME=$FIXTURE, so the real ~/fleet is never touched.
@@ -42,7 +42,6 @@ stop_backend() {
   FAKE_PID=""
 }
 trap 'stop_backend; rm -rf "$FIXTURE" "$FAKE"' EXIT
-CREDENTIAL="tsc_testcredential"
 
 PASS=0
 FAIL=0
@@ -64,7 +63,6 @@ run_test() {
   stop_backend
   rm -rf "${FIXTURE:?}"/* "${FAKE:?}"
   mkdir -p "$FIXTURE/fleet/host" "$FAKE"
-  printf '%s\n' "$CREDENTIAL" > "$FIXTURE/fleet/host/service-credential"
   "$1"
   stop_backend
   if [ "$FAIL" -eq "$before" ]; then
@@ -77,7 +75,7 @@ run_test() {
 
 # fake_backend <steps-json>
 # Starts the fake backend answering from the steps (see the fixture), and
-# points this machine's address at it.
+# points this machine's door at it.
 fake_backend() {
   printf '%s' "$1" > "$FAKE/steps.json"
   python3 "$FAKE_BACKEND" "$FAKE" "$FAKE/steps.json" &
@@ -88,7 +86,7 @@ fake_backend() {
     sleep 0.05
   done
   [ -f "$FAKE/port" ] || { fail "fake backend didn't start"; return 1; }
-  printf 'http://127.0.0.1:%s\n' "$(cat "$FAKE/port")" > "$FIXTURE/fleet/host/parent"
+  printf 'http://127.0.0.1:%s\n' "$(cat "$FAKE/port")" > "$FIXTURE/fleet/host/door"
 }
 
 # answer <response-json> [output-file-count] — one step answering 200.
@@ -116,15 +114,10 @@ test_request_shape_and_success() {
   assert_eq '{"service":"echo","input":{"a":1}}' "$(envelope | jq -c .)" "request JSON"
   assert_eq '{"hello":"world"}' "$(jq -c .result <<<"$out")" "result on stdout"
   assert_eq "[]" "$(jq -c .files <<<"$out")" "no files"
-  grep -q "^POST /agent-services/v1/jobs/[0-9a-f-]\{36\}?wait=1 auth=Bearer $CREDENTIAL\$" <<<"$(calls)" ||
-    fail "POST with the machine credential not seen: $(calls)"
+  # The door is what identifies the machine: no Authorization header.
+  grep -q "^POST /agent-services/v1/jobs/[0-9a-f-]\{36\}?wait=1 auth=\$" <<<"$(calls)" ||
+    fail "POST with no Authorization header not seen: $(calls)"
   grep -q "^DELETE /agent-services/v1/jobs/" <<<"$(calls)" || fail "answer not released"
-}
-
-test_credential_not_on_command_line() {
-  # The credential goes through a header file, never curl's argv.
-  grep -q 'Bearer %s' "$FLEET_SERVICE" || fail "credential not written to a header file"
-  grep -q -- '-H @"$work/auth"' "$FLEET_SERVICE" || fail "curl doesn't read the header from a file"
 }
 
 test_as_user_goes_in_the_request() {
@@ -243,9 +236,8 @@ test_failure_response_exits_1() {
 
 test_refusals_pass_through() {
   local code
-  for code in revoked unauthorized lost; do
-    local http=401
-    [ "$code" = revoked ] && http=403
+  for code in unauthorized lost; do
+    local http=403
     [ "$code" = lost ] && http=404
     fake_backend "$(jq -cn --argjson h "$http" --arg c "$code" '[{status: $h, body: {ok: false, service: null, error: {code: $c, message: "why"}}}]')"
     local out status
@@ -260,7 +252,7 @@ test_refusals_pass_through() {
 }
 
 test_unreachable_when_nothing_listens() {
-  printf 'http://127.0.0.1:9\n' > "$FIXTURE/fleet/host/parent"
+  printf 'http://127.0.0.1:9\n' > "$FIXTURE/fleet/host/door"
   local out status
   out=$(HOME="$FIXTURE" "$FLEET_SERVICE" call echo --timeout 2)
   status=$?
@@ -277,16 +269,13 @@ test_timeout_when_accepted_but_unanswered() {
   assert_eq 0 "$(calls | grep -c '^DELETE ')" "an unfinished request is left to collect"
 }
 
-test_not_set_up_without_credential_or_address() {
-  rm -f "$FIXTURE/fleet/host/service-credential"
-  printf 'http://127.0.0.1:9\n' > "$FIXTURE/fleet/host/parent"
-  local out
+test_not_set_up_without_door() {
+  rm -f "$FIXTURE/fleet/host/door"
+  local out status
   out=$(HOME="$FIXTURE" "$FLEET_SERVICE" call echo --timeout 2)
-  assert_eq "not_set_up" "$(jq -r .error.code <<<"$out")" "no credential"
-  printf '%s\n' "$CREDENTIAL" > "$FIXTURE/fleet/host/service-credential"
-  rm -f "$FIXTURE/fleet/host/parent"
-  out=$(HOME="$FIXTURE" "$FLEET_SERVICE" call echo --timeout 2)
-  assert_eq "not_set_up" "$(jq -r .error.code <<<"$out")" "no address"
+  status=$?
+  assert_eq 1 "$status" "exit status"
+  assert_eq "not_set_up" "$(jq -r .error.code <<<"$out")" "no door"
 }
 
 test_usage_errors_exit_2() {
@@ -441,7 +430,6 @@ test_stt_usage_errors() {
 
 printf '=== agent-services helper tests ===\n'
 run_test test_request_shape_and_success
-run_test test_credential_not_on_command_line
 run_test test_as_user_goes_in_the_request
 run_test test_input_from_stdin_keeps_special_characters
 run_test test_attachment_sent_in_its_slot
@@ -457,7 +445,7 @@ run_test test_failure_response_exits_1
 run_test test_refusals_pass_through
 run_test test_unreachable_when_nothing_listens
 run_test test_timeout_when_accepted_but_unanswered
-run_test test_not_set_up_without_credential_or_address
+run_test test_not_set_up_without_door
 run_test test_usage_errors_exit_2
 run_test test_agent_phone_success
 run_test test_agent_phone_failure_shape

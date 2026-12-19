@@ -3,7 +3,7 @@
  * image-gen, agent-phone, stt → substrate/scripts/fleet-service) over HTTP
  * against the real /agent-services router, job store and engine, in a temp
  * HOME. Only the third-party calls (OpenAI, Twilio, the users table) and the
- * credential lookup are faked.
+ * door (which machine a request came through) are faked.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { spawn } from "child_process";
@@ -46,11 +46,11 @@ import { defineService, ok, type ServiceDefinition } from "./engine/types.js";
 
 const SCRIPTS = path.resolve(__dirname, "../../../substrate/scripts");
 
-const CREDENTIAL = "tsc_e2e-machine-one";
-const REVOKED = "tsc_e2e-revoked";
 const HOST = { id: "1", idNum: 1, machineId: "1" };
 
 let home: string;
+/** The machine whose door requests arrive through (null: not through a door). */
+let doorMachine: string | null = "1";
 let server: Server | null = null;
 /** What the router serves; swapped to simulate a backend restart. */
 let runtime: {
@@ -62,11 +62,7 @@ let runtime: {
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), "agent-services-e2e-"));
   fs.mkdirSync(path.join(home, "fleet", "host"), { recursive: true });
-  fs.writeFileSync(
-    path.join(home, "fleet", "host", "service-credential"),
-    `${CREDENTIAL}\n`,
-    { mode: 0o600 },
-  );
+  doorMachine = "1";
 });
 
 afterEach(async () => {
@@ -88,10 +84,7 @@ async function startBackend(
     "/agent-services",
     createAgentServicesRouter({
       runtime: () => runtime,
-      identifyMachine: async (token) =>
-        token === CREDENTIAL
-          ? { ok: true, machineId: "1" }
-          : { ok: false, reason: token === REVOKED ? "revoked" : "unknown" },
+      doorMachine: () => doorMachine,
       hostForMachine: async (machineId) => (machineId === "1" ? HOST : null),
     }),
   );
@@ -100,7 +93,7 @@ async function startBackend(
   });
   const { port } = server.address() as AddressInfo;
   fs.writeFileSync(
-    path.join(home, "fleet", "host", "parent"),
+    path.join(home, "fleet", "host", "door"),
     `http://127.0.0.1:${port}\n`,
   );
 }
@@ -503,34 +496,26 @@ describe("agent services end to end", () => {
     before.finish();
   }, 30_000);
 
-  it("a revoked machine is told an admin revoked it; an unknown credential is refused", async () => {
+  it("refuses a request not through a door, or from a machine that no longer runs agents", async () => {
     const { engine, services, openAi } = makeEngine();
     await startBackend(engine, services);
-    const cred = path.join(home, "fleet", "host", "service-credential");
-    fs.writeFileSync(cred, `${REVOKED}\n`);
-    const revoked = await runHelper("fleet-service", [
-      "call",
-      "image-gen",
-      "--input",
-      '{"prompt":"x"}',
-      "--timeout",
-      "10",
-    ]);
-    expect(revoked.code).toBe(1);
-    expect(JSON.parse(revoked.stdout).error).toMatchObject({
-      code: "revoked",
-      message: expect.stringMatching(/an admin revoked this machine's access/),
-    });
-    fs.writeFileSync(cred, "tsc_forged\n");
-    const forged = await runHelper("fleet-service", [
-      "call",
-      "image-gen",
-      "--input",
-      '{"prompt":"x"}',
-      "--timeout",
-      "10",
-    ]);
-    expect(JSON.parse(forged.stdout).error.code).toBe("unauthorized");
+    const call = () => runHelper("fleet-service", ["call", "image-gen", "--input", '{"prompt":"x"}', "--timeout", "10"]);
+    doorMachine = null;
+    const outside = await call();
+    expect(outside.code).toBe(1);
+    expect(JSON.parse(outside.stdout).error.code).toBe("unauthorized");
+    doorMachine = "9";
+    expect(JSON.parse((await call()).stdout).error.code).toBe("unauthorized");
+    expect(openAi).not.toHaveBeenCalled();
+  }, 30_000);
+
+  it("says it isn't set up when the machine has no door address yet", async () => {
+    const { engine, services, openAi } = makeEngine();
+    await startBackend(engine, services);
+    fs.rmSync(path.join(home, "fleet", "host", "door"));
+    const r = await runHelper("fleet-service", ["call", "image-gen", "--input", '{"prompt":"x"}', "--timeout", "10"]);
+    expect(r.code).toBe(1);
+    expect(JSON.parse(r.stdout).error.code).toBe("not_set_up");
     expect(openAi).not.toHaveBeenCalled();
   }, 30_000);
 

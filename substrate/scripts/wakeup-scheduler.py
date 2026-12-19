@@ -1841,7 +1841,7 @@ FLEET_SERVICE = os.environ.get("WAKEUP_FLEET_SERVICE") or os.path.join(
 SEND_TIMEOUT_SEC = int(os.environ.get("WAKEUP_SEND_TIMEOUT_SEC", "3"))
 # At most this long spent sending in one pass; the rest wait for the next pass.
 SEND_BUDGET_SEC = float(os.environ.get("WAKEUP_SEND_BUDGET_SEC", "20"))
-# The server can't be reached (or this machine has no credential yet): it's down for every
+# The server can't be reached (or this machine has no door yet): it's down for every
 # waiting request, so the pass stops and tries again next pass.
 _SEND_LATER = ("unreachable", "not_set_up")
 # The server no longer has it (a restart; or it waited too long or its queue was full): send

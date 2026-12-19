@@ -2,7 +2,9 @@
 
 Machines: M1 (agents a1, a2), M2 (agent b1), M3 (agent c1 — the "CEO" machine).
 People: p (access to M1), q (access to M2), r (access to M3). svc is the relay admin.
-Every request is hand-built, the way an agent bypassing its relay tools would.
+ghost is an account Takoyaki hasn't placed. Every request is hand-built, the way an agent
+bypassing its relay tools would. Agents' requests carry the door lines Takoyaki adds for
+their own machine unless a check says otherwise.
 """
 import hashlib
 import hmac
@@ -19,10 +21,25 @@ SERVER = "relay.test"
 results = []
 
 
-def call(method, path, token=None, body=None):
+DOOR_KEY = "door-test-key"
+DOOR_KEY_SHA256 = hashlib.sha256(DOOR_KEY.encode()).hexdigest()
+# token -> machine its requests come through by default (filled once accounts exist)
+DOOR_OF = {}
+
+
+def call(method, path, token=None, body=None, via="auto"):
+    """via: "auto" = the door of the token's own machine; None = no door lines;
+    (key, machine) = those lines (machine None = the key line only)."""
     req = urllib.request.Request(BASE + path, method=method)
     if token:
         req.add_header("Authorization", "Bearer " + token)
+    if via == "auto":
+        via = (DOOR_KEY, DOOR_OF[token]) if token in DOOR_OF else None
+    if via is not None:
+        key, machine = via
+        req.add_header("X-Takoyaki-Door-Key", key)
+        if machine is not None:
+            req.add_header("X-Takoyaki-Machine", machine)
     data = None
     if body is not None:
         data = json.dumps(body).encode()
@@ -50,9 +67,20 @@ def mx(local):
     return f"@{local}:{SERVER}"
 
 
+def machine_of(local):
+    return next((m for m, agents in MACHINES.items() if local in agents), None)
+
+
+def login(local, via="auto"):
+    if via == "auto":
+        via = (DOOR_KEY, machine_of(local) or "M1")  # ghost and people come through M1's door
+    return call("POST", "/_matrix/client/v3/login", body={
+        "type": "m.login.password", "identifier": {"type": "m.id.user", "user": local}, "password": "pw-" + local},
+        via=via)
+
+
 def account(local, admin=False):
-    s, b = call("POST", "/_matrix/client/v3/login", body={
-        "type": "m.login.password", "identifier": {"type": "m.id.user", "user": local}, "password": "pw-" + local})
+    s, b = login(local)
     if s == 200:
         return b["access_token"]
     _, n = call("GET", "/_synapse/admin/v1/register")
@@ -60,6 +88,9 @@ def account(local, admin=False):
     mac.update(f"{n['nonce']}\x00{local}\x00pw-{local}\x00{'admin' if admin else 'notadmin'}".encode())
     s, b = call("POST", "/_synapse/admin/v1/register", body={
         "nonce": n["nonce"], "username": local, "password": "pw-" + local, "admin": admin, "mac": mac.hexdigest()})
+    if s == 400 and b.get("errcode") == "M_USER_IN_USE" and "svc" in T:
+        # An agent its door refuses (ghost after the restart): the relay admin issues a token.
+        s, b = call("POST", f"/_synapse/admin/v1/users/{q(mx(local))}/login", T["svc"], {})
     assert s == 200, (local, s, b)
     return b["access_token"]
 
@@ -97,7 +128,9 @@ def reach_list(openings=(), open_all=False, directory_rooms=()):
     version[0] += 1
     agents = [mx(a) for ms in MACHINES.values() for a in ms]
     return {"version": version[0], "open_all": open_all, "agents": agents, "exempt": [mx("svc")],
-            "directory_rooms": list(directory_rooms), "reach": {k: sorted(v) for k, v in reach.items()}}
+            "directory_rooms": list(directory_rooms), "reach": {k: sorted(v) for k, v in reach.items()},
+            "people": [mx(p) for p in ACCESS], "door_key_sha256": DOOR_KEY_SHA256,
+            "machines": {mx(a): m for m, ms in MACHINES.items() for a in ms}}
 
 
 def hand_over(token, record):
@@ -128,7 +161,14 @@ def joined(tok, room):
     return set(b.get("joined", {}).keys()) if s == 200 else set()
 
 
-T = {n: account(n, admin=(n in ("svc", "admin2"))) for n in ["a1", "a2", "b1", "c1", "p", "q", "r", "svc", "ghost", "admin2"]}
+T = {}
+for n in ["svc", "a1", "a2", "b1", "c1", "p", "q", "r", "ghost", "admin2"]:
+    T[n] = account(n, admin=(n in ("svc", "admin2")))
+for n, tok in T.items():
+    if machine_of(n):
+        DOOR_OF[tok] = machine_of(n)
+# ghost has no machine on record; its requests come through M1's door unless a check says otherwise
+DOOR_OF[T["ghost"]] = "M1"
 time.sleep(1)
 
 if PHASE == "phase1":
@@ -160,6 +200,46 @@ if PHASE == "phase1":
     check("hand-off: an older list arriving late is refused", s == 409, f"{s} {b.get('error')}")
     s, b = hand_over(T["svc"], {**rec, "version": rec["version"] + 1, "open_all": "false"})
     check("hand-off: a non-boolean all-machines flag is refused", s == 400, f"{s} {b.get('error')}")
+
+    # --- doors: an agent's account works only through its own machine's door
+    whoami = "/_matrix/client/v3/account/whoami"
+    check("door: a1 through M1's door works", call("GET", whoami, T["a1"])[0] == 200)
+    s, b = call("GET", whoami, T["a1"], via=None)
+    check("door: a1 with no door lines refused", s == 403 and b.get("takoyaki_reason") == "own_machine", f"{s} {b}")
+    check("door: refusal says why in plain words", b.get("error") == "This account can only be used from its own machine.", str(b))
+    s, b = call("GET", whoami, T["a1"], via=(DOOR_KEY, "M2"))
+    check("door: a1 through M2's door refused", s == 403 and b.get("takoyaki_reason") == "own_machine", f"{s} {b}")
+    s, b = call("GET", whoami, T["a1"], via=("wrong-key", "M1"))
+    check("door: a forged label (wrong key) refused", s == 403, f"{s} {b}")
+    s, b = call("GET", whoami, T["a1"], via=("", "M1"))
+    check("door: an empty key refused", s == 403, f"{s} {b}")
+    s, b = call("GET", whoami, T["a1"], via=(DOOR_KEY, None))
+    check("door: the key with no machine line refused", s == 403, f"{s} {b}")
+    s, b = call("GET", whoami, T["ghost"])
+    check("door: an agent with no machine on record is refused through a door", s == 403 and b.get("takoyaki_reason") == "not_placed", f"{s} {b}")
+    check("door: and is told an admin needs to place it",
+          b.get("error") == "This agent isn't tied to a machine yet. An admin needs to place it.", str(b))
+    check("door: people aren't checked", call("GET", whoami, T["p"], via=None)[0] == 200)
+    check("door: the relay admin isn't checked", call("GET", whoami, T["svc"], via=None)[0] == 200)
+    check("door: another relay admin isn't checked", call("GET", whoami, T["admin2"], via=None)[0] == 200)
+    s, b = login("a1", via=None)
+    check("door: a1's password refused with no door", s == 403, f"{s} {b}")
+    s, b = login("a1", via=(DOOR_KEY, "M3"))
+    check("door: a1's password refused through M3's door", s == 403, f"{s} {b}")
+    s, b = login("a1")
+    check("door: a1's password works through M1's door", s == 200 and "access_token" in b, f"{s} {b.get('error')}")
+    s, b = login("@a1:" + SERVER, via=(DOOR_KEY, "M2"))
+    check("door: a full account id is checked too", s == 403, f"{s} {b}")
+    s, b = login("p", via=None)
+    check("door: a person's password works without a door", s == 200, f"{s} {b.get('error')}")
+    s, b = call("PUT", f"/_matrix/client/v3/rooms/{q('!x:' + SERVER)}/send/m.room.message/{time.time_ns()}", T["c1"],
+                {"msgtype": "m.text", "body": "x"}, via=(DOOR_KEY, "M1"))
+    check("door: c1 can't post through another machine's door", s == 403 and b.get("takoyaki_reason") == "own_machine", f"{s} {b}")
+    s, b = hand_over(T["svc"], {**reach_list(directory_rooms=[agents_dir]), "door_key_sha256": "short"})
+    check("hand-off: a malformed door key hash is refused", s == 400, f"{s} {b.get('error')}")
+    s, b = hand_over(T["svc"], {**reach_list(directory_rooms=[agents_dir]), "machines": {mx("a1"): 1}})
+    check("hand-off: a malformed machine record is refused", s == 400, f"{s} {b.get('error')}")
+    hand_over(T["svc"], reach_list(directory_rooms=[agents_dir]))
 
     # --- directory
     check("search: a1 finds a2 (same machine)", mx("a2") in search(T["a1"], "a2"))
@@ -378,6 +458,9 @@ if PHASE == "phase1":
 elif PHASE == "phase2":
     check("restart: last list kept (a1 finds a2, not c1)",
           mx("a2") in search(T["a1"], "a2") and mx("c1") not in search(T["a1"], "c1"))
+    whoami = "/_matrix/client/v3/account/whoami"
+    check("restart: doors still checked (a1 with no door refused)", call("GET", whoami, T["a1"], via=None)[0] == 403)
+    check("restart: the door key is kept (a1 through M1's door works)", call("GET", whoami, T["a1"])[0] == 200)
 
 print()
 print(f"{PHASE}: {sum(ok for _, ok in results)}/{len(results)} passed")

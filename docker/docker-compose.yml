@@ -203,7 +203,7 @@ services:
   # Takoyaki's relay (Matrix homeserver): the stock image plus the isolation
   # add-on and Takoyaki's fixed relay settings (docker/synapse/), laid over the
   # volume's homeserver.yaml at start. Takoyaki always talks to this relay
-  # through the `matrix` alias (also Caddy's reverse_proxy → matrix:8008 route).
+  # through the `matrix` alias.
   # SYNAPSE_SERVER_NAME must be set per-deployment (either at this env-var
   # default or in /opt/skynet/skynet.env); a fresh synapse-data volume needs the
   # one-shot `run --rm --no-deps synapse generate` first.
@@ -218,12 +218,12 @@ services:
     environment:
       - SYNAPSE_SERVER_NAME=${SYNAPSE_SERVER_NAME:-matrix.local}
       - SYNAPSE_REPORT_STATS=${SYNAPSE_REPORT_STATS:-no}
-    # Tailnet-exposure gate. Default 127.0.0.1 = internal-only (Caddy reverse-
-    # proxies via the `matrix` network alias, external clients hit Caddy).
-    # Fleets that want peer boxes' relay receivers to reach Synapse directly
-    # over the tailnet set SYNAPSE_HOST_BIND to the tailnet IP in skynet.env.
+    # Reachable only from this computer. Agents on every machine, this one
+    # included, reach the relay through their machine's door on Takoyaki's own
+    # connection to it (src/backend/doors/); the relay refuses an agent's
+    # account any other way. Not configurable.
     ports:
-      - "${SYNAPSE_HOST_BIND:-127.0.0.1}:8008:8008"
+      - "127.0.0.1:8008:8008"
     volumes:
       - synapse-data:/data
     networks:

@@ -195,7 +195,9 @@ class Matrix:
         except (OSError, ValueError) as e:
             raise ToolError(f"can't read {self.creds_path}: {e}")
         self.token = _read(os.path.join(self.state_dir, "token")) or creds.get("access_token") or creds.get("token") or ""
-        self.base = (_read(os.path.join(self.state_dir, "base")) or creds.get("base") or "").rstrip("/")
+        # relay.json first, as the receiver does: the app rewrites it when the relay's
+        # address changes (the machine's door), and the receiver's cache follows.
+        self.base = (creds.get("base") or _read(os.path.join(self.state_dir, "base")) or "").rstrip("/")
         self.me = _read(os.path.join(self.state_dir, "uid")) or creds.get("user_id") or ""
         if not (self.token and self.base and self.me):
             raise ToolError(f"relay account '{self.account}' for {self.identity} is missing token/base/user_id")
@@ -229,6 +231,10 @@ class Matrix:
                 self._load()
                 return self.request(method, path, body, raw=raw, content_type=content_type, root=root, retry=False)
             reason = err.get("takoyaki_reason")
+            if reason in ("own_machine", "not_placed") and err.get("error"):
+                # The relay's own words: this account only works from its own machine,
+                # or an admin still has to place this agent.
+                raise ToolError(err["error"], status=e.code, errcode=err.get("errcode"), reason=reason)
             if reason == "frozen":
                 raise ToolError(FROZEN_MSG, status=e.code, errcode=err.get("errcode"), reason=reason)
             if reason == "unreachable":

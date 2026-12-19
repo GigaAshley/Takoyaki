@@ -1148,23 +1148,6 @@ export const agentServiceNamedConnectionGrants = sqliteTable(
   (t) => ({ pk: primaryKey({ columns: [t.connectionId, t.machineId] }) }),
 );
 
-/**
- * Each machine's credential for calling agent services directly. `token` is
- * ciphertext; requests are checked against `tokenHash` (or `previousHash`
- * until `previousValidUntil`). Store: agent-services/machine-credentials/store.ts.
- */
-export const agentServiceMachineCredentials = sqliteTable("agent_service_machine_credentials", {
-  machineId: text("machine_id").primaryKey(),
-  token: text("token"),
-  tokenHash: text("token_hash"),
-  issuedAt: text("issued_at"),
-  previousHash: text("previous_hash"),
-  previousValidUntil: text("previous_valid_until"),
-  revokedAt: text("revoked_at"),
-  /** User id of the admin who revoked it. */
-  revokedBy: text("revoked_by"),
-});
-
 /** Each person's level for a connected-account service; no row = not allowed. */
 export const agentServiceAccountLevels = sqliteTable(
   "agent_service_account_levels",

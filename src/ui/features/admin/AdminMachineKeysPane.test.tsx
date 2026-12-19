@@ -1,7 +1,8 @@
 /**
  * AdminMachineKeysPane — the admin's path through Machine keys against a fake
  * server: a changed key listed first with both fingerprints and who saw it,
- * accepting it (asks first), keeping the old one, and the two-addresses note.
+ * accepting it (asks first), keeping the old one, the two-addresses note, and
+ * cutting a machine off and reconnecting it.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +15,7 @@ const server = vi.hoisted(() => ({
   machines: [] as MachineKeyView[],
   accepted: [] as string[],
   kept: [] as string[],
+  cut: [] as string[],
 }));
 
 vi.mock("@/api/host-trust-api", () => ({
@@ -28,6 +30,16 @@ vi.mock("@/api/host-trust-api", () => ({
     server.kept.push(`${id}:${keyHex}`);
     server.machines = server.machines.map((m) => (m.machineId === id ? { ...m, pending: null } : m));
   }),
+  cutOffMachine: vi.fn(async (id: string) => {
+    server.cut.push(id);
+    server.machines = server.machines.map((m) =>
+      m.machineId === id ? { ...m, cutOff: { at: "2026-12-19T12:00:00Z", by: "ann" } } : m,
+    );
+  }),
+  reconnectMachine: vi.fn(async (id: string) => {
+    server.cut = server.cut.filter((x) => x !== id);
+    server.machines = server.machines.map((m) => (m.machineId === id ? { ...m, cutOff: null } : m));
+  }),
 }));
 
 function machine(over: Partial<MachineKeyView> & { machineId: string; name: string }): MachineKeyView {
@@ -38,6 +50,7 @@ function machine(over: Partial<MachineKeyView> & { machineId: string; name: stri
     lastSeenAt: null,
     entries: [{ id: Number(over.machineId), name: over.name, address: "10.0.0.1", owner: "ana" }],
     addresses: ["10.0.0.1"],
+    cutOff: null,
     pending: null,
     ...over,
   };
@@ -46,6 +59,7 @@ function machine(over: Partial<MachineKeyView> & { machineId: string; name: stri
 beforeEach(() => {
   server.accepted = [];
   server.kept = [];
+  server.cut = [];
   server.machines = [
     machine({
       machineId: "7",
@@ -120,5 +134,23 @@ describe("AdminMachineKeysPane", () => {
     expect(note.textContent).toContain("Reached at 2 addresses");
     expect(note.textContent).toContain("one was copied from the other and needs new keys");
     expect(screen.queryByTestId("machine-key-two-addresses-7")).toBeNull();
+  });
+
+  it("cutting a machine off asks first, says so on its row, and reconnect undoes it", async () => {
+    render(<AdminMachineKeysPane />);
+    let dialogs = autoAnswerKitDialogs({ confirm: false });
+    fireEvent.click(await screen.findByTestId("machine-cut-off-button-9"));
+    await waitFor(() => expect(dialogs.calls.length).toBe(1));
+    expect(JSON.stringify(dialogs.calls[0])).toContain("lose the relay and services");
+    expect(server.cut).toEqual([]);
+    dialogs = autoAnswerKitDialogs({ confirm: true });
+    fireEvent.click(screen.getByTestId("machine-cut-off-button-9"));
+    await waitFor(() => expect(server.cut).toEqual(["9"]));
+    const note = await screen.findByTestId("machine-cut-off-9");
+    expect(note.textContent).toContain("by ann");
+    expect(note.textContent).toContain("can't use the relay or services");
+    fireEvent.click(screen.getByTestId("machine-reconnect-9"));
+    await waitFor(() => expect(server.cut).toEqual([]));
+    await waitFor(() => expect(screen.queryByTestId("machine-cut-off-9")).toBeNull());
   });
 });

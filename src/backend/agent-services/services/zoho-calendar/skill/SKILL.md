@@ -101,7 +101,7 @@ Failure: non-zero exit, `{reason, message?, ...}` on **stderr**.
 | not_configured / not_enabled | An admin hasn't set up Zoho or switched the service on for this machine. |
 | expired / queue_full | Busy. Retry shortly. |
 | timeout | It may still finish: `fleet-service collect <id>`. Never redo a create that timed out without checking the calendar. |
-| unreachable / not_set_up / revoked | This machine can't reach the app. Retry later; escalate if it persists. |
+| unreachable / not_set_up | This machine can't reach the app. Retry later; escalate if it persists. |
 | internal | Escalate to the operator. |
 
 ## Care

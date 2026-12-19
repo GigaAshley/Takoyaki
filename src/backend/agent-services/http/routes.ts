@@ -1,16 +1,16 @@
 /**
  * agent-services/http/routes.ts — where machines send service requests.
- * Mounted at /agent-services in database.ts; the wire format is in
- * engine/protocol.ts.
+ * Mounted at /agent-services on the door server (doors/door-server.ts), never
+ * on the app's public address; the wire format is in engine/protocol.ts.
  *
  *   POST   /v1/jobs/:id            start (or rejoin) a request, wait for it
  *   GET    /v1/jobs/:id            wait for a request already started
  *   GET    /v1/jobs/:id/files/:i   one of its output files
  *   DELETE /v1/jobs/:id            the caller has the answer; drop it
  *
- * Every call carries the machine's credential (`Authorization: Bearer …`,
- * machine-credentials/store.ts). That says which machine is asking and
- * nothing more; these routes only run service requests. Waits hold the
+ * A call comes through the door on Takoyaki's own connection to the asking
+ * machine, which is what says which machine is asking (doors/); these routes
+ * only run service requests. Waits hold the
  * connection up to HOLD_MS (or `?wait=<seconds>`, less): 200 with the answer
  * when it's ready, 202 `{state:"running"}` when it isn't yet. An ID this
  * process doesn't know is 404 `lost`: it was lost in a restart or expired,
@@ -31,7 +31,6 @@ import {
   parseEnvelope,
   type IncomingRequest,
 } from "../engine/protocol.js";
-import type { MachineIdentity } from "../machine-credentials/store.js";
 
 /** Longest a single call waits before answering "still running". */
 export const HOLD_MS = 50_000;
@@ -48,7 +47,8 @@ export interface ServiceRuntime {
 export interface AgentServicesRouterDeps {
   /** Null until the services have started. */
   runtime(): ServiceRuntime | null;
-  identifyMachine(token: string): Promise<MachineIdentity>;
+  /** The machine whose door the request came through, or null. */
+  doorMachine(req: Request): string | null;
   /** The host row a machine's requests are run as, or null if it no longer runs agents. */
   hostForMachine(machineId: string): Promise<RequestHost | null>;
 }
@@ -126,38 +126,17 @@ export function createAgentServicesRouter(deps: AgentServicesRouterDeps): Router
   }
 
   async function authenticate(req: Authed, res: Response, next: NextFunction): Promise<void> {
-    const header = req.headers.authorization ?? "";
-    const token = header.startsWith("Bearer ") ? header.slice("Bearer ".length).trim() : "";
-    if (!token) {
-      refuse(res, 401, "unauthorized", "no machine credential was sent");
+    const machineId = deps.doorMachine(req);
+    if (!machineId) {
+      systemLogger.warn("agent-services: request that didn't come through a machine's door", {
+        operation: "agent_services_auth_refused",
+        path: req.path,
+      });
+      refuse(res, 403, "unauthorized", "service calls are only taken through a machine's door");
       return;
     }
     try {
-      const who = await deps.identifyMachine(token);
-      if (who.ok === false) {
-        systemLogger.warn("agent-services: request refused at the door", {
-          operation: "agent_services_auth_refused",
-          reason: who.reason,
-          path: req.path,
-        });
-        if (who.reason === "revoked") {
-          refuse(
-            res,
-            403,
-            "revoked",
-            "an admin revoked this machine's access to services; an admin can issue it a new credential in Admin → Services",
-          );
-        } else {
-          refuse(
-            res,
-            401,
-            "unauthorized",
-            "this machine's service credential isn't one the backend issued (it may have been replaced; a fresh one arrives within a minute)",
-          );
-        }
-        return;
-      }
-      const host = await deps.hostForMachine(who.machineId);
+      const host = await deps.hostForMachine(machineId);
       if (!host) {
         refuse(res, 403, "unauthorized", "this machine no longer runs agents for this app");
         return;
@@ -165,11 +144,12 @@ export function createAgentServicesRouter(deps: AgentServicesRouterDeps): Router
       req.serviceHost = host;
       next();
     } catch (err) {
-      systemLogger.error("agent-services: credential check failed", {
+      systemLogger.error("agent-services: machine check failed", {
         operation: "agent_services_auth_error",
+        machineId,
         error: err instanceof Error ? err.message : String(err),
       });
-      refuse(res, 500, "internal", "the backend couldn't check this machine's credential");
+      refuse(res, 500, "internal", "the backend couldn't check which machine is asking");
     }
   }
 

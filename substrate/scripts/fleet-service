@@ -7,9 +7,10 @@
 # ~/.local/bin/fleet-service. Do NOT hand-edit the installed copy.
 #
 # The backend holds the service keys; this script sends the request straight
-# to it and waits for the answer. It sends to the app's address
-# (~/fleet/host/parent) with this machine's credential
-# (~/fleet/host/service-credential), both written by the backend. Wire format:
+# to it and waits for the answer. It sends through this machine's door
+# (~/fleet/host/door, written by the backend): a local address on the
+# backend's own connection to this machine, which is how the backend knows
+# which machine is asking. Wire format:
 # src/backend/agent-services/engine/protocol.ts.
 #
 # Usage:
@@ -38,7 +39,7 @@
 #   0  ok:true
 #   1  ok:false, including the codes this script adds:
 #        unreachable  couldn't reach the backend
-#        not_set_up   this machine has no service credential (yet)
+#        not_set_up   this machine has no door address (yet)
 #        timeout      the backend accepted the request but didn't answer in
 #                     time; it keeps going, and `collect <id>` gets the answer
 #   2  usage or local error (message on stderr, nothing on stdout)
@@ -139,7 +140,7 @@ client_error() {
   exit 1
 }
 
-# ---- scratch files: request, auth header, response bodies --------------------
+# ---- scratch files: request, response bodies --------------------
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/fleet-service.XXXXXX") || die "cannot create a scratch folder"
 cleanup() { rm -rf -- "$work" 2>/dev/null || true; }
@@ -182,18 +183,11 @@ if [ "$mode" = call ]; then
   done
 fi
 
-# ---- where to send, and this machine's credential ---------------------------
+# ---- where to send: this machine's door ------------------------------------
 
-base=$(cat "$HOME/fleet/host/parent" 2>/dev/null)
+base=$({ tr -d '[:space:]' < "$HOME/fleet/host/door"; } 2>/dev/null)
 base="${base%/}"
-cred_file="$HOME/fleet/host/service-credential"
-[ -n "$base" ] || client_error not_set_up "this machine doesn't know the app's address yet (~/fleet/host/parent is missing); the app writes it when it sets the machine up"
-credential=$({ tr -d '[:space:]' < "$cred_file"; } 2>/dev/null)
-[ -n "$credential" ] || client_error not_set_up "this machine has no service credential ($cred_file is missing); the app writes one within a minute of setting the machine up"
-
-# The credential goes in a header file, not the command line, so other
-# processes on the machine can't read it from the process list.
-( umask 077; printf 'Authorization: Bearer %s\n' "$credential" > "$work/auth" ) || die "cannot write scratch files"
+[ -n "$base" ] || client_error not_set_up "this machine doesn't have its door address yet (~/fleet/host/door is missing); the app writes it when it connects to the machine"
 
 job_url="$base/agent-services/v1/jobs/$id"
 
@@ -212,7 +206,7 @@ call() {
   local limits=(--max-time $(( wait + 20 )))
   [ "$method" = POST ] && limits=(--max-time "$(( $(remaining) > 30 ? $(remaining) : 30 ))" --speed-limit 1024 --speed-time 60)
   curl_err=""
-  http=$(curl -sS -X "$method" -H @"$work/auth" \
+  http=$(curl -sS -X "$method" \
     --connect-timeout 10 "${limits[@]}" \
     -o "$work/body" -w '%{http_code}' "$@" "$job_url?wait=$wait" 2>"$work/curl.err")
   curl_rc=$?
@@ -253,7 +247,7 @@ while :; do
     ever_reached=1
     method=GET
   else
-    # A refusal (revoked, unknown credential, lost, malformed): the body says why.
+    # A refusal (cut off, lost, malformed): the body says why.
     if jq -e '.ok == false' "$work/body" >/dev/null 2>&1; then
       jq -c --arg s "$service" '.service = (.service // (if $s == "" then null else $s end))' "$work/body"
       exit 1
@@ -280,7 +274,7 @@ if [ "$(jq -r '.ok' <<<"$response")" = "true" ]; then
     dest="$out_dir/$id-$i.$ext"
     got=0
     for attempt in 1 2 3; do
-      code=$(curl -sS -H @"$work/auth" --connect-timeout 10 --max-time 300 \
+      code=$(curl -sS --connect-timeout 10 --max-time 300 \
         -o "$dest.part" -w '%{http_code}' "$job_url/files/$i" 2>/dev/null)
       if [ "$code" = 200 ] && mv -f -- "$dest.part" "$dest"; then got=1; break; fi
       rm -f -- "$dest.part"
@@ -293,7 +287,7 @@ if [ "$(jq -r '.ok' <<<"$response")" = "true" ]; then
 fi
 
 # The answer is ours now: the backend can drop its copy.
-curl -sS -X DELETE -H @"$work/auth" --connect-timeout 5 --max-time 10 -o /dev/null "$job_url" 2>/dev/null || true
+curl -sS -X DELETE --connect-timeout 5 --max-time 10 -o /dev/null "$job_url" 2>/dev/null || true
 
 printf '%s\n' "$(jq -c . <<<"$response")"
 

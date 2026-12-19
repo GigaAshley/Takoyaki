@@ -1,9 +1,10 @@
 /**
- * agent-services/boot.ts — start the engine, the job store and credential
- * delivery. Called once from starter.ts.
+ * agent-services/boot.ts — start the engine and the job store. Called once
+ * from starter.ts.
  *
- * Machines send requests straight to the backend (http/routes.ts, mounted
- * by database.ts); this hands that router the running engine and job store.
+ * Machines send requests through their door (src/backend/doors/), which is
+ * what identifies the machine, to the router in http/routes.ts (mounted by
+ * database.ts); this hands that router the running engine and job store.
  * The key store is the one the instance chose in its server settings
  * (admin/choose-store.ts), picked on first use. The engine reads keys,
  * settings and machine switches from the stores in admin/, and records each
@@ -12,16 +13,9 @@
  * same requests: core handlers, answered for every machine.
  */
 
-import fs from "fs/promises";
-import os from "os";
-import path from "path";
 import { systemLogger } from "../utils/logger.js";
 import { listSubstrateHosts } from "../distributor/list-substrate-hosts.js";
 import { getDb } from "../database/db/index.js";
-import { connectOneShot } from "../ssh/ssh-one-shot.js";
-import { createSemaphoredExecChannel } from "../ssh/semaphored-exec-channel.js";
-import { getHostSemaphore } from "../ssh/host-semaphore-registry.js";
-import { isLocalHostId } from "../claude-session/identity-artifact-reader.js";
 import { createAgentServiceEngine } from "./engine/engine.js";
 import { createJobStore } from "./engine/jobs.js";
 import { hostForMachine, setServiceRuntime } from "./http/production.js";
@@ -48,67 +42,13 @@ import { isEnabled } from "./admin/grants.js";
 import { recordUsage } from "./admin/usage.js";
 import { carryOverSingleKey, connectionsForMachine, keyNameFor, listConnections } from "./admin/named-connections.js";
 import { warnOrphanedGrants } from "./admin/orphaned-grants.js";
-import { listAgentMachines } from "./admin/machines.js";
 import { openAccount, sweep as sweepConnectedAccounts } from "./accounts/connections.js";
-import { currentCredential, forgetOtherMachines } from "./machine-credentials/store.js";
-import {
-  CREDENTIAL_REL_PATH,
-  createCredentialDelivery,
-  setActiveDelivery,
-  type CredentialDelivery,
-  type DeliveryHost,
-} from "./machine-credentials/delivery.js";
 
 const JOB_SWEEP_INTERVAL_MS = 60_000;
 /** Retry telling agents the outcome of their held sends. */
 const HELD_SWEEP_INTERVAL_MS = 60_000;
 /** Retry cancellations a provider didn't answer, and cancel deleted people's connections. */
 const ACCOUNT_SWEEP_INTERVAL_MS = 10 * 60 * 1000;
-const DELIVERY_SSH_CONNECT_TIMEOUT_MS = 10_000;
-const DELIVERY_EXEC_TIMEOUT_MS = 30_000;
-
-let delivery: CredentialDelivery | null = null;
-
-/** The local login's credential file, through the host-home bind mount. */
-async function writeLocalCredential(token: string): Promise<void> {
-  const home = process.env.HOME_HOST_DIR || os.homedir();
-  const target = path.join(home, CREDENTIAL_REL_PATH);
-  const current = await fs.readFile(target, "utf8").catch(() => null);
-  if (current === `${token}\n`) return;
-  // The container runs as root; what it creates must belong to the login that reads it.
-  const owner = await fs.stat(home);
-  const dir = path.dirname(target);
-  const madeDir = await fs.mkdir(dir, { recursive: true });
-  if (madeDir) await fs.chown(dir, owner.uid, owner.gid);
-  const tmp = `${target}.new`;
-  await fs.writeFile(tmp, `${token}\n`, { mode: 0o600 });
-  await fs.chown(tmp, owner.uid, owner.gid);
-  await fs.rename(tmp, target);
-}
-
-/** One command over a short-lived SSH connection: writes are rare (a change, or once per start). */
-async function execOnHost(host: DeliveryHost, command: string, stdin: Buffer): Promise<string | null> {
-  const client = await connectOneShot(
-    host._connDetails as Parameters<typeof connectOneShot>[0],
-    DELIVERY_SSH_CONNECT_TIMEOUT_MS,
-  );
-  try {
-    const channel = createSemaphoredExecChannel({
-      client,
-      hostId: host.id,
-      subsystem: "agent_services_credentials",
-      defaultTimeoutMs: DELIVERY_EXEC_TIMEOUT_MS,
-      semaphore: getHostSemaphore(host.id),
-    });
-    return await channel.exec(command, stdin);
-  } finally {
-    try {
-      client.end();
-    } catch {
-      // already gone
-    }
-  }
-}
 
 export async function startAgentServices(): Promise<void> {
   // Choose now (if nothing has yet), so a setup mistake is logged at start.
@@ -205,20 +145,6 @@ export async function startAgentServices(): Promise<void> {
   }, HELD_SWEEP_INTERVAL_MS);
   heldSweepTimer.unref?.();
 
-  delivery = createCredentialDelivery({
-    listHosts: () => listSubstrateHosts({ getDb }),
-    listMachineIds: async () => (await listAgentMachines()).map((m) => m.machineId),
-    currentCredential: (machineId) => currentCredential(machineId),
-    forgetOtherMachines,
-    isLocalHost: (host) => isLocalHostId(parseInt(host.id, 10)),
-    writeLocal: writeLocalCredential,
-    exec: execOnHost,
-    setInterval,
-    clearInterval,
-  });
-  setActiveDelivery(delivery);
-  delivery.start();
-
   const accountSweep = () =>
     sweepConnectedAccounts().catch((err) =>
       systemLogger.warn("Connected accounts sweep failed", {
@@ -237,8 +163,6 @@ export async function startAgentServices(): Promise<void> {
   });
 
   process.once("SIGTERM", () => {
-    delivery?.stop();
-    setActiveDelivery(null);
     clearInterval(sweepTimer);
     clearInterval(accountSweepTimer);
     clearInterval(heldSweepTimer);

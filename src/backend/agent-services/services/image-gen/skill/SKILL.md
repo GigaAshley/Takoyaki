@@ -64,7 +64,6 @@ Full failure enum and what to do for each:
 | timeout | The backend accepted the request but did not answer in time. It keeps going: `fleet-service collect <id>` (the ID is in `message`) gets the images later. Don't retry, or you'll generate them twice. |
 | lost | The backend restarted while the request was in flight, so its answer is gone; it was not run again. Retry. |
 | unreachable | The backend couldn't be reached from this machine (the helper kept trying until its time ran out). Retry later; if it keeps happening, escalate to the operator. |
-| not_set_up | This machine hasn't been given its service credential yet (it arrives within a minute of the machine being set up), or an admin revoked it. Retry in a minute; if it persists, escalate to the operator. |
-| revoked | An admin revoked this machine's access to services. Not agent-retriable: tell the user an admin can issue it a new credential in Admin → Services. |
+| not_set_up | This machine doesn't have its door to the app yet (it gets one within a minute of the app connecting to it). Retry in a minute; if it persists, escalate to the operator. |
 | queue_full | Too many requests queued. Retry later. |
 | unknown / internal | Escalate to the operator. |

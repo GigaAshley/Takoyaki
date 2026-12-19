@@ -8,15 +8,16 @@ answers on the same connection.
 
 ```
 host                                          backend (/agent-services)
-  agent ──fleet-service── POST jobs/<id> ──▶ credential → machine ──▶ engine ──▶ service.handle()
-  agent ◀── result ────── 200 answer ◀────── job store ◀──────────────────────┘
+  agent ──fleet-service── POST jobs/<id> ──▶ door → machine ──▶ engine ──▶ service.handle()
+  agent ◀── result ────── 200 answer ◀────── job store ◀────────────────┘
                           (202 "running" → GET jobs/<id> until the answer)
 ```
 
-The request goes to the app's own address (`~/fleet/host/parent`, which the
-distributor already writes), with the machine's credential
-(`~/fleet/host/service-credential`, which the backend writes). A quick call
-costs one round trip, tens of milliseconds.
+The request goes through the machine's door (`src/backend/doors/`): a local
+address on the backend's own SSH connection to the machine, written to
+`~/fleet/host/door`. The door is what identifies the machine; the request
+carries no credential. A quick call costs one round trip, tens of
+milliseconds.
 
 Services today: `agent-phone` (Twilio calls), `image-gen` (OpenAI; the model
 is chosen under Admin → Models), `stt` (speech to text, with its own provider),
@@ -45,7 +46,6 @@ still have their own scanner.
 | `engine/jobs.ts`              | Requests by their caller's ID: join, wait, keep the answer, forget           |
 | `http/routes.ts`              | `/agent-services/v1`: where machines send requests (mounted in database.ts)  |
 | `http/production.ts`          | That router wired to the real stores; which host row a machine runs as       |
-| `machine-credentials/`        | Each machine's credential: issue, daily replacement, revoke, delivery        |
 | `boot.ts`                     | Wiring, called from `starter.ts`                                             |
 | `registry.ts`                 | Finds the services by reading `services/`                                    |
 | `distribution.ts`             | Turns each service's `skill/` and `bin/` into distributor rows               |
@@ -60,7 +60,7 @@ still have their own scanner.
 | `admin/settings-store.ts`     | Services' settings (e.g. which provider)                                     |
 | `admin/grants.ts`             | Which machines each service is switched on for (none, until an admin says)   |
 | `admin/usage.ts`              | One record per answer (no content), for state, usage and recent errors       |
-| `admin/overview.ts`           | What Admin → Services shows, including each machine's credential state       |
+| `admin/overview.ts`           | What Admin → Services shows                                                  |
 | `admin/orphaned-grants.ts`    | Start-up warning for switches left on for machines that no longer exist      |
 | `admin/routes.ts`             | Admin → Services' routes (`/users/admin/services…`)                          |
 
@@ -224,8 +224,8 @@ the client to `--out-dir`. If `handle()` throws, the agent gets `internal`.
 
 `ctx.host.idNum` is the requesting host's row id. Use it for permission
 checks, as agent-phone does with `userHasRegisteredHost`. The backend knows
-which host a request came from because it read the file off that host itself;
-there is no credential for an agent to forge.
+which host a request came from by the door it came through; there is no
+credential for an agent to forge.
 
 ## Per-person keys
 
@@ -349,37 +349,20 @@ Wrapper scripts for such services should pass `--as` through (e.g. an
 `--as` flag or an `AS_USER` env var) and the skill should tell agents when
 to use it.
 
-## Machine credentials
+## Which machine is asking
 
-Each machine (`hosts.machine_id`, or the row id for a row without one) has
-one credential, shared by every login and agent on it. It says which machine
-is asking and nothing else; each entry point decides what a machine may do,
-and today the only one is service calls. Requests run as the machine's
+Each machine has one door (`src/backend/doors/`), shared by every login and
+agent on it. A request's machine is the one whose door it came through;
+nothing in the request says so. Requests run as the machine's
 lowest-numbered host row set to run agents, and every person registered on
-any of the machine's rows counts as one of its registrants.
-
-- **Issued and delivered by the backend.** Every 30 seconds
-  (`machine-credentials/delivery.ts`) each agent host gets its machine's
-  credential written to `~/fleet/host/service-credential`, mode 600, when it
-  differs from what was last written there. It travels on the write
-  command's input, never its command line. A host that can't be reached is
-  retried with back-off, a few hosts at a time. No person ever sees or types
-  one.
-- **Replaced daily.** The replaced one keeps working for ten minutes so calls
-  in flight finish.
-- **Stored** encrypted under the system key (so it can be written to a login
-  that missed a delivery), and checked by its SHA-256. No route returns it.
-- **Revoke** (Admin → Services → Machines) cuts the machine off from every
-  service; its calls get `revoked`. Only **Issue new** brings it back, and
-  it asks the admin to confirm it's them. Nothing automatic ever overwrites
-  a revoke: issuing and daily replacement only land on an unrevoked row.
-- **A machine that stops running agents** loses its credential, unless it
-  was revoked: that stays in force if the machine is set up again.
+any of the machine's rows counts as one of its registrants. A machine with
+no door (unreachable, waiting on a changed key, or cut off by an admin)
+can't call services at all.
 
 ## Wire protocol
 
-`fleet-service` talks to `<app address>/agent-services/v1` with
-`Authorization: Bearer <machine credential>`:
+`fleet-service` talks to `<door address>/agent-services/v1`, with no
+`Authorization` header:
 
 | Call                          | Meaning                                                                                                |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -415,10 +398,10 @@ missing), `internal`;
 for services with `userSecrets`, also `ambiguous_user`, `unknown_user`,
 `not_permitted` and `no_user_secret`; for services with `account`, also
 `not_allowed`, `not_connected`, `needs_reconnect` and `account_unavailable`.
-From the door: `unauthorized` (a credential the backend didn't issue, or a
-replaced one past its grace), `revoked`, `lost`, `starting`.
+From the router: `unauthorized` (not through a machine's door, or the
+machine no longer runs agents), `lost`, `starting`.
 From the client: `unreachable` (couldn't reach the backend), `not_set_up`
-(no credential or address on the machine yet) and `timeout` (accepted, no
+(no door address on the machine yet) and `timeout` (accepted, no
 answer in time; `collect <id>` gets it later).
 
 ## Why direct requests
@@ -429,10 +412,9 @@ answer in time; `collect <id>` gets it later).
 - **The answer survives the caller.** It's kept by ID, so a command that died
   or timed out can collect it.
 - **Same trust.** The file drop's identity came from the backend reading the
-  machine's own folder. The credential gives the same: anything on the machine
-  that could write that folder can read the credential, and nothing off the
-  machine gets it. It's revocable, replaced daily, and good only for service
-  calls.
+  machine's own folder. The door gives the same: only something on the
+  machine can reach it, and it exists only while the backend's own,
+  key-checked connection to the machine is up.
 
 Machines already reach the instance (every agent logs into its chat server),
 and the app's address reaches the backend over the instance's private
