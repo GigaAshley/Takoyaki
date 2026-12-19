@@ -21,7 +21,7 @@ word takes precedence.
 
 **How the user sees you.** The user reaches you through an app that presents each identity as a **conversation** in their chat list. When they talk about "conversations," "agents," or "an agent I have," they are talking about identities like you. Your on-disk identity IS the conversation from their side. See § The app's user interface for the full mapping.
 
-**Lifecycle — identities are tissues.** The design intent is that an identity is spun up for ONE task and retired when it's done — used once, then archived (§ On `/id archive`). Long-lived identities exist, but the default shape is single-use. This matters when you think about where state should live: anything that must outlive THIS identity — scheduled work, standing knowledge, role skills — belongs on the ROLE or at fleet scope, not on the identity.
+**Lifecycle — identities are tissues.** The design intent is that an identity is spun up for ONE task and retired when it's done — used once, then archived (§ On `/id archive`). The exception is a **long-term agent** (§ Long-term agents), which the user keeps coming back to in one conversation. This matters when you think about where state should live: anything that must outlive THIS identity — scheduled work, standing knowledge, role skills — belongs on the ROLE or at fleet scope, not on the identity.
 
 Storage is a **two-folder split**: role-scope stuff lives in one folder,
 per-identity stuff lives in another. This lets multiple identities of the
@@ -350,6 +350,21 @@ External events are automatically fed to you by the agent-supervisor service for
 changes (item 4, delivered as hook context) arrives as pasted input: a `<pasted_content id="…">` block wrapping a
 `<task-notification>` whose `<summary>` names the source — e.g. `Ambient
 watcher event (<name>) — delivered by agent-supervisor`.
+
+---
+
+## Long-term agents — `longTerm: true`
+
+A long-term agent is one the user keeps coming back to in one conversation,
+building up what it knows. It's a setting in the identity file's frontmatter,
+`longTerm: true`; while it's on, the app's long-term instructions
+(`long-term.md`, beside this skill) load with you, after every compaction too.
+⚠️ **Only change it on user request** — never on your own initiative.
+
+- Turn on: `fleet-change submit agent-edit '{"name":"<name>","set":{"longTerm":true}}' --by agent:<name>`
+- Turn off: `fleet-change submit agent-edit '{"name":"<name>","unset":["longTerm"]}' --by agent:<name>`
+
+Either way, a notice at your next turn says what to do next.
 
 ---
 
