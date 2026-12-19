@@ -759,6 +759,69 @@ test_long_term_agents_are_never_archived() {
   rm -rf "$s"
 }
 
+test_long_term_lock_holds_when_it_cant_be_told() {
+  local s; s=$(setup)
+  project "$s" garden "Garden"
+  # A stray undecodable byte in the body doesn't hide the setting.
+  agent "$s" finch ""; sed -i '1a longTerm: true' "$s/fleet/identities/finch/finch.md"
+  printf 'caf\xe9 notes\n' >> "$s/fleet/identities/finch/finch.md"
+  # A save caught half-way (no closing line), and an empty file: can't be told.
+  agent "$s" wren garden; printf -- '---\nroles: []\nproject: garden\nlongTerm: tr' > "$s/fleet/identities/wren/wren.md"
+  agent "$s" lark ""; : > "$s/fleet/identities/lark/lark.md"
+  # No frontmatter at all: not long-term.
+  agent "$s" owl ""; printf 'just notes\n' > "$s/fleet/identities/owl/owl.md"
+  submit "$s" agent-archive '{"name":"finch","by":"agent"}' a1
+  submit "$s" agent-archive '{"name":"wren"}' a2
+  submit "$s" agent-archive '{"name":"lark"}' a3
+  submit "$s" project-archive '{"slug":"garden","expected":{"projects":["garden"],"agents":["wren"],"apps":[]}}' p1
+  submit "$s" agent-archive '{"name":"owl"}' a4
+  serve_once "$s"
+  assert_eq long_term "$(field "$(fc "$s" status a1)" code)" "an odd byte doesn't open the lock"
+  assert_eq unreadable "$(field "$(fc "$s" status a2)" code)" "half-written: refused"
+  assert_eq unreadable "$(field "$(fc "$s" status a3)" code)" "empty: refused"
+  assert_eq unreadable "$(field "$(fc "$s" status p1)" code)" "a project holding one that can't be told: refused"
+  assert_exists "$s/fleet/projects/garden/project.md" "project not archived"
+  assert_eq done "$(field "$(fc "$s" status a4)" state)" "no frontmatter: archived as before"
+  for n in finch wren lark; do assert_absent "$s/fleet/identities/$n/.archiving" "$n not claimed"; done
+  rm -rf "$s"
+}
+
+test_long_term_refusal_wording_depends_on_who_asks() {
+  local s; s=$(setup)
+  agent "$s" finch ""; sed -i '1a longTerm: true' "$s/fleet/identities/finch/finch.md"
+  fc "$s" submit agent-archive '{"name":"finch","by":"agent"}' --by agent:finch --id a1 --wait 0 >/dev/null
+  fc "$s" submit agent-archive '{"name":"finch","by":"agent"}' --by agent:boss --id a2 --wait 0 >/dev/null
+  serve_once "$s"
+  case "$(field "$(fc "$s" status a1)" reason)" in *"ask your user"*) ;; *) fail "itself: told to ask its user";; esac
+  case "$(field "$(fc "$s" status a2)" reason)" in *"ask your user"*) fail "another agent isn't told to ask its user";; esac
+  rm -rf "$s"
+}
+
+test_doubled_long_term_lines_all_go_when_turned_off() {
+  local s; s=$(setup)
+  agent "$s" finch ""; sed -i '1a longTerm: true\nlongTerm: True  # again' "$s/fleet/identities/finch/finch.md"
+  submit "$s" agent-edit '{"name":"finch","unset":["longTerm"]}' e1; serve_once "$s"
+  assert_eq done "$(field "$(fc "$s" status e1)" state)" "turned off"
+  grep -q '^longTerm' "$s/fleet/identities/finch/finch.md" && fail "a longTerm line was left: $(cat "$s/fleet/identities/finch/finch.md")"
+  grep -q '^task: "Doing finch"' "$s/fleet/identities/finch/finch.md" || fail "other lines kept"
+  rm -rf "$s"
+}
+
+test_carry_on_refuses_an_agent_that_turned_long_term() {
+  local s; s=$(setup)
+  project "$s" garden "Garden"; project "$s" beds "Beds" garden
+  mkdir -p "$s/fleet/.changes/journal" "$s/fleet/projects/archive"
+  mv "$s/fleet/projects/beds" "$s/fleet/projects/archive/beds"
+  agent "$s" finch garden; sed -i '1a longTerm: true' "$s/fleet/identities/finch/finch.md"
+  printf '{"seq":2,"id":"a1","kind":"project-archive","args":{"slug":"garden","expected":{"projects":["garden","beds"],"agents":["finch"],"apps":[]}},"state":"running","plan":{"projects":["garden","beds"],"agents":["finch"],"apps":[],"archivedAs":{"beds":"beds"}}}' \
+    > "$s/fleet/.changes/journal/0000000002-a1.json"
+  serve_once "$s"
+  assert_eq changed_during_restart "$(field "$(fc "$s" status a1)" code)" "refused to take a long-term agent"
+  assert_exists "$s/fleet/projects/garden/project.md" "garden left live"
+  assert_absent "$s/fleet/identities/finch/.archiving" "finch untouched"
+  rm -rf "$s"
+}
+
 test_sleep_sweep_refused_when_the_agent_woke() {
   local s; s=$(setup)
   agent "$s" wren ""; touch -d '2025-01-01' "$s/fleet/identities/wren"
@@ -1321,6 +1384,10 @@ run_test test_new_agent_into_a_gone_project_lands_in_conversations
 run_test test_agent_edit_changes_only_its_lines
 run_test test_agent_edit_long_term
 run_test test_long_term_agents_are_never_archived
+run_test test_long_term_lock_holds_when_it_cant_be_told
+run_test test_long_term_refusal_wording_depends_on_who_asks
+run_test test_doubled_long_term_lines_all_go_when_turned_off
+run_test test_carry_on_refuses_an_agent_that_turned_long_term
 run_test test_agent_changes_refused_while_its_archive_is_claimed
 run_test test_agent_compact_is_accepted_at_its_turn
 run_test test_odd_usernames_and_names_stay_strings

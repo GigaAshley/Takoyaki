@@ -591,10 +591,28 @@
 .pv-row--dm .pv-body .pv-label {
   font-weight: 550;
 }
-/* The ∞ after a long-term agent's name. */
-.pv-body .pv-label .pv-long-term-mark {
-  margin-left: 4px;
-  font-weight: 600;
+/* The top line. On most rows the label fills it, as before. A long-term
+   agent's label is sized to its text instead, with the ∞ after it; the fade
+   then gets a short strip of room of its own, so it lands on the text only
+   when the line overflows, and never on the ∞. */
+.pv-body .pv-label-line {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+}
+.pv-body .pv-label-line .pv-label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.pv-body .pv-label-line--long-term .pv-label {
+  flex: 0 1 auto;
+  padding-right: 10px;
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 10px), transparent 100%);
+          mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 10px), transparent 100%);
+}
+.pv-body .pv-long-term-mark {
+  flex: none;
+  font: 600 14px/1.25 var(--font-sans);
   color: var(--k-acc-text);
 }
 /* "(Role)" after a name on rows without a task. */

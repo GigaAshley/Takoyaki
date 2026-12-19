@@ -450,6 +450,22 @@ longTerm: true  # set from the app'
   pass
 }
 
+test_long_term_odd_byte_in_body() {
+  local t=test_long_term_odd_byte_in_body
+  reset_home
+  ship_long_term
+  identity ledger 'roles: [finance]
+longTerm: true'
+  printf 'caf\xe9 notes\n' >> "$F/identities/ledger/ledger.md"
+  local out
+  out="$(run_long_term "/id ledger")"
+  assert_contains $t "$out" "## Being long-term" || return
+  identity ledger 'roles: [finance]
+longTerm:'"$(printf '\xc2\xa0')"'true'
+  [ -z "$(run_long_term "/id ledger")" ] || { fail $t "an unusual space counted (the sleep sweep wouldn't)"; return; }
+  pass
+}
+
 test_long_term_silent_for_short_term() {
   local t=test_long_term_silent_for_short_term
   reset_home
@@ -531,6 +547,7 @@ test_borrowable_budget
 test_borrowable_wrapper
 test_long_term_loads_being_section
 test_long_term_silent_for_short_term
+test_long_term_odd_byte_in_body
 test_long_term_instructions_missing
 test_long_term_wrapper
 

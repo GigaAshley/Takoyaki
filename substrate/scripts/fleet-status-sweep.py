@@ -767,12 +767,12 @@ def _read_frontmatter_cosmetics(path, allowed_keys, head_bytes=FRONTMATTER_HEAD_
     derived regardless of `allowed_keys`.
     """
     try:
-        with open(path, encoding="utf-8-sig") as fh:
+        # Undecodable bytes are replaced, not fatal: one stray byte in a file's
+        # body must not hide its whole appearance (or its long-term setting).
+        # A binary file still never raises, and has no frontmatter to find.
+        with open(path, encoding="utf-8-sig", errors="replace") as fh:
             raw = fh.read(head_bytes)
     except OSError:
-        return None, None
-    except UnicodeDecodeError:
-        # A binary file in an identity folder must not raise.
         return None, None
 
     lines = raw.split("\n")
@@ -1171,7 +1171,7 @@ def _avatar_version(name, home, own_avatar, role_avatars):
     return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
-_LONG_TERM_RE = re.compile(r"^longTerm:\s*(true|True|TRUE)\s*(#.*)?$")
+_LONG_TERM_RE = re.compile(r"^longTerm:[ \t]*(true|True|TRUE)[ \t]*(#.*)?$")
 
 
 def _is_long_term(path):
@@ -1180,9 +1180,9 @@ def _is_long_term(path):
     read it: the first line is `---` and the block ends at the next `---` line,
     which must be there. Unreadable → False."""
     try:
-        with open(path, encoding="utf-8-sig") as f:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
             lines = f.read(65536).split("\n")
-    except (OSError, UnicodeDecodeError):
+    except OSError:
         return False
     if lines[0].rstrip("\r") != "---":
         return False

@@ -392,7 +392,7 @@ def _is_borrowable(role_text):
 # --- long-term instructions -------------------------------------------------
 
 LONG_TERM_PATH = os.path.expanduser("~/fleet/skills/id/long-term.md")
-LONG_TERM_RE = re.compile(r"^longTerm:\s*(true|True|TRUE)\s*(#.*)?$")
+LONG_TERM_RE = re.compile(r"^longTerm:[ \t]*(true|True|TRUE)[ \t]*(#.*)?$")
 LONG_TERM_SECTION = "## Being long-term"
 
 
@@ -427,7 +427,12 @@ def _long_term_section(text):
 
 
 def build_long_term(name):
-    ident_text = _read(os.path.join(FLEET, "identities", name, name + ".md"))
+    # A stray undecodable byte in the body must not drop the setting (every reader agrees).
+    try:
+        with open(os.path.join(FLEET, "identities", name, name + ".md"), encoding="utf-8-sig", errors="replace") as f:
+            ident_text = f.read()
+    except OSError:
+        ident_text = None
     if ident_text is None or not is_long_term(ident_text):
         return None
     shipped = _read(LONG_TERM_PATH)

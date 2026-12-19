@@ -951,6 +951,8 @@ title: Traveler
 longTerm: true
 ---
 "
+  # An odd byte in the body doesn't hide it.
+  printf 'caf\xe9 notes\n' >> "$FIXTURE/fleet/identities/keeper/keeper.md"
   local out
   out=$(run_sweep)
   assert_identity_field "$out" "keeper" "identity_cosmetics.longTerm" 'true'

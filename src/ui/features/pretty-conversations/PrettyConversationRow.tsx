@@ -900,8 +900,8 @@ function PrettyConversationRowImpl({
         <div className="pv-body">
           {identity?.task ? (
             <>
-              <span className="pv-label">
-                {identity.task}
+              <span className={identity?.longTerm === true ? "pv-label-line pv-label-line--long-term" : "pv-label-line"}>
+                <span className="pv-label">{identity.task}</span>
                 {identity.longTerm === true && <LongTermMark />}
               </span>
               {/* No roles: the host's name instead (only with more than one
@@ -917,9 +917,9 @@ function PrettyConversationRowImpl({
             </>
           ) : (
             <>
+              <span className={identity?.longTerm === true ? "pv-label-line pv-label-line--long-term" : "pv-label-line"}>
               <span className="pv-label" onMouseEnter={setTitleIfOverflowing}>
                 {identity ? identity.displayName : isRdp ? rdpDisplayName(row.label) : row.label}
-                {identity?.longTerm === true && <LongTermMark />}
                 {(() => {
                   // inline-261001-conv-title-role-suffix: prefer role display
                   // name over host.name in the parens; host.name is the
@@ -941,6 +941,8 @@ function PrettyConversationRowImpl({
                     <span className="pv-hostname-suffix">{rolesLabel ? ` (${suffix})` : ` · ${suffix}`}</span>
                   );
                 })()}
+              </span>
+              {identity?.longTerm === true && <LongTermMark />}
               </span>
               {aiTitle !== null ? (
                 <span className="pv-ai-title" onMouseEnter={setTitleIfOverflowing}>{aiTitle}</span>
@@ -1051,7 +1053,8 @@ export function PrettyConversationRow(props: PrettyConversationRowProps) {
   );
 }
 
-/** The ∞ after a long-term agent's name: small, in the accent colour. */
+/** The ∞ after a long-term agent's top line: small, in the accent colour, and
+ *  outside the line's fade so a long name never hides it. */
 function LongTermMark() {
   return (
     <span className="pv-long-term-mark" data-testid="pv-long-term-mark" role="img" aria-label="Long-term agent" title="Long-term agent">

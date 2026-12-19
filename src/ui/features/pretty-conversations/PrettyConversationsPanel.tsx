@@ -3196,7 +3196,10 @@ export function PrettyConversationsPanel({
         return;
       }
       // A long-term agent inside locks the archive: stop before the confirm and name it.
-      const heldLongTerm = pre.contents.agents.filter((a) => a.longTerm === true);
+      // The machine's word, or the app's own (a machine not yet updated doesn't say).
+      const heldLongTerm = pre.contents.agents.filter(
+        (a) => a.longTerm === true || isLongTermAgent(projHostIdNum, a.name),
+      );
       if (heldLongTerm.length > 0) {
         console.info({
           operation: "archive_project_refused_long_term",

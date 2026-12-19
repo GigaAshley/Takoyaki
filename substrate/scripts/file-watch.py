@@ -869,7 +869,7 @@ def _roles_changed(identity_file_path, watched_roles):
 # and at startup. With no state yet (first run, or a new agent) it's recorded
 # silently: an agent born long-term gets its instructions from its load.
 
-LONG_TERM_RE = re.compile(r"^longTerm:\s*(true|True|TRUE)\s*(#.*)?$")
+LONG_TERM_RE = re.compile(r"^longTerm:[ \t]*(true|True|TRUE)[ \t]*(#.*)?$")
 LONG_TERM_INSTRUCTIONS = "~/fleet/skills/id/long-term.md"
 _LONG_TERM_STATE = "last-long-term"
 
@@ -880,9 +880,9 @@ def _read_long_term(identity_file_path):
     file can't be read, or has no whole frontmatter block (an identity file
     always has one, so that's a save caught half-way)."""
     try:
-        with open(identity_file_path, encoding="utf-8-sig") as f:
+        with open(identity_file_path, encoding="utf-8-sig", errors="replace") as f:
             text = f.read(65536)
-    except (OSError, UnicodeDecodeError):
+    except OSError:
         return None
     lines = text.split("\n")
     if lines[0].rstrip("\r") != "---":

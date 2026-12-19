@@ -26,6 +26,7 @@ describe("isLongTermFrontmatter", () => {
     ["no closing line", "---\nlongTerm: true\n"],
     ["not at the top", "\n---\nlongTerm: true\n---\n"],
     ["indented", "---\n  longTerm: true\n---\n"],
+    ["an unusual space (the sleep sweep reads only spaces and tabs)", "---\nlongTerm:\u00a0true\n---\n"],
     ["empty", ""],
   ])("not long-term: %s", (_what, text) => {
     expect(isLongTermFrontmatter(text)).toBe(false);

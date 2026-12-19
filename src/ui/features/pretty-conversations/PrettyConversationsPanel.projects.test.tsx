@@ -130,6 +130,7 @@ vi.mock("@/state/identities-store", () => ({
     refresh: async () => {},
   }),
   deriveDiskPinnedIds: () => [],
+  getIdentitiesSnapshot: () => [],
   buildIdentityHostsFromFleet: () => ({}),
   applyIdentityChange: () => {},
   refreshIdentities: (extra?: Record<string, number>) =>

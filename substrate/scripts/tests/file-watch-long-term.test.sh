@@ -284,6 +284,9 @@ spec.loader.exec_module(fw)
 ident = sys.argv[2]
 md = os.path.join(ident, "ledger.md")
 fw._queue_dir = os.path.join(ident, "pending-context")
+with open(md, "wb") as f:
+    f.write(b"---\nroles: rolex\nlongTerm: true\n---\ncaf\xe9 notes\n")
+assert fw._read_long_term(md) is True, "an odd byte in the body hides the setting"
 for partial in ("", "---\nroles: rolex\n", "---\nroles: rolex\nlongTerm: tr"):
     with open(md, "w") as f:
         f.write(partial)

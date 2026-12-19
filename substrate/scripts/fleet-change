@@ -327,7 +327,7 @@ def raw_task(path):
     """The `task:` line as written: free prose, so a `#` in it is kept (frontmatter() would
     cut it as a comment)."""
     try:
-        with open(path, encoding="utf-8-sig") as f:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
             lines = f.read(65536).splitlines()
     except OSError:
         return None
@@ -345,18 +345,24 @@ def raw_task(path):
     return None
 
 
-LONG_TERM_RE = re.compile(r"^longTerm:\s*(true|True|TRUE)\s*(#.*)?$")
+LONG_TERM_RE = re.compile(r"^longTerm:[ \t]*(true|True|TRUE)[ \t]*(#.*)?$")
 
 
 def is_long_term(path):
     """`longTerm: true` in an agent's frontmatter — read exactly as the load hook
     (id-load-context.py) and the watcher (file-watch.py) read it: the first line is `---` and
-    the block ends at the next `---` line, which must be there."""
+    the block ends at the next `---` line, which must be there. None when it can't be told
+    (unreadable, empty, or a frontmatter block that never closes — a save caught half-way):
+    archiving treats that as locked, so the lock never opens by accident. A file with no
+    frontmatter at all isn't long-term."""
     try:
-        with open(path, encoding="utf-8-sig") as f:
-            lines = f.read(65536).split("\n")
-    except (OSError, UnicodeDecodeError):
-        return False
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
+            text = f.read(65536)
+    except OSError:
+        return None
+    if not text.strip():
+        return None
+    lines = text.split("\n")
     if lines[0].rstrip("\r") != "---":
         return False
     found = False
@@ -366,12 +372,16 @@ def is_long_term(path):
             return found
         if LONG_TERM_RE.match(line):
             found = True
-    return False
+    return None
 
 
 def refuse_long_term_agents(agents, where, way_out):
     """A project or role archive is refused, before anything is claimed, while it holds a
     long-term agent: archiving is locked until the agent's Long-term setting is turned off."""
+    unknown = [a for a in agents if a.get("longTerm") is None]
+    if unknown:
+        raise Refused("unreadable", "%s's file couldn't be read just now, so whether it's long-term can't be "
+                      "told; try again in a moment; nothing was archived" % unknown[0]["displayName"])
     held = [a for a in agents if a.get("longTerm")]
     if not held:
         return
@@ -383,7 +393,7 @@ def refuse_long_term_agents(agents, where, way_out):
 def frontmatter(path, cap=65536):
     """Top-level `key: value` pairs of a markdown file's leading --- block."""
     try:
-        with open(path, encoding="utf-8-sig") as f:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
             text = f.read(cap)
     except OSError:
         return None
@@ -920,6 +930,14 @@ def do_project_archive(args, entry, save_plan):
                 raise Failed("changed_during_restart",
                              "the archive was cut off, and since then %s appeared in it; "
                              "nothing more was archived" % ", ".join(extras[:5]))
+            # An agent that turned Long-term on meanwhile is locked: it isn't taken.
+            locked = [n for n in plan["agents"]
+                      if os.path.isfile(os.path.join(IDENTITIES, n, n + ".md"))
+                      and is_long_term(os.path.join(IDENTITIES, n, n + ".md")) is not False]
+            if locked:
+                raise Failed("changed_during_restart",
+                             "the archive was cut off, and since then %s became long-term (or couldn't be "
+                             "read); nothing more was archived" % agent_label(locked[0]))
         asker = args.get("asker")
         if not (isinstance(asker, str) and USERNAME_RE.match(asker)):
             asker = None
@@ -1134,12 +1152,20 @@ def do_agent_archive(args, entry, save_plan):
         if os.path.isdir(os.path.join(IDENTITIES_ARCHIVE, name)):
             return {"name": name, "claimed": [], "alreadyArchived": True}
         raise Refused("not_found", "that agent couldn't be found")
-    if is_long_term(os.path.join(d, name + ".md")):
+    long_term = is_long_term(os.path.join(d, name + ".md"))
+    if long_term is None:
+        raise Refused("unreadable", "its file couldn't be read just now, so whether it's long-term can't be "
+                      "told; try again in a moment")
+    if long_term:
         # Archiving is locked while Long-term is on, whoever asks. An agent asking for itself
         # asks its user first; it never turns the setting off on its own to get past this.
         shown = (frontmatter(os.path.join(d, name + ".md")) or {}).get("displayName") or name
         reason = "%s is a long-term agent; turn Long-term off first" % shown
-        if args.get("by") in ("agent", "scheduled"):
+        # Asked by the agent itself (its own `--by agent:<name>`, or an agent/scheduled archive
+        # with no other agent named as the asker): it's told to ask its user.
+        asker = entry.get("by") if isinstance(entry.get("by"), dict) else {}
+        itself = asker.get("agent") == name or (args.get("by") in ("agent", "scheduled") and "agent" not in asker)
+        if itself:
             reason += (". You can't archive yourself while you're long-term: ask your user whether to turn "
                        "Long-term off, and only turn it off and archive after they say yes")
         raise Refused("long_term", reason)
@@ -1591,6 +1617,16 @@ def edit_frontmatter(text, changes, after=("displayName",)):
         block = [ln + eol for ln in new] if new is not None else []
         if span is not None:
             lines[span[0]:span[1]] = block
+            if key == "longTerm":
+                # Every reader counts any longTerm line: a doubled one goes too, or turning it
+                # off would leave it on.
+                rest = lines[span[0] + len(block):]
+                while True:
+                    sp = key_span(rest, key)
+                    if sp is None:
+                        break
+                    del rest[sp[0]:sp[1]]
+                lines[span[0] + len(block):] = rest
         elif block:
             at = len(lines)
             for a in after:

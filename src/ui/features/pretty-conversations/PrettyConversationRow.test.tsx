@@ -1939,15 +1939,18 @@ describe("PrettyConversationRow: long-term agents", () => {
     const mark = getAllByTestId("pv-long-term-mark")[0];
     expect(mark.textContent).toBe("∞");
     expect(mark.getAttribute("aria-label")).toBe("Long-term agent");
-    expect(container.querySelector(".pv-label")!.contains(mark)).toBe(true);
+    // After the top line, outside its fade, so a long name never hides it.
+    expect(container.querySelector(".pv-label")!.contains(mark)).toBe(false);
+    expect(mark.previousElementSibling?.classList.contains("pv-label")).toBe(true);
+    expect(container.querySelector(".pv-label-line--long-term")).not.toBeNull();
   });
 
   it("shows the ∞ mark after the task (task line)", () => {
     currentIdentity = { ...makeIdentity(210, "wren"), task: "Fix the sidebar", longTerm: true };
     const { container, getAllByTestId } = renderRow();
     expect(getAllByTestId("pv-long-term-mark")).toHaveLength(1);
-    const label = container.querySelector(".pv-label")!;
-    expect(label.textContent).toBe("Fix the sidebar∞");
+    expect(container.querySelector(".pv-label")!.textContent).toBe("Fix the sidebar");
+    expect(container.querySelector(".pv-label-line")!.textContent).toBe("Fix the sidebar∞");
   });
 
   it("no mark for an agent that isn't long-term (task or not)", () => {

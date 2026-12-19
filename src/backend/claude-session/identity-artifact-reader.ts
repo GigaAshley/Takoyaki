@@ -2861,7 +2861,7 @@ export function repairFrontmatterTaskLine(frontmatterRaw: string): string {
 }
 
 /** `longTerm: true` as one frontmatter line (a YAML boolean true, an optional comment). */
-const LONG_TERM_LINE_RE = /^longTerm:\s*(true|True|TRUE)\s*(#.*)?$/;
+const LONG_TERM_LINE_RE = /^longTerm:[ \t]*(true|True|TRUE)[ \t]*(#.*)?$/;
 
 /**
  * The identity's long-term setting — read exactly as the agent's own machine
