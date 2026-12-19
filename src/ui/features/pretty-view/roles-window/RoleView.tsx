@@ -27,9 +27,7 @@ import {
   KitButton,
   KitEmpty,
   KitLoading,
-  KitOption,
   KitSettingsGroup,
-  KitSwitch,
   KitSettingsRow,
   kitAlert,
   kitConfirm,
@@ -67,13 +65,12 @@ import { useHasGitRepos } from "../use-has-git-repos";
 import { InstanceWideSyncStatus } from "../InstanceWideStatus";
 import {
   cleanRoleDescription,
-  readRoleBorrowable,
   readRoleFrontmatterValue,
   ROLE_DESCRIPTION_MAX,
   ROLE_NAME_MAX,
   type RoleFrontmatterPatch,
 } from "./role-frontmatter";
-import { BORROWABLE_HINT, roleAvatarColor, roleHue, type EscapeHandler, type LeaveGuard } from "./RolesWindow";
+import { roleAvatarColor, roleHue, type EscapeHandler, type LeaveGuard } from "./RolesWindow";
 
 export type RoleTab = "role" | "skills" | "files" | "git";
 
@@ -201,7 +198,7 @@ export function RoleView({
     (patch: RoleFrontmatterPatch, cleared?: string[]): Promise<string> => {
       const run = async (): Promise<string> => {
         const set = Object.fromEntries(
-          Object.entries(patch).filter((e): e is [string, string | number | boolean] => e[1] !== undefined),
+          Object.entries(patch).filter((e): e is [string, string | number] => e[1] !== undefined),
         );
         const res = await editRoleFrontmatter(name, hostId, set, cleared ?? []);
         roleVersionRef.current = res.version;
@@ -323,29 +320,6 @@ export function RoleView({
     } catch (err) {
       setVoice(prev);
       void kitAlert({ title: "Couldn't save the voice", body: err instanceof Error ? err.message : undefined });
-    }
-  };
-
-  // ── Borrowable ───────────────────────────────────────────────────────────
-  // Read from the role file once it's loaded (the list's copy until then);
-  // saved as `borrowable: true`, and unmarking removes the key.
-  const fileBorrowable = fileReady ? readRoleBorrowable(roleFile.data) : null;
-  const [borrowableDraft, setBorrowableDraft] = useState<boolean | null>(null);
-  const borrowable = borrowableDraft ?? fileBorrowable ?? role.borrowable === true;
-  // Quick toggles queue their saves; only the last one clears the draft, so
-  // the switch doesn't flick back while a later save is still on its way.
-  const borrowableSeq = useRef(0);
-  const saveBorrowable = async (next: boolean): Promise<void> => {
-    const seq = ++borrowableSeq.current;
-    setBorrowableDraft(next);
-    try {
-      await saveFrontmatter(next ? { borrowable: true } : {}, next ? undefined : ["borrowable"]);
-      console.info({ operation: "role_borrowable_saved", hostId, roleName: name, borrowable: next });
-      onRoleChanged({ borrowable: next || undefined });
-    } catch (err) {
-      void kitAlert({ title: "Couldn't save the borrowable setting", body: err instanceof Error ? err.message : undefined });
-    } finally {
-      if (seq === borrowableSeq.current) setBorrowableDraft(null);
     }
   };
 
@@ -930,21 +904,6 @@ export function RoleView({
             />
           )}
         </div>
-        <KitOption
-          control={
-            <KitSwitch
-              checked={borrowable}
-              onCheckedChange={(v) => void saveBorrowable(v)}
-              disabled={lookLocked}
-              aria-label="Borrowable"
-              data-testid="role-view-borrowable"
-            />
-          }
-          label="Borrowable"
-          description={BORROWABLE_HINT}
-          disabled={lookLocked}
-          className="mt-1"
-        />
       </div>
     </div>
   );

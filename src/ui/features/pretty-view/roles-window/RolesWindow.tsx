@@ -45,10 +45,6 @@ export function roleAvatarColor(hue: number): string {
   return `hsl(${hue}, 42%, 34%)`;
 }
 
-/** What the borrowable switch means, under it on the new-role form and on a role. */
-export const BORROWABLE_HINT =
-  "Any agent on this host can borrow this role for a task on its own, without taking it on.";
-
 // Roles live where agents run: only hosts that can run agents.
 export function collectRoleHosts(tree: HostFolder | null): Host[] {
   return collectAgentHosts(tree);

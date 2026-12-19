@@ -1423,7 +1423,7 @@ export function updateRoleFileByName(
 }
 
 /**
- * The roles window's one-line edits (name, description, colour, voice, picture, Borrowable):
+ * The roles window's one-line edits (name, description, colour, voice, picture):
  * only those lines of the role file change, at the machine's front door, read at their turn.
  * Resolves with the file as it now is.
  *
@@ -1432,7 +1432,7 @@ export function updateRoleFileByName(
 export function editRoleFrontmatter(
   roleName: string,
   hostId: number,
-  set: Record<string, string | number | boolean>,
+  set: Record<string, string | number>,
   unset: string[] = [],
 ): Promise<{ markdown: string; version: string }> {
   return new Promise((resolve, reject) => {

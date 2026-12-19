@@ -30,16 +30,3 @@ export function readRoleDescriptionFromMarkdown(markdown: string): string {
   const value = (parsed as Record<string, unknown>).description;
   return typeof value === "string" ? normalizeRoleDescription(value) : "";
 }
-
-/**
- * Whether the role file marks the role borrowable (`borrowable: true` in its
- * frontmatter): any agent on the host may borrow it for a task without
- * taking it on. Only a YAML boolean true counts; anything else is false.
- */
-export function readRoleBorrowableFromMarkdown(markdown: string): boolean {
-  const m = FRONTMATTER_RE.exec(markdown);
-  if (!m) return false;
-  const parsed = parseDocument(m[1]).toJS() as unknown;
-  if (parsed === null || typeof parsed !== "object") return false;
-  return (parsed as Record<string, unknown>).borrowable === true;
-}

@@ -2238,8 +2238,8 @@ export async function handleRoleUpdateFile(
 // Test seam — Phase 90 Plan 90-03. Same pattern as __handleIdentityUpdateRoleFileForTests.
 export const __handleRoleUpdateFileForTests = handleRoleUpdateFile;
 
-// role:edit — the roles window's one-line edits (name, description, colour, voice, picture,
-// Borrowable). Only those lines of the role file change, read on the machine at the edit's
+// role:edit — the roles window's one-line edits (name, description, colour, voice,
+// picture). Only those lines of the role file change, read on the machine at the edit's
 // turn at its front door, so nothing else in the file — an agent's edit since the window
 // loaded it, say — is put back.
 //   role:edit {roleName, hostId, set: {key: value}, unset: [key]} -> role:edited {markdown, version} | {error, code}

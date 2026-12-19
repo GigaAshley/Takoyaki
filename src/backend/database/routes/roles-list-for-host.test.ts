@@ -538,7 +538,7 @@ describe("GET /roles?hostId=<n>", () => {
     expect("avatar" in body[0]).toBe(false);
   });
 
-  it("a role marked borrowable: true carries borrowable on its entry; others don't", async () => {
+  it("an old borrowable: true line in a role file is ignored", async () => {
     (execCommand as Mock).mockImplementation(async (_conn: unknown, cmd: string) => {
       if (cmd.includes("ls ")) return "media\nplain";
       return [
@@ -560,8 +560,8 @@ describe("GET /roles?hostId=<n>", () => {
     const res = await httpRequest(server, { method: "GET", path: "/roles?hostId=7" });
     expect(res.status).toBe(200);
     const body = res.body as Array<Record<string, unknown>>;
-    expect(body.find((r) => r.name === "media")).toMatchObject({ borrowable: true });
-    expect("borrowable" in (body.find((r) => r.name === "plain") ?? {})).toBe(false);
+    expect(body.find((r) => r.name === "media")).toEqual({ name: "media", description: "", displayName: "Media" });
+    expect(body.find((r) => r.name === "plain")).toEqual({ name: "plain", description: "", displayName: "Plain" });
   });
 
   it("Test D (P90-01): malformed YAML frontmatter → entry {name, description} only", async () => {

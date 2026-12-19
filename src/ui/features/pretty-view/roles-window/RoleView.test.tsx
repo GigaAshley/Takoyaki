@@ -775,44 +775,25 @@ describe("role view — ⋯ menu", () => {
   });
 });
 
-// ─── Borrowable ─────────────────────────────────────────────────────────────
+// ─── An old borrowable line ─────────────────────────────────────────────────
 
-describe("role view — borrowable", () => {
-  const borrowableSwitch = (): HTMLInputElement => screen.getByTestId("role-view-borrowable") as HTMLInputElement;
-
-  it("off by default; switching it on writes borrowable: true and the library shows the tag", async () => {
-    await openRole();
-    await waitFor(() => expect(borrowableSwitch().disabled).toBe(false));
-    expect(borrowableSwitch().checked).toBe(false);
-    fireEvent.click(borrowableSwitch());
-    await waitFor(() => expect(m.editRoleFrontmatter).toHaveBeenCalledTimes(1));
-    expect(lastEdit()).toEqual({ set: { borrowable: true }, unset: [] });
-    await waitFor(() => expect(borrowableSwitch().checked).toBe(true));
-    fireEvent.click(backButton());
-    expect(await screen.findByTestId("roles-window-row-box-maintainer-borrowable")).toBeTruthy();
-  });
-
-  it("a borrowable role shows it on; switching it off removes the key", async () => {
+describe("role view — an old borrowable line", () => {
+  it("shows nothing for it, and a one-line edit leaves the line as it is", async () => {
     m.getRoleFileByName.mockResolvedValue({
       markdown: "---\ndisplayName: Box Maintainer\nborrowable: true\n---\n\n# Box Maintainer\n",
     });
     await openRole();
-    await waitFor(() => expect(borrowableSwitch().checked).toBe(true));
-    fireEvent.click(borrowableSwitch());
+    await screen.findByTestId("role-view-role-file");
+    expect(screen.queryByText(/borrowable/i)).toBeNull();
+    fireEvent.click(screen.getByTestId("role-view-voice"));
+    const pop = await screen.findByTestId("role-view-voice-popover");
+    fireEvent.click(await within(pop).findByLabelText("Use Matthew"));
     await waitFor(() => expect(m.editRoleFrontmatter).toHaveBeenCalledTimes(1));
-    expect(lastEdit()).toEqual({ set: {}, unset: ["borrowable"] });
-    await waitFor(() => expect(borrowableSwitch().checked).toBe(false));
-  });
-
-  it("a failed save puts the switch back and says so", async () => {
-    const dialogs = autoAnswerKitDialogs();
-    m.editRoleFrontmatter.mockRejectedValue(new Error("disk full"));
-    await openRole();
-    await waitFor(() => expect(borrowableSwitch().disabled).toBe(false));
-    fireEvent.click(borrowableSwitch());
-    await waitFor(() => expect(dialogs.calls).toHaveLength(1));
-    expect(dialogs.calls[0].opts.title).toBe("Couldn't save the borrowable setting");
-    await waitFor(() => expect(borrowableSwitch().checked).toBe(false));
+    expect(lastEdit()).toEqual({ set: { voice: "Matthew" }, unset: [] });
+    expect(lastSavedFile()).toBe("---\ndisplayName: Box Maintainer\nborrowable: true\nvoice: Matthew\n---\n\n# Box Maintainer\n");
+    fireEvent.click(backButton());
+    expect(await screen.findByTestId("roles-window-row-box-maintainer")).toBeTruthy();
+    expect(screen.queryByText(/borrowable/i)).toBeNull();
   });
 });
 
@@ -826,7 +807,6 @@ describe("role view — a shared role for a non-admin is view-only", () => {
     expect(screen.queryByTestId("role-view-avatar-button")).toBeNull();
     expect((screen.getByTestId("role-view-color") as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByTestId("role-view-voice") as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByTestId("role-view-borrowable") as HTMLInputElement).disabled).toBe(true);
     expect(screen.getByTestId("role-view-readonly-note").textContent).toMatch(/only an admin can change it/i);
     const roleName = screen.getByTestId("role-view-name");
     expect(roleName.tagName).toBe("DIV");

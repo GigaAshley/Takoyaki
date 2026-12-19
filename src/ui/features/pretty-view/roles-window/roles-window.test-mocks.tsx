@@ -112,7 +112,7 @@ export function resetRolesWindowMocks(): void {
   // the role window read, then each edit on top of the last).
   machineRoleFile.text = null;
   m.editRoleFrontmatter.mockImplementation(
-    async (_name: string, _hostId: number, set: Record<string, string | number | boolean>, unset: string[] = []) => {
+    async (_name: string, _hostId: number, set: Record<string, string | number>, unset: string[] = []) => {
       const base = machineRoleFile.text ?? ((await m.getRoleFileByName()) as { markdown: string }).markdown;
       machineRoleFile.text = mergeRoleFrontmatter(base, set, new Set(unset));
       return { markdown: machineRoleFile.text, version: "v2" };

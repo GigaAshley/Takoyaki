@@ -1,6 +1,6 @@
 // ─── role:edit WS handler — the roles window's one-line edits ─
 //
-// Name, description, colour, voice, picture and Borrowable change only their own lines of
+// Name, description, colour, voice and picture change only their own lines of
 // the role file, at the machine's front door (read at their turn), never by writing back
 // the copy of the file the window loaded.
 
