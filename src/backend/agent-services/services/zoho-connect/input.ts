@@ -119,8 +119,9 @@ export const zohoConnectInput = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("download"),
     network,
-    /** A file's download address from an earlier answer (its downloadUrl or url). */
-    url: z.string().min(2).max(2000),
+    /** A file's download address from an earlier answer (its downloadUrl or url), or its fileId. */
+    url: z.string().min(2).max(2000).optional(),
+    file: id.optional(),
   }),
 
   // ── work ──

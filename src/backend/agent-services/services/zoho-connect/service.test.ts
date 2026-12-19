@@ -561,6 +561,15 @@ describe("zoho-connect: posting, files and downloads", () => {
     expect(t.z.calls.map((c) => c.url.pathname)).toEqual(["/pulse/api/allScopes"]);
   });
 
+  it("downloads a file by its id through Connect's own download page", async () => {
+    const t = setup({ level: "read", routes: { "GET /connect/downloadFile.do": () => ({ bytes: Buffer.from("hello"), headers: { "content-disposition": 'attachment; filename="cx.txt"' } }) } });
+    const r = okResult(await t.call({ action: "download", file: "327" }));
+    expect(r.files![0]).toEqual({ ext: "txt", bytes: Buffer.from("hello") });
+    const [c] = t.z.calls.filter((x) => x.url.pathname === "/connect/downloadFile.do");
+    expect(Object.fromEntries(c.url.searchParams)).toEqual({ fileId: "327", scopeID: "3000000000008" });
+    expect(failed(await t.call({ action: "download" })).code).toBe("invalid_request");
+  });
+
   it("reads Connect's refusal of a download as a refusal, not a file", async () => {
     const t = setup({ routes: { "GET /pulse/viewFile.do": () => ({ json: { result: "failure", reason: "Access denied" } }) } });
     expect(failed(await t.call({ action: "download", url: "/pulse/viewFile.do?id=1" })).code).toBe("no_access");

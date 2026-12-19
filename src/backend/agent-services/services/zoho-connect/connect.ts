@@ -478,17 +478,20 @@ async function read(m: ConnectCtx, net: string, input: ZohoConnectInput): Promis
     case "notification_count":
       return done(await get(m, "/notificationCounts", s));
     case "download":
-      return download(m, input);
+      return download(m, net, input);
     default:
       return no("invalid_request", "unknown action");
   }
 }
 
 /** A file from Connect: only ever from the person's own Connect host. */
-async function download(m: ConnectCtx, input: In<"download">): Promise<Outcome> {
+async function download(m: ConnectCtx, net: string, input: In<"download">): Promise<Outcome> {
+  if (!input.url === !input.file) return no("invalid_request", "give a file's url or its fileId, one of them");
+  // A file by its id: through the download page Connect's own site uses.
+  const address = input.url ?? `/connect/downloadFile.do?${new URLSearchParams({ fileId: input.file!, scopeID: net })}`;
   let where: URL;
   try {
-    where = new URL(input.url, m.api.host);
+    where = new URL(address, m.api.host);
   } catch {
     return no("invalid_request", "that isn't a file address from Connect");
   }
@@ -512,7 +515,7 @@ export function isFileAddress(pathname: string): boolean {
   }
   if (p.includes("..") || p.includes("//") || p.includes("\\")) return false;
   if (/^\/pulse\/api(\/|$)/.test(p) || /^\/(connect|community)\/api(\/|$)/.test(p)) return false;
-  return /^\/pulse\/(viewfile\.do|downloadfile\.do|download[a-z]*\.do|file\/download)/.test(p);
+  return /^\/(pulse|connect)\/(viewfile\.do|downloadfile\.do|download[a-z]*\.do|file\/download)/.test(p);
 }
 
 const STATUS = { open: 0, started: 1, in_progress: 2, for_review: 3 } as const;
