@@ -126,10 +126,19 @@ beforeEach(async () => {
   relay = http.createServer((req, res) => {
     relaySaw.push(req.headers);
     let body = "";
-    req.on("data", (d) => (body += d));
+    let bytes = 0;
+    req.on("data", (d: Buffer) => {
+      bytes += d.length;
+      if (bytes <= 1024) body += d;
+    });
     req.on("end", () => {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ path: req.url, method: req.method, body }));
+      const answer = () => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ path: req.url, method: req.method, body: bytes <= 1024 ? body : `${bytes} bytes` }));
+      };
+      // A long wait for new messages: the relay holds the request before answering.
+      if (req.url?.startsWith("/_matrix/client/v3/sync")) setTimeout(answer, 1_000);
+      else answer();
     });
   });
   await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
@@ -253,6 +262,30 @@ describe("doors", () => {
     await manager.soon();
     expect(manager.status().map((d) => d.machineId)).toEqual([String(e)]);
   });
+});
+
+describe("doors under load", () => {
+  it("one door carries 50 long waits for new messages and a 5 MB upload at once", async () => {
+    const e = entry();
+    (await connectOneShot(hostsNow()[0]._connDetails as Parameters<typeof connectOneShot>[0], 5_000)).end();
+    manager = makeManager();
+    await manager.soon();
+    const big = "x".repeat(5 * 1024 * 1024);
+    const t0 = Date.now();
+    const answers = await Promise.all([
+      ...Array.from({ length: 50 }, (_, i) =>
+        throughDoor(`GET /_matrix/client/v3/sync?since=${i}&timeout=30000 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`),
+      ),
+      throughDoor(
+        `POST /_matrix/media/v3/upload HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: ${big.length}\r\nConnection: close\r\n\r\n${big}`,
+      ),
+    ]);
+    // Held side by side, not one after another (each wait takes a second at the relay).
+    expect(Date.now() - t0).toBeLessThan(15_000);
+    for (let i = 0; i < 50; i++) expect(answers[i]).toContain(`since=${i}&timeout=30000`);
+    expect(answers[50]).toContain(`"body":"${big.length} bytes"`);
+    expect(relaySaw.every((h) => h["x-takoyaki-machine"] === String(e))).toBe(true);
+  }, 60_000);
 });
 
 describe("relayHeaders", () => {
