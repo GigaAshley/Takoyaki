@@ -44,7 +44,8 @@ user needs.
 - Wake on activity: § Following agents (log-watch) below. A sensor wakes you
   with new log entries for the agents you follow.
 - Staying quiet: when a wake has nothing worth the user's attention, reply
-  with exactly NO_REPLY and nothing else.
+  with exactly NO_REPLY and nothing else. This will cause your message to be
+  held and not be shown to the user.
 
 ## Other machines
 
@@ -52,11 +53,12 @@ Reaching other machines is the machine owner's own setup, not the app's. The
 owner lists them in `~/fleet/machines.conf`, one per line:
 
     # <machine-name> <ssh-target>
-    workstation  ubuntu@100.82.225.100
+    other-box  user@other-box.example
 
-The name is the other machine's own name (its `~/fleet/host/name`); the
-target defaults to `root@<name>`. Lines starting with `#` are comments, and a
-line naming this machine is skipped. The app never creates or changes this
+The name is what that machine is called in `fleet` output and in targets like
+`agent@machine`; the target defaults to `root@<name>`. Lines starting with `#`
+are comments, and a line whose name matches this machine's own
+(`~/fleet/host/name`) is skipped. The app never creates or changes this
 file. With no file, `fleet`, the activity log and log-watch cover this machine
 only — a complete setup, not a fault. Don't create or edit it unless the user
 asks you to.
@@ -125,7 +127,7 @@ can see in the app: the agent's own `users:` list and every one of its roles'
 lists include them, or have none. A project
 covers every project inside it, at any depth, and whoever is in them right
 now; agents moved in or out are reported as moves. Put `-` in front of any
-target to make it an exception (`-jarvis-2`, `-project:soulstars@thenasty`);
+target to make it an exception (`-some-agent`, `-project:games@other-box`);
 exceptions always win. Your own activity is always skipped.
 
     W=~/fleet/identities/<me>/wakeups/log-watch

@@ -65,10 +65,16 @@ test_no_machine_list_means_this_machine_only() {
 
 test_machine_list_is_read_and_self_skipped() {
   local h; h=$(mk_home)
-  printf '# my machines\nhere  ubuntu@10.0.0.1\nwork  ubuntu@10.0.0.2\nlab\n' > "$h/fleet/machines.conf"
+  printf '# my machines\nhere  ubuntu@10.0.0.1\nwork  ubuntu@10.0.0.2  # office\nlab\n\n  # indented comment\n' > "$h/fleet/machines.conf"
   local want="{'work': 'ubuntu@10.0.0.2', 'lab': 'root@lab'}"
   assert_eq "$want" "$(py "$h" "$FLEET" 'm.boxes()')" "fleet reads the list"
-  assert_eq "$want" "$(py "$h" "$LOGWATCH" 'm.boxes()')" "log-watch reads the list"
+  assert_eq "$want" "$(py "$h" "$LOGWATCH" 'm.boxes()')" "log-watch reads the list the same way"
+  rm -rf "$h"
+}
+
+test_ssh_target_never_read_as_an_option() {
+  local h; h=$(mk_home)
+  assert_eq "True" "$(py "$h" "$FLEET" 'm.ssh_cmd("-oProxyCommand=x")[-2:] == ["--", "-oProxyCommand=x"]')" "fleet puts -- before the target"
   rm -rf "$h"
 }
 
@@ -80,27 +86,35 @@ test_old_role_list_is_not_read() {
   rm -rf "$h"
 }
 
+# The zone log-watch would use for the agent "boss" on machine $1.
+zone_of() {
+  HOME="$1" python3 -I -c "
+import importlib.machinery, importlib.util, os, sys
+os.environ['SENSOR_TRIGGER_DIR'] = sys.argv[2]
+loader = importlib.machinery.SourceFileLoader('t', sys.argv[1])
+spec = importlib.util.spec_from_loader('t', loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+print(m.user_zone())" "$LOGWATCH" "$1/fleet/identities/boss/wakeups/log-watch"
+}
+
 test_zone_follows_the_agents_person() {
   local h; h=$(mk_home)
-  printf 'People on this machine\n\n- amy · relay ID @amy:x · time zone Europe/London\n- bob · relay ID @bob:x · time zone Asia/Tokyo\n' > "$h/fleet/host/people.md"
-  assert_eq "Asia/Tokyo" "$(HOME="$h" python3 -I -c "
-import importlib.machinery, importlib.util, os, sys
-os.environ['SENSOR_TRIGGER_DIR'] = sys.argv[2]
-loader = importlib.machinery.SourceFileLoader('t', sys.argv[1])
-spec = importlib.util.spec_from_loader('t', loader)
-m = importlib.util.module_from_spec(spec); loader.exec_module(m)
-print(m.user_zone())" "$LOGWATCH" "$h/fleet/identities/boss/wakeups/log-watch")" "the agent's own person"
-  # an agent with no users: list gets the first person's zone
-  printf -- '---\nroles: []\n---\n' > "$h/fleet/identities/boss/boss.md"
-  assert_eq "Europe/London" "$(HOME="$h" python3 -I -c "
-import importlib.machinery, importlib.util, os, sys
-os.environ['SENSOR_TRIGGER_DIR'] = sys.argv[2]
-loader = importlib.machinery.SourceFileLoader('t', sys.argv[1])
-spec = importlib.util.spec_from_loader('t', loader)
-m = importlib.util.module_from_spec(spec); loader.exec_module(m)
-print(m.user_zone())" "$LOGWATCH" "$h/fleet/identities/boss/wakeups/log-watch")" "first person"
-  rm -f "$h/fleet/host/people.md"
-  assert_eq "None" "$(py "$h" "$LOGWATCH" 'm.user_zone()')" "no people file = machine's zone"
+  local ppl="$h/fleet/host/people.md" id="$h/fleet/identities/boss/boss.md"
+  printf 'People on this machine\n\n- amy · relay ID @amy:x · time zone Europe/London\n- bob · relay ID @bob:x · time zone Asia/Tokyo\n' > "$ppl"
+  assert_eq "Asia/Tokyo" "$(zone_of "$h")" "the agent's own person"
+  # the app writes a person with a name set as "<name> (login <login>)"
+  printf 'People on this machine\n\n- Amy Pond (login amy) · relay ID @amy:x · time zone Europe/London\n- Bob Smith (login bob) · no relay ID · time zone Asia/Tokyo\n' > "$ppl"
+  assert_eq "Asia/Tokyo" "$(zone_of "$h")" "named person"
+  # the agent's person has no zone: the machine's own, never someone else's
+  printf 'People on this machine\n\n- amy · relay ID @amy:x · time zone Europe/London\n- bob · relay ID @bob:x · time zone not set\n' > "$ppl"
+  assert_eq "None" "$(zone_of "$h")" "person without a zone"
+  # an agent whose users: aren't in the file, or with no users: list, goes by the first person
+  printf -- '---\nusers: [carol]\n---\n' > "$id"
+  assert_eq "Europe/London" "$(zone_of "$h")" "users not in the file"
+  printf -- '---\nroles: []\n---\n' > "$id"
+  assert_eq "Europe/London" "$(zone_of "$h")" "no users list"
+  rm -f "$ppl"
+  assert_eq "None" "$(zone_of "$h")" "no people file = machine's zone"
   rm -rf "$h"
 }
 
@@ -118,6 +132,7 @@ test_tools_run_with_no_machine_list() {
 echo "manager.test.sh"
 run_test test_no_machine_list_means_this_machine_only
 run_test test_machine_list_is_read_and_self_skipped
+run_test test_ssh_target_never_read_as_an_option
 run_test test_old_role_list_is_not_read
 run_test test_zone_follows_the_agents_person
 run_test test_tools_run_with_no_machine_list

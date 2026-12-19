@@ -15,7 +15,7 @@ Targets: sensor/targets.txt beside this sensor's sensor.json, one or more per
 line: `name`, `name@box`, `project:<slug>`, `project:<slug>@box`, `user:<name>`,
 `user:<name>@box` (every agent that person can see: its own users: list and
 every role's include them, or have none), or `*` for every agent on every box.
-A target starting with `-` is an exception (`-jarvis-2`, `-project:games`);
+A target starting with `-` is an exception (`-some-agent`, `-project:games`);
 exceptions always win. A bare target matches on any box. Blank or missing
 file = every agent. The file is re-read on every scan. Your own entries are
 always skipped.
@@ -32,6 +32,7 @@ already waiting are on the waiting list; older activity isn't reported.
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -67,12 +68,13 @@ def self_box():
 def user_zone():
     """The time zone of the person this agent works for, from the machine's people
     file (~/fleet/host/people.md, kept by the app): the first person on the agent's
-    own users: list, else the first person listed. None = the machine's own zone."""
-    zones = {}
+    own users: list who is in the file. An agent with no users: list (or none of
+    them in the file) goes by the first person listed. None = the machine's own
+    zone, also when that person hasn't set one."""
+    people = []  # (login, zone or None), in file order
     try:
-        for line in (HOME / "fleet" / "host" / "people.md").read_text().splitlines():
-            if line.startswith("- ") and "time zone " in line:
-                zones.setdefault(line[2:].split(" ·")[0].strip(), line.rsplit("time zone ", 1)[1].strip())
+        for m in PERSON_RE.finditer((HOME / "fleet" / "host" / "people.md").read_text()):
+            people.append((m.group(1) or m.group(2), m.group(3)))
     except OSError:
         pass
     users, in_users = [], False
@@ -95,14 +97,17 @@ def user_zone():
                 users = [x.strip().strip("'\"") for x in v.strip("[]").split(",") if x.strip()]
             else:
                 in_users = not v
-    for z in [zones.get(u) for u in users] + list(zones.values()):
-        try:
-            return ZoneInfo(z) if z else None
-        except (KeyError, ValueError):
-            continue
-    return None
+    zones = dict(people)
+    person = next((u for u in users if u in zones), people[0][0] if people else None)
+    try:
+        return ZoneInfo(zones[person]) if person and zones.get(person) else None
+    except (KeyError, ValueError):
+        return None
 
 
+# A line of the people file: "- <login> · …" or "- <name> (login <login>) · …",
+# ending "· time zone <zone>" or "· time zone not set".
+PERSON_RE = re.compile(r"^- (?:.*? \(login (\S+)\)|(\S+)) · .*?· time zone (?:not set|(\S+))\s*$", re.M)
 ZONE = None
 
 
@@ -206,7 +211,7 @@ def probe(box, target, after):
     else:
         SSH_CTL.mkdir(parents=True, exist_ok=True, mode=0o700)
         cmd = ["ssh", "-o", "ConnectTimeout=5", "-o", "BatchMode=yes", "-o", "ControlMaster=auto",
-               "-o", f"ControlPath={SSH_CTL}/%C", "-o", "ControlPersist=10m", target, "python3", "-", str(after)]
+               "-o", f"ControlPath={SSH_CTL}/%C", "-o", "ControlPersist=10m", "--", target, "python3", "-", str(after)]
     try:
         r = subprocess.run(cmd, input=None if box == "local" else PROBE,
                            capture_output=True, text=True, timeout=90)

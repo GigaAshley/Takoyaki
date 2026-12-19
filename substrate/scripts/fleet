@@ -102,16 +102,13 @@ def boxes() -> dict[str, str]:
             self_name = (HOME / "fleet" / "host" / "name").read_text().strip()
         except OSError:
             self_name = ""
+        # Same rules as log-watch: anything after `#` is a comment, and the
+        # target is the one word after the name.
         for raw in BOXES_CONF.read_text().splitlines():
-            line = raw.strip()
-            if not line or line.startswith("#"):
+            parts = raw.split("#")[0].split()
+            if not parts or parts[0] == self_name:
                 continue
-            parts = line.split(None, 1)
-            name = parts[0]
-            if name == self_name:
-                continue
-            target = parts[1] if len(parts) > 1 else f"root@{name}"
-            out[name] = target
+            out[parts[0]] = parts[1] if len(parts) > 1 else f"root@{parts[0]}"
     _BOXES_CACHE = out
     return out
 
@@ -131,7 +128,7 @@ def ssh_cmd(target: str) -> list[str]:
             "-o", "ControlMaster=auto",
             "-o", f"ControlPath={SSH_CONTROL_DIR}/%C",
             "-o", "ControlPersist=10m",
-            target]
+            "--", target]
 
 
 # Negative cache for unreachable boxes: a box whose SSH connect failed is
