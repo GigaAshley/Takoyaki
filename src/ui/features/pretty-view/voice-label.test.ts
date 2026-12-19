@@ -23,6 +23,17 @@ describe("voice label", () => {
     expect(VOICE_LABEL).toContain("not in an ask block");
   });
 
+  it("asks the agent not to ask many questions per reply", () => {
+    expect(VOICE_LABEL).toContain("don't ask many questions per reply");
+  });
+
+  it("still strips the earlier ask-block label from earlier sends", () => {
+    const old =
+      "[sent by voice — your reply will be read aloud, and I may not be looking at the screen, so ask any questions in words, not in an ask block]";
+    expect(stripVoiceLabel(`hello\n\n${old}`)).toBe("hello");
+    expect(stripVoiceLabel(`hello\n\n${old} [they heard it]`)).toBe("hello");
+  });
+
   it("still strips the older, shorter label from earlier sends", () => {
     const old = "[sent by voice — your reply will be read aloud]";
     expect(stripVoiceLabel(`hello\n\n${old}`)).toBe("hello");
