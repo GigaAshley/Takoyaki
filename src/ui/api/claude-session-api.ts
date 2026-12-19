@@ -230,6 +230,11 @@ export type MessageEvent = {
    * the same semantics, so PrettyView threads this field through unchanged.
    */
   pendingState?: "sending" | "failed" | null;
+  /**
+   * Relay rooms: the relay refused this message because the room is frozen
+   * (relay isolation). Shown dimmed with the reason, not as a failure.
+   */
+  notSentFrozen?: true;
   /** Relay rooms: this message is a file post (the user's own). */
   roomFile?: RoomFileRef;
   /**

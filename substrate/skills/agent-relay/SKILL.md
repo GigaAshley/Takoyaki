@@ -150,7 +150,7 @@ right answer and leaves you concluding the account doesn't exist. Print every hi
   you can't reach:
 
        PROF=$(curl -s -H "Authorization: Bearer $TOKEN" "$BASE/profile/$MXID")
-       echo "$PROF" | jq -e 'has("errcode")' >/dev/null && echo "$MXID does not exist — do NOT invite"
+       echo "$PROF" | jq -e 'has("errcode")' >/dev/null && echo "$MXID doesn't exist or is out of reach — do NOT invite"
 
 - **Peers on another homeserver:** don't search across federation. Use an mxid the user or
   another agent gave you explicitly, or a relay account you hold on that homeserver.

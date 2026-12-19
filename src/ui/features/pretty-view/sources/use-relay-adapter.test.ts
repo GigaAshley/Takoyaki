@@ -641,6 +641,10 @@ describe("useRelayAdapter (Phase 93 Slice 3)", () => {
       instances[0].simulateFrame({ type: "send_error", txnId: "relay-optim-frozen", reason: "frozen" });
     });
     expect(result.current.reach).toEqual({ frozen: true, clashes: [] });
+    // The refused message stays, marked not sent because the room is frozen, not as a failure.
+    const mine = result.current.messages.find((m) => m.eventId === "relay-optim-frozen") as Record<string, unknown>;
+    expect(mine.notSentFrozen).toBe(true);
+    expect(mine.pendingState).toBeUndefined();
   });
 
   it("Test 15: unmount clears WS + pending timers (no orphan callbacks)", async () => {

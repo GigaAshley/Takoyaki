@@ -403,6 +403,23 @@ describe("PrettyView relay source (Phase 93 Slice 3 Task 3)", () => {
     expect(text).toContain("Its history is still here.");
   });
 
+  it("relay isolation: a message refused as frozen shows dimmed with the reason, not as a failure", () => {
+    adapterMock.mockReturnValue(
+      defaultAdapterState({
+        isReady: true,
+        messages: [{ type: "message", role: "user", content: "hello there", eventId: "m1", ts: 1, notSentFrozen: true }],
+        reach: { frozen: true, clashes: [] },
+      }),
+    );
+    const { getByTestId, container } = render(
+      <PrettyView source={{ kind: "relay", roomId: "!room:x", roomTitle: null }} hostId={0} tmuxSession="" isVisible={true} onSend={() => true} />,
+    );
+    const bubble = getByTestId("not-sent-frozen");
+    expect(bubble.textContent).toContain("hello there");
+    expect(bubble.textContent).toContain("Not sent: this room is frozen");
+    expect(container.querySelector('[data-pv-bubble-failed="true"]')).toBeNull();
+  });
+
   it("relay isolation: the compose box comes back when the room isn't frozen", () => {
     adapterMock.mockReturnValue(defaultAdapterState({ isReady: true, reach: { frozen: false, clashes: [] } }));
     const { container, queryByTestId } = render(

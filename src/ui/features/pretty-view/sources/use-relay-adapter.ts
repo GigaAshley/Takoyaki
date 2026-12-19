@@ -118,6 +118,8 @@ interface PendingSend {
   content: string;
   sentAt: number;
   state: "sending" | "failed";
+  /** Refused because the room is frozen (relay isolation). */
+  frozen?: boolean;
   timer: ReturnType<typeof setTimeout> | null;
   /** A file being sent (content is its name). */
   file?: { filename: string; size: number; mimetype: string };
@@ -342,7 +344,7 @@ export function useRelayAdapter(
         reason,
       });
       return prev.map((p) =>
-        p.mqid === mqid ? { ...p, state: "failed", timer: null } : p,
+        p.mqid === mqid ? { ...p, state: "failed", timer: null, ...(reason === "frozen" ? { frozen: true } : {}) } : p,
       );
     });
   }, []);
@@ -996,7 +998,11 @@ export function useRelayAdapter(
         // (state === "failed"); "sending" renders as a plain bubble.
         // The threaded prop is consumed at PrettyView's ChatMessage
         // render site.
-        pendingState: p.state === "failed" ? "failed" : "sending",
+        // A post refused because the room is frozen isn't a failure: it
+        // shows dimmed with the reason, beside the room's frozen line.
+        ...(p.frozen
+          ? { notSentFrozen: true as const }
+          : { pendingState: p.state === "failed" ? ("failed" as const) : ("sending" as const) }),
         ...(p.file ? { content: "", pendingFile: p.file } : {}),
       });
     }
