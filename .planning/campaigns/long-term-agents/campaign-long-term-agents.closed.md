@@ -1,7 +1,7 @@
 # Campaign: proper support for agents like tissues AND singleton named agents (some people do one and some do the other, and some people mix the two ideas)
 
 **Opened:** 2026-12-19
-**Status:** in_progress
+**Status:** closed
 **Workspace:** /home/ubuntu/fleet/identities/hyperion-box-maintainer-6/workspace/takoyaki/.planning/campaigns/long-term-agents/
 
 ## Concept
@@ -33,7 +33,7 @@ Agents can be **long-term**. A long-term agent is one named agent you keep comin
 - Found in the second piece's review and fixed there: a stray undecodable byte in an identity file made several of the machine's readers give up on the file (the setting, fleet-change's own reads, the sweep's whole appearance). Every reader now decodes leniently. Done.
 - Live check after the campaign's deploy: make a real agent long-term and confirm it gets the instructions at load and after a compaction, the change notice, and the leaving steps. Done 2026-12-19 on the live app with a test agent (switch, joining, ∞, tag, menus and machine refusing archive, reload after compaction, turning off from the tag, leaving, archive unlocked).
 - Found in the live check: the task-line reminder told a new long-term agent to fill in its task line. It now stays quiet for long-term agents (7490496, committed, not pushed). Done.
-- The switch's help text in New conversation says a long-term agent "builds up what it knows", which the user said isn't the use case (that's what roles are for). Rewording to match the what's-new note goes to the user. Open.
+- The switch's help text in New conversation says a long-term agent "builds up what it knows", which the user said isn't the use case (that's what roles are for). Reworded to match the what's-new note, approved by the user, committed 2026-12-19 (bae0bd5). Done.
 
 ## Lingerers (explicitly approved)
 
@@ -47,3 +47,7 @@ Agents can be **long-term**. A long-term agent is one named agent you keep comin
 
 - Mockup used to settle the look (console snippet, visual only): /home/ubuntu/fleet/identities/hyperion-box-maintainer-6/workspace/mockups/ongoing-agents-snippet.js
 - Real-world example of the mixed model done by hand: Jarvis on thenasty (one persistent pinned agent plus one-off conversations under the same role).
+
+## Close-out
+
+Closed 2026-12-19. Every shape closed, every other item done or noted-only, every open question answered, no lingerers. Deployed to the live app with everything on main; live check passed. The last two fixes from the live check (the task-line reminder and the switch's help text) are committed, not yet pushed.
