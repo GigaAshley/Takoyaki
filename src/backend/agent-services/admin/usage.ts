@@ -156,10 +156,18 @@ export interface MachineUsage {
   lastAt: string;
 }
 
+/** Outside sends held for the person's press, and what they decided: counted apart, never as failures. */
+const HELD_CODE = "awaiting_approval";
+const NOT_SENT_CODE = "not_sent";
+const SENT_CODE = "sent_after_approval";
+const isApprovalStep = (r: { ok: boolean; code: string | null }) => !r.ok && (r.code === HELD_CODE || r.code === NOT_SENT_CODE);
+
 export interface UsageSummary {
   sinceAt: string;
   requests: number;
   failed: number;
+  /** Sends held for the person's approval, and how many they sent or didn't. */
+  approvals: { held: number; sent: number; notSent: number };
   byMachine: MachineUsage[];
   recentErrors: Array<{ at: string; machineId: string; code: string | null; fault: boolean }>;
 }
@@ -174,20 +182,26 @@ export async function usageSummary(service: string, now: number = Date.now()): P
     .orderBy(desc(agentServiceUsage.id));
   const byMachine = new Map<string, MachineUsage>();
   let failed = 0;
+  const approvals = { held: 0, sent: 0, notSent: 0 };
   for (const r of rows) {
-    if (!r.ok) failed++;
+    if (r.code === HELD_CODE) approvals.held++;
+    else if (r.code === NOT_SENT_CODE) approvals.notSent++;
+    else if (r.ok && r.code === SENT_CODE) approvals.sent++;
+    const failure = !r.ok && !isApprovalStep(r);
+    if (failure) failed++;
     const m = byMachine.get(r.machineId) ?? { machineId: r.machineId, requests: 0, failed: 0, lastAt: r.at };
     m.requests++;
-    if (!r.ok) m.failed++;
+    if (failure) m.failed++;
     byMachine.set(r.machineId, m);
   }
   return {
     sinceAt,
     requests: rows.length,
     failed,
+    approvals,
     byMachine: [...byMachine.values()].sort((a, b) => b.requests - a.requests),
     recentErrors: rows
-      .filter((r) => !r.ok)
+      .filter((r) => !r.ok && !isApprovalStep(r))
       .slice(0, 10)
       .map((r) => ({ at: r.at, machineId: r.machineId, code: r.code, fault: r.fault })),
   };

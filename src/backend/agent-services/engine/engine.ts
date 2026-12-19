@@ -191,6 +191,8 @@ export interface AgentServiceEngine {
 }
 
 const DEFAULT_MAX_QUEUE_DEPTH = 1000;
+/** Usage code of a successful send the person approved (admin/usage.ts counts it). */
+export const SENT_AFTER_APPROVAL = "sent_after_approval";
 /** Attachments wait in memory; this bounds them on a small host. */
 /** Room for two of the largest files a service takes (250 MB) plus smaller ones. */
 export const MAX_HELD_ATTACHMENT_BYTES = 640 * 1024 * 1024;
@@ -273,10 +275,12 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
     service: string | null,
     result: ServiceResult | EngineFailure,
     connectionId: number | null = null,
+    approved = false,
   ): Promise<ServiceAnswer> {
     const rt = service ? runtimes.get(service) : undefined;
     if (rt && !rt.core && deps.recordUsage) {
-      const code = result.ok === true ? null : result.code;
+      // A send the person approved is counted apart from ordinary successes.
+      const code = result.ok === true ? (approved ? SENT_AFTER_APPROVAL : null) : result.code;
       await deps.recordUsage({
         service: rt.def.name,
         machineId: host.machineId,
@@ -350,7 +354,7 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
     // The named connection the handler opened, recorded with its outcome.
     let usedConnection: number | null = null;
     const answer = (result: ServiceResult | EngineFailure) =>
-      respond(host, id, def.name, result, usedConnection);
+      respond(host, id, def.name, result, usedConnection, approved !== null);
 
     if (now() > receivedAt + def.ttlMs) {
       return answer(

@@ -112,6 +112,8 @@ export interface ServiceDetail extends ServiceSummary {
     sinceAt: string;
     requests: number;
     failed: number;
+    /** Sends held for the person's approval, and what they decided (absent from older servers). */
+    approvals?: { held: number; sent: number; notSent: number };
     byMachine: Array<{ machineId: string; name: string; requests: number; failed: number; lastAt: string }>;
     recentErrors: Array<{ at: string; machineId: string; name: string; code: string | null; fault: boolean }>;
   };

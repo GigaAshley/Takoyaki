@@ -153,8 +153,13 @@ let base: string;
 let notified: string[];
 let canSee: boolean;
 
+const usage: Array<{ ok: boolean; code: string | null }> = [];
+
 function makeEngine(services: ServiceDefinition[] = [mail]) {
   return createAgentServiceEngine({
+    recordUsage: async (r) => {
+      usage.push({ ok: r.ok, code: r.code });
+    },
     services,
     isEnabled: async () => true,
     getKey: async () => null,
@@ -193,6 +198,7 @@ beforeEach(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "held-sends-"));
   process.env.DATA_DIR = dataDir;
   sent.length = 0;
+  usage.length = 0;
   inbox.length = 0;
   inboxGone = false;
   thread = [];
@@ -274,6 +280,11 @@ describe("with the switch on", () => {
     expect(press.body.state).toBe("sent");
     expect(press.body.summary).toMatch(/^You sent: Email to sam@inside.org, leak@evil.com/);
     expect(sent).toEqual([{ to: ["sam@inside.org"], bcc: ["leak@evil.com"], text: "the numbers", files: ["q3.pdf"] }]);
+    // Usage counts the hold, then the approved send apart from ordinary ones.
+    expect(usage).toEqual([
+      { ok: false, code: "awaiting_approval" },
+      { ok: true, code: "sent_after_approval" },
+    ]);
 
     // The agent hears the outcome in its own conversation, on Alice's host row.
     await vi.waitFor(() => expect(inbox).toHaveLength(1));

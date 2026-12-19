@@ -551,6 +551,14 @@ function AdminServiceView({
             value={`${m.requests}${m.failed ? ` · ${m.failed} failed` : ""}`}
           />
         ))}
+        {s.usage.approvals && s.usage.approvals.held > 0 && (
+          <KitSettingsRow
+            label="Waited for approval"
+            description="Sends to people outside the organisation that waited for the person to press Send"
+            value={`${s.usage.approvals.held} · ${s.usage.approvals.sent} sent · ${s.usage.approvals.notSent} not sent`}
+            data-testid="admin-service-approvals"
+          />
+        )}
         {s.usage.recentErrors.length > 0 && (
           <div className="flex flex-col gap-1 px-3.5 py-2.5 border-t border-[var(--k-hair)]" data-testid="admin-service-errors">
             <span className="text-[12.5px] font-[550] text-[var(--k-t2)]">Recent errors</span>

@@ -258,6 +258,19 @@ describe("usage records", () => {
     expect(columns.sort()).toEqual(["at", "code", "connection_id", "fault", "host_id", "id", "machine_id", "ok", "service"]);
   });
 
+  it("counts sends that waited for approval apart, never as failures or errors", async () => {
+    await rec(false, "awaiting_approval", false);
+    await rec(false, "awaiting_approval", false);
+    await rec(true, "sent_after_approval", false);
+    await rec(false, "not_sent", false);
+    await rec(false, "content_blocked", false);
+    const summary = await usageSummary("image-gen");
+    expect(summary).toMatchObject({ requests: 5, failed: 1, approvals: { held: 2, sent: 1, notSent: 1 } });
+    expect(summary.byMachine[0]).toMatchObject({ requests: 5, failed: 1 });
+    expect(summary.recentErrors.map((e) => e.code)).toEqual(["content_blocked"]);
+    expect((await serviceHealth("image-gen")).failing).toBe(false);
+  });
+
   it("clears records past the retention window", async () => {
     const now = Date.parse("2026-11-26T00:00:00Z");
     sqlite
