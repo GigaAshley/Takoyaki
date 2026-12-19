@@ -19,15 +19,22 @@ Agents can be **long-term**. A long-term agent is one named agent you keep comin
 
 ## Shapes
 
-- **[declared] shape-long-term-setting**: the per-agent setting, the shipped long-term instructions (joining, being, leaving), loading them when the setting is on (first load and after compaction), and telling a running agent when the setting changes. In progress.
+- **[declared] shape-long-term-setting**: the per-agent setting, the shipped long-term instructions (joining, being, leaving), loading them when the setting is on (first load and after compaction), and telling a running agent when the setting changes. Closed 2026-12-19 (shape-long-term-setting.closed.md, verdict closed-hit).
 - **[declared] shape-long-term-app**: what the user sees: the switch when starting a conversation, the tag in the agent window (turn on or off), the sidebar badge, and the archive lock on every archive path. In progress.
 
 ## Other work
 
 - Idle desktops and browsers: split off to a separate agent (spawned 2026-12-19, box-maintainer, project work-takoyaki). Ashley's direction: message the agent whose browser sits unused and let it handle it, rather than shutting the browser down on a timer. Noted only.
 - Manager role as a skill: split off to a separate agent (spawned 2026-12-19). Noted only.
-- Rules every agent reads (the app's agent guidance) say all agents are short-term ("identities are tissues"). They need a line about long-term agents. The exact wording goes to Ashley as its own question, never folded into a shape. Open.
-- What's-new note: if warranted, exact text goes to Ashley for a yes. Open.
+- Rules every agent reads (the app's agent guidance) said all agents are short-term. A line about long-term agents, plus how to turn the setting on or off only on request, was approved by Ashley and committed on 2026-12-19. Done.
+- The agent rules' description of the app (agent window, sidebar, archive) will need the long-term tag, badge and lock once the second piece builds them. Exact wording goes to Ashley as its own question. Open.
+- What's-new note: hold until the second piece makes the setting reachable in the app, then bring exact text to Ashley at campaign close. Open.
+- Notes for the second piece:
+  - The setting is the identity frontmatter line `longTerm: true`. The app's reader must read it exactly as the load hook and the watcher do.
+  - Changing the setting goes through the machine's agent edit (set `longTerm` true, or unset it).
+  - The New-conversation switch needs the birth request to carry the setting.
+  - The 180-day sleep sweep's guard should skip long-term agents. Open.
+- Live check after the campaign's deploy: make a real agent long-term and confirm it gets the instructions at load and after a compaction, the change notice, and the leaving steps. Open.
 
 ## Lingerers (explicitly approved)
 
