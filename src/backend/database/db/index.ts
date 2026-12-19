@@ -2400,6 +2400,26 @@ const migrateSchema = async () => {
     }
   }
 
+  // Host sharing is switched off (host-trust): shares count for nothing, and
+  // the copies of owners' logins made for them would otherwise sit here for
+  // good. Clear them out.
+  try {
+    const creds = sqlite.prepare("DELETE FROM shared_credentials").run().changes;
+    const shares = sqlite.prepare("DELETE FROM host_access").run().changes;
+    if (creds + shares > 0) {
+      databaseLogger.info("Cleared host shares (host sharing is switched off)", {
+        operation: "host_shares_cleared",
+        shares,
+        sharedCredentials: creds,
+      });
+    }
+  } catch (clearError) {
+    databaseLogger.warn("Failed to clear host shares", {
+      operation: "schema_migration",
+      error: clearError,
+    });
+  }
+
   try {
     sqlite.prepare("SELECT id FROM opkssh_tokens LIMIT 1").get();
   } catch {

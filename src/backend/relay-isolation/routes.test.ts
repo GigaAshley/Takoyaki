@@ -21,6 +21,9 @@ vi.mock("../utils/auth-manager.js", () => ({
     }),
   },
 }));
+vi.mock("../utils/recent-auth.js", () => ({
+  requireRecentAuth: (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(),
+}));
 vi.mock("../utils/logger.js", () => ({
   authLogger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));

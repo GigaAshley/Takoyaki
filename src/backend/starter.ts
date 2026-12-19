@@ -1701,8 +1701,11 @@ if (process.env.VITEST !== "true") {
         machinePeopleFile: machinePeopleFileFor,
         // Agent services install only where they're switched on.
         catalogFor: async (host) =>
-          // Grants go by the machine as admin/machines.ts names it (host-trust/ids.ts).
-          catalogForMachine(await enabledServices(host.keyMachineId ?? host.machineId ?? host.id)),
+          // Grants go by the machine as admin/machines.ts names it (host-trust/ids.ts);
+          // a box nothing has confirmed yet gets none.
+          catalogForMachine(
+            host.recordsId === null ? new Set<string>() : await enabledServices(host.recordsId ?? host.machineId ?? host.id),
+          ),
       });
 
       // Populate the singleton so the host-create route (75-06) can reach it.

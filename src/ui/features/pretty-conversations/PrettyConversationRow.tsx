@@ -206,7 +206,7 @@ function setRowTooltip(
   };
 }
 
-/** Said when Takoyaki refuses a machine whose SSH key changed (host-trust). */
+/** Said when the app refuses a machine whose SSH key changed (host-trust). */
 export const KEY_CHANGED_LINE = "This machine's key changed. An admin needs to accept the new one.";
 
 /** What a row says when its host can't be reached: the host by name only

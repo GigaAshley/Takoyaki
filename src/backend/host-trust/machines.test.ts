@@ -8,9 +8,8 @@ import {
   fingerprintOf,
   keepRememberedKey,
   listMachines,
-  machineOfEntries,
+  claimedMachineIds,
   machineOfEntry,
-  unconfirmedMachineIds,
 } from "./machines.js";
 
 let sqlite: Database.Database;
@@ -53,7 +52,7 @@ describe("tying entries to machines by key", () => {
   it("an entry that never connected belongs to no machine", () => {
     const e = entry("ana", "10.0.0.1");
     expect(machineOfEntry(sqlite, e)).toBeNull();
-    expect(machineOfEntries(sqlite).size).toBe(0);
+    expect(listMachines(sqlite)).toEqual([]);
   });
 
   it("the first key seen makes the machine, keeping the old address-group id", () => {
@@ -102,11 +101,19 @@ describe("a changed key", () => {
     const b = entry("bob", "10.0.0.1");
     checkEntryKey(sqlite, a, K1);
     checkEntryKey(sqlite, b, K1);
-    expect(checkEntryKey(sqlite, a, K2, "2026-12-19T10:00:00Z")).toEqual({ verdict: "changed", machineId: a });
+    expect(checkEntryKey(sqlite, a, K2, "2026-12-19T10:00:00Z")).toEqual({ verdict: "changed", machineId: a, recorded: true });
+    // Seen again: still refused, nothing new to record.
+    expect(checkEntryKey(sqlite, a, K2)).toEqual({ verdict: "changed", machineId: a, recorded: false });
     expect(checkEntryKey(sqlite, b, K1).verdict).toBe("ok");
     const [m] = listMachines(sqlite);
-    expect(m.pending).toEqual({ keyType: "ssh-ed25519", fingerprint: fingerprintOf("bb22"), since: "2026-12-19T10:00:00Z", entryIds: [a] });
-    expect(unconfirmedMachineIds(sqlite)).toEqual(new Set([String(a)]));
+    expect(m.pending).toEqual({
+      keyType: "ssh-ed25519",
+      keyHex: "bb22",
+      fingerprint: fingerprintOf("bb22"),
+      since: "2026-12-19T10:00:00Z",
+      entryIds: [a],
+      mergesWith: null,
+    });
     // The entry stays on its machine meanwhile.
     expect(machineOfEntry(sqlite, a)).toBe(String(a));
   });
@@ -116,7 +123,7 @@ describe("a changed key", () => {
     checkEntryKey(sqlite, a, K1);
     checkEntryKey(sqlite, a, K2);
     const late = entry("carl", "10.0.0.1");
-    expect(checkEntryKey(sqlite, late, K2)).toEqual({ verdict: "unconfirmed", machineId: a });
+    expect(checkEntryKey(sqlite, late, K2)).toEqual({ verdict: "unconfirmed", machineId: a, recorded: true });
     expect(machineOfEntry(sqlite, late)).toBeNull();
   });
 
@@ -126,10 +133,10 @@ describe("a changed key", () => {
     checkEntryKey(sqlite, a, K2);
     const late = entry("carl", "10.0.0.1");
     checkEntryKey(sqlite, late, K2);
-    expect(acceptPendingKey(sqlite, a)).toEqual({ accepted: true, machineId: a });
+    expect(acceptPendingKey(sqlite, a, "BB22")).toEqual({ accepted: true, machineId: a });
     expect(checkEntryKey(sqlite, a, K2).verdict).toBe("ok");
     expect(machineOfEntry(sqlite, late)).toBe(String(a));
-    expect(unconfirmedMachineIds(sqlite).size).toBe(0);
+    expect(listMachines(sqlite)[0].pending).toBeNull();
     // The old key is now the changed one.
     expect(checkEntryKey(sqlite, a, K1).verdict).toBe("changed");
   });
@@ -140,19 +147,99 @@ describe("a changed key", () => {
     checkEntryKey(sqlite, a, K1);
     checkEntryKey(sqlite, b, K2);
     checkEntryKey(sqlite, a, K2);
-    expect(acceptPendingKey(sqlite, a)).toEqual({ accepted: true, machineId: b, mergedFrom: a });
+    expect(listMachines(sqlite).find((m) => m.machineId === String(a))?.pending?.mergesWith).toBe(String(b));
+    expect(acceptPendingKey(sqlite, a, "bb22")).toEqual({ accepted: true, machineId: b, mergedFrom: a });
     expect(machineOfEntry(sqlite, a)).toBe(String(b));
     expect(listMachines(sqlite).map((m) => m.machineId)).toEqual([String(b)]);
+    // The merged machine's id is never handed out again.
+    expect(claimedMachineIds(sqlite)).toEqual(new Set([a, b]));
+  });
+
+  it("merging moves the merged machine's records to the survivor", () => {
+    sqlite.exec(`
+      CREATE TABLE relay_agent_machines (mxid TEXT PRIMARY KEY, machine_id TEXT NOT NULL);
+      CREATE TABLE agent_service_grants (service TEXT NOT NULL, machine_id TEXT NOT NULL, PRIMARY KEY (service, machine_id));
+      CREATE TABLE agent_service_machine_credentials (machine_id TEXT PRIMARY KEY, token TEXT);
+      CREATE TABLE relay_openings (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, a TEXT, b TEXT);
+    `);
+    const a = entry("ana", "10.0.0.1");
+    const b = entry("bob", "10.0.0.2");
+    checkEntryKey(sqlite, a, K1);
+    checkEntryKey(sqlite, b, K2);
+    sqlite.exec(`
+      INSERT INTO relay_agent_machines VALUES ('@x:s', '${a}'), ('@y:s', '${b}');
+      INSERT INTO agent_service_grants VALUES ('phone', '${a}'), ('phone', '${b}'), ('image', '${a}');
+      INSERT INTO agent_service_machine_credentials VALUES ('${a}', 'old'), ('${b}', 'kept');
+      INSERT INTO relay_openings (kind, a, b) VALUES ('machine-machine', '${a}', '99'), ('agent-machine', '@z:s', '${a}');
+    `);
+    checkEntryKey(sqlite, a, K2);
+    acceptPendingKey(sqlite, a, "bb22");
+    const all = (q: string) => sqlite.prepare(q).all();
+    expect(all("SELECT mxid, machine_id FROM relay_agent_machines ORDER BY mxid")).toEqual([
+      { mxid: "@x:s", machine_id: String(b) },
+      { mxid: "@y:s", machine_id: String(b) },
+    ]);
+    expect(all("SELECT service, machine_id FROM agent_service_grants ORDER BY service")).toEqual([
+      { service: "image", machine_id: String(b) },
+      { service: "phone", machine_id: String(b) },
+    ]);
+    expect(all("SELECT * FROM agent_service_machine_credentials")).toEqual([{ machine_id: String(b), token: "kept" }]);
+    expect(all("SELECT a, b FROM relay_openings ORDER BY id")).toEqual([
+      { a: String(b), b: "99" },
+      { a: "@z:s", b: String(b) },
+    ]);
+  });
+
+  it("only the key the admin was shown is accepted", () => {
+    const a = entry("ana", "10.0.0.1");
+    checkEntryKey(sqlite, a, K1);
+    checkEntryKey(sqlite, a, K2);
+    expect(acceptPendingKey(sqlite, a, "cc33")).toEqual({ accepted: false, reason: "key-differs" });
+    expect(checkEntryKey(sqlite, a, K2).verdict).toBe("changed");
+  });
+
+  it("a different key while one waits doesn't replace it", () => {
+    const a = entry("ana", "10.0.0.1");
+    checkEntryKey(sqlite, a, K1);
+    checkEntryKey(sqlite, a, K2);
+    expect(checkEntryKey(sqlite, a, K3)).toEqual({ verdict: "changed", machineId: a, recorded: false });
+    expect(listMachines(sqlite)[0].pending?.keyHex).toBe("bb22");
   });
 
   it("keeping the remembered key forgets the pending one, which stays refused", () => {
     const a = entry("ana", "10.0.0.1");
     checkEntryKey(sqlite, a, K1);
     checkEntryKey(sqlite, a, K3);
-    expect(keepRememberedKey(sqlite, a)).toBe(true);
+    expect(keepRememberedKey(sqlite, a, "bb22")).toBe(false);
+    expect(keepRememberedKey(sqlite, a, "cc33")).toBe(true);
     expect(listMachines(sqlite)[0].pending).toBeNull();
-    expect(checkEntryKey(sqlite, a, K3).verdict).toBe("changed");
-    expect(acceptPendingKey(sqlite, 12345)).toEqual({ accepted: false });
+    // Turned away for good: refused again, but it doesn't come back to wait.
+    expect(checkEntryKey(sqlite, a, K3)).toEqual({ verdict: "changed", machineId: a, recorded: false });
+    expect(listMachines(sqlite)[0].pending).toBeNull();
+    expect(acceptPendingKey(sqlite, 12345, "cc33")).toEqual({ accepted: false, reason: "nothing-waiting" });
+  });
+});
+
+describe("where the connection actually went", () => {
+  it("a connection to another address says nothing about the entry's machine", () => {
+    const e = entry("ana", "10.0.0.1");
+    expect(checkEntryKey(sqlite, e, K1, undefined, { ip: "203.0.113.9", port: 22, direct: true })).toEqual({ verdict: "unbound" });
+    expect(machineOfEntry(sqlite, e)).toBeNull();
+    checkEntryKey(sqlite, e, K1, undefined, { ip: " 10.0.0.1 ", port: 22, direct: true });
+    expect(machineOfEntry(sqlite, e)).toBe(String(e));
+    // Nor does it put a key waiting on the entry's machine.
+    expect(checkEntryKey(sqlite, e, K2, undefined, { ip: "10.0.0.1", port: 2222, direct: true })).toEqual({ verdict: "unbound" });
+    expect(listMachines(sqlite)[0].pending).toBeNull();
+  });
+
+  it("going straight to an entry reached through a jump host or proxy counts for nothing", () => {
+    sqlite.exec("ALTER TABLE ssh_data ADD COLUMN jump_hosts TEXT; ALTER TABLE ssh_data ADD COLUMN use_socks5 INTEGER");
+    const viaJump = entry("ana", "192.168.1.10");
+    sqlite.prepare("UPDATE ssh_data SET jump_hosts = ? WHERE id = ?").run('[{"hostId":7}]', viaJump);
+    expect(checkEntryKey(sqlite, viaJump, K1, undefined, { ip: "192.168.1.10", port: 22, direct: true })).toEqual({
+      verdict: "unbound",
+    });
+    expect(checkEntryKey(sqlite, viaJump, K1, undefined, { ip: "192.168.1.10", port: 22, direct: false }).verdict).toBe("ok");
   });
 });
 
@@ -166,6 +253,19 @@ describe("pointing an entry at a new address", () => {
     checkEntryKey(sqlite, a, K1);
     sqlite.prepare("UPDATE ssh_data SET ip = ? WHERE id = ?").run(" 10.0.0.9 ".toUpperCase(), a);
     expect(machineOfEntry(sqlite, a)).toBe(String(a));
+  });
+
+  it("a new jump host or proxy unties it too", () => {
+    freshDb();
+    sqlite.exec("ALTER TABLE ssh_data ADD COLUMN jump_hosts TEXT; ALTER TABLE ssh_data ADD COLUMN use_socks5 INTEGER");
+    applyHostTrustSchema(sqlite);
+    const a = entry("ana", "10.0.0.1");
+    checkEntryKey(sqlite, a, K1);
+    sqlite.prepare("UPDATE ssh_data SET jump_hosts = ? WHERE id = ?").run('[{"hostId":3}]', a);
+    expect(machineOfEntry(sqlite, a)).toBeNull();
+    checkEntryKey(sqlite, a, K1);
+    sqlite.prepare("UPDATE ssh_data SET use_socks5 = 1 WHERE id = ?").run(a);
+    expect(machineOfEntry(sqlite, a)).toBeNull();
   });
 });
 

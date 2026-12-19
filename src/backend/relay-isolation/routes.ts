@@ -13,11 +13,14 @@
  *   POST   /relay-isolation/openings       — add {kind, a, b} / {kind:"agent-machine", agent, machine} / {kind:"all"}
  *   DELETE /relay-isolation/openings/:id   — remove
  *
+ * Every change needs a recent "confirm it's you".
+ *
  * Mount point: app.use("/relay-isolation", relayIsolationRoutes)
  */
 import express from "express";
 import type { Request, Response } from "express";
 import { AuthManager } from "../utils/auth-manager.js";
+import { requireRecentAuth } from "../utils/recent-auth.js";
 import { authLogger } from "../utils/logger.js";
 import type { AuthenticatedRequest } from "../../types/index.js";
 import { adminDeps, noteOpeningsChanged, runInitialPlacement } from "./index.js";
@@ -32,7 +35,7 @@ import {
 const router = express.Router();
 const requireAdmin = AuthManager.getInstance().createAdminMiddleware();
 
-router.post("/place-existing-agents", requireAdmin, async (req: Request, res: Response): Promise<void> => {
+router.post("/place-existing-agents", requireAdmin, requireRecentAuth, async (req: Request, res: Response): Promise<void> => {
   const adminId = (req as AuthenticatedRequest).userId;
   try {
     const report = await runInitialPlacement();
@@ -53,7 +56,7 @@ router.post("/place-existing-agents", requireAdmin, async (req: Request, res: Re
   }
 });
 
-router.post("/place-flagged-agent", requireAdmin, async (req: Request, res: Response): Promise<void> => {
+router.post("/place-flagged-agent", requireAdmin, requireRecentAuth, async (req: Request, res: Response): Promise<void> => {
   const adminId = (req as AuthenticatedRequest).userId;
   const { mxid, machineId } = (req.body ?? {}) as { mxid?: unknown; machineId?: unknown };
   if (typeof mxid !== "string" || typeof machineId !== "string") {
@@ -93,7 +96,7 @@ router.get("/overview", requireAdmin, async (_req: Request, res: Response): Prom
   }
 });
 
-router.post("/openings", requireAdmin, async (req: Request, res: Response): Promise<void> => {
+router.post("/openings", requireAdmin, requireRecentAuth, async (req: Request, res: Response): Promise<void> => {
   const adminId = (req as AuthenticatedRequest).userId;
   const parsed = parseOpeningRequest(req.body);
   if ("error" in parsed) {
@@ -123,7 +126,7 @@ router.post("/openings", requireAdmin, async (req: Request, res: Response): Prom
   }
 });
 
-router.delete("/openings/:id", requireAdmin, async (req: Request, res: Response): Promise<void> => {
+router.delete("/openings/:id", requireAdmin, requireRecentAuth, async (req: Request, res: Response): Promise<void> => {
   const adminId = (req as AuthenticatedRequest).userId;
   const id = Number(req.params.id);
   if (!Number.isSafeInteger(id) || id <= 0) {

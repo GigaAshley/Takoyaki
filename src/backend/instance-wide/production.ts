@@ -2,6 +2,7 @@
  * instance-wide/production.ts — the production wiring for the engine: machine
  * enumeration from the DB, the local-host channel, and the process singleton.
  */
+import { loadClaimedMachineIds, recordsMachineId } from "../host-trust/ids.js";
 import { spawn } from "child_process";
 import os from "os";
 import { eq } from "drizzle-orm";
@@ -51,9 +52,12 @@ export async function listMachines(getDb: GetDb): Promise<ProductionMachine[]> {
     .from(hosts)
     .leftJoin(users, eq(hosts.userId, users.id));
 
+  const claimed = await loadClaimedMachineIds(getDb() as never);
   const byMachine = new Map<string, SubstrateHostRecord[]>();
   for (const rec of substrate) {
-    const mid = rec.keyMachineId ?? rec.machineId ?? rec.id;
+    // A box nothing has confirmed yet isn't synced (host-trust/ids.ts).
+    if (rec.recordsId === null) continue;
+    const mid = rec.recordsId ?? rec.keyMachineId ?? rec.machineId ?? rec.id;
     const list = byMachine.get(mid) ?? [];
     list.push(rec);
     byMachine.set(mid, list);
@@ -63,7 +67,7 @@ export async function listMachines(getDb: GetDb): Promise<ProductionMachine[]> {
   for (const [machineId, recs] of byMachine) {
     recs.sort((a, b) => Number(a.id) - Number(b.id));
     const record = recs.find((r) => r.id === machineId) ?? recs[0];
-    const machineRows = rows.filter((r) => String(r.keyMachineId ?? r.machineId ?? r.id) === machineId);
+    const machineRows = rows.filter((r) => recordsMachineId(r, claimed) === machineId);
     const syncedRow = machineRows.find((r) => String(r.id) === record.id);
     const hostRowIds = machineRows.map((r) => String(r.id));
     out.push({

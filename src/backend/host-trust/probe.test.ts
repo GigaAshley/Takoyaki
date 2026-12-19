@@ -13,11 +13,12 @@ vi.mock("../utils/database-save-trigger.js", () => ({
 import Database from "better-sqlite3";
 import ssh2 from "ssh2";
 import type { AddressInfo } from "node:net";
+import { testHostKey } from "./test-host-key.js";
 import { applyMachineIdSchema } from "../database/db/machine-id-migration.js";
 import { applyHostTrustSchema, machineOfEntry } from "./machines.js";
 import { probeEntryNow, startKeyProbe, untiedEntries } from "./probe.js";
 
-const { Server, utils } = ssh2;
+const { Server } = ssh2;
 
 let sqlite: Database.Database;
 let server: InstanceType<typeof Server>;
@@ -33,7 +34,7 @@ beforeEach(async () => {
   applyMachineIdSchema(sqlite);
   applyHostTrustSchema(sqlite);
   authAttempts = 0;
-  server = new Server({ hostKeys: [utils.generateKeyPairSync("ed25519").private] }, (client) => {
+  server = new Server({ hostKeys: [testHostKey()] }, (client) => {
     client.on("authentication", (ctx) => {
       authAttempts++;
       ctx.reject();

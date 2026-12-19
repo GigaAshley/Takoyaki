@@ -43,6 +43,12 @@ const PROTECTED: Array<[file: string, method: string, path: string]> = [
   ["agent-services/accounts/routes.ts", "put", "/admin/services/:service/people/:userId/level"],
   ["agent-services/outside-sends/routes.ts", "post", "/:id/send"],
   ["agent-services/outside-sends/routes.ts", "put", "/admin/outside-sends"],
+  ["relay-isolation/routes.ts", "post", "/openings"],
+  ["relay-isolation/routes.ts", "delete", "/openings/:id"],
+  ["relay-isolation/routes.ts", "post", "/place-existing-agents"],
+  ["relay-isolation/routes.ts", "post", "/place-flagged-agent"],
+  ["host-trust/routes.ts", "post", "/machines/:id/accept"],
+  ["host-trust/routes.ts", "post", "/machines/:id/keep"],
 ];
 
 function middlewareOf(src: string, method: string, path: string): string {

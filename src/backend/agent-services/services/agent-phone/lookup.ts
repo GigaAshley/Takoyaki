@@ -47,6 +47,8 @@ export async function userHasRegisteredHost(
     .limit(1);
   const origin = rows[0];
   if (!origin) return false;
+  // An entry the app hasn't connected through yet belongs to no machine (host-trust/).
+  if (origin.keyMachineId === null) return false;
   if (origin.userId === userId) return true;
   const sameMachine = await db
     .select({ id: hosts.id })

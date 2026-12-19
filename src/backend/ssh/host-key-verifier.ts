@@ -1,5 +1,8 @@
 import type { WebSocket } from "ws";
-import { getSqlite } from "../database/db/index.js";
+import { eq } from "drizzle-orm";
+import { db, getSqlite } from "../database/db/index.js";
+import { sessions } from "../database/db/schema.js";
+import { isRecentlyConfirmed } from "../utils/recent-auth.js";
 import { acceptPendingKey, fingerprintOf, listMachines } from "../host-trust/machines.js";
 import { HostKeyRefusedError, judgeKey, keyFromBuffer } from "../host-trust/verify.js";
 import { callerIsAdmin } from "../instance-wide/admin.js";
@@ -27,8 +30,21 @@ interface VerificationResponse {
  * docker, stats, and the jump hosts on their way). The rule is host-trust's:
  * the key the machine is known by goes through, anything else waits for an
  * admin. An admin with a terminal open is asked there and can accept the new
- * key on the spot; everyone else is refused with the reason.
+ * key on the spot, if their sign-in has confirmed it's them in the last few
+ * minutes (as the admin panel requires); everyone else is refused with the
+ * reason.
  */
+/** The session confirmed it's the person within the recent-auth window. */
+async function sessionRecentlyConfirmed(sessionId: string | null, userId: string): Promise<boolean> {
+  if (!sessionId) return false;
+  try {
+    const [session] = await db.select().from(sessions).where(eq(sessions.id, sessionId)).limit(1);
+    return !!session && session.userId === userId && isRecentlyConfirmed(session.confirmedAt);
+  } catch {
+    return false;
+  }
+}
+
 export class SSHHostKeyVerifier {
   static async createHostVerifier(
     hostId: number | null,
@@ -37,6 +53,7 @@ export class SSHHostKeyVerifier {
     ws: WebSocket | null,
     userId: string,
     isJumpHost: boolean = false,
+    sessionId: string | null = null,
   ): Promise<(hostkey: Buffer, verify: (valid: boolean) => void) => void> {
     const purpose = isJumpHost ? "jump-host" : "session";
     return (hostkey: Buffer, verify: (valid: boolean) => void): void => {
@@ -52,14 +69,18 @@ export class SSHHostKeyVerifier {
       }
       (async () => {
         try {
-          if (!(await callerIsAdmin(userId))) {
+          if (!(await callerIsAdmin(userId)) || !(await sessionRecentlyConfirmed(sessionId, userId))) {
             verify(false);
             return;
           }
           const accepted = await this.askAdmin(ws, refused, ip, port, hostkey);
           if (accepted) {
-            const result = acceptPendingKey(getSqlite(), refused.machineId);
+            // Only the key this admin was shown is accepted.
+            const result = acceptPendingKey(getSqlite(), refused.machineId, keyFromBuffer(hostkey).keyHex);
             DatabaseSaveTrigger.forceSave("host-trust-key-accepted").catch(() => undefined);
+            if (result.accepted) {
+              void import("../relay-isolation/index.js").then((m) => m.requestReachHandoff()).catch(() => undefined);
+            }
             sshLogger.warn("host trust: admin accepted a machine's new key from a terminal", {
               operation: "host_trust_key_accepted",
               hostId,

@@ -4,7 +4,7 @@
  * one SSH key are one machine; see host-trust/ids.ts).
  */
 
-import { recordsMachineId } from "../../host-trust/ids.js";
+import { loadClaimedMachineIds, recordsMachineId } from "../../host-trust/ids.js";
 import { eq } from "drizzle-orm";
 import { getDb } from "../../database/db/index.js";
 import { hosts } from "../../database/db/schema.js";
@@ -16,9 +16,12 @@ export async function listAgentMachines(): Promise<AgentMachine[]> {
     .select({ id: hosts.id, name: hosts.name, machineId: hosts.machineId, keyMachineId: hosts.keyMachineId })
     .from(hosts)
     .where(eq(hosts.runsFleetSubstrate, true));
+  const claimed = await loadClaimedMachineIds(getDb() as never);
   const byMachine = new Map<string, AgentMachine>();
   for (const r of rows.sort((a, b) => a.id - b.id)) {
-    const machineId = recordsMachineId(r);
+    const machineId = recordsMachineId(r, claimed);
+    // A box nothing has confirmed yet isn't offered (host-trust/ids.ts).
+    if (machineId === null) continue;
     const m = byMachine.get(machineId) ?? { machineId, name: r.name || `host ${r.id}`, hostIds: [] };
     m.hostIds.push(String(r.id));
     byMachine.set(machineId, m);

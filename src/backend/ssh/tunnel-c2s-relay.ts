@@ -76,9 +76,9 @@ async function resolveC2STunnelSource(
     sourceKeyType: resolvedHost.keyType,
     sourceCredentialId: resolvedHost.credentialId,
     sourceUserId: resolvedHost.userId,
+    // Set here only, from the caller's own entry, never from the request.
     endpointHostId:
-      tunnelConfig.endpointHostId ??
-      (!tunnelConfig.endpointIP || tunnelConfig.endpointIP === resolvedHost.ip ? resolvedHost.id : null),
+      !tunnelConfig.endpointIP || tunnelConfig.endpointIP === resolvedHost.ip ? resolvedHost.id : null,
     endpointIP: tunnelConfig.endpointIP || resolvedHost.ip,
     endpointSSHPort: tunnelConfig.endpointSSHPort || resolvedHost.port,
     endpointUsername: resolvedHost.username,

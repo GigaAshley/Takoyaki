@@ -4,7 +4,7 @@
  * table. boot.ts hands it the running engine and job store.
  */
 
-import { recordsMachineId } from "../../host-trust/ids.js";
+import { loadClaimedMachineIds, recordsMachineId } from "../../host-trust/ids.js";
 import { asc, eq } from "drizzle-orm";
 import { getDb } from "../../database/db/index.js";
 import { hosts } from "../../database/db/schema.js";
@@ -28,7 +28,8 @@ export async function hostForMachine(machineId: string): Promise<RequestHost | n
     .from(hosts)
     .where(eq(hosts.runsFleetSubstrate, true))
     .orderBy(asc(hosts.id));
-  const row = rows.find((r) => recordsMachineId(r) === machineId);
+  const claimed = await loadClaimedMachineIds(getDb() as never);
+  const row = rows.find((r) => recordsMachineId(r, claimed) === machineId);
   if (!row) return null;
   return { id: String(row.id), idNum: row.id, machineId };
 }

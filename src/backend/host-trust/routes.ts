@@ -3,8 +3,11 @@
  * key, and the keys waiting for an admin.
  *
  *   GET  /host-trust/machines             — every machine, changed keys first
- *   POST /host-trust/machines/:id/accept  — accept the key a machine now shows
- *   POST /host-trust/machines/:id/keep    — keep the remembered key; the new one stays refused
+ *   POST /host-trust/machines/:id/accept {keyHex}  — accept the new key the admin was shown
+ *   POST /host-trust/machines/:id/keep   {keyHex}  — keep the remembered key; that new one stays refused
+ *
+ * Both name the waiting key the admin saw, so a different one can't slip in
+ * between reading and clicking, and both need a recent "confirm it's you".
  *
  * Mount point: app.use("/host-trust", hostTrustRoutes)
  */
@@ -15,6 +18,7 @@ import { db, getSqlite } from "../database/db/index.js";
 import { users } from "../database/db/schema.js";
 import { requestReachHandoff } from "../relay-isolation/index.js";
 import { AuthManager } from "../utils/auth-manager.js";
+import { requireRecentAuth } from "../utils/recent-auth.js";
 import { DatabaseSaveTrigger } from "../utils/database-save-trigger.js";
 import { authLogger } from "../utils/logger.js";
 import type { AuthenticatedRequest } from "../../types/index.js";
@@ -63,16 +67,28 @@ function machineIdParam(req: Request): number | null {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
-router.post("/machines/:id/accept", requireAdmin, async (req: Request, res: Response): Promise<void> => {
+function keyHexParam(req: Request): string | null {
+  const v = (req.body as { keyHex?: unknown } | undefined)?.keyHex;
+  return typeof v === "string" && /^[0-9a-f]+$/i.test(v) ? v : null;
+}
+
+router.post("/machines/:id/accept", requireAdmin, requireRecentAuth, async (req: Request, res: Response): Promise<void> => {
   const adminId = (req as AuthenticatedRequest).userId;
   const id = machineIdParam(req);
-  if (id === null) {
-    res.status(400).json({ error: "bad machine id" });
+  const keyHex = keyHexParam(req);
+  if (id === null || keyHex === null) {
+    res.status(400).json({ error: "bad machine id or key" });
     return;
   }
-  const result = acceptPendingKey(getSqlite(), id);
+  const result = acceptPendingKey(getSqlite(), id, keyHex);
   if (!result.accepted) {
-    res.status(404).json({ error: "This machine has no new key waiting." });
+    const differs = "reason" in result && result.reason === "key-differs";
+    res.status(differs ? 409 : 404).json({
+      error:
+        differs
+          ? "The key waiting for this machine isn't the one you were shown. Look again before accepting."
+          : "This machine has no new key waiting.",
+    });
     return;
   }
   DatabaseSaveTrigger.forceSave("host-trust-key-accepted").catch(() => undefined);
@@ -87,15 +103,16 @@ router.post("/machines/:id/accept", requireAdmin, async (req: Request, res: Resp
   res.json({ ok: true, machineId: String(result.machineId), mergedFrom: result.mergedFrom ? String(result.mergedFrom) : null });
 });
 
-router.post("/machines/:id/keep", requireAdmin, async (req: Request, res: Response): Promise<void> => {
+router.post("/machines/:id/keep", requireAdmin, requireRecentAuth, async (req: Request, res: Response): Promise<void> => {
   const adminId = (req as AuthenticatedRequest).userId;
   const id = machineIdParam(req);
-  if (id === null) {
-    res.status(400).json({ error: "bad machine id" });
+  const keyHex = keyHexParam(req);
+  if (id === null || keyHex === null) {
+    res.status(400).json({ error: "bad machine id or key" });
     return;
   }
-  if (!keepRememberedKey(getSqlite(), id)) {
-    res.status(404).json({ error: "This machine has no new key waiting." });
+  if (!keepRememberedKey(getSqlite(), id, keyHex)) {
+    res.status(404).json({ error: "This machine has no such key waiting." });
     return;
   }
   DatabaseSaveTrigger.forceSave("host-trust-key-kept").catch(() => undefined);

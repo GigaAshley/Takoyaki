@@ -1268,12 +1268,25 @@ router.put(
           });
           return res.status(403).json({ error: ONLY_ADMIN_REPOINTS_ENTRIES });
         }
-        // The per-protocol ports also decide where a connection lands; a
+        // The per-protocol ports, jump hosts and proxy also decide where a
+        // connection lands (and so which machine the entry is tied to); a
         // non-admin's update keeps the stored ones whatever was sent.
         sshDataObj.sshPort = stored.sshPort;
         sshDataObj.rdpPort = stored.rdpPort;
         sshDataObj.vncPort = stored.vncPort;
         sshDataObj.telnetPort = stored.telnetPort;
+        // Left out of the update entirely (some are stored encrypted).
+        for (const field of [
+          "jumpHosts",
+          "useSocks5",
+          "socks5Host",
+          "socks5Port",
+          "socks5Username",
+          "socks5Password",
+          "socks5ProxyChain",
+        ] as const) {
+          delete (sshDataObj as Record<string, unknown>)[field];
+        }
       }
 
       if (sshDataObj.credentialId !== undefined) {

@@ -32,8 +32,23 @@ export interface PresentedKey {
 
 export type KeyVerdict =
   | { verdict: "ok"; machineId: number; tied: boolean }
-  | { verdict: "changed"; machineId: number }
-  | { verdict: "unconfirmed"; machineId: number };
+  /** `recorded`: this sighting changed what waits for an admin (worth saving). */
+  | { verdict: "changed"; machineId: number; recorded: boolean }
+  | { verdict: "unconfirmed"; machineId: number; recorded: boolean }
+  /**
+   * The connection didn't go where the entry points (another address, or
+   * straight to an entry that is reached through a jump host or proxy): it
+   * says nothing about the entry's machine, so nothing is tied or recorded.
+   */
+  | { verdict: "unbound" };
+
+/** Where a connection actually went, to compare with where its entry points. */
+export interface SeenRoute {
+  ip: string;
+  port: number;
+  /** True when the connection went straight to the address, not through the entry's jump host or proxy. */
+  direct: boolean;
+}
 
 interface MachineRow {
   id: number;
@@ -45,6 +60,8 @@ interface MachineRow {
   pending_key_hex: string | null;
   pending_since: string | null;
   pending_entries: string | null;
+  rejected_keys: string | null;
+  merged_into: number | null;
 }
 
 /** Ids above this are never an entry id or an old address-group id. */
@@ -64,21 +81,35 @@ export function applyHostTrustSchema(sqlite: Database): void {
       pending_entries TEXT
     );
   `);
+  for (const [column, type] of [
+    ["rejected_keys", "TEXT"],
+    ["merged_into", "INTEGER"],
+  ] as const) {
+    const has = (sqlite.prepare("PRAGMA table_info(host_machines)").all() as Array<{ name: string }>).some(
+      (c) => c.name === column,
+    );
+    if (!has) sqlite.exec(`ALTER TABLE host_machines ADD COLUMN ${column} ${type}`);
+  }
   try {
     sqlite.prepare("SELECT key_machine_id FROM ssh_data LIMIT 1").get();
   } catch {
     sqlite.exec("ALTER TABLE ssh_data ADD COLUMN key_machine_id INTEGER");
   }
   sqlite.exec("CREATE INDEX IF NOT EXISTS idx_ssh_data_key_machine ON ssh_data(key_machine_id)");
-  // A new address may be a different box: forget the machine and the
-  // per-entry key, so the next connection ties the entry afresh.
-  const hasSshPort = (sqlite.prepare("PRAGMA table_info(ssh_data)").all() as Array<{ name: string }>).some(
-    (c) => c.name === "ssh_port",
+  // A new address or route may be a different box: forget the machine and
+  // the per-entry key, so the next connection ties the entry afresh.
+  const columns = new Set(
+    (sqlite.prepare("PRAGMA table_info(ssh_data)").all() as Array<{ name: string }>).map((c) => c.name),
   );
+  const watched = ["ip", "port", "ssh_port", "jump_hosts", "use_socks5", "socks5_host", "socks5_port", "socks5_proxy_chain"].filter(
+    (c) => columns.has(c),
+  );
+  const same = watched.map((c) => (c === "ip" ? "LOWER(TRIM(NEW.ip)) = LOWER(TRIM(OLD.ip))" : `NEW.${c} IS OLD.${c}`));
+  sqlite.exec("DROP TRIGGER IF EXISTS ssh_data_key_machine_on_readdress");
   sqlite.exec(`
-    CREATE TRIGGER IF NOT EXISTS ssh_data_key_machine_on_readdress
-    AFTER UPDATE OF ip, port${hasSshPort ? ", ssh_port" : ""} ON ssh_data
-    WHEN NOT (LOWER(TRIM(NEW.ip)) = LOWER(TRIM(OLD.ip)) AND NEW.port IS OLD.port${hasSshPort ? " AND NEW.ssh_port IS OLD.ssh_port" : ""})
+    CREATE TRIGGER ssh_data_key_machine_on_readdress
+    AFTER UPDATE OF ${watched.join(", ")} ON ssh_data
+    WHEN NOT (${same.join(" AND ")})
     BEGIN
       UPDATE ssh_data SET key_machine_id = NULL, host_key_fingerprint = NULL, host_key_type = NULL
       WHERE id = NEW.id;
@@ -120,7 +151,9 @@ function machineByKey(sqlite: Database, keyHex: string): MachineRow | undefined 
 }
 
 function machineByPendingKey(sqlite: Database, keyHex: string): MachineRow | undefined {
-  return sqlite.prepare("SELECT * FROM host_machines WHERE pending_key_hex = ? ORDER BY id LIMIT 1").get(keyHex) as
+  return sqlite
+    .prepare("SELECT * FROM host_machines WHERE pending_key_hex = ? AND merged_into IS NULL ORDER BY id LIMIT 1")
+    .get(keyHex) as
     | MachineRow
     | undefined;
 }
@@ -154,9 +187,19 @@ function createMachine(
   return id;
 }
 
-function addPending(sqlite: Database, m: MachineRow, key: PresentedKey, entryId: number | null, now: string): void {
-  const sameKey = m.pending_key_hex === key.keyHex;
-  const entries = sameKey ? parseIds(m.pending_entries) : [];
+/**
+ * Records a key the machine showed that isn't its remembered one, for an
+ * admin. Only the first such key waits: a different one while it waits is
+ * refused without replacing it, so what an admin reads is what they accept.
+ * A key an admin turned away stays turned away. Returns whether anything
+ * changed.
+ */
+function addPending(sqlite: Database, m: MachineRow, key: PresentedKey, entryId: number | null, now: string): boolean {
+  if (parseStrings(m.rejected_keys).includes(key.keyHex)) return false;
+  if (m.pending_key_hex && m.pending_key_hex !== key.keyHex) return false;
+  const entries = parseIds(m.pending_entries);
+  const isNew = !m.pending_key_hex;
+  if (!isNew && (entryId === null || entries.includes(entryId))) return false;
   if (entryId !== null && !entries.includes(entryId)) entries.push(entryId);
   sqlite
     .prepare(
@@ -164,7 +207,22 @@ function addPending(sqlite: Database, m: MachineRow, key: PresentedKey, entryId:
           SET pending_key_type = ?, pending_key_hex = ?, pending_since = ?, pending_entries = ?
         WHERE id = ?`,
     )
-    .run(key.keyType, key.keyHex, sameKey ? m.pending_since : now, JSON.stringify(entries), m.id);
+    .run(key.keyType, key.keyHex, isNew ? now : m.pending_since, JSON.stringify(entries), m.id);
+  return true;
+}
+
+function parseStrings(raw: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const v = JSON.parse(raw) as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function normalizeHost(ip: string): string {
+  return ip.trim().replace(/^\[|\]$/g, "").toLowerCase();
 }
 
 function parseIds(raw: string | null): number[] {
@@ -180,29 +238,53 @@ function parseIds(raw: string | null): number[] {
 /**
  * The key an entry's connection is showing. Ties an untied entry, and
  * records a changed key as pending on its machine.
+ *
+ * `seen` is where the connection actually went. When it isn't where the
+ * entry points (another address or port, or straight to an entry that is
+ * reached through a jump host or proxy), the key belongs to whatever answered
+ * there, not to the entry's machine: nothing is tied or recorded.
  */
 export function checkEntryKey(
   sqlite: Database,
   entryId: number,
   presentedIn: PresentedKey,
   now: string = new Date().toISOString(),
+  seen?: SeenRoute,
 ): KeyVerdict | { verdict: "no-entry" } {
   const presented = { keyType: presentedIn.keyType, keyHex: presentedIn.keyHex.toLowerCase() };
   let out: KeyVerdict | { verdict: "no-entry" } = { verdict: "no-entry" };
   sqlite.transaction(() => {
-    const entry = sqlite.prepare("SELECT id, machine_id, key_machine_id FROM ssh_data WHERE id = ?").get(entryId) as
-      | { id: number; machine_id: number | null; key_machine_id: number | null }
+    const entry = sqlite.prepare("SELECT * FROM ssh_data WHERE id = ?").get(entryId) as
+      | {
+          id: number;
+          machine_id: number | null;
+          key_machine_id: number | null;
+          ip: string;
+          port: number | null;
+          ssh_port?: number | null;
+          jump_hosts?: string | null;
+          use_socks5?: number | null;
+        }
       | undefined;
     if (!entry) return;
+    if (seen) {
+      const ports = new Set([entry.port, entry.ssh_port].filter((p): p is number => typeof p === "number"));
+      if (ports.size === 0) ports.add(22);
+      const routed = !!entry.use_socks5 || !!(entry.jump_hosts && entry.jump_hosts !== "[]" && entry.jump_hosts.trim() !== "");
+      if (normalizeHost(seen.ip) !== normalizeHost(entry.ip) || !ports.has(seen.port) || (seen.direct && routed)) {
+        out = { verdict: "unbound" };
+        return;
+      }
+    }
     const tiedTo = entry.key_machine_id !== null ? machineById(sqlite, entry.key_machine_id) : undefined;
-    if (tiedTo) {
+    if (tiedTo && tiedTo.merged_into === null) {
       if (tiedTo.key_hex === presented.keyHex) {
         sqlite.prepare("UPDATE host_machines SET last_seen_at = ? WHERE id = ?").run(now, tiedTo.id);
         out = { verdict: "ok", machineId: tiedTo.id, tied: false };
         return;
       }
-      addPending(sqlite, tiedTo, presented, entry.id, now);
-      out = { verdict: "changed", machineId: tiedTo.id };
+      const recorded = addPending(sqlite, tiedTo, presented, entry.id, now);
+      out = { verdict: "changed", machineId: tiedTo.id, recorded };
       return;
     }
     const known = machineByKey(sqlite, presented.keyHex);
@@ -214,8 +296,8 @@ export function checkEntryKey(
     }
     const waiting = machineByPendingKey(sqlite, presented.keyHex);
     if (waiting) {
-      addPending(sqlite, waiting, presented, entry.id, now);
-      out = { verdict: "unconfirmed", machineId: waiting.id };
+      const recorded = addPending(sqlite, waiting, presented, entry.id, now);
+      out = { verdict: "unconfirmed", machineId: waiting.id, recorded };
       return;
     }
     const id = createMachine(sqlite, entry, presented, now);
@@ -226,29 +308,92 @@ export function checkEntryKey(
 }
 
 /**
- * An admin accepts the key a machine has pending. If another machine already
- * has that key (the box was reached through a stale entry, or was re-keyed
- * to a key Takoyaki knew), this machine's entries join that one.
+ * Records kept per machine elsewhere: when two machines become one, the
+ * merged one's rows move to the survivor. [table, machine column, other key
+ * columns (for rows the survivor already has)].
+ */
+const PER_MACHINE_TABLES: ReadonlyArray<{ table: string; column: string; keys: string[] }> = [
+  { table: "relay_agent_machines", column: "machine_id", keys: ["mxid"] },
+  { table: "agent_service_grants", column: "machine_id", keys: ["service"] },
+  { table: "agent_service_named_connection_grants", column: "machine_id", keys: ["connection_id"] },
+];
+
+function tableExists(sqlite: Database, table: string): boolean {
+  return !!sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
+}
+
+function moveRecords(sqlite: Database, from: number, to: number): void {
+  const a = String(from);
+  const b = String(to);
+  for (const { table, column, keys } of PER_MACHINE_TABLES) {
+    if (!tableExists(sqlite, table)) continue;
+    const clash = keys.map((k) => `s.${k} = ${table}.${k}`).join(" AND ");
+    // Where the survivor already has the same record, it keeps its own.
+    sqlite
+      .prepare(
+        `DELETE FROM ${table} WHERE ${column} = ? AND EXISTS (SELECT 1 FROM ${table} s WHERE s.${column} = ? AND ${clash})`,
+      )
+      .run(a, b);
+    sqlite.prepare(`UPDATE ${table} SET ${column} = ? WHERE ${column} = ?`).run(b, a);
+  }
+  // The merged machine's own service credential goes; the survivor's stays.
+  if (tableExists(sqlite, "agent_service_machine_credentials")) {
+    sqlite.prepare("DELETE FROM agent_service_machine_credentials WHERE machine_id = ?").run(a);
+  }
+  // Openings naming the merged machine now name the survivor.
+  if (tableExists(sqlite, "relay_openings")) {
+    sqlite.prepare("UPDATE relay_openings SET a = ? WHERE a = ? AND kind = 'machine-machine'").run(b, a);
+    sqlite.prepare("UPDATE relay_openings SET b = ? WHERE b = ? AND kind IN ('machine-machine', 'agent-machine')").run(b, a);
+  }
+}
+
+export type AcceptResult =
+  | { accepted: false; reason: "nothing-waiting" | "key-differs" }
+  | { accepted: true; machineId: number; mergedFrom?: number };
+
+/**
+ * An admin accepts the key a machine has pending. `expectedKeyHex` is the key
+ * the admin was shown: if what's waiting is anything else, nothing happens.
+ * If another machine already has that key, this machine's entries and
+ * records join that one, and this machine's id is never used again.
  */
 export function acceptPendingKey(
   sqlite: Database,
   machineId: number,
+  expectedKeyHex: string,
   now: string = new Date().toISOString(),
-): { accepted: false } | { accepted: true; machineId: number; mergedFrom?: number } {
-  let out: { accepted: false } | { accepted: true; machineId: number; mergedFrom?: number } = { accepted: false };
+): AcceptResult {
+  let out: AcceptResult = { accepted: false, reason: "nothing-waiting" };
   sqlite.transaction(() => {
     const m = machineById(sqlite, machineId);
-    if (!m || !m.pending_key_hex) return;
+    if (!m || m.merged_into !== null || !m.pending_key_hex) return;
+    if (m.pending_key_hex !== expectedKeyHex.toLowerCase()) {
+      out = { accepted: false, reason: "key-differs" };
+      return;
+    }
+    const waiting = parseIds(m.pending_entries);
     const other = machineByKey(sqlite, m.pending_key_hex);
     if (other && other.id !== m.id) {
       sqlite.prepare("UPDATE ssh_data SET key_machine_id = ? WHERE key_machine_id = ?").run(other.id, m.id);
-      sqlite.prepare("DELETE FROM host_machines WHERE id = ?").run(m.id);
+      moveRecords(sqlite, m.id, other.id);
+      // Kept, so its id is never handed to another box (which would inherit
+      // anything still filed under it).
+      sqlite
+        .prepare(
+          `UPDATE host_machines
+              SET merged_into = ?, key_hex = ?, pending_key_type = NULL, pending_key_hex = NULL,
+                  pending_since = NULL, pending_entries = NULL
+            WHERE id = ?`,
+        )
+        .run(other.id, `merged:${m.id}`, m.id);
       sqlite.prepare("UPDATE host_machines SET last_seen_at = ? WHERE id = ?").run(now, other.id);
+      for (const entryId of waiting) {
+        sqlite.prepare("UPDATE ssh_data SET key_machine_id = ? WHERE id = ? AND key_machine_id IS NULL").run(other.id, entryId);
+      }
       out = { accepted: true, machineId: other.id, mergedFrom: m.id };
       return;
     }
     // Untied entries that showed the pending key belong here once it's accepted.
-    const waiting = parseIds(m.pending_entries);
     sqlite
       .prepare(
         `UPDATE host_machines
@@ -265,16 +410,26 @@ export function acceptPendingKey(
   return out;
 }
 
-/** An admin keeps the remembered key: the pending one is forgotten (and stays refused if shown again). */
-export function keepRememberedKey(sqlite: Database, machineId: number): boolean {
-  const result = sqlite
-    .prepare(
-      `UPDATE host_machines
-          SET pending_key_type = NULL, pending_key_hex = NULL, pending_since = NULL, pending_entries = NULL
-        WHERE id = ? AND pending_key_hex IS NOT NULL`,
-    )
-    .run(machineId);
-  return result.changes > 0;
+/**
+ * An admin keeps the remembered key: the pending one is turned away for good
+ * (refused quietly whenever it shows again). `expectedKeyHex` as for accept.
+ */
+export function keepRememberedKey(sqlite: Database, machineId: number, expectedKeyHex: string): boolean {
+  let done = false;
+  sqlite.transaction(() => {
+    const m = machineById(sqlite, machineId);
+    if (!m || !m.pending_key_hex || m.pending_key_hex !== expectedKeyHex.toLowerCase()) return;
+    const rejected = [...new Set([...parseStrings(m.rejected_keys), m.pending_key_hex])];
+    sqlite
+      .prepare(
+        `UPDATE host_machines
+            SET rejected_keys = ?, pending_key_type = NULL, pending_key_hex = NULL, pending_since = NULL, pending_entries = NULL
+          WHERE id = ?`,
+      )
+      .run(JSON.stringify(rejected), m.id);
+    done = true;
+  })();
+  return done;
 }
 
 /** SHA256 fingerprint as `ssh-keygen -l` prints it. */
@@ -299,7 +454,16 @@ export interface MachineForAdmin {
   entries: MachineEntry[];
   /** Distinct addresses its entries reach it by; more than one gets a note. */
   addresses: string[];
-  pending: null | { keyType: string; fingerprint: string; since: string; entryIds: number[] };
+  pending: null | {
+    keyType: string;
+    /** What accepting or keeping must name, so the admin acts on the key they saw. */
+    keyHex: string;
+    fingerprint: string;
+    since: string;
+    entryIds: number[];
+    /** Another machine already known by this key: accepting makes the two one. */
+    mergesWith: string | null;
+  };
 }
 
 function addressOf(ip: string, port: number | null): string {
@@ -308,15 +472,20 @@ function addressOf(ip: string, port: number | null): string {
 }
 
 export function listMachines(sqlite: Database): MachineForAdmin[] {
-  const machines = sqlite.prepare("SELECT * FROM host_machines ORDER BY id").all() as MachineRow[];
+  const machines = sqlite.prepare("SELECT * FROM host_machines WHERE merged_into IS NULL ORDER BY id").all() as MachineRow[];
   const entries = sqlite
     .prepare("SELECT id, user_id, name, ip, port, key_machine_id FROM ssh_data WHERE key_machine_id IS NOT NULL ORDER BY id")
     .all() as Array<{ id: number; user_id: string; name: string | null; ip: string; port: number | null; key_machine_id: number }>;
   const byMachine = new Map<number, typeof entries>();
   for (const e of entries) byMachine.set(e.key_machine_id, [...(byMachine.get(e.key_machine_id) ?? []), e]);
-  return machines.map((m) => {
+  const byKey = new Map(machines.map((m) => [m.key_hex, m]));
+  const out: MachineForAdmin[] = [];
+  for (const m of machines) {
     const own = byMachine.get(m.id) ?? [];
-    return {
+    // A machine no entry reaches any more has nothing to show or accept.
+    if (own.length === 0) continue;
+    const mergesWith = m.pending_key_hex ? byKey.get(m.pending_key_hex) : undefined;
+    out.push({
       machineId: String(m.id),
       keyType: m.key_type,
       fingerprint: fingerprintOf(m.key_hex),
@@ -327,22 +496,16 @@ export function listMachines(sqlite: Database): MachineForAdmin[] {
       pending: m.pending_key_hex
         ? {
             keyType: m.pending_key_type ?? "unknown",
+            keyHex: m.pending_key_hex,
             fingerprint: fingerprintOf(m.pending_key_hex),
             since: m.pending_since ?? m.first_seen_at,
             entryIds: parseIds(m.pending_entries),
+            mergesWith: mergesWith && mergesWith.id !== m.id ? String(mergesWith.id) : null,
           }
         : null,
-    };
-  });
-}
-
-/** Entry id → its machine id (as a string), for entries tied to a machine. */
-export function machineOfEntries(sqlite: Database): Map<number, string> {
-  const rows = sqlite.prepare("SELECT id, key_machine_id FROM ssh_data WHERE key_machine_id IS NOT NULL").all() as Array<{
-    id: number;
-    key_machine_id: number;
-  }>;
-  return new Map(rows.map((r) => [r.id, String(r.key_machine_id)]));
+    });
+  }
+  return out;
 }
 
 export function machineOfEntry(sqlite: Database, entryId: number): string | null {
@@ -352,8 +515,8 @@ export function machineOfEntry(sqlite: Database, entryId: number): string | null
   return row?.key_machine_id != null ? String(row.key_machine_id) : null;
 }
 
-/** Machines with a key waiting for an admin, by id. */
-export function unconfirmedMachineIds(sqlite: Database): Set<string> {
-  const rows = sqlite.prepare("SELECT id FROM host_machines WHERE pending_key_hex IS NOT NULL").all() as Array<{ id: number }>;
-  return new Set(rows.map((r) => String(r.id)));
+/** Every machine id ever handed out, merged ones included. */
+export function claimedMachineIds(sqlite: Database): Set<number> {
+  const rows = sqlite.prepare("SELECT id FROM host_machines").all() as Array<{ id: number }>;
+  return new Set(rows.map((r) => r.id));
 }

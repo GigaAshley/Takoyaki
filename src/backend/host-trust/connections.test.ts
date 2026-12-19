@@ -14,18 +14,19 @@ vi.mock("../utils/database-save-trigger.js", () => ({
 import Database from "better-sqlite3";
 import ssh2 from "ssh2";
 import type { AddressInfo } from "node:net";
+import { testHostKey } from "./test-host-key.js";
 import { applyMachineIdSchema } from "../database/db/machine-id-migration.js";
 import { connectOneShot } from "../ssh/ssh-one-shot.js";
 import { acceptPendingKey, applyHostTrustSchema, listMachines, machineOfEntry } from "./machines.js";
 import { HostKeyRefusedError, KEY_CHANGED_MESSAGE } from "./verify.js";
 
-const { Server, utils } = ssh2;
+const { Server } = ssh2;
 
 let sqlite: Database.Database;
 let server: InstanceType<typeof Server> | null = null;
 
 function hostKey(): string {
-  return utils.generateKeyPairSync("ed25519").private;
+  return testHostKey();
 }
 
 async function startServer(key: string): Promise<number> {
@@ -95,7 +96,7 @@ describe("background connections check the machine's key", () => {
     expect((refused as Error).message).toBe(KEY_CHANGED_MESSAGE);
     expect(listMachines(sqlite)[0].pending?.entryIds).toEqual([e]);
 
-    expect(acceptPendingKey(sqlite, e).accepted).toBe(true);
+    expect(acceptPendingKey(sqlite, e, listMachines(sqlite)[0].pending!.keyHex).accepted).toBe(true);
     const back = await connect(e, newPort);
     back.end();
   });

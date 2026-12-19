@@ -11,7 +11,7 @@ import { eq, and } from "drizzle-orm";
 import { fileLogger } from "../utils/logger.js";
 import { SimpleDBOps } from "../utils/simple-db-ops.js";
 import { AuthManager } from "../utils/auth-manager.js";
-import type { AuthenticatedRequest, ProxyNode } from "../../types/index.js";
+import type { AuthenticatedRequest } from "../../types/index.js";
 import {
   createSocks5Connection,
   type SOCKS5Config,
@@ -34,6 +34,11 @@ import {
 import { registerFileContentRoutes } from "./file-manager-content-routes.js";
 import { createConnectionLog } from "./file-manager-log.js";
 import { createJumpHostChain } from "./jump-host-chain.js";
+import {
+  NotYourHostError,
+  resolveConnectionRoute,
+  type ConnectionRoute,
+} from "./connection-route.js";
 import {
   ChannelOpenSerializer,
   execChannel,
@@ -673,7 +678,41 @@ app.post("/ssh/file_manager/ssh/connect", async (req, res) => {
       .json({ error: "Authentication required", connectionLogs });
   }
 
-  if (!sessionId || !ip || !username || !port) {
+  // With a host entry named, the route is the caller's own stored one —
+  // the key check runs against that entry, so the address can't be the
+  // client's. Without one (quick connect) the key check gets no entry.
+  let route: ConnectionRoute;
+  try {
+    route = await resolveConnectionRoute(
+      {
+        id: hostId,
+        ip,
+        port,
+        jumpHosts,
+        useSocks5,
+        socks5Host,
+        socks5Port,
+        socks5Username,
+        socks5Password,
+        socks5ProxyChain,
+      },
+      userId,
+    );
+  } catch (error) {
+    if (error instanceof NotYourHostError) {
+      fileLogger.warn("File manager connection refused: host entry isn't the caller's", {
+        operation: "file_connect_host_not_owned",
+        sessionId,
+        userId,
+        hostId,
+      });
+      connectionLogs.push(createConnectionLog("error", "sftp_connecting", error.message));
+      return res.status(403).json({ error: error.message, code: "HOST_NOT_OWNED", connectionLogs });
+    }
+    throw error;
+  }
+
+  if (!sessionId || !route.ip || !(username || route.entry?.username) || !route.port) {
     fileLogger.warn("Missing SSH connection parameters for file manager", {
       operation: "file_connect",
       sessionId,
@@ -726,16 +765,13 @@ app.post("/ssh/file_manager/ssh/connect", async (req, res) => {
   };
   let hostKeepaliveInterval: number | undefined;
   let hostKeepaliveCountMax: number | undefined;
-  let resolvedIp = ip;
-  let resolvedPort = port;
-  let resolvedUsername = username;
-  if (hostId && userId && !password && !sshKey) {
+  const resolvedIp = route.ip;
+  const resolvedPort = route.port;
+  let resolvedUsername = username || route.entry?.username;
+  if (route.entry && !password && !sshKey) {
     try {
-      const { resolveHostById } = await import("./host-resolver.js");
-      const resolvedHost = await resolveHostById(hostId, userId);
+      const resolvedHost = route.entry;
       if (resolvedHost) {
-        resolvedIp = resolvedHost.ip;
-        resolvedPort = resolvedHost.port;
         resolvedUsername = resolvedHost.username;
         resolvedCredentials = {
           password: resolvedHost.password,
@@ -761,14 +797,11 @@ app.post("/ssh/file_manager/ssh/connect", async (req, res) => {
         error: error instanceof Error ? error.message : "Unknown error",
       });
     }
-  } else if (credentialId && hostId && userId) {
+  } else if (credentialId && route.entry) {
     // Legacy: credential resolution from credentialId
     try {
-      const { resolveHostById } = await import("./host-resolver.js");
-      const resolvedHost = await resolveHostById(hostId, userId);
+      const resolvedHost = route.entry;
       if (resolvedHost) {
-        resolvedIp = resolvedHost.ip;
-        resolvedPort = resolvedHost.port;
         resolvedUsername = resolvedHost.username;
         resolvedCredentials = {
           password: resolvedHost.password,
@@ -812,7 +845,7 @@ app.post("/ssh/file_manager/ssh/connect", async (req, res) => {
     tcpKeepAlive: true,
     tcpKeepAliveInitialDelay: 30000,
     hostVerifier: await SSHHostKeyVerifier.createHostVerifier(
-      hostId,
+      route.hostId,
       resolvedIp,
       resolvedPort,
       null,
@@ -1480,21 +1513,31 @@ app.post("/ssh/file_manager/ssh/connect", async (req, res) => {
     },
   );
 
+  // The stored route when an entry is named (see resolveConnectionRoute).
+  const {
+    jumpHosts: routeJumpHosts,
+    useSocks5: routeUseSocks5,
+    socks5Host: routeSocks5Host,
+    socks5Port: routeSocks5Port,
+    socks5Username: routeSocks5Username,
+    socks5Password: routeSocks5Password,
+    socks5ProxyChain: routeSocks5ProxyChain,
+  } = route;
   const proxyConfig: SOCKS5Config | null =
-    useSocks5 &&
-    (socks5Host ||
-      (socks5ProxyChain && (socks5ProxyChain as ProxyNode[]).length > 0))
+    routeUseSocks5 &&
+    (routeSocks5Host ||
+      (routeSocks5ProxyChain && routeSocks5ProxyChain.length > 0))
       ? {
-          useSocks5,
-          socks5Host,
-          socks5Port,
-          socks5Username,
-          socks5Password,
-          socks5ProxyChain: socks5ProxyChain as ProxyNode[],
+          useSocks5: routeUseSocks5,
+          socks5Host: routeSocks5Host,
+          socks5Port: routeSocks5Port,
+          socks5Username: routeSocks5Username,
+          socks5Password: routeSocks5Password,
+          socks5ProxyChain: routeSocks5ProxyChain,
         }
       : null;
 
-  const hasJumpHosts = jumpHosts && jumpHosts.length > 0 && userId;
+  const hasJumpHosts = routeJumpHosts.length > 0 && userId;
 
   if (hasJumpHosts) {
     try {
@@ -1511,11 +1554,11 @@ app.post("/ssh/file_manager/ssh/connect", async (req, res) => {
         createConnectionLog(
           "info",
           "jump",
-          `Connecting via ${jumpHosts.length} jump host(s)`,
+          `Connecting via ${routeJumpHosts.length} jump host(s)`,
         ),
       );
       const jumpClient = await createJumpHostChain(
-        jumpHosts,
+        routeJumpHosts,
         userId,
         proxyConfig,
       );
@@ -1539,7 +1582,7 @@ app.post("/ssh/file_manager/ssh/connect", async (req, res) => {
         });
       }
 
-      jumpClient.forwardOut("127.0.0.1", 0, ip, port, (err, stream) => {
+      jumpClient.forwardOut("127.0.0.1", 0, resolvedIp, resolvedPort, (err, stream) => {
         if (err) {
           fileLogger.error("Failed to forward through jump host", err, {
             operation: "file_jump_forward",
@@ -1586,12 +1629,12 @@ app.post("/ssh/file_manager/ssh/connect", async (req, res) => {
   } else if (proxyConfig) {
     connectionLogs.push(
       createConnectionLog("info", "proxy", "Connecting via proxy", {
-        proxyHost: socks5Host,
-        proxyPort: socks5Port || 1080,
+        proxyHost: routeSocks5Host,
+        proxyPort: routeSocks5Port || 1080,
       }),
     );
     try {
-      const proxySocket = await createSocks5Connection(ip, port, proxyConfig);
+      const proxySocket = await createSocks5Connection(resolvedIp, resolvedPort, proxyConfig);
       if (proxySocket) {
         connectionLogs.push(
           createConnectionLog(
@@ -1608,8 +1651,8 @@ app.post("/ssh/file_manager/ssh/connect", async (req, res) => {
         operation: "proxy_connect",
         sessionId,
         hostId,
-        proxyHost: socks5Host,
-        proxyPort: socks5Port || 1080,
+        proxyHost: routeSocks5Host,
+        proxyPort: routeSocks5Port || 1080,
       });
       connectionLogs.push(
         createConnectionLog(

@@ -74,7 +74,7 @@ export function probeKey(entry: Untied, timeoutMs: number = PROBE_TIMEOUT_MS): P
         algorithms: { serverHostKey: HOST_KEY_ALGORITHMS },
         hostVerifier: (key: Buffer, verify: (ok: boolean) => void) => {
           seen = true;
-          judgeKey({ hostId: entry.id, ip: entry.ip, port: entry.port, purpose: "key-probe" }, key);
+          judgeKey({ hostId: entry.id, ip: entry.ip, port: entry.port, purpose: "key-probe", direct: true }, key);
           // Stop here: the key was all this connection was for.
           verify(false);
         },

@@ -825,6 +825,7 @@ router.post(
             ip: String(host.ip),
             port: Number(host.port),
             purpose: "snippet",
+            direct: true,
             userId,
           }),
           tryKeyboard: true,

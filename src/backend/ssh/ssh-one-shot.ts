@@ -54,9 +54,10 @@ export class SshConfigError extends Error {
  * and should `client.end()` themselves once done.
  *
  * Returns a Promise that resolves to a connected Client, or rejects
- * on connect error / timeout. The host-key fingerprint is not checked
- * — this is fine for server-side fan-out where there's no UI to prompt
- * and any spoofing already requires being inside the user's tailnet.
+ * on connect error / timeout. The machine's key is checked against the one
+ * remembered for the entry (`host.id`; host-trust/): a changed key rejects
+ * with HostKeyRefusedError. Since this skips jump hosts and proxies, the key
+ * of an entry reached through them isn't counted here.
  *
  * Circuit breaker (2026-09-29): every call consults the per-peer breaker
  * before opening a socket. When a peer has failed FAILURE_THRESHOLD
@@ -149,7 +150,9 @@ export function connectOneShot(
         // trip the breaker — that would open it for every other caller of
         // this peer when the only fix is to update credentials.
         const isCredErr = isCredentialError(err);
-        if (!isCredErr && !(err instanceof HostKeyRefusedError)) {
+        // A refused key counts against the breaker too, so pollers back off
+        // a changed machine instead of handshaking with it every cycle.
+        if (!isCredErr) {
           recordFailure(peer);
         }
         sshLogger.warn(
@@ -214,7 +217,7 @@ export function connectOneShot(
       // via the pool's health check + connectOneShot fallback.
       keepaliveCountMax: 3,
       hostVerifier: hostKeyVerifier(
-        { hostId: host.id, ip: host.ip, port: host.sshPort ?? host.port ?? 22, purpose: "one-shot" },
+        { hostId: host.id, ip: host.ip, port: host.sshPort ?? host.port ?? 22, purpose: "one-shot", direct: true },
         keyOutcome,
       ),
       algorithms: { serverHostKey: HOST_KEY_ALGORITHMS },

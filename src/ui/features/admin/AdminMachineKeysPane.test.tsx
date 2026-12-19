@@ -18,14 +18,14 @@ const server = vi.hoisted(() => ({
 
 vi.mock("@/api/host-trust-api", () => ({
   getMachineKeys: vi.fn(async () => server.machines),
-  acceptMachineKey: vi.fn(async (id: string) => {
-    server.accepted.push(id);
+  acceptMachineKey: vi.fn(async (id: string, keyHex: string) => {
+    server.accepted.push(`${id}:${keyHex}`);
     server.machines = server.machines.map((m) =>
       m.machineId === id && m.pending ? { ...m, fingerprint: m.pending.fingerprint, pending: null } : m,
     );
   }),
-  keepMachineKey: vi.fn(async (id: string) => {
-    server.kept.push(id);
+  keepMachineKey: vi.fn(async (id: string, keyHex: string) => {
+    server.kept.push(`${id}:${keyHex}`);
     server.machines = server.machines.map((m) => (m.machineId === id ? { ...m, pending: null } : m));
   }),
 }));
@@ -50,7 +50,14 @@ beforeEach(() => {
     machine({
       machineId: "7",
       name: "ceo-box",
-      pending: { keyType: "ssh-ed25519", fingerprint: "SHA256:new-7", since: "2026-12-19T10:00:00Z", entryIds: [7] },
+      pending: {
+        keyType: "ssh-ed25519",
+        keyHex: "aa77",
+        fingerprint: "SHA256:new-7",
+        since: "2026-12-19T10:00:00Z",
+        entryIds: [7],
+        mergesWith: null,
+      },
     }),
     machine({
       machineId: "9",
@@ -84,7 +91,7 @@ describe("AdminMachineKeysPane", () => {
     expect(server.accepted).toEqual([]);
     dialogs = autoAnswerKitDialogs({ confirm: true });
     fireEvent.click(screen.getByTestId("machine-key-accept-7"));
-    await waitFor(() => expect(server.accepted).toEqual(["7"]));
+    await waitFor(() => expect(server.accepted).toEqual(["7:aa77"]));
     await waitFor(() => expect(screen.queryByTestId("machine-keys-changed")).toBeNull());
     expect(screen.getByTestId("machine-key-7").textContent).toContain("SHA256:new-7");
   });
@@ -92,8 +99,19 @@ describe("AdminMachineKeysPane", () => {
   it("keeping the old key clears the change without asking", async () => {
     render(<AdminMachineKeysPane />);
     fireEvent.click(await screen.findByTestId("machine-key-keep-7"));
-    await waitFor(() => expect(server.kept).toEqual(["7"]));
+    await waitFor(() => expect(server.kept).toEqual(["7:aa77"]));
     await waitFor(() => expect(screen.queryByTestId("machine-keys-changed")).toBeNull());
+  });
+
+  it("warns when accepting would make two machines one, and asks pointedly", async () => {
+    server.machines[0] = { ...server.machines[0], pending: { ...server.machines[0].pending!, mergesWith: "9" } };
+    render(<AdminMachineKeysPane />);
+    const warn = await screen.findByTestId("machine-key-merges-7");
+    expect(warn.textContent).toContain("Same key as lab");
+    const dialogs = autoAnswerKitDialogs({ confirm: false });
+    fireEvent.click(screen.getByTestId("machine-key-accept-7"));
+    await waitFor(() => expect(dialogs.calls.length).toBe(1));
+    expect(JSON.stringify(dialogs.calls[0])).toContain("Accept and merge");
   });
 
   it("notes a machine reached at two addresses", async () => {

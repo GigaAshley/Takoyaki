@@ -1,8 +1,8 @@
 /**
- * Admin → Machine keys: every machine as Takoyaki knows it, by its SSH key.
- * A machine whose key changed is listed first: Takoyaki won't connect to it
+ * Admin → Machine keys: every machine as the app knows it, by its SSH key.
+ * A machine whose key changed is listed first: the app won't connect to it
  * through any entry that sees the new key until an admin accepts the key
- * here (or keeps the old one). A machine reached at more than one address
+ * here (or keeps the old one). Both name the key the admin was shown. A machine reached at more than one address
  * gets a note, since two separate boxes with one key means one was copied.
  *
  * Shape: shape-host-trust (campaign relay-isolation).
@@ -32,17 +32,20 @@ function entriesLine(m: MachineKeyView): string {
 
 function ChangedRow({
   machine,
+  others,
   busy,
   onAccept,
   onKeep,
 }: {
   machine: MachineKeyView;
+  others: MachineKeyView[];
   busy: string | null;
   onAccept: () => void;
   onKeep: () => void;
 }) {
   const p = machine.pending!;
   const sawIt = machine.entries.filter((e) => p.entryIds.includes(e.id));
+  const mergesWith = p.mergesWith ? others.find((m) => m.machineId === p.mergesWith) : undefined;
   return (
     <KitSettingsRow
       label={machine.name}
@@ -58,6 +61,12 @@ function ChangedRow({
           <span className="block break-all">Now shows: {p.fingerprint}</span>
           {sawIt.length > 0 ? (
             <span className="block">Seen through: {sawIt.map((e) => `${e.name} (${e.owner})`).join(", ")}</span>
+          ) : null}
+          {p.mergesWith ? (
+            <span className="block" data-testid={`machine-key-merges-${machine.machineId}`}>
+              <KitChip tone="warn">Same key as {mergesWith?.name ?? "another machine"}</KitChip> Accepting makes them one
+              machine: everyone with an entry for either gets the other's agents too.
+            </span>
           ) : null}
         </>
       }
@@ -151,16 +160,24 @@ export function AdminMachineKeysPane() {
     }
   };
   const accept = async (m: MachineKeyView) => {
+    const p = m.pending;
+    if (!p) return;
+    const other = p.mergesWith ? machines?.find((x) => x.machineId === p.mergesWith) : undefined;
     const ok = await kitConfirm({
       title: `Accept ${m.name}'s new key?`,
-      body: "Only accept it if you know why the key changed, for example the machine was reinstalled. From now on Takoyaki connects to the machine only while it shows the new key.",
-      confirmLabel: "Accept new key",
+      body: p.mergesWith
+        ? `This is the key ${other?.name ?? "another machine"} already has, so accepting makes them one machine: everyone with an entry for either one will count for the other's agents too. Only accept if they really are the same computer.`
+        : "Only accept it if you know why the key changed, for example the machine was reinstalled. From now on the app connects to the machine only while it shows the new key.",
+      confirmLabel: p.mergesWith ? "Accept and merge" : "Accept new key",
+      destructive: !!p.mergesWith,
     });
     if (!ok) return;
-    await act(`accept-${m.machineId}`, () => acceptMachineKey(m.machineId), "Couldn't accept the new key.");
+    await act(`accept-${m.machineId}`, () => acceptMachineKey(m.machineId, p.keyHex), "Couldn't accept the new key.");
   };
   const keep = async (m: MachineKeyView) => {
-    await act(`keep-${m.machineId}`, () => keepMachineKey(m.machineId), "Couldn't keep the old key.");
+    const p = m.pending;
+    if (!p) return;
+    await act(`keep-${m.machineId}`, () => keepMachineKey(m.machineId, p.keyHex), "Couldn't keep the old key.");
   };
 
   if (!machines) {
@@ -185,13 +202,14 @@ export function AdminMachineKeysPane() {
       {changed.length > 0 ? (
         <KitSettingsGroup
           title="Key changed"
-          note="Takoyaki won't connect through an entry that sees the new key until it's accepted. Everything else about the machine stays as it was."
+          note="The app won't connect through an entry that sees the new key until it's accepted. Keeping the old key turns that new key away for good."
           data-testid="machine-keys-changed"
         >
           {changed.map((m) => (
             <ChangedRow
               key={m.machineId}
               machine={m}
+              others={machines}
               busy={busy}
               onAccept={() => void accept(m)}
               onKeep={() => void keep(m)}
@@ -201,11 +219,11 @@ export function AdminMachineKeysPane() {
       ) : null}
       <KitSettingsGroup
         title="Machines"
-        note="A machine is known by the key it showed the first time Takoyaki connected to it. An entry that has never connected isn't listed and counts for nothing yet."
+        note="A machine is known by the key it showed the first time the app connected to it. An entry that has never connected isn't listed and counts for nothing yet."
         data-testid="machine-keys-all"
       >
         {rest.length === 0 ? (
-          <KitEmpty title="No machines yet" body="Machines appear here once Takoyaki has connected to them." />
+          <KitEmpty title="No machines yet" body="Machines appear here once the app has connected to them." />
         ) : (
           rest.map((m) => <MachineRow key={m.machineId} machine={m} />)
         )}

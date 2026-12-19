@@ -70,6 +70,8 @@ export interface SubstrateHostRecord {
   machineId?: string;
   /** The machine the entry reached, by its SSH key (host-trust/). */
   keyMachineId?: string | null;
+  /** The machine per-machine records go with (host-trust/ids.ts); null while unconfirmed. */
+  recordsId?: string | null;
   _connDetails: Record<string, unknown>;
 }
 

@@ -58,7 +58,7 @@ describe("userHasRegisteredHost", () => {
   it("an entry that never connected counts for nothing, whatever address it names", async () => {
     expect(await userHasRegisteredHost("dave", 3)).toBe(false);
     expect(await userHasRegisteredHost("bob", 5)).toBe(false);
-    expect(await userHasRegisteredHost("dave", 5)).toBe(true);
+    expect(await userHasRegisteredHost("dave", 5)).toBe(false);
   });
 
   it("the machine is its key, whatever address or login the entry uses", async () => {

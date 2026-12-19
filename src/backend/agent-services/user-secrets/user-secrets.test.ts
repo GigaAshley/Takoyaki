@@ -117,7 +117,7 @@ describe("acting user", () => {
 
   it("an entry that never connected makes nobody a registrant of the machine at its address", async () => {
     expect((await listHostRegistrants(3)).map((u) => u.username)).not.toContain("bob");
-    expect((await listHostRegistrants(5)).map((u) => u.username)).toEqual(["bob"]);
+    expect(await listHostRegistrants(5)).toEqual([]);
   });
 
   it("uses the only registrant when there is one", async () => {

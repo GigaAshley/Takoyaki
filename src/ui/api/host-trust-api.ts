@@ -21,7 +21,16 @@ export interface MachineKeyView {
   lastSeenAt: string | null;
   entries: MachineKeyEntry[];
   addresses: string[];
-  pending: null | { keyType: string; fingerprint: string; since: string; entryIds: number[] };
+  pending: null | {
+    keyType: string;
+    /** Sent back on accept or keep, so only the key the admin was shown is acted on. */
+    keyHex: string;
+    fingerprint: string;
+    since: string;
+    entryIds: number[];
+    /** Another machine already known by this key: accepting makes the two one. */
+    mergesWith: string | null;
+  };
 }
 
 export async function getMachineKeys(): Promise<MachineKeyView[]> {
@@ -33,17 +42,17 @@ export async function getMachineKeys(): Promise<MachineKeyView[]> {
   }
 }
 
-export async function acceptMachineKey(machineId: string): Promise<void> {
+export async function acceptMachineKey(machineId: string, keyHex: string): Promise<void> {
   try {
-    await authApi.post(`/host-trust/machines/${encodeURIComponent(machineId)}/accept`);
+    await authApi.post(`/host-trust/machines/${encodeURIComponent(machineId)}/accept`, { keyHex });
   } catch (error) {
     handleApiError(error, "accept the new key");
   }
 }
 
-export async function keepMachineKey(machineId: string): Promise<void> {
+export async function keepMachineKey(machineId: string, keyHex: string): Promise<void> {
   try {
-    await authApi.post(`/host-trust/machines/${encodeURIComponent(machineId)}/keep`);
+    await authApi.post(`/host-trust/machines/${encodeURIComponent(machineId)}/keep`, { keyHex });
   } catch (error) {
     handleApiError(error, "keep the remembered key");
   }

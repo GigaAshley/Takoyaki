@@ -1638,4 +1638,35 @@ describe("Only an admin adds machines or re-points entries (M1-M5)", () => {
     expect(written.sshPort).toBe(22);
     expect(written.rdpPort).toBe(3389);
   });
+
+  it("M6: non-admin PUT can't route its entry through other jump hosts or a proxy: those fields aren't written", async () => {
+    await asNonAdminOwningHost({ ip: "10.0.0.5", port: 22 });
+
+    const res = makeMockRes();
+    await putHandler!(
+      makePutReq(
+        "1",
+        {
+          ip: "10.0.0.5",
+          port: 22,
+          name: "renamed",
+          runsFleetSubstrate: false,
+          jumpHosts: [{ hostId: 99 }],
+          useSocks5: true,
+          socks5Host: "proxy.example",
+          socks5Port: 1080,
+          socks5ProxyChain: [{ host: "p", port: 1 }],
+        },
+        NON_ADMIN_ID,
+      ),
+      res,
+    );
+
+    expect(res._status).toBe(200);
+    const written = (SimpleDBOps.update as ReturnType<typeof vi.fn>).mock.calls[0][3] as Record<string, unknown>;
+    expect(written.name).toBe("renamed");
+    for (const field of ["jumpHosts", "useSocks5", "socks5Host", "socks5Port", "socks5ProxyChain"]) {
+      expect(field in written, field).toBe(false);
+    }
+  });
 });

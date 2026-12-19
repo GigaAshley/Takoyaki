@@ -24,6 +24,9 @@
  *   - Plaintext credential fields are NEVER passed to any log call
  *   - Per-host catch blocks log only err.message, never err.stack or ciphertext
  */
+import { recordsMachineId } from "../host-trust/ids.js";
+import { claimedMachineIds } from "../host-trust/machines.js";
+import { getSqlite } from "../database/db/index.js";
 import { eq, and } from "drizzle-orm";
 import { hosts, sshCredentials } from "../database/db/schema.js";
 import { SystemCrypto } from "../utils/system-crypto.js";
@@ -46,6 +49,8 @@ export type SubstrateHostRecord = {
   machineId?: string;
   /** The machine the entry reached, by its SSH key (host-trust/); null until it has connected. */
   keyMachineId?: string | null;
+  /** The machine per-machine records go with (host-trust/ids.ts); null while unconfirmed. */
+  recordsId?: string | null;
   _connDetails: Record<string, unknown>;
 };
 
@@ -56,7 +61,17 @@ export type SubstrateHostRecord = {
  */
 export type ListSubstrateHostsDeps = {
   getDb: () => ReturnType<typeof import("../database/db/index.js").getDb>;
+  /** Key-machine ids already handed out (host-trust/); read from the live database by default. */
+  claimedMachineIds?: () => Set<number>;
 };
+
+function liveClaimedMachineIds(): Set<number> {
+  try {
+    return claimedMachineIds(getSqlite());
+  } catch {
+    return new Set();
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Enumerator
@@ -85,6 +100,7 @@ export async function listSubstrateHosts(
     //    defense-in-depth filter below warn and skip them rather than
     //    silently dropping them.
     const db = deps.getDb();
+    const claimed = (deps.claimedMachineIds ?? liveClaimedMachineIds)();
     const rows = await db
       .select({
         id: hosts.id,
@@ -189,6 +205,10 @@ export async function listSubstrateHosts(
           name: row.name ?? String(row.id),
           machineId: String(row.machineId ?? row.id),
           keyMachineId: row.keyMachineId === null || row.keyMachineId === undefined ? null : String(row.keyMachineId),
+          recordsId: recordsMachineId(
+            { id: row.id, machineId: row.machineId ?? null, keyMachineId: row.keyMachineId ?? null },
+            claimed,
+          ),
           _connDetails,
         });
       } catch (err) {

@@ -34,6 +34,8 @@ export interface DeliveryHost {
   machineId?: string;
   /** The machine the entry reached, by its SSH key (host-trust/). */
   keyMachineId?: string | null;
+  /** The machine per-machine records go with (host-trust/ids.ts); null while unconfirmed. */
+  recordsId?: string | null;
   _connDetails: Record<string, unknown>;
 }
 
@@ -163,12 +165,15 @@ export function createCredentialDelivery(deps: DeliveryDeps): CredentialDelivery
       });
     }
 
-    // Named as in admin/machines.ts (host-trust/ids.ts).
-    const machineOf = (h: DeliveryHost) => h.keyMachineId ?? h.machineId ?? h.id;
+    // Named as in admin/machines.ts (host-trust/ids.ts). A box nothing has
+    // confirmed yet gets no credential: it might not be the machine it was.
+    const machineOf = (h: DeliveryHost): string | null =>
+      h.recordsId !== undefined ? h.recordsId : (h.machineId ?? h.id);
     const byMachine = new Map<string, CurrentCredential | null>();
     const writes: Array<() => Promise<void>> = [];
     for (const host of hosts) {
       const machineId = machineOf(host);
+      if (machineId === null) continue;
       if (!byMachine.has(machineId)) {
         try {
           byMachine.set(machineId, await deps.currentCredential(machineId));

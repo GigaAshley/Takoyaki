@@ -24,6 +24,12 @@ import { SSHAuthManager } from "./auth-manager.js";
 import type { ProxyNode } from "../../types/index.js";
 import { SSHHostKeyVerifier } from "./host-key-verifier.js";
 import { createJumpHostChain } from "./terminal-jump-hosts.js";
+import {
+  NotYourHostError,
+  resolveConnectionRoute,
+  withStoredCloudflareRoute,
+  type ConnectionRoute,
+} from "./connection-route.js";
 import { sessionManager } from "./terminal-session-manager.js";
 // Phase 50 D-12 — former submit-watchdog import REMOVED. See breadcrumb at
 // the former call site (~L780) for the replacement pointer.
@@ -1279,16 +1285,53 @@ wss.on("connection", async (ws: WebSocket, req) => {
       authType,
       credentialId,
     } = hostConfig;
-    const clientIp = rawIp?.replace(/^\[|\]$/g, "").trim() || rawIp;
-    let ip = clientIp;
-    let port = clientPort;
-    let username = clientUsername;
     sshLogger.info("Resolving SSH host configuration", {
       operation: "terminal_host_resolve",
       sessionId,
       userId,
       hostId: id,
     });
+
+    // With a host entry named, the route is the caller's own stored one —
+    // the key check runs against that entry, so the address can't be the
+    // client's. Without one (quick connect) the key check gets no entry.
+    let route: ConnectionRoute;
+    try {
+      route = await resolveConnectionRoute({ ...hostConfig, ip: rawIp, port: clientPort }, userId);
+    } catch (error) {
+      if (error instanceof NotYourHostError) {
+        sshLogger.warn("Terminal connection refused: host entry isn't the caller's", {
+          operation: "terminal_host_not_owned",
+          userId,
+          hostId: id,
+        });
+        ws.send(JSON.stringify({ type: "error", message: error.message, code: "HOST_NOT_OWNED" }));
+        return;
+      }
+      throw error;
+    }
+    if (route.entry) {
+      hostConfig.ip = route.ip;
+      hostConfig.port = route.port;
+      hostConfig.jumpHosts = route.jumpHosts;
+      hostConfig.useSocks5 = route.useSocks5;
+      hostConfig.socks5Host = route.socks5Host;
+      hostConfig.socks5Port = route.socks5Port;
+      hostConfig.socks5Username = route.socks5Username;
+      hostConfig.socks5Password = route.socks5Password;
+      hostConfig.socks5ProxyChain = route.socks5ProxyChain;
+      hostConfig.portKnockSequence = route.portKnockSequence;
+      hostConfig.terminalConfig = withStoredCloudflareRoute(
+        hostConfig.terminalConfig,
+        route.entry.terminalConfig as unknown as Record<string, unknown> | undefined,
+      ) as ConnectToHostData["hostConfig"]["terminalConfig"];
+    }
+    const ip = route.ip;
+    const port = route.port;
+    let username = clientUsername;
+    if (route.entry && (!username || typeof username !== "string" || username.trim() === "")) {
+      username = route.entry.username;
+    }
 
     const sendLog = (
       stage: string,
@@ -1412,47 +1455,18 @@ wss.on("connection", async (ws: WebSocket, req) => {
         })
       | null = null;
 
-    if (id && userId) {
-      try {
-        const { resolveHostById } = await import("./host-resolver.js");
-        resolvedHostData = (await resolveHostById(
-          id,
-          userId,
-        )) as unknown as typeof resolvedHostData;
-
-        if (resolvedHostData) {
-          if (
-            (!hostConfig.jumpHosts || hostConfig.jumpHosts.length === 0) &&
-            resolvedHostData.jumpHosts &&
-            resolvedHostData.jumpHosts.length > 0
-          ) {
-            hostConfig.jumpHosts = resolvedHostData.jumpHosts;
-            sendLog(
-              "jump",
-              "info",
-              `Loaded ${resolvedHostData.jumpHosts.length} jump host(s) from server-side host data`,
-            );
-          }
-
-          if (!hostConfig.useSocks5 && resolvedHostData.useSocks5) {
-            hostConfig.useSocks5 = resolvedHostData.useSocks5;
-            hostConfig.socks5Host = resolvedHostData.socks5Host;
-            hostConfig.socks5Port = resolvedHostData.socks5Port;
-            hostConfig.socks5Username = resolvedHostData.socks5Username;
-            hostConfig.socks5Password = resolvedHostData.socks5Password;
-            hostConfig.socks5ProxyChain = resolvedHostData.socks5ProxyChain;
-          }
-
-          if (!hostConfig.terminalConfig && resolvedHostData.terminalConfig) {
-            hostConfig.terminalConfig = resolvedHostData.terminalConfig;
-          }
-        }
-      } catch (error) {
-        sshLogger.warn(`Failed to resolve server-side host data for ${id}`, {
-          operation: "ssh_host_data",
-          hostId: id,
-          error: error instanceof Error ? error.message : "Unknown error",
-        });
+    // The stored entry (credentials resolved), already loaded with the route.
+    resolvedHostData = route.entry as unknown as typeof resolvedHostData;
+    if (resolvedHostData) {
+      if (route.jumpHosts.length > 0) {
+        sendLog(
+          "jump",
+          "info",
+          `Loaded ${route.jumpHosts.length} jump host(s) from server-side host data`,
+        );
+      }
+      if (!hostConfig.terminalConfig && resolvedHostData.terminalConfig) {
+        hostConfig.terminalConfig = resolvedHostData.terminalConfig;
       }
     }
 
@@ -1470,8 +1484,6 @@ wss.on("connection", async (ws: WebSocket, req) => {
     if (id && userId && !password && !key) {
       try {
         if (resolvedHostData) {
-          ip = resolvedHostData.ip || ip;
-          port = resolvedHostData.port || port;
           username = resolvedHostData.username || username;
           resolvedCredentials = {
             username: resolvedHostData.username || username,
@@ -1498,8 +1510,6 @@ wss.on("connection", async (ws: WebSocket, req) => {
     } else if (credentialId && id && userId) {
       try {
         if (resolvedHostData) {
-          ip = resolvedHostData.ip || ip;
-          port = resolvedHostData.port || port;
           username = resolvedHostData.username || username;
           resolvedCredentials = {
             username: resolvedHostData.username || username,
@@ -2615,12 +2625,13 @@ wss.on("connection", async (ws: WebSocket, req) => {
       tcpKeepAliveInitialDelay: 30000,
       timeout: 120000,
       hostVerifier: await SSHHostKeyVerifier.createHostVerifier(
-        id,
+        route.hostId,
         ip,
         port,
         ws,
         userId,
         false,
+        sessionId ?? null,
       ),
       env: {
         TERM: "xterm-256color",
@@ -2868,10 +2879,10 @@ wss.on("connection", async (ws: WebSocket, req) => {
     ) {
       try {
         sshLogger.info(
-          `Port knocking ${hostConfig.ip} (${hostConfig.portKnockSequence.length} ports)`,
+          `Port knocking ${ip} (${hostConfig.portKnockSequence.length} ports)`,
           { operation: "port_knock", hostId: hostConfig.id },
         );
-        await performPortKnocking(hostConfig.ip, hostConfig.portKnockSequence);
+        await performPortKnocking(ip, hostConfig.portKnockSequence);
       } catch {
         sshLogger.warn("Port knocking failed, attempting connection anyway", {
           operation: "port_knock",

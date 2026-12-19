@@ -62,6 +62,7 @@ import {
   type C2SOpenMessage,
 } from "./tunnel-c2s-relay.js";
 import { handleSocks5Connect } from "./tunnel-socks5-relay.js";
+import { resolveTunnelRoute, sshPortOf } from "./connection-route.js";
 
 const app = express();
 app.use(createCorsMiddleware(["GET", "POST", "PUT", "DELETE", "OPTIONS"]));
@@ -1917,92 +1918,27 @@ app.post(
           }
         }
 
-        if (
-          !isSingleHostTunnel(tunnelConfig) &&
-          (!tunnelConfig.endpointIP || !tunnelConfig.endpointUsername)
-        ) {
-          try {
-            const systemCrypto = SystemCrypto.getInstance();
-            const internalAuthToken = await systemCrypto.getInternalAuthToken();
-
-            const allHostsResponse = await axios.get(
-              "http://localhost:30001/host/db/host/internal/all",
-              {
-                headers: {
-                  "Content-Type": "application/json",
-                  "X-Internal-Auth-Token": internalAuthToken,
-                },
-              },
-            );
-
-            const allHosts: SSHHost[] = allHostsResponse.data || [];
-            const endpointHost = allHosts.find(
-              (h) =>
-                h.name === tunnelConfig.endpointHost ||
-                `${h.username}@${h.ip}` === tunnelConfig.endpointHost,
-            );
-
-            if (!endpointHost) {
-              throw new Error(
-                `Endpoint host '${tunnelConfig.endpointHost}' not found in database`,
-              );
-            }
-
-            tunnelConfig.endpointHostId = endpointHost.id;
-            tunnelConfig.endpointIP = endpointHost.ip;
-            tunnelConfig.endpointSSHPort = endpointHost.port;
-            tunnelConfig.endpointUsername = endpointHost.username;
-            tunnelConfig.endpointAuthMethod = endpointHost.authType;
-            tunnelConfig.endpointKeyType = endpointHost.keyType;
-            tunnelConfig.endpointCredentialId = endpointHost.credentialId;
-            tunnelConfig.endpointUserId = endpointHost.userId;
-
-            // Resolve credentials server-side instead of from HTTP response
-            if (endpointHost.id && endpointHost.userId) {
-              try {
-                const { resolveHostById } = await import("./host-resolver.js");
-                const resolved = await resolveHostById(
-                  endpointHost.id,
-                  endpointHost.userId,
-                );
-                if (resolved) {
-                  tunnelConfig.endpointPassword = resolved.password;
-                  tunnelConfig.endpointSSHKey = resolved.key;
-                  tunnelConfig.endpointKeyPassword = resolved.keyPassword;
-                }
-              } catch (credError) {
-                tunnelLogger.warn(
-                  "Failed to resolve endpoint credentials from DB",
-                  {
-                    operation: "tunnel_endpoint_credential_resolve",
-                    endpointHostId: endpointHost.id,
-                    error:
-                      credError instanceof Error
-                        ? credError.message
-                        : "Unknown",
-                  },
-                );
-              }
-            }
-          } catch (resolveError) {
-            tunnelLogger.error(
-              "Failed to resolve endpoint host",
-              resolveError,
-              {
-                operation: "tunnel_connect_resolve_endpoint_failed",
-                tunnelName,
-                endpointHost: tunnelConfig.endpointHost,
-              },
-            );
-            throw new Error(
-              `Failed to resolve endpoint host: ${resolveError instanceof Error ? resolveError.message : "Unknown error"}`,
-              { cause: resolveError },
-            );
-          }
+        // Both ends from the server's view: the source is the caller's own
+        // stored entry, the endpoint one of their own entries by name (or a
+        // raw address they typed, checked with no entry behind it). Nothing
+        // the client says about entry ids, owners or credential ids is used.
+        let resolvedConfig: TunnelConfig;
+        try {
+          resolvedConfig = await resolveTunnelRoute(tunnelConfig, userId);
+        } catch (resolveError) {
+          tunnelLogger.error("Failed to resolve tunnel route", resolveError, {
+            operation: "tunnel_connect_resolve_endpoint_failed",
+            tunnelName,
+            endpointHost: tunnelConfig.endpointHost,
+          });
+          throw new Error(
+            `Failed to resolve tunnel hosts: ${resolveError instanceof Error ? resolveError.message : "Unknown error"}`,
+            { cause: resolveError },
+          );
         }
 
-        tunnelConfigs.set(tunnelName, tunnelConfig);
-        await connectSSHTunnel(tunnelConfig, 0);
+        tunnelConfigs.set(tunnelName, resolvedConfig);
+        await connectSSHTunnel(resolvedConfig, 0);
       })();
 
       pendingTunnelOperations.set(tunnelName, operation);
@@ -2274,11 +2210,14 @@ async function initializeAutoStartTunnels(): Promise<void> {
       if (host.enableTunnel && host.tunnelConnections) {
         for (const tunnelConnection of host.tunnelConnections) {
           if (tunnelConnection.autoStart) {
-            const endpointHost = allHosts.find(
-              (h) =>
-                h.name === tunnelConnection.endpointHost ||
-                `${h.username}@${h.ip}` === tunnelConnection.endpointHost,
-            );
+            // Only the tunnel owner's own entries: anyone else's would lend
+            // its owner's login and tie this connection to their entry.
+            const ownHosts = allHosts.filter((h) => h.userId === host.userId);
+            const endpointHost =
+              ownHosts.find((h) => h.name === tunnelConnection.endpointHost) ??
+              ownHosts.find(
+                (h) => `${h.username}@${h.ip}` === tunnelConnection.endpointHost,
+              );
 
             if (endpointHost) {
               const tunnelIndex =
@@ -2304,7 +2243,7 @@ async function initializeAutoStartTunnels(): Promise<void> {
                 tunnelIndex: tunnelIndex,
                 hostName: host.name || `${host.username}@${host.ip}`,
                 sourceIP: host.ip,
-                sourceSSHPort: host.port,
+                sourceSSHPort: sshPortOf(host),
                 sourceUsername: host.username,
                 sourceAuthMethod: host.authType,
                 sourceKeyType: host.keyType,
@@ -2312,7 +2251,7 @@ async function initializeAutoStartTunnels(): Promise<void> {
                 sourceUserId: host.userId,
                 endpointHostId: endpointHost.id,
                 endpointIP: endpointHost.ip,
-                endpointSSHPort: endpointHost.port,
+                endpointSSHPort: sshPortOf(endpointHost),
                 endpointUsername: endpointHost.username,
                 endpointHost: tunnelConnection.endpointHost,
                 endpointAuthMethod:

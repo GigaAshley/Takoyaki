@@ -362,6 +362,7 @@ router.post(
                   ip: jumpHost.ip,
                   port: jumpHost.port || 22,
                   purpose: "desktop-jump-host",
+                  direct: true,
                   userId,
                 }),
                 algorithms: { serverHostKey: HOST_KEY_ALGORITHMS },

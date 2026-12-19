@@ -15,7 +15,7 @@
  *     retry with --as.
  */
 
-import { eq, inArray, type SQL } from "drizzle-orm";
+import { eq, inArray, sql, type SQL } from "drizzle-orm";
 import { getDb } from "../../database/db/index.js";
 import { hosts, users } from "../../database/db/schema.js";
 import type { ActingUserResolution } from "../engine/engine.js";
@@ -25,10 +25,11 @@ import type { ActingUser } from "../engine/types.js";
  * Host rows for the same machine as `origin`: tied to the same SSH key
  * (host-trust/). A machine's requests run as one of its rows
  * (http/production.ts), so every row of the machine counts. An entry
- * Takoyaki hasn't connected through yet is only itself.
+ * Takoyaki hasn't connected through yet belongs to no machine, so nobody
+ * counts for it until it has.
  */
 export function sameMachineAs(origin: { id: number; keyMachineId: number | null }): SQL {
-  return origin.keyMachineId === null ? eq(hosts.id, origin.id) : eq(hosts.keyMachineId, origin.keyMachineId);
+  return origin.keyMachineId === null ? sql`0` : eq(hosts.keyMachineId, origin.keyMachineId);
 }
 
 /** Every user who registered the machine behind host row `hostIdNum`. */

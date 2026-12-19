@@ -15,7 +15,7 @@ import type { ServerHostKeyAlgorithm } from "ssh2";
 import { getSqlite } from "../database/db/index.js";
 import { DatabaseSaveTrigger } from "../utils/database-save-trigger.js";
 import { sshLogger } from "../utils/logger.js";
-import { checkEntryKey, type PresentedKey } from "./machines.js";
+import { checkEntryKey, type PresentedKey, type SeenRoute } from "./machines.js";
 
 export const KEY_CHANGED_MESSAGE = "This machine's key changed. An admin needs to accept the new one.";
 
@@ -61,6 +61,13 @@ export interface VerifyTarget {
   /** What the connection is for, for the log. */
   purpose: string;
   userId?: string | null;
+  /**
+   * True when the connection goes straight to `ip`:`port` without the
+   * entry's jump hosts or proxy. A connection like that to an entry that is
+   * reached through them shows some other box's key, which says nothing about
+   * the entry's machine.
+   */
+  direct?: boolean;
 }
 
 /** Filled in when the check refuses, so the caller can say why. */
@@ -68,12 +75,13 @@ export interface VerifyOutcome {
   refused?: HostKeyRefusedError;
 }
 
-export type CheckKey = (hostId: number, key: PresentedKey) => ReturnType<typeof checkEntryKey>;
+export type CheckKey = (hostId: number, key: PresentedKey, seen: SeenRoute) => ReturnType<typeof checkEntryKey>;
 
-let checkKey: CheckKey = (hostId, key) => checkEntryKey(getSqlite(), hostId, key);
+const realCheck: CheckKey = (hostId, key, seen) => checkEntryKey(getSqlite(), hostId, key, undefined, seen);
+let checkKey: CheckKey = realCheck;
 
 export function __setCheckKeyForTests(fn: CheckKey | null): void {
-  checkKey = fn ?? ((hostId, key) => checkEntryKey(getSqlite(), hostId, key));
+  checkKey = fn ?? realCheck;
 }
 
 /**
@@ -84,7 +92,7 @@ export function judgeKey(target: VerifyTarget, raw: Buffer): { ok: boolean; refu
   if (target.hostId === null || target.hostId === undefined) return { ok: true };
   const presented = keyFromBuffer(raw);
   try {
-    const v = checkKey(target.hostId, presented);
+    const v = checkKey(target.hostId, presented, { ip: target.ip, port: target.port, direct: target.direct === true });
     if (v.verdict === "ok") {
       if (v.tied) {
         sshLogger.info("host trust: entry tied to its machine", {
@@ -100,7 +108,21 @@ export function judgeKey(target: VerifyTarget, raw: Buffer): { ok: boolean; refu
       }
       return { ok: true };
     }
-    if (v.verdict === "no-entry") return { ok: true };
+    // Nothing to check against: no such entry, or the connection didn't go
+    // where the entry points. Nothing is tied or recorded either way.
+    if (v.verdict === "no-entry" || v.verdict === "unbound") {
+      if (v.verdict === "unbound") {
+        sshLogger.info("host trust: connection didn't go where its entry points; key not counted", {
+          operation: "host_trust_unbound",
+          hostId: target.hostId,
+          ip: target.ip,
+          port: target.port,
+          purpose: target.purpose,
+          direct: target.direct === true,
+        });
+      }
+      return { ok: true };
+    }
     sshLogger.warn("host trust: connection refused, the machine's key isn't the one remembered", {
       operation: "host_trust_key_refused",
       verdict: v.verdict,
@@ -112,7 +134,7 @@ export function judgeKey(target: VerifyTarget, raw: Buffer): { ok: boolean; refu
       keyType: presented.keyType,
       userId: target.userId ?? undefined,
     });
-    DatabaseSaveTrigger.forceSave("host-trust-key-pending").catch(() => undefined);
+    if (v.recorded) DatabaseSaveTrigger.forceSave("host-trust-key-pending").catch(() => undefined);
     return { ok: false, refused: new HostKeyRefusedError(v.verdict, v.machineId) };
   } catch (err) {
     sshLogger.error("host trust: key check failed, connection refused", err, {

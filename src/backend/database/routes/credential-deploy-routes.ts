@@ -281,6 +281,7 @@ async function deploySSHKeyToHost(
           ip: String(hostConfig.ip),
           port: Number(hostConfig.port || 22),
           purpose: "credential-deploy",
+          direct: true,
         }),
         readyTimeout: 60000,
         keepaliveInterval: 30000,

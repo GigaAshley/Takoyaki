@@ -23,6 +23,13 @@ vi.mock("../utils/auth-manager.js", () => ({
   },
 }));
 vi.mock("../utils/logger.js", () => ({ authLogger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
+let recentlyConfirmed = true;
+vi.mock("../utils/recent-auth.js", () => ({
+  requireRecentAuth: (_req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (!recentlyConfirmed) return res.status(403).json({ code: "REAUTH_REQUIRED" });
+    next();
+  },
+}));
 vi.mock("../utils/database-save-trigger.js", () => ({
   DatabaseSaveTrigger: { triggerSave: vi.fn(), forceSave: vi.fn(() => Promise.resolve()) },
 }));
@@ -59,13 +66,22 @@ function entry(userId: string, name: string, ip: string): number {
   );
 }
 
-async function call(method: string, path: string): Promise<{ status: number; body: Record<string, unknown> }> {
-  const res = await fetch(`${base}${path}`, { method });
+async function call(
+  method: string,
+  path: string,
+  body?: Record<string, unknown>,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: body ? { "content-type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
   return { status: res.status, body: (await res.json()) as Record<string, unknown> };
 }
 
 beforeEach(async () => {
   isAdmin = true;
+  recentlyConfirmed = true;
   reach.requestReachHandoff.mockReset();
   sqlite = new Database(":memory:");
   sqlite.exec(
@@ -113,21 +129,34 @@ describe("host-trust admin routes", () => {
     const e = entry("u-ana", "zulu", "10.0.0.1");
     checkEntryKey(sqlite, e, K1);
     checkEntryKey(sqlite, e, K2);
-    const { status, body } = await call("POST", `/host-trust/machines/${e}/accept`);
+    // Only the key that was shown.
+    expect((await call("POST", `/host-trust/machines/${e}/accept`, { keyHex: "cc33" })).status).toBe(409);
+    expect((await call("POST", `/host-trust/machines/${e}/accept`)).status).toBe(400);
+    const { status, body } = await call("POST", `/host-trust/machines/${e}/accept`, { keyHex: "bb22" });
     expect(status).toBe(200);
     expect(body).toEqual({ ok: true, machineId: String(e), mergedFrom: null });
     expect(checkEntryKey(sqlite, e, K2).verdict).toBe("ok");
     expect(reach.requestReachHandoff).toHaveBeenCalled();
-    expect((await call("POST", `/host-trust/machines/${e}/accept`)).status).toBe(404);
+    expect((await call("POST", `/host-trust/machines/${e}/accept`, { keyHex: "bb22" })).status).toBe(404);
+  });
+
+  it("accepting or keeping needs a recent 'confirm it's you'", async () => {
+    const e = entry("u-ana", "zulu", "10.0.0.1");
+    checkEntryKey(sqlite, e, K1);
+    checkEntryKey(sqlite, e, K2);
+    recentlyConfirmed = false;
+    expect((await call("POST", `/host-trust/machines/${e}/accept`, { keyHex: "bb22" })).status).toBe(403);
+    expect((await call("POST", `/host-trust/machines/${e}/keep`, { keyHex: "bb22" })).status).toBe(403);
+    expect(checkEntryKey(sqlite, e, K2).verdict).toBe("changed");
   });
 
   it("keep the old key: the new one stays refused", async () => {
     const e = entry("u-ana", "zulu", "10.0.0.1");
     checkEntryKey(sqlite, e, K1);
     checkEntryKey(sqlite, e, K2);
-    expect((await call("POST", `/host-trust/machines/${e}/keep`)).status).toBe(200);
+    expect((await call("POST", `/host-trust/machines/${e}/keep`, { keyHex: "bb22" })).status).toBe(200);
     expect(checkEntryKey(sqlite, e, K1).verdict).toBe("ok");
     expect(checkEntryKey(sqlite, e, K2).verdict).toBe("changed");
-    expect((await call("POST", "/host-trust/machines/abc/keep")).status).toBe(400);
+    expect((await call("POST", "/host-trust/machines/abc/keep", { keyHex: "bb22" })).status).toBe(400);
   });
 });
