@@ -51,7 +51,7 @@ The second half of long-term agents. The first half gave each agent a long-term 
 ## Scope edges
 
 - **In:** everything above.
-- **Out (other work in the campaign):** the agent rules' description of the new controls, which is its own question for Ashley; the what's-new note, at campaign close; the live check after deploy.
+- **Out (other work in the campaign):** the agent rules' description of the new controls, which is its own question for the user; the what's-new note, at campaign close; the live check after deploy.
 - **Out:** a general tag system; a long-term option on scheduled conversations; changing how short-term agents archive.
 - **Tempting but no:** auto-moving a long-term agent out of a project or role being archived; a "force archive" override.
 
