@@ -86,7 +86,8 @@ function standIn(overrides: Record<string, (c: Call) => Answer> = {}, opts: { cl
   };
   const fetch = async (url: string, init: RequestInitLike): Promise<ResponseLike> => {
     const u = new URL(url);
-    const params = typeof init.body === "string" ? new URLSearchParams(init.body) : u.searchParams;
+    const params = new URLSearchParams(u.searchParams);
+    if (typeof init.body === "string") for (const [k, v] of new URLSearchParams(init.body)) params.set(k, v);
     const c: Call = { method: init.method, url: u, params, body: init.body };
     calls.push(c);
     const route = routes[`${init.method} ${u.pathname}`];
@@ -498,6 +499,23 @@ describe("zoho-connect: posting, files and downloads", () => {
     okResult(await t.call({ action: "write_comment", post: "5009", content: "hi" }));
     expect(to(t.z.calls, "/privateStreams")[0].params.get("commentLimit")).toBe("1");
     expect(failed(await t.call({ action: "edit_post", post: "5010", content: "x" })).code).toBe("not_found");
+  });
+
+  it("sends a comment's or edit's ids in the address and only its words in the form", async () => {
+    const t = setup();
+    okResult(await t.call({ action: "write_comment", post: "5001", content: "hi" }));
+    okResult(await t.call({ action: "edit_post", post: "5001", content: "new words" }));
+    for (const [path, words] of [["/v2/addComment", "commentContent"], ["/updateStream", "streamContent"]]) {
+      const [c] = to(t.z.calls, path);
+      expect(c.url.searchParams.get("streamId")).toBe("5001");
+      expect(c.url.searchParams.has(words)).toBe(false);
+      expect([...new URLSearchParams(c.body as string).keys()]).toEqual([words]);
+    }
+  });
+
+  it("says when the network has switched an app off", async () => {
+    const t = setup({ level: "read", routes: { "GET /pulse/api/searchFiles": () => ({ json: { result: "failure", errorCode: "15006", reason: "Files has been disabled in this network." } }) } });
+    expect(failed(await t.call({ action: "search", in: "files", query: "cx" })).code).toBe("zoho_forbidden");
   });
 
   it("reads uploaded files given as plain ids", async () => {

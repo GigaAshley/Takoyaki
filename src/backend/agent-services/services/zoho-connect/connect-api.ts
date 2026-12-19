@@ -60,6 +60,8 @@ export interface Call {
   /** Files, sent as a multipart form (the params then go in the address). */
   files?: { field: string; bytes: Buffer; name: string }[];
   transfer?: boolean;
+  /** These are sent in the form; everything else goes in the address (for calls that look up what they change before reading the form). */
+  formOnly?: string[];
 }
 
 /** One person's Connect, in their region. */
@@ -119,10 +121,17 @@ export class ConnectApi {
 
   private send(c: Call): Promise<ResponseLike> {
     const named = new URLSearchParams();
-    for (const [k, v] of Object.entries(c.params ?? {})) if (v !== undefined) named.set(k, String(v));
+    const inAddress = new URLSearchParams();
+    for (const [k, v] of Object.entries(c.params ?? {})) {
+      if (v === undefined) continue;
+      if (c.formOnly && !c.formOnly.includes(k)) inAddress.set(k, String(v));
+      else named.set(k, String(v));
+    }
     let url = `${this.host}/pulse/api${c.path}`;
     if (c.method === "GET" || c.files) {
       if (named.size > 0) url += `?${named}`;
+    } else if (inAddress.size > 0) {
+      url += `?${inAddress}`;
     }
     let body: string | FormData | undefined;
     let type: string | undefined;
@@ -214,7 +223,7 @@ export function errorOfCode(status: number, code: string | null, detail: string 
   const c = code ?? "";
   const words = (detail ?? "").toLowerCase();
   if (/^(INVALID_TOKEN|INVALID_OAUTHTOKEN|AUTHENTICATION_FAILURE|OAUTH_TOKEN_EXPIRED)$/.test(c)) return new ZohoError("refused", detail, status, code);
-  if (/^(OAUTH_SCOPE_MISMATCH|INVALID_OAUTHSCOPE|UPGRADE_PLAN|FEATURE_NOT_ENABLED|LICENSE_LIMIT_EXCEEDED)$/.test(c) || words.includes("insufficient license")) {
+  if (/^(OAUTH_SCOPE_MISMATCH|INVALID_OAUTHSCOPE|UPGRADE_PLAN|FEATURE_NOT_ENABLED|LICENSE_LIMIT_EXCEEDED)$/.test(c) || words.includes("insufficient license") || words.includes("has been disabled")) {
     return new ZohoError("forbidden", detail, status, code);
   }
   if (/THROTTL|RATE_LIMIT|TOO_MANY_REQUESTS/.test(c) || status === 429) return new ZohoError("rate_limited", detail, status, code);

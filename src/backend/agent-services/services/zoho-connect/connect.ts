@@ -345,6 +345,8 @@ function extOf(disposition: string | null): string {
 const pageIndex = (page: number | undefined) => (page ? page - 1 : undefined);
 const get = (m: ConnectCtx, path: string, params: Params) => m.api.call({ method: "GET", path, params });
 const post = (m: ConnectCtx, path: string, params: Params) => m.api.call({ method: "POST", path, params });
+/** A change to something that already exists: its ids go in the address, only its words in the form. */
+const postWords = (m: ConnectCtx, path: string, params: Params, words: string[]) => m.api.call({ method: "POST", path, params, formOnly: words });
 
 // ── actions ─────────────────────────────────────────────────────────────
 
@@ -606,7 +608,7 @@ async function change(m: ConnectCtx, net: string, given: ZohoConnectInput): Prom
       if (authorOf(p) !== (await myId(m, net))) return notOwn("post");
       const path = { STATUS: "/updateStream", LINK: "/updateStream", QUESTION: "/updateQuestion", IDEA: "/updateIdea" }[str(p.type) ?? ""];
       if (!path) return no("not_allowed", "only conversations, questions and ideas are edited this way (events with update_event, forum posts with edit_forum_post)");
-      return done(await post(m, path, { ...s, streamId: input.post, streamContent: input.content, streamTitle: input.title }));
+      return done(await postWords(m, path, { ...s, streamId: input.post, streamContent: input.content, streamTitle: input.title }, ["streamContent", "streamTitle"]));
     }
     case "write_comment": {
       const refused = await checks(placeInside(m, net, input.post), onlyColleagues(m, net, input.private_to));
@@ -615,21 +617,21 @@ async function change(m: ConnectCtx, net: string, given: ZohoConnectInput): Prom
         const files = await uploaded(m, net);
         if (isFailure(files)) return files;
         return done(
-          await post(m, "/v2/addComment", {
+          await postWords(m, "/v2/addComment", {
             ...s,
             streamId: input.post,
             commentContent: input.content,
             parentCommentId: input.reply_to,
             fileIds: files,
             ...(input.private_to ? { isPrivate: true, commentMembers: input.private_to.join(",") } : {}),
-          }),
+          }, ["commentContent"]),
         );
       });
     }
     case "edit_comment": {
       const r = await get(m, "/comment", { ...s, commentId: input.comment });
       if (authorOf((r.comment ?? {}) as Json) !== (await myId(m, net))) return notOwn("comment");
-      return done(await post(m, "/updateComment", { ...s, commentId: input.comment, commentContent: input.content }));
+      return done(await postWords(m, "/updateComment", { ...s, commentId: input.comment, commentContent: input.content }, ["commentContent"]));
     }
     case "like":
     case "unlike": {
