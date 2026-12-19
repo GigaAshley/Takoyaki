@@ -18,9 +18,31 @@ const network = id.optional();
 const page = z.number().int().min(1).max(100).optional();
 /** The `next` cursor from the last answer. */
 const cursor = z.string().regex(/^\d{1,20}$/, "must be the next cursor from the last answer").optional();
-/** A day, or a day and time, in the person's own Connect time zone. */
+/** A day. */
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "must be a day like 2026-12-31");
-const when = z.string().regex(/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/, "must be a day like 2026-12-31, or a day and time like 2026-12-31T09:30");
+/**
+ * A day and time: as the clock reads in the person's Connect time zone
+ * (2026-12-31T09:30), or an exact moment with its offset
+ * (2026-12-31T09:30-05:00, …Z), which needs `time_zone`.
+ */
+const moment = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})?$/, "must be a day and time like 2026-12-31T09:30, or with its offset like 2026-12-31T09:30-05:00");
+/** A day, or a day and time (see moment). */
+const when = z.union([day, moment], { message: "must be a day like 2026-12-31, or a day and time like 2026-12-31T09:30 (or with its offset, 2026-12-31T09:30-05:00)" });
+/** The person's Connect time zone (an IANA name such as America/New_York), for times given with an offset. */
+const time_zone = z
+  .string()
+  .max(64)
+  .refine((tz) => {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: tz });
+      return true;
+    } catch {
+      return false;
+    }
+  }, "must be a time zone name like America/New_York")
+  .optional();
 const people = z.array(id).min(1).max(20);
 const content = (max: number) => z.string().min(1).max(max);
 const title = z.string().min(1).max(300);
@@ -72,7 +94,8 @@ export const zohoConnectInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("boards"), network, shared: z.boolean().optional(), page }),
   z.strictObject({ action: z.literal("board"), network, board: id }),
   z.strictObject({ action: z.literal("board_tasks"), network, board: id, section: id.optional(), archived: z.boolean().optional(), page }),
-  z.strictObject({ action: z.literal("task"), network, task: id }),
+  /** A task's post (its streamId, the `post` add_task gives back). */
+  z.strictObject({ action: z.literal("task"), network, post: id }),
   z.strictObject({ action: z.literal("my_tasks"), network, query: z.string().min(1).max(200).optional(), page }),
   z.strictObject({ action: z.literal("all_tasks"), network, query: z.string().min(1).max(200).optional(), page }),
   z.strictObject({ action: z.literal("checklist"), network, task: id }),
@@ -108,18 +131,20 @@ export const zohoConnectInput = z.discriminatedUnion("action", [
     title: title.optional(),
     group: id.optional(),
     /** Publish later, at this time. */
-    at: when.optional(),
+    at: moment.optional(),
+    time_zone,
     link: z.string().url().max(1000).optional(),
     files: sentFiles.optional(),
   }),
-  z.strictObject({ action: z.literal("ask"), network, title, content: content(30_000).optional(), group: id.optional(), at: when.optional(), files: sentFiles.optional() }),
+  z.strictObject({ action: z.literal("ask"), network, title, content: content(30_000).optional(), group: id.optional(), at: moment.optional(), time_zone, files: sentFiles.optional() }),
   z.strictObject({
     action: z.literal("private_post"),
     network,
     content: content(30_000),
     title: title.optional(),
     people,
-    at: when.optional(),
+    at: moment.optional(),
+    time_zone,
     files: sentFiles.optional(),
   }),
   z.strictObject({ action: z.literal("idea"), network, title, content: content(30_000).optional(), group: id.optional(), categories: z.array(id).max(10).optional(), files: sentFiles.optional() }),
@@ -157,6 +182,7 @@ export const zohoConnectInput = z.discriminatedUnion("action", [
     priority: z.enum(["None", "Low", "Medium", "High"]).optional(),
     start: when.optional(),
     due: when.optional(),
+    time_zone,
     files: sentFiles.optional(),
   }),
   z.strictObject({
@@ -168,6 +194,7 @@ export const zohoConnectInput = z.discriminatedUnion("action", [
     description: z.string().min(1).max(50_000).optional(),
     start: when.optional(),
     due: when.optional(),
+    time_zone,
     priority: z.enum(["None", "Low", "Medium", "High"]).optional(),
     status: z.enum(["open", "started", "in_progress", "for_review"]).optional(),
     assign: people.optional(),
@@ -177,8 +204,9 @@ export const zohoConnectInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("move_task"), network, task: id, section: id, board: id.optional() }),
   z.strictObject({ action: z.literal("archive_task"), network, task: id }),
   z.strictObject({ action: z.literal("add_checklist"), network, task: id, items: z.array(z.string().min(1).max(3000)).min(1).max(25) }),
-  z.strictObject({ action: z.literal("log_time"), network, task: id, from: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "must be a day and time like 2026-12-31T09:30"), to: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "must be a day and time like 2026-12-31T17:00"), billable: z.boolean().optional() }),
-  z.strictObject({ action: z.literal("attach_to_task"), network, task: id, files: sentFiles }),
+  z.strictObject({ action: z.literal("log_time"), network, task: id, from: moment, to: moment, time_zone, billable: z.boolean().optional() }),
+  /** Files go on the task's post (its streamId, the `post` add_task gives back). */
+  z.strictObject({ action: z.literal("attach_to_task"), network, post: id, files: sentFiles }),
   z.strictObject({ action: z.literal("follow_task"), network, task: id }),
   z.strictObject({ action: z.literal("add_task_follower"), network, task: id, person: id }),
   z.strictObject({
@@ -187,6 +215,7 @@ export const zohoConnectInput = z.discriminatedUnion("action", [
     title: z.string().min(1).max(3000),
     start: when,
     end: when.optional(),
+    time_zone,
     all_day: z.boolean().optional(),
     description: z.string().max(10_000).optional(),
     location: z.string().max(250).optional(),
@@ -202,6 +231,7 @@ export const zohoConnectInput = z.discriminatedUnion("action", [
     title: z.string().min(1).max(3000).optional(),
     start: when.optional(),
     end: when.optional(),
+    time_zone,
     all_day: z.boolean().optional(),
     description: z.string().max(10_000).optional(),
     location: z.string().max(250).optional(),
@@ -268,8 +298,9 @@ export const zohoConnectInput = z.discriminatedUnion("action", [
     network,
     title: z.string().min(1).max(100),
     description: z.string().max(1000).optional(),
-    start: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "must be a day and time like 2026-12-31T15:00"),
-    end: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "must be a day and time like 2026-12-31T16:00"),
+    start: moment,
+    end: moment,
+    time_zone,
     invite: people.optional(),
     invite_groups: z.array(id).min(1).max(20).optional(),
     panel: people.optional(),

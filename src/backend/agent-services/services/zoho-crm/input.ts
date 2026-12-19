@@ -96,15 +96,19 @@ export const zohoCrmInput = z.discriminatedUnion("action", [
     /** Add to an existing account or contact instead of making new ones. */
     account: id.optional(),
     contact: id.optional(),
-    /** Also make a deal. */
+    /** Also make a deal: these plus any other Deals fields its layout needs (see fields). */
     deal: z
-      .strictObject({
+      .object({
         Deal_Name: z.string().min(1).max(255),
         Closing_Date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "must be a date like 2026-12-31"),
         Stage: z.string().min(1).max(120),
         Pipeline: z.string().min(1).max(120).optional(),
         Amount: z.number().min(0).optional(),
       })
+      .catchall(z.unknown())
+      .refine((d) => Object.keys(d).every((k) => fieldName.safeParse(k).success), "each deal field must be a field's API name")
+      .refine((d) => !Object.keys(d).some((k) => k.toLowerCase() === "id"), "a record's id can't be set")
+      .refine((d) => Object.keys(d).length <= 200 && JSON.stringify(d).length <= 100_000, "the deal's fields are too large")
       .optional(),
     /** The colleague (user id) who owns what's made. */
     owner: id.optional(),

@@ -34,7 +34,7 @@ In the organisation's own network, everyone you name (in a private post, a priva
 ```
 zoho-connect <action> '<json fields>'
 zoho-connect <action> --input-file fields.json
-zoho-connect write_post '{"group":"3000000256092","content":"<p>Notes from today</p>"}' --file notes.pdf
+zoho-connect write_post '{"group":"3000000256092","content":"Notes from today"}' --file notes.pdf
 ```
 
 - Fields are one JSON object; `action` comes from the first argument.
@@ -42,7 +42,7 @@ zoho-connect write_post '{"group":"3000000256092","content":"<p>Notes from today
 - `--as <username>`: the person to act for, when several people registered this machine (you get `ambiguous_user` naming them otherwise).
 - Answer: JSON on stdout, Connect's own answer. Any top-level `file` in it is a path under `~/fleet/zoho-connect-outputs/`.
 
-Ids are digits, given as strings. Days are `2026-12-31`; times are `2026-12-31T09:30`, in the person's own Connect time zone. Post and comment content is HTML (`<p>…</p>`, `<b>`, links); plain text works too. Lists come a page at a time: pass `page` (from 1), or `cursor` (the `modifiedTime` of the last item in the previous answer) where an action takes one.
+Ids are digits, given as strings. Days are `2026-12-31`; times are `2026-12-31T09:30`, as the clock reads in the person's own Connect time zone (Connect doesn't say which zone that is; ask if you don't know). A time with its offset (`2026-12-31T09:30-05:00`) also works if you add `time_zone`, the person's Connect time zone (`America/New_York`). Write post and comment content as plain text: Connect shows HTML tags as typed. Lists come a page at a time: pass `page` (from 1), or `cursor` (the `modifiedTime` of the last item in the previous answer) where an action takes one.
 
 ## Looking (Read)
 
@@ -65,7 +65,7 @@ Ids are digits, given as strings. Days are `2026-12-31`; times are `2026-12-31T0
 | `boards` | `shared`, `page` | their boards (or ones shared with them) |
 | `board` | `board` | a board: sections (ids for tasks), members, tags |
 | `board_tasks` | `board`, `section`, `archived`, `page` | a board's tasks |
-| `task` | `task` | one task with its comments |
+| `task` | `post` (the task's post) | one task with its comments |
 | `my_tasks` / `all_tasks` | `query`, `page` | tasks assigned to them / every task they can see |
 | `checklist` | `task` | a task's checklist |
 | `time_sheet` | `task`, `person` | time logged on a task |
@@ -99,12 +99,13 @@ Ids are digits, given as strings. Days are `2026-12-31`; times are `2026-12-31T0
 | `create_board` | `name`, `description`, `members` |
 | `add_section` | `board`, `name`, `position` (default: last) |
 | `add_task` | `board`, `section`, `title`, `description`, `assignees`, `priority` (`None`, `Low`, `Medium`, `High`), `start`, `due`, `--file` |
+|  | A task has two ids, both in add_task's answer (in task lists they are `id` and `streamId`): `task` (its own id, which every task action below takes) and `post` (its post's id, for `task`, `attach_to_task` and comments). |
 | `update_task` | `task` and one of `title`, `description`, `start`, `due`, `priority`, `status` (`open`, `started`, `in_progress`, `for_review`), `assign` (adds assignees) |
 | `complete_task` / `reopen_task` / `archive_task` | `task` |
 | `move_task` | `task`, `section` (+ `board` to move it to another board) |
 | `add_checklist` | `task`, `items` (up to 25 titles) |
 | `log_time` | `task`, `from`, `to` (day and time), `billable` |
-| `attach_to_task` | `task`, `--file` |
+| `attach_to_task` | `post` (the task's post), `--file` |
 | `follow_task` / `add_task_follower` | `task` (+ `person`) |
 | `add_event` | `title`, `start`, `end`, `all_day`, `description`, `location`, `group`, `invite` (colleagues), `rsvp`, `--file` |
 | `update_event` | `event` and what changes (their own events) |

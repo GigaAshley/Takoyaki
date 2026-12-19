@@ -64,7 +64,7 @@ Lists cut long text fields short; `record` gives them whole.
 | --- | --- |
 | `create_record` | `module`, `fields` (by API name) |
 | `update_record` | `module`, `id`, `fields` (only what changes). Handing a record to a colleague: `"fields": {"Owner": {"id": "<user id>"}}` |
-| `convert_lead` | `lead`; optionally `account` / `contact` (existing ones to add to), `deal` (`Deal_Name`, `Closing_Date`, `Stage`; `Pipeline` where the organisation uses pipelines; `Amount`), `owner`, `overwrite`, `move_attachments_to` (`Contacts`, `Accounts`, `Deals`), `notify_lead_owner`, `notify_new_owner` |
+| `convert_lead` | `lead`; optionally `account` / `contact` (existing ones to add to), `deal` (`Deal_Name`, `Closing_Date`, `Stage`; `Pipeline` where the organisation uses pipelines; `Amount`; plus any other Deals fields its layout requires, by API name — see `fields` for Deals), `owner`, `overwrite`, `move_attachments_to` (`Contacts`, `Accounts`, `Deals`), `notify_lead_owner`, `notify_new_owner` |
 | `add_note` | `module`, `id`, `title`, `content` |
 | `update_note` | `note`, `title`, `content` |
 | `add_attachment` | `module`, `id`, plus `--file`, or `link` (with `title`) |

@@ -333,12 +333,19 @@ describe("zoho-crm: changing, one record at a time", () => {
   it("converts a lead as asked", async () => {
     const t = setup({ level: "work" });
     const r = okResult(
-      await t.call({ action: "convert_lead", lead: "1001", account: "3001", owner: "901", deal: { Deal_Name: "Acme renewal", Closing_Date: "2027-01-31", Stage: "Qualification" }, notify_new_owner: true }),
+      await t.call({ action: "convert_lead", lead: "1001", account: "3001", owner: "901", deal: { Deal_Name: "Acme renewal", Closing_Date: "2027-01-31", Stage: "Qualification", Agency: { id: "3002" } }, notify_new_owner: true }),
     );
     expect(bodyOf(t.z.calls.at(-1)!)).toEqual({
-      data: [{ notify_new_entity_owner: true, Accounts: { id: "3001" }, assign_to: { id: "901" }, Deals: { Deal_Name: "Acme renewal", Closing_Date: "2027-01-31", Stage: "Qualification" } }],
+      data: [{ notify_new_entity_owner: true, Accounts: { id: "3001" }, assign_to: { id: "901" }, Deals: { Deal_Name: "Acme renewal", Closing_Date: "2027-01-31", Stage: "Qualification", Agency: { id: "3002" } } }],
     });
     expect(r.result).toEqual({ converted: true, lead: "1001", contact: { id: "2001", name: "Lee" }, account: { id: "3001", name: "Acme" }, deal: null });
+  });
+
+  it("never lets a deal's fields set an id or reach past a field name", () => {
+    const deal = { Deal_Name: "D", Closing_Date: "2027-01-31", Stage: "S" };
+    expect(() => zohoCrmInput.parse({ action: "convert_lead", lead: "1001", deal: { ...deal, Agency: { id: "3" } } })).not.toThrow();
+    expect(() => zohoCrmInput.parse({ action: "convert_lead", lead: "1001", deal: { ...deal, id: "9" } })).toThrow();
+    expect(() => zohoCrmInput.parse({ action: "convert_lead", lead: "1001", deal: { ...deal, $approval: { delegate: true } } })).toThrow();
   });
 
   it("adds and changes notes; adds files and links", async () => {

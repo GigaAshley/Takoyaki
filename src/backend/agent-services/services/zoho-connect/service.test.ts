@@ -80,7 +80,7 @@ function standIn(overrides: Record<string, (c: Call) => Answer> = {}, opts: { cl
     "GET /pulse/api/singleBlog": (c) => ({ json: { singleBlog: { id: c.params.get("blogId"), userDetails: { zuid: c.params.get("blogId") === "8001" ? ME : COLLEAGUE } } } }),
     "GET /pulse/api/boardSections": () => ({ json: { boardSections: { sections: [{ id: "1" }, { id: "2" }] } } }),
     "POST /pulse/api/uploadFiles": (c) => ({ json: { uploadedFiles: (c.body as FormData).getAll("previewFile").map((_, i) => ({ attachmentId: `90${i}` })), notUploadedFiles: [] } }),
-    "POST /pulse/api/addTask": () => ({ json: { addTask: { id: "9100", result: "success" } } }),
+    "POST /pulse/api/addTask": () => ({ json: { addTask: { stream: { id: "9101", task: { id: "9100", streamId: "9101", title: "T", section: { id: "1" } } } } } }),
     "GET /pulse/viewFile.do": () => ({ bytes: Buffer.from("%PDF-1"), headers: { "content-disposition": 'attachment; filename="plan.pdf"' } }),
     ...overrides,
   };
@@ -236,7 +236,7 @@ describe("zoho-connect: Read changes nothing", () => {
       { action: "boards" },
       { action: "board", board: "11" },
       { action: "board_tasks", board: "11" },
-      { action: "task", task: "12" },
+      { action: "task", post: "12" },
       { action: "my_tasks" },
       { action: "all_tasks" },
       { action: "checklist", task: "12" },
@@ -452,10 +452,40 @@ describe("zoho-connect: posting, files and downloads", () => {
   it("attaches files up to 50 MB to a task it makes", async () => {
     const t = setup();
     const r = okResult(await t.call({ action: "add_task", board: "11", section: "1", title: "T", files: slots("big.zip") }, sent(1, Buffer.alloc(20 * 1024 * 1024))));
-    expect(r.result.files_attached).toBe(true);
+    expect(r.result).toMatchObject({ task: "9100", post: "9101", files_attached: true });
     const [att] = to(t.z.calls, "/addTaskAttachment");
-    expect(att.url.searchParams.get("streamId")).toBe("9100");
+    expect(att.url.searchParams.get("streamId")).toBe("9101");
     expect((att.body as FormData).getAll("attachment")).toHaveLength(1);
+  });
+
+  it("reads a time with an offset as the person's Connect clock, given their zone", async () => {
+    const t = setup();
+    okResult(await t.call({ action: "add_task", board: "11", section: "1", title: "T", due: "2026-12-22T15:00:00-05:00", time_zone: "America/Chicago" }));
+    const p = to(t.z.calls, "/addTask")[0].params;
+    expect(["eyear", "emonth", "edate", "ehour", "eminute"].map((k) => p.get(k))).toEqual(["2026", "12", "22", "14", "0"]);
+    okResult(await t.call({ action: "add_task", board: "11", section: "1", title: "T", due: "2026-12-22T15:00" }));
+    expect(to(t.z.calls, "/addTask")[1].params.get("ehour")).toBe("15");
+    expect(failed(await t.call({ action: "add_task", board: "11", section: "1", title: "T", due: "2026-12-22T15:00Z" })).code).toBe("invalid_request");
+    expect(to(t.z.calls, "/addTask")).toHaveLength(2);
+  });
+
+  it("finds uploaded files inside Connect's wrapper, and passes on why one wasn't kept", async () => {
+    const t = setup({
+      routes: {
+        "POST /pulse/api/uploadFiles": () => ({ json: { uploadFiles: { uploadedFiles: [{ attachmentId: "900" }], notUploadedFiles: [{ fileIndex: 1, message: "File type not allowed" }] } } }),
+      },
+    });
+    okResult(await t.call({ action: "write_post", content: "x", files: slots("a.txt") }, sent(1)));
+    expect(to(t.z.calls, "/v2/addStream")[0].params.get("fileIds")).toBe("900");
+    const f = failed(await t.call({ action: "write_post", content: "x", files: slots("a.txt", "b.exe") }, sent(2)));
+    expect(f.code).toBe("zoho_rejected");
+    expect(JSON.stringify(f)).toContain("File type not allowed");
+  });
+
+  it("gives back the ids of what it makes", async () => {
+    const t = setup({ routes: { "POST /pulse/api/addBoard": () => ({ json: { addBoard: { board: { id: "77", name: "B", sections: [{ id: "78", name: "To do" }] } } } }) } });
+    const b = okResult(await t.call({ action: "create_board", name: "B" }));
+    expect(b.result).toMatchObject({ board: "77", sections: [{ section: "78", name: "To do" }] });
   });
 
   it("adds a section at the end of the board", async () => {

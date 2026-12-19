@@ -186,11 +186,17 @@ async function groupCheck(m: ConnectCtx, net: string, group: string, outsiders: 
 }
 
 async function postOf(m: ConnectCtx, net: string, post: string): Promise<Json> {
-  const r = await m.api.call({ method: "GET", path: "/v1/singleStream", params: { scopeID: net, streamId: post, commentLimit: 0 } });
+  const r = await m.api.call({ method: "GET", path: "/v1/singleStream", params: { scopeID: net, streamId: post, commentLimit: 1 } });
   const s = (r.stream ?? {}) as Json;
   if (!str(s.id) && !str(s.type)) throw new ZohoError("not_found", "Connect has no such post", null);
   return s;
 }
+
+/** Connect wraps most answers in one object named after the call (`{"addTask": {…}}`). */
+const inner = (r: Json): Json => {
+  const vals = Object.values(r);
+  return vals.length === 1 && isObj(vals[0]) ? (vals[0] as Json) : r;
+};
 
 const authorOf = (item: Json) => str(((item.author ?? item.userDetails ?? {}) as Json).zuid);
 
@@ -208,6 +214,37 @@ async function placeInside(m: ConnectCtx, net: string, post: string): Promise<Fa
 const notOwn = (what: string) => no("not_own", `that ${what} was written by someone else; agents change only what this person wrote`);
 
 // ── times, files, the caps ─────────────────────────────────────────────
+
+const TIMED = ["at", "start", "due", "end", "from", "to"] as const;
+
+/**
+ * Connect reads a day and time as the clock in the person's Connect time
+ * zone. A time given with its offset is turned into that clock, which needs
+ * the zone named (Connect doesn't tell apps a person's zone).
+ */
+export function inConnectTime<T extends object>(input: T): T | Failure {
+  const tz = (input as { time_zone?: string }).time_zone;
+  const out = { ...input } as Record<string, unknown>;
+  for (const k of TIMED) {
+    const v = out[k];
+    if (typeof v !== "string" || !/(Z|[+-]\d{2}:\d{2})$/.test(v)) {
+      if (typeof v === "string") out[k] = v.slice(0, 16);
+      continue;
+    }
+    if (!tz) {
+      return no("invalid_request", `${k} has an offset, so time_zone is needed too: the person's Connect time zone (or give the time as their clock reads, without an offset)`);
+    }
+    const instant = new Date(v);
+    if (Number.isNaN(instant.getTime())) return no("invalid_request", `${k} isn't a real time`);
+    const p = Object.fromEntries(
+      new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+        .formatToParts(instant)
+        .map((x) => [x.type, x.value]),
+    );
+    out[k] = `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+  }
+  return out as T;
+}
 
 /** A day or day-and-time split into Connect's separate fields: `prefix` + Year/Month/Date/Hour/Min (by `names`). */
 function timeFields(at: string | undefined, names: [string, string, string, string?, string?]): Params {
@@ -238,10 +275,17 @@ async function uploaded(m: ConnectCtx, net: string): Promise<string | Failure | 
     params: { scopeID: net },
     files: m.sentFiles.map((f) => ({ field: "previewFile", bytes: f.bytes, name: f.name })),
   });
-  const ids = list(r.uploadedFiles)
+  // The lists come on the answer itself or inside its one wrapper.
+  const body = (Array.isArray(r.uploadedFiles) ? r : (Object.values(r).find((v) => isObj(v) && Array.isArray(v.uploadedFiles)) ?? r)) as Json;
+  const ids = list(body.uploadedFiles)
     .map((f) => str(f.attachmentId) ?? str(f.fileId) ?? str(f.id))
     .filter((x): x is string => !!x);
-  if (ids.length !== m.sentFiles.length) throw new ZohoError("rejected", "Connect didn't keep every file (it refuses programs and some kinds of file)", null);
+  if (ids.length !== m.sentFiles.length) {
+    const why = list(body.notUploadedFiles)
+      .map((f) => str(f.message) ?? str(((f.fileInfo ?? {}) as Json).message))
+      .filter((x): x is string => !!x);
+    throw new ZohoError("rejected", why.length > 0 ? `Connect didn't keep every file: ${why.join("; ").slice(0, 300)}` : "Connect didn't keep every file (it refuses programs and some kinds of file)", null);
+  }
   return ids.join(",");
 }
 
@@ -363,7 +407,7 @@ async function read(m: ConnectCtx, net: string, input: ZohoConnectInput): Promis
     case "board_tasks":
       return done(await get(m, "/sectionTasks", { ...s, boardId: input.board, sectionId: input.section, isArchived: input.archived, pageIndex: pageIndex(input.page) }));
     case "task":
-      return done(await get(m, "/singleTaskStream", { ...s, streamId: input.task, commentLimit: 50 }));
+      return done(await get(m, "/singleTaskStream", { ...s, streamId: input.post, commentLimit: 50 }));
     case "my_tasks":
       return done(await get(m, "/tasks", { ...s, query: input.query, pageIndex: pageIndex(input.page) }));
     case "all_tasks":
@@ -453,7 +497,9 @@ export function isFileAddress(pathname: string): boolean {
 const STATUS = { open: 0, started: 1, in_progress: 2, for_review: 3 } as const;
 const COMPLETED = 4;
 
-async function change(m: ConnectCtx, net: string, input: ZohoConnectInput): Promise<Outcome> {
+async function change(m: ConnectCtx, net: string, given: ZohoConnectInput): Promise<Outcome> {
+  const input = inConnectTime(given);
+  if (isFailure(input)) return input;
   const s = { scopeID: net };
   const checks = async (...c: Array<Promise<Failure | null>>) => (await Promise.all(c)).find((x) => x !== null) ?? null;
   switch (input.action) {
@@ -605,7 +651,11 @@ async function change(m: ConnectCtx, net: string, input: ZohoConnectInput): Prom
     case "create_board": {
       const refused = await onlyColleagues(m, net, input.members);
       if (refused) return refused;
-      return underCap(m, "post", async () => done(await post(m, "/addBoard", { ...s, name: input.name, desc: input.description, memberIds: input.members?.join(",") })));
+      return underCap(m, "post", async () => {
+        const r = await post(m, "/addBoard", { ...s, name: input.name, desc: input.description, memberIds: input.members?.join(",") });
+        const board = ((inner(r).board ?? inner(r)) as Json);
+        return done({ board: str(board.id), name: str(board.name), sections: list(board.sections).map((x) => ({ section: str(x.id), name: str(x.name) })), details: board });
+      });
     }
     case "add_section":
       return underCap(m, "post", async () => {
@@ -616,7 +666,9 @@ async function change(m: ConnectCtx, net: string, input: ZohoConnectInput): Prom
           const board = (Object.values(b).find(isObj) ?? b) as Json;
           position = list(board.sections ?? b.sections).length;
         }
-        return done(await post(m, "/addBoardSection", { ...s, boardId: input.board, name: input.name, position }));
+        const r = await post(m, "/addBoardSection", { ...s, boardId: input.board, name: input.name, position });
+        const section = ((inner(r).section ?? inner(r)) as Json);
+        return done({ section: str(section.id), name: str(section.name), position: section.position ?? position });
       });
     case "add_task": {
       const refused = await onlyColleagues(m, net, input.assignees);
@@ -634,18 +686,20 @@ async function change(m: ConnectCtx, net: string, input: ZohoConnectInput): Prom
           ...timeFields(input.start, TASK_START),
           ...timeFields(input.due, TASK_DUE),
         });
-        if (m.sentFiles.length === 0) return done(made);
-        const task = (made.addTask ?? made) as Json;
-        const taskId = str(task.id) ?? str(((task.stream ?? task.task ?? {}) as Json).id);
-        if (!taskId) return done({ ...made, files_attached: false, note: "the task was made, but Zoho didn't say its id; attach the files with attach_to_task" });
+        // A task has two ids: its own (for changes) and its post's (for reading it, its comments and files).
+        const stream = ((inner(made).stream ?? {}) as Json);
+        const task = ((stream.task ?? {}) as Json);
+        const made_ = { task: str(task.id), post: str(stream.id) ?? str(task.streamId), title: str(task.title), section: str(((task.section ?? {}) as Json).id) };
+        if (m.sentFiles.length === 0) return done(made_);
+        if (!made_.post) return done({ ...made_, files_attached: false, note: "the task was made, but Zoho didn't say its post; find it in board_tasks and use attach_to_task" });
         try {
-          await attachToTask(m, net, taskId);
+          await attachToTask(m, net, made_.post);
         } catch (err) {
           // The task exists either way: say so, rather than fail and invite a second one.
           const why = err instanceof ZohoError ? { reason: err.kind, ...(err.detail ? { zoho_says: err.detail } : {}) } : { reason: "unavailable" };
-          return done({ ...made, files_attached: false, attach_failed: why, note: "the task was made, but its files weren't attached; try attach_to_task" });
+          return done({ ...made_, files_attached: false, attach_failed: why, note: "the task was made, but its files weren't attached; try attach_to_task" });
         }
-        return done({ ...made, files_attached: true });
+        return done({ ...made_, files_attached: true });
       });
     }
     case "update_task": {
@@ -697,7 +751,7 @@ async function change(m: ConnectCtx, net: string, input: ZohoConnectInput): Prom
     }
     case "attach_to_task":
       if (m.sentFiles.some((f) => f.bytes.byteLength > MAX_TASK_FILE_BYTES)) return no("too_large", "Connect takes files up to 50 MB each on tasks");
-      return underCap(m, "post", async () => done(await attachToTask(m, net, input.task)));
+      return underCap(m, "post", async () => done(await attachToTask(m, net, input.post)));
     case "follow_task":
       return done(await post(m, "/followTask", { ...s, taskId: input.task }));
     case "add_task_follower": {
@@ -731,7 +785,7 @@ async function change(m: ConnectCtx, net: string, input: ZohoConnectInput): Prom
       });
     }
     case "update_event": {
-      const r = await get(m, "/singleEventStream", { ...s, streamId: input.event, commentLimit: 0 });
+      const r = await get(m, "/singleEventStream", { ...s, streamId: input.event, commentLimit: 1 });
       if (authorOf((r.stream ?? {}) as Json) !== (await myId(m, net))) return notOwn("event");
       const refused = await onlyColleagues(m, net, input.invite);
       if (refused) return refused;
