@@ -4513,33 +4513,11 @@ remind_background_work() {
 # the background work check — only once the agent has replied to the last one.
 IDLE_DESKTOP_MINUTES="${IDLE_DESKTOP_MINUTES:-40}"
 IDLE_DESKTOP_REMIND_MINUTES="${IDLE_DESKTOP_REMIND_MINUTES:-120}"
-declare -A DESKTOP_UNIT_UP=()
-DESKTOP_SNAPSHOT_OK=0
-
-# snapshot_desktops — one systemctl per tick: which identities have an agent-desktop@ unit up.
-# Without a usable systemd user manager (agent-desktop's detached fallback) desktop_running
-# falls back to the serve.pid check.
-snapshot_desktops() {
-  DESKTOP_UNIT_UP=(); DESKTOP_SNAPSHOT_OK=0
-  command -v "$SYSTEMCTL_BIN" >/dev/null 2>&1 || return 0
-  local out unit id
-  out="$(timeout -k 5 10 "$SYSTEMCTL_BIN" --user list-units 'agent-desktop@*' --state=active,activating --no-legend --plain 2>/dev/null)" || return 0
-  DESKTOP_SNAPSHOT_OK=1
-  while read -r unit _; do
-    case "$unit" in agent-desktop@*.service) ;; *) continue ;; esac
-    id="$(systemd-escape --unescape --instance -- "$unit" 2>/dev/null)" || continue
-    [ -n "$id" ] && DESKTOP_UNIT_UP[$id]=1
-  done <<<"$out"
-  return 0
-}
-
+# desktop_running <name> — the desktop's serve process is alive. It writes serve.pid under systemd
+# and in agent-desktop's detached fallback alike, and removes it on exit.
 desktop_running() {
   local ddir="$IDENTITIES_DIR/$1/desktop" pid
   [ -f "$ddir/display" ] || return 1
-  if [ "$DESKTOP_SNAPSHOT_OK" = 1 ]; then
-    [ -n "${DESKTOP_UNIT_UP[$1]:-}" ]
-    return
-  fi
   pid="$(cat "$ddir/serve.pid" 2>/dev/null)"
   case "$pid" in ''|*[!0-9]*) return 1 ;; esac
   kill -0 "$pid" 2>/dev/null
@@ -4595,15 +4573,13 @@ remind_idle_desktop() {
   local ddir="$IDENTITIES_DIR/$1/desktop" mark now last sent="" sent_iso="" main="" mb
   if ! desktop_running "$name"; then rm -f "$state"; return 0; fi
   mark="$ddir/last-used"
-  if desktop_in_use "$name" || [ ! -f "$mark" ]; then
-    # Being viewed counts as use; a desktop with no mark yet (started before marks existed)
-    # starts its clock now rather than being reported at once.
-    touch "$mark" 2>/dev/null
-    return 0
-  fi
   now="$(date +%s)"
-  last="$(stat -c %Y "$mark" 2>/dev/null)" || return 0
+  # A desktop with no mark yet (started before marks existed) starts its clock now rather than
+  # being reported at once.
+  if ! last="$(stat -c %Y "$mark" 2>/dev/null)"; then touch "$mark" 2>/dev/null; return 0; fi
   [ $(( now - last )) -ge $((IDLE_DESKTOP_MINUTES * 60)) ] || return 0
+  # Being viewed or controlled counts as use.
+  if desktop_in_use "$name"; then touch "$mark" 2>/dev/null; return 0; fi
   [ -f "$state" ] && { IFS= read -r sent; IFS= read -r sent_iso; } < "$state"
   case "$sent" in ''|*[!0-9]*) sent="" ;; esac
   # Unused since the last notice: wait out the reminder gap. Used since: due again now.
@@ -4612,7 +4588,8 @@ remind_idle_desktop() {
     return 0
   fi
   # About to go dormant anyway: dormancy stops the desktop without a turn spent on it.
-  if [ "$DORMANCY" = on ] && [ "$exempt" = 0 ] && agent_at_rest "$sess" && ! _pane_shows_bg_work "$sess"; then
+  if [ "$DORMANCY" = on ] && [ "$exempt" = 0 ] && agent_at_rest "$sess" && ! _pane_shows_bg_work "$sess" \
+     && pending_check "$name"; then
     return 0
   fi
   [ -e "$IDENTITIES_DIR/$name/.compacting" ] && return 0
@@ -4631,7 +4608,8 @@ remind_idle_desktop() {
   fi
   log "'$name' unused desktop check sent via inbox (unused $(_bg_duration $((now - last)))${mb:+, ${mb} MB})"
   metric event=idle-desktop-notice identity="$name" idle_s=$((now - last)) mb="${mb:-}"
-  if ! printf '%s\n%s\n' "$(date +%s)" "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" > "$state" 2>/dev/null; then
+  if ! { printf '%s\n%s\n' "$(date +%s)" "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" > "$state.tmp" \
+         && mv "$state.tmp" "$state"; } 2>/dev/null; then
     log "ERROR: '$name' unused desktop check: state not saved"
   fi
   return 0
@@ -5264,7 +5242,6 @@ reconcile() {
   snapshot_sessions                                # one tmux ls per tick; match_session reads from the snapshot. MUST run before archive-scan (which calls match_session via retire_identity).
   snapshot_claude_running                          # one ps + one tmux list-panes -a per tick; claude_running_cached reads from CLAUDE_RUNNING_SNAPSHOT.
   snapshot_procs                                   # one ps per tick; remind_background_work finds each claude's child shells from it.
-  snapshot_desktops                                # one systemctl per tick; remind_idle_desktop reads which desktops are up.
   snapshot_ambient_monitors                        # one ps per tick; repair_ambient_monitor reads from AMBIENT_MONITOR_SNAPSHOT.
   snapshot_helper_code                             # fingerprint of the installed helper code + this pass's swap budget (maybe_swap_helpers).
   ensure_fleet_changes_up                          # the front door's listener (fleet-changes.service) is running

@@ -4,21 +4,21 @@
 # Covers the supervisor's unused-desktop check — an awake agent whose desktop has gone unused is
 # asked about it, and nothing is ever closed for it:
 #
-#   ID-01 — snapshot_desktops reads which desktops are up (escaped names); desktop_running falls
-#           back to serve.pid without systemd
+#   ID-01 — desktop_running: a live serve process with an allocated display; a dead one, a
+#           missing pid file or no display is not running
 #   ID-02 — no desktop running → nothing sent, state cleared; a desktop with no mark yet starts
 #           its clock instead of being reported
 #   ID-03 — used recently → nothing; unused past IDLE_DESKTOP_MINUTES → one notice with how long,
 #           the memory it holds, how to close it, when to keep it, NO_REPLY and the cadence;
 #           nothing is stopped
 #   ID-04 — a person viewing or controlling it counts as use (and restarts the clock)
-#   ID-05 — an agent about to go dormant anyway is skipped; exempt, background work or mid-turn
-#           is told
+#   ID-05 — an agent about to go dormant anyway is skipped; exempt, background work, mid-turn
+#           or something holding dormancy off is told
 #   ID-06 — cadence: still unused → again only after IDLE_DESKTOP_REMIND_MINUTES; used since the
 #           notice → due again as soon as it goes unused for IDLE_DESKTOP_MINUTES
 #   ID-07 — not again until the agent has replied; not while a dialog shows or a compaction runs
 #   ID-08 — DRY_RUN sends nothing; no memory figure when it can't be read
-#   ID-09 — static: reconcile snapshots desktops and reminds next to the background work check
+#   ID-09 — static: reconcile reminds next to the background work check
 #
 # Exits 0 on all-pass; 1 on any failure.
 #
@@ -49,7 +49,8 @@ fail() {
 }
 
 SCRATCH="$(mktemp -d)"
-trap 'rm -rf "$SCRATCH"' EXIT
+sleep 3600 & SERVE_PID=$!   # stands in for the desktop's serve process
+trap 'kill "$SERVE_PID" 2>/dev/null; rm -rf "$SCRATCH"' EXIT
 
 export AGENT_SUPERVISOR_LIB_ONLY=1
 export AGENT_IDENTITIES_DIR="$SCRATCH/identities"
@@ -61,12 +62,11 @@ export AGENT_SS_BIN="$SCRATCH/stub-ss"
 SYSTEMCTL_CALLS="$SCRATCH/systemctl.calls"
 mkdir -p "$AGENT_IDENTITIES_DIR" "$DORMANCY_STATE_DIR" "$AGENT_PROJECTS_DIR"
 
-# stub systemctl — `list-units` prints $SCRATCH/units.txt; `show -p MemoryCurrent` prints
-# $SCRATCH/mem/<unit> (or [not set]); anything else (a stop, say) is recorded.
+# stub systemctl — `show -p MemoryCurrent` prints $SCRATCH/mem/<unit> (or [not set]); anything
+# else (a stop, say) is recorded.
 cat > "$AGENT_SYSTEMCTL_BIN" <<EOF
 #!/usr/bin/env bash
 case " \$* " in
-  *" list-units "*) cat "$SCRATCH/units.txt" 2>/dev/null ;;
   *" show "*) u="\${!#}"; cat "$SCRATCH/mem/\$u" 2>/dev/null || echo '[not set]' ;;
   *) printf '%s\n' "\$*" >> "$SYSTEMCTL_CALLS" ;;
 esac
@@ -97,7 +97,7 @@ tmux() { printf '%s\n' "$PANE"; }
 timeout() { shift 3; "$@"; }   # the supervisor wraps commands in timeout -k N M
 
 AGENT=web-agent
-UNIT='agent-desktop@web\x2dagent.service'
+UNIT='agent-desktop@web\x2dagent.service'   # memory lookups only
 BUNIT='agent-browser@web\x2dagent.service'
 DDIR="$AGENT_IDENTITIES_DIR/$AGENT/desktop"
 SESSION="$SCRATCH/session.jsonl"
@@ -114,12 +114,11 @@ reset_world() {
   : > "$SESSION"; : > "$SCRATCH/log.txt"
   mkdir -p "$DDIR" "$SCRATCH/mem"
   echo 101 > "$DDIR/display"
-  printf '%s loaded active running Agent desktop\n' "$UNIT" > "$SCRATCH/units.txt"
+  echo "$SERVE_PID" > "$DDIR/serve.pid"
   echo 26066944 > "$SCRATCH/mem/$UNIT"
   echo 529080320 > "$SCRATCH/mem/$BUNIT"
   PANE="$MIDTURN_PANE"
   DRY_RUN=0
-  snapshot_desktops
 }
 unused_for() { touch -d "$1 ago" "$DDIR/last-used"; }
 inbox_files() { find "$AGENT_IDENTITIES_DIR/$AGENT/inbox/" -name '*.msg' 2>/dev/null | grep -c .; }
@@ -132,25 +131,21 @@ sent_ago() {   # pretend the last notice went out <minutes> ago
 remind() { remind_idle_desktop "$AGENT" "$AGENT" "${1:-0}"; }
 
 # ---------------------------------------------------------------------------------------------
-CURRENT_TEST="ID-01 snapshot_desktops + desktop_running (systemd and serve.pid fallback)"
+CURRENT_TEST="ID-01 desktop_running: live serve process + display"
 reset_world
-printf '%s loaded active running x\nagent-desktop@other.service loaded activating start x\nskynet.service loaded active running x\n' "$UNIT" > "$SCRATCH/units.txt"
-snapshot_desktops
 ok=1
-[ "$DESKTOP_SNAPSHOT_OK" = 1 ] && [ "${DESKTOP_UNIT_UP[$AGENT]:-}" = 1 ] && [ "${DESKTOP_UNIT_UP[other]:-}" = 1 ] || ok=0
 desktop_running "$AGENT" || ok=0
-mkdir -p "$AGENT_IDENTITIES_DIR/other/desktop"; desktop_running other && ok=0   # never allocated (no display)
-: > "$SCRATCH/units.txt"; snapshot_desktops; desktop_running "$AGENT" && ok=0
-DESKTOP_SNAPSHOT_OK=0
 sleep 300 & spid=$!
 echo "$spid" > "$DDIR/serve.pid"; desktop_running "$AGENT" || ok=0
-kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null; desktop_running "$AGENT" && ok=0
-if [ "$ok" = 1 ]; then pass; else fail "$(declare -p DESKTOP_UNIT_UP) ok=$DESKTOP_SNAPSHOT_OK"; fi
+kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null; desktop_running "$AGENT" && ok=0   # crashed
+rm -f "$DDIR/serve.pid"; desktop_running "$AGENT" && ok=0                             # stopped
+echo "$SERVE_PID" > "$DDIR/serve.pid"; rm -f "$DDIR/display"; desktop_running "$AGENT" && ok=0
+if [ "$ok" = 1 ]; then pass; else fail "desktop_running verdicts wrong"; fi
 
 # ---------------------------------------------------------------------------------------------
 CURRENT_TEST="ID-02 no desktop → nothing, state cleared; no mark yet → clock starts, nothing sent"
 reset_world
-: > "$SCRATCH/units.txt"; snapshot_desktops
+rm -f "$DDIR/serve.pid"
 sent_ago 300
 remind
 ok=1
@@ -213,6 +208,9 @@ reset_world; unused_for '45 minutes'; PANE="$REST_BG_PANE"; remind
 [ "$(inbox_files)" = 1 ] || ok=0                                 # kept awake by background work
 reset_world; unused_for '45 minutes'; remind
 [ "$(inbox_files)" = 1 ] || ok=0                                 # busy with other work
+reset_world; unused_for '45 minutes'; PANE="$REST_PANE"
+: > "$AGENT_IDENTITIES_DIR/$AGENT/.compact-queued"; remind
+[ "$(inbox_files)" = 1 ] || ok=0                                 # dormancy held off → told
 if [ "$ok" = 1 ]; then pass; else fail "dormancy skip wrong"; fi
 
 # ---------------------------------------------------------------------------------------------
@@ -258,16 +256,14 @@ inbox_text | grep -qF "MB of memory" && ok=0
 if [ "$ok" = 1 ]; then pass; else fail "dry-run / memory handling wrong"; fi
 
 # ---------------------------------------------------------------------------------------------
-CURRENT_TEST="ID-09 static: reconcile snapshots desktops and reminds beside the background check"
+CURRENT_TEST="ID-09 static: reconcile reminds right after the background work check"
 body="$(sed -n '/^reconcile() {/,/^}/p' "$SUPERVISOR")"
-snap_line="$(printf '%s\n' "$body" | grep -n '^  snapshot_desktops' | cut -d: -f1)"
-loop_line="$(printf '%s\n' "$body" | grep -n 'for name in "\${IDENTITIES\[@\]}"' | cut -d: -f1)"
 bg_line="$(printf '%s\n' "$body" | grep -n 'remind_background_work "\$name" "\$actual" "\$exempt"' | cut -d: -f1)"
 desk_line="$(printf '%s\n' "$body" | grep -n 'remind_idle_desktop "\$name" "\$actual" "\$exempt"' | cut -d: -f1)"
-if [ -n "$snap_line" ] && [ -n "$desk_line" ] && [ "$snap_line" -lt "$loop_line" ] && [ "$desk_line" = $((bg_line + 1)) ]; then
+if [ -n "$desk_line" ] && [ "$desk_line" = $((bg_line + 1)) ]; then
   pass
 else
-  fail "snap=$snap_line loop=$loop_line bg=$bg_line desk=$desk_line"
+  fail "bg=$bg_line desk=$desk_line"
 fi
 
 # ---------------------------------------------------------------------------------------------
