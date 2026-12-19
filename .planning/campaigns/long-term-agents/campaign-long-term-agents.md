@@ -20,7 +20,7 @@ Agents can be **long-term**. A long-term agent is one named agent you keep comin
 ## Shapes
 
 - **[declared] shape-long-term-setting**: the per-agent setting, the shipped long-term instructions (joining, being, leaving), loading them when the setting is on (first load and after compaction), and telling a running agent when the setting changes. Closed 2026-12-19 (shape-long-term-setting.closed.md, verdict closed-hit).
-- **[declared] shape-long-term-app**: what the user sees: the switch when starting a conversation, the tag in the agent window (turn on or off), the sidebar badge, and the archive lock on every archive path. In progress.
+- **[declared] shape-long-term-app**: what the user sees: the switch when starting a conversation, the tag in the agent window (turn on or off), the sidebar badge, and the archive lock on every archive path. Closed 2026-12-19 (shape-long-term-app.closed.md, verdict closed-hit).
 
 ## Other work
 
@@ -29,18 +29,15 @@ Agents can be **long-term**. A long-term agent is one named agent you keep comin
 - Rules every agent reads (the app's agent guidance) said all agents are short-term. A line about long-term agents, plus how to turn the setting on or off only on request, was approved by Ashley and committed on 2026-12-19. Done.
 - The agent rules' description of the app (agent window, sidebar, archive) will need the long-term tag, badge and lock once the second piece builds them. Exact wording goes to Ashley as its own question. Open.
 - What's-new note: hold until the second piece makes the setting reachable in the app, then bring exact text to Ashley at campaign close. Open.
-- Notes for the second piece:
-  - The setting is the identity frontmatter line `longTerm: true`. The app's reader must read it exactly as the load hook and the watcher do.
-  - Changing the setting goes through the machine's agent edit (set `longTerm` true, or unset it).
-  - The New-conversation switch needs the birth request to carry the setting.
-  - The 180-day sleep sweep's guard should skip long-term agents. Open.
+- Notes for the second piece (all done in it, 2026-12-19): the app reads the setting with the same rule as the load hook and the watcher; changing it goes through the machine's agent edit; the birth request carries it; the 180-day sleep sweep skips long-term agents. Done.
+- Found in the second piece's review and fixed there: a stray undecodable byte in an identity file made several of the machine's readers give up on the file (the setting, fleet-change's own reads, the sweep's whole appearance). Every reader now decodes leniently. Done.
 - Live check after the campaign's deploy: make a real agent long-term and confirm it gets the instructions at load and after a compaction, the change notice, and the leaving steps. Open.
 
 ## Lingerers (explicitly approved)
 
 ## Open questions
 
-- Archiving a project or role that contains a long-term agent: refuse and name the agent (lean), or move the agent out first?
+- Archiving a project or role that contains a long-term agent: answered 2026-12-19, refused before the confirm, naming the agent and the way out (turn Long-term off, or move it out / take the role off).
 - How often the regular cleanup runs, and what it covers: answered 2026-12-19, monthly, the agent's own file only, and quiet when there's nothing to propose.
 - Whether turning long-term on should prompt for a better name: answered 2026-12-19, the agent offers a fitting name once and changes it only on a yes.
 
