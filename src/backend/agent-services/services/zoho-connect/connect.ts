@@ -502,6 +502,12 @@ async function download(m: ConnectCtx, net: string, input: In<"download">): Prom
   // out with the person's access and skip every check here.
   if (!isFileAddress(where.pathname)) return no("invalid_request", "that isn't a file's address (use the downloadUrl or url Connect gave for the file)");
   const got = await m.api.bytes(`${where.pathname}${where.search}`, MAX_DOWNLOAD_BYTES);
+  // Nothing at all isn't a file: Connect gave this app nothing for that address.
+  if (got.bytes.byteLength === 0 && !got.disposition) {
+    return no("not_found", "Connect sent nothing back for that file; it may not hand that file to apps (try the file's url from an answer, if there is one)", {
+      zoho_type: got.type ?? null,
+    });
+  }
   return done({ file: m.addFile(extOf(got.disposition), got.bytes), size: got.bytes.byteLength });
 }
 

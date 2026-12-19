@@ -16,6 +16,8 @@
 
 const TIMEOUT_MS = 30_000;
 const TRANSFER_TIMEOUT_MS = 8 * 60_000;
+/** The most a call's values take in its address before the words move to the form. */
+const MAX_ADDRESS_PARAMS = 6000;
 
 /**
  * Each Zoho region's Connect host (Connect's "server domains" page). The UK
@@ -60,7 +62,11 @@ export interface Call {
   /** Files, sent as a multipart form (the params then go in the address). */
   files?: { field: string; bytes: Buffer; name: string }[];
   transfer?: boolean;
-  /** These are sent in the form; everything else goes in the address (for calls that look up what they change before reading the form). */
+  /**
+   * Everything in the address, as Connect's own examples send it (for calls
+   * that change what already exists); these go in the form instead only when
+   * the address would be too long.
+   */
   formOnly?: string[];
 }
 
@@ -122,10 +128,13 @@ export class ConnectApi {
   private send(c: Call): Promise<ResponseLike> {
     const named = new URLSearchParams();
     const inAddress = new URLSearchParams();
-    for (const [k, v] of Object.entries(c.params ?? {})) {
-      if (v === undefined) continue;
-      if (c.formOnly && !c.formOnly.includes(k)) inAddress.set(k, String(v));
-      else named.set(k, String(v));
+    const all = Object.entries(c.params ?? {}).filter((e): e is [string, string | number | boolean] => e[1] !== undefined);
+    if (c.formOnly) {
+      const whole = new URLSearchParams(all.map(([k, v]) => [k, String(v)]));
+      const fits = whole.toString().length <= MAX_ADDRESS_PARAMS;
+      for (const [k, v] of all) (fits || !c.formOnly.includes(k) ? inAddress : named).set(k, String(v));
+    } else {
+      for (const [k, v] of all) named.set(k, String(v));
     }
     let url = `${this.host}/pulse/api${c.path}`;
     if (c.method === "GET" || c.files) {

@@ -501,16 +501,27 @@ describe("zoho-connect: posting, files and downloads", () => {
     expect(failed(await t.call({ action: "edit_post", post: "5010", content: "x" })).code).toBe("not_found");
   });
 
-  it("sends a comment's or edit's ids in the address and only its words in the form", async () => {
+  it("sends a comment or edit all in the address, and long words in the form", async () => {
     const t = setup();
     okResult(await t.call({ action: "write_comment", post: "5001", content: "hi" }));
     okResult(await t.call({ action: "edit_post", post: "5001", content: "new words" }));
-    for (const [path, words] of [["/v2/addComment", "commentContent"], ["/updateStream", "streamContent"]]) {
+    for (const [path, words, said] of [["/v2/addComment", "commentContent", "hi"], ["/updateStream", "streamContent", "new words"]]) {
       const [c] = to(t.z.calls, path);
       expect(c.url.searchParams.get("streamId")).toBe("5001");
-      expect(c.url.searchParams.has(words)).toBe(false);
-      expect([...new URLSearchParams(c.body as string).keys()]).toEqual([words]);
+      expect(c.url.searchParams.get(words)).toBe(said);
+      expect(c.body).toBe("");
     }
+    const long = "x".repeat(7000);
+    okResult(await t.call({ action: "write_comment", post: "5001", content: long }));
+    const c = to(t.z.calls, "/v2/addComment")[1];
+    expect(c.url.searchParams.get("streamId")).toBe("5001");
+    expect(c.url.searchParams.has("commentContent")).toBe(false);
+    expect(new URLSearchParams(c.body as string).get("commentContent")).toBe(long);
+  });
+
+  it("calls an empty download nothing, not a file", async () => {
+    const t = setup({ level: "read", routes: { "GET /connect/downloadFile.do": () => ({ bytes: Buffer.alloc(0) }) } });
+    expect(failed(await t.call({ action: "download", file: "327" })).code).toBe("not_found");
   });
 
   it("says when the network has switched an app off", async () => {
