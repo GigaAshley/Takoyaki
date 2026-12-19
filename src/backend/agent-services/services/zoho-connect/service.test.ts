@@ -351,7 +351,7 @@ describe("zoho-connect: only the person's own words", () => {
     const [u] = to(t.z.calls, "/updateStream");
     expect(u.params.get("streamId")).toBe("5001");
     expect(u.params.get("streamContent")).toBe("new words");
-    expect([...u.params.keys()].sort()).toEqual(["scopeID", "streamContent", "streamId", "streamTitle"]);
+    expect([...u.params.keys()].sort()).toEqual(["scopeID", "streamContent", "streamId", "streamTitle", "version"]);
   });
 
   it("the same for comments, events and forum posts", async () => {
