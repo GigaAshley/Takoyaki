@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { outsideSafeComponents } from "@/features/outside-content/OutsideContent";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { toast } from "sonner";
@@ -114,7 +115,7 @@ function BlockText({ item, text }: { item: ReviewItem; text: string }): JSX.Elem
   if (item.kind === "table") {
     return (
       <div className="overflow-x-auto text-[13px] [&_td]:border [&_td]:border-[var(--k-hair2)] [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-[var(--k-hair2)] [&_th]:px-2 [&_th]:py-1 [&_th]:text-left">
-        <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>
+        <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={outsideSafeComponents}>
           {text}
         </ReactMarkdown>
       </div>

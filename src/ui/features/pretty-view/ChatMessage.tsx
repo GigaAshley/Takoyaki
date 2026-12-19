@@ -27,6 +27,7 @@ import { AskMarker, AnswerBubbleBody } from "./ask/AskBubbleParts";
 import { lastAskBody } from "./ask/ask-format";
 import { parseAnswerMessage, stripTrayNotices, type AskOutcome } from "./ask/answer-format";
 import { buildSkynetFileUrl, encodeFileLinkSpaces, isSkynetFileUrl } from "./file-url";
+import { OutsideAwareLink, outsideSafeComponents } from "../outside-content/OutsideContent";
 import { RICH_COMPONENTS, RICH_REMARK_PLUGINS, richPre } from "./rich/rich-markdown";
 import { QUOTE_NAME_ATTR, QUOTE_SOURCE_ATTR } from "./quote-selection";
 
@@ -329,17 +330,12 @@ export const ChatMessage = React.memo(function ChatMessage({
         );
       }
 
-      // Not a file URL or app link — plain anchor.
-      // Tailnet URLs (legacy) fall here too; per shape they render as
-      // plain text-shaped links, not chips.
-      return (
-        <a
-          {...props}
-          target="_blank"
-          rel="noopener noreferrer"
-        />
-      );
+      // Not a file URL or app link — plain anchor; an outside one asks
+      // before opening. Tailnet URLs (legacy) fall here too; per shape they
+      // render as plain text-shaped links, not chips.
+      return <OutsideAwareLink {...props} />;
     },
+    img: outsideSafeComponents.img,
     p: ({ node, children, ...props }) => (
       <p {...props}>{splitMarkers(children)}</p>
     ),

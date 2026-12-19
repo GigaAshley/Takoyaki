@@ -1,11 +1,13 @@
 import type { ReactNode } from "react";
+import { OutsideAwareLink } from "@/features/outside-content/OutsideContent";
 
 // linkifyText — turns bare web addresses in plain message text into links.
 //
 // Relay messages from other people render as plain text (not markdown), so
 // GFM's autolinker never sees them; this gives them the same clickable links
-// the user's own markdown-rendered messages get. Everything else stays a
-// React text child — no HTML is ever interpreted.
+// the user's own markdown-rendered messages get (outside ones ask before
+// opening). Everything else stays a React text child — no HTML is ever
+// interpreted.
 
 const URL_RE = /\bhttps?:\/\/[^\s<>"'`]+/gi;
 
@@ -37,9 +39,9 @@ export function linkifyText(text: string): ReactNode[] {
     if (url.length <= url.indexOf("//") + 2) continue;
     if (start > last) out.push(text.slice(last, start));
     out.push(
-      <a key={start} href={url} target="_blank" rel="noopener noreferrer" className="underline">
+      <OutsideAwareLink key={start} href={url} className="underline">
         {url}
-      </a>,
+      </OutsideAwareLink>,
     );
     last = start + url.length;
   }

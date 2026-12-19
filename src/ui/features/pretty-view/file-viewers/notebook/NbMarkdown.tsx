@@ -6,6 +6,7 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
+import { outsideSafeComponents } from "@/features/outside-content/OutsideContent";
 import { joinText, type NbCell } from "./nb-model";
 
 /**
@@ -58,7 +59,7 @@ export const NbMarkdown = memo(function NbMarkdown({
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[rehypeRaw, [rehypeSanitize, schema], rehypeKatex]}
         urlTransform={urlTransform}
-        components={{ a: ({ node: _n, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" /> }}
+        components={outsideSafeComponents}
       >
         {normaliseDisplayMath(text)}
       </ReactMarkdown>

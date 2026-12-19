@@ -244,7 +244,53 @@ export async function loadBrandingConfig(): Promise<BrandingConfig> {
     return getBundledDefaults();
   }
 
-  return withoutRetiredKeys(parsed as Record<string, unknown>) as BrandingConfig;
+  return withLocalPictures(
+    withoutRetiredKeys(parsed as Record<string, unknown>) as BrandingConfig,
+  );
+}
+
+/**
+ * Branding pictures must be stored on the instance: a path on this server
+ * ("/branding/icon.png"), never an outside address. The app page refuses
+ * outside pictures, so an outside logo wouldn't show anyway; a setting that
+ * still names one falls back to the default picture, with a warning, rather
+ * than stopping the app.
+ */
+export function isLocalPicturePath(p: string): boolean {
+  // Read it the way a browser does (surrounding spaces trimmed, tabs and
+  // newlines dropped), then: no scheme ("https:", "data:"), not "//host/x",
+  // no backslashes (read as slashes) — whatever is left is on this server.
+  const q = p.replace(/[\t\n\r]/g, "").trim();
+  return q !== "" && !/^[a-z][a-z0-9+.-]*:/i.test(q) && !q.startsWith("//") && !q.includes("\\");
+}
+
+const PICTURE_KEYS = ["iconPath", "wordmarkPath", "faviconPath"] as const;
+/** Settings already warned about — the config is read per request. */
+const loggedOutsidePictures = new Set<string>();
+
+function warnOutsidePicture(key: string): void {
+  if (loggedOutsidePictures.has(key)) return;
+  loggedOutsidePictures.add(key);
+  sshLogger.warn("branding-config-loader: outside picture address ignored, using the default", {
+    operation: "branding_config_outside_picture",
+    key,
+  });
+}
+
+function withLocalPictures(c: BrandingConfig): BrandingConfig {
+  const defaults = getBundledDefaults();
+  let out = c;
+  for (const k of PICTURE_KEYS) {
+    if (!isLocalPicturePath(out[k])) {
+      warnOutsidePicture(k);
+      out = { ...out, [k]: defaults[k] };
+    }
+  }
+  if (!out.pwaIcons.every((i) => isLocalPicturePath(i.src))) {
+    warnOutsidePicture("pwaIcons");
+    out = { ...out, pwaIcons: defaults.pwaIcons };
+  }
+  return out;
 }
 
 /**

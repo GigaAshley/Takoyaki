@@ -25,6 +25,7 @@
 
 import { SharedWithButton } from "@/features/sharing/SharedWithButton";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { outsideSafeComponents } from "@/features/outside-content/OutsideContent";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AppWindow, FileText, Folder, Pencil } from "lucide-react";
@@ -383,7 +384,7 @@ export function ProjectModal({
       <div className={PROSE} data-testid="project-modal-file">
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
-          components={{ a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" /> }}
+          components={outsideSafeComponents}
         >
           {body}
         </ReactMarkdown>

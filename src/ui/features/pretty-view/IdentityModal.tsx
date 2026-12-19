@@ -18,6 +18,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type React from "react";
+import { outsideSafeComponents } from "@/features/outside-content/OutsideContent";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AlarmClock, AppWindow, ChevronLeft, Folder, GitBranch, Mic, Monitor, Pencil, User } from "lucide-react";
@@ -1040,7 +1041,7 @@ export function IdentityModal({
       <div className={PROSE} data-testid="identity-modal-agent-file">
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
-          components={{ a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" /> }}
+          components={outsideSafeComponents}
         >
           {stripFrontmatter(identityFileState.data)}
         </ReactMarkdown>

@@ -1,4 +1,5 @@
 import { memo, useState } from "react";
+import { outsideSafeComponents } from "@/features/outside-content/OutsideContent";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
@@ -12,10 +13,9 @@ import { ChevronDown, Minimize2 } from "lucide-react";
 // Styles: .pv-condense in conversation.css.
 
 const REMARK_PLUGINS = [remarkGfm, remarkBreaks];
-// Links in a summary open beside the app, never in place of it.
-const MARKDOWN_COMPONENTS: Components = {
-  a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" />,
-};
+// Links in a summary open beside the app, never in place of it; outside
+// pictures and links ask first.
+const MARKDOWN_COMPONENTS: Components = outsideSafeComponents;
 
 export interface CompactionDividerProps {
   summary: string;

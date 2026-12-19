@@ -1,19 +1,81 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Download, ImageOff, Paperclip } from "lucide-react";
 import type { FileModeViewProps } from "../registry";
 import { FileView } from "../FileView";
 import { isTextByName } from "../registry";
 import { parseMail, type MailAttachment, type MailMessage } from "./mail-model";
-import { hasRemoteContent, safeEmailDocument } from "./mail-html";
+import { remoteSites, safeEmailDocument } from "./mail-html";
 import { formatBytes } from "../data/columnar/columnar-source";
 import { saveFile } from "@/lib/save-file";
+import { getBasePath } from "@/lib/base-path";
+import { kitConfirm } from "@/components/kit";
+import { systemLogger } from "@/lib/frontend-logger";
 
 /**
  * Email viewer (.eml, Outlook .msg), view-only. The HTML body is sanitized
- * and shown in a sandboxed frame (no scripts) whose CSP blocks remote
- * images until the reader chooses to load them. Attachments open in
+ * and shown in its own sandboxed page (public/mail-frame/) whose CSP blocks
+ * remote images until the reader confirms loading them. Attachments open in
  * Skynet's own viewers (or download).
  */
+
+/** Ask before loading an email's remote pictures, naming where they come from. */
+async function confirmRemoteImages(sites: string[]): Promise<boolean> {
+  const ok = await kitConfirm({
+    title: "Load remote images?",
+    body: (
+      <span className="block" data-testid="email-remote-confirm">
+        <span className="block">
+          {sites.length === 1 ? "This email's pictures come from a site outside this app:" : "This email's pictures come from sites outside this app:"}
+        </span>
+        <span className="mt-2 block break-all font-mono text-xs" style={{ color: "var(--k-t2)" }}>
+          {sites.map((s) => (
+            <span key={s} className="block">{s}</span>
+          ))}
+        </span>
+        <span className="mt-2 block">Loading them tells those sites you opened this email, and sends them anything in the pictures' addresses.</span>
+      </span>
+    ),
+    confirmLabel: "Continue",
+    cancelLabel: "Cancel",
+  });
+  systemLogger.info("[outside] email remote images", {
+    operation: "outside_email_images",
+    siteCount: sites.length,
+    decision: ok ? "continue" : "cancel",
+  });
+  return ok;
+}
+
+/**
+ * The email body in its own page: the frame says when it's ready, then gets
+ * the sanitized document. Only messages from this frame are answered.
+ */
+function EmailBodyFrame({ doc }: { doc: string }) {
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      const win = frameRef.current?.contentWindow;
+      if (!win || e.source !== win) return;
+      if ((e.data as { type?: unknown } | null)?.type !== "mail-frame:ready") return;
+      // The frame's origin is opaque (sandboxed), so it can't be named.
+      win.postMessage({ type: "mail-frame:show", html: doc }, "*");
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [doc]);
+  return (
+    <iframe
+      ref={frameRef}
+      title="Email body"
+      // Only the frame's own script runs (its page policy blocks any in the
+      // email); no same-origin access; links open in new tabs.
+      sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+      src={`${getBasePath()}/mail-frame/frame.html`}
+      className="h-full w-full border-0 bg-white"
+      data-testid="email-body"
+    />
+  );
+}
 
 const MAX_BYTES = 50 * 1024 * 1024;
 
@@ -82,7 +144,8 @@ export default function EmailViewer({ filename, src }: FileModeViewProps): JSX.E
   }, [src, filename]);
 
   const doc = useMemo(() => (mail?.html ? safeEmailDocument(mail.html, mail.inline, allowRemote) : null), [mail, allowRemote]);
-  const remote = useMemo(() => !!mail?.html && hasRemoteContent(mail.html), [mail]);
+  const sites = useMemo(() => (mail?.html ? remoteSites(mail.html) : []), [mail]);
+  const remote = sites.length > 0;
 
   if (error) return <div className="p-8 text-center text-sm text-[#cfc8b8]" data-testid="email-error">{error}</div>;
   if (!mail) return <div className="p-6 text-center text-sm text-[#a89a80]">Opening email…</div>;
@@ -137,22 +200,19 @@ export default function EmailViewer({ filename, src }: FileModeViewProps): JSX.E
         <div className="flex items-center gap-2 border-b border-[#2e2a22] bg-[#24201a] px-4 py-1.5 text-[12px] text-[#d9b98a]" data-testid="email-remote-blocked">
           <ImageOff size={13} aria-hidden />
           Remote images are blocked to protect your privacy.
-          <button type="button" onClick={() => setAllowRemote(true)} className="rounded border border-[#5a4a2a] px-2 py-0.5 text-[#f0dcb4] hover:bg-[#3a3020]">
+          <button
+            type="button"
+            onClick={() => {
+              void confirmRemoteImages(sites).then((ok) => ok && setAllowRemote(true));
+            }}
+            className="rounded border border-[#5a4a2a] px-2 py-0.5 text-[#f0dcb4] hover:bg-[#3a3020]">
             Load remote images
           </button>
         </div>
       ) : null}
       <div className="min-h-0 flex-1">
         {doc ? (
-          <iframe
-            key={allowRemote ? "remote" : "local"}
-            title="Email body"
-            // No scripts and no same-origin access; links open in new tabs.
-            sandbox="allow-popups allow-popups-to-escape-sandbox"
-            srcDoc={doc}
-            className="h-full w-full border-0 bg-white"
-            data-testid="email-body"
-          />
+          <EmailBodyFrame key={allowRemote ? "remote" : "local"} doc={doc} />
         ) : (
           <pre className="h-full overflow-auto whitespace-pre-wrap break-words px-4 py-3 font-sans text-[13.5px] leading-relaxed" data-testid="email-text">
             {mail.text || "(no message body)"}

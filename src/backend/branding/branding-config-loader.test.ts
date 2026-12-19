@@ -280,4 +280,38 @@ describe("branding-config-loader — Phase 74 shape guard (avatarDirectorSpec + 
     expect("wipIndicatorPath" in cfg).toBe(false);
   });
 
+  it("Test 10: a logo, icon or tab icon at an outside address falls back to the default picture", async () => {
+    const { loadBrandingConfig } = await freshLoader();
+    state.configError = null;
+    state.configJson = {
+      ...validFixture(),
+      appName: "Acme",
+      iconPath: "https://cdn.example/logo.png",
+      wordmarkPath: "//cdn.example/word.png",
+      faviconPath: "/branding/custom-favicon.svg",
+      pwaIcons: [{ src: "http://cdn.example/192.png", sizes: "192x192", type: "image/png" }],
+    };
+
+    const cfg = await loadBrandingConfig();
+
+    expect(cfg.appName).toBe("Acme");
+    expect(cfg.iconPath).toBe("/branding/icon.png");
+    expect(cfg.wordmarkPath).toBe("/branding/wordmark.png");
+    // Stored on the instance — kept as configured.
+    expect(cfg.faviconPath).toBe("/branding/custom-favicon.svg");
+    expect(cfg.pwaIcons).toEqual(bundledDefaultJson.pwaIcons);
+  });
+
+  it("Test 11: only a path on this server counts as stored on the instance", async () => {
+    const { isLocalPicturePath } = await freshLoader();
+    expect(isLocalPicturePath("/branding/icon.png")).toBe(true);
+    expect(isLocalPicturePath("https://cdn.example/x.png")).toBe(false);
+    expect(isLocalPicturePath("//cdn.example/x.png")).toBe(false);
+    expect(isLocalPicturePath("/\\cdn.example/x.png")).toBe(false);
+    expect(isLocalPicturePath("data:image/png;base64,AAAA")).toBe(false);
+    expect(isLocalPicturePath("branding/icon.png")).toBe(true);
+    expect(isLocalPicturePath("")).toBe(false);
+    expect(isLocalPicturePath("  https://cdn.example/x.png")).toBe(false);
+    expect(isLocalPicturePath("ht\ttps://cdn.example/x.png")).toBe(false);
+  });
 });

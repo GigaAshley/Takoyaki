@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { describeRecurrence, parseCalendar } from "./calendar-model";
 import { parseContacts, parseRawVcards } from "./contacts-model";
 import { parseEml } from "./mail-model";
-import { hasRemoteContent, safeEmailDocument } from "./mail-html";
+import { remoteSites, safeEmailDocument } from "./mail-html";
 
 const ICS = `BEGIN:VCALENDAR
 VERSION:2.0
@@ -140,7 +140,8 @@ describe("email", () => {
   it("sanitizes the body, resolves cid: and blocks remote images until allowed", async () => {
     const mail = await parseEml(new TextEncoder().encode(EML));
     const html = mail.html!;
-    expect(hasRemoteContent(html)).toBe(true);
+    // Only the picture's site: links and the stripped refresh load nothing.
+    expect(remoteSites(html)).toEqual(["tracker.example"]);
     const blocked = safeEmailDocument(html, mail.inline, false);
     expect(blocked).not.toMatch(/<script|onclick|http-equiv="refresh"/i);
     expect(blocked).toContain("data:image/png;base64");

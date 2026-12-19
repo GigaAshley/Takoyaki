@@ -4,13 +4,23 @@ import DOMPurify from "dompurify";
  * An HTML email body made safe to show: sanitized (no scripts, handlers,
  * forms, meta refresh, frames), inline cid: images resolved, and wrapped in
  * a document whose CSP allows no scripts and — unless the reader asks —
- * no remote images (tracking pixels). Shown in a sandboxed frame.
+ * no remote images (tracking pixels). Shown in its own sandboxed page
+ * (public/mail-frame/), so the app page's rules don't apply to it.
  */
 
-const REMOTE = /(?:src|background|href)\s*=\s*["']?\s*https?:|url\(\s*["']?\s*https?:/i;
+const REMOTE_URL = /(?:(?:src|background)\s*=\s*["']?\s*|url\(\s*["']?\s*)(https?:\/\/[^\s"'()<>]+)/gi;
 
-export function hasRemoteContent(html: string): boolean {
-  return REMOTE.test(html);
+/** The sites an email's remote pictures would load from, in first-seen order. */
+export function remoteSites(html: string): string[] {
+  const sites = new Set<string>();
+  for (const m of html.matchAll(REMOTE_URL)) {
+    try {
+      sites.add(new URL(m[1]).host);
+    } catch {
+      // Not a real address; nothing would load from it.
+    }
+  }
+  return [...sites];
 }
 
 export function safeEmailDocument(html: string, inline: Record<string, string>, allowRemote: boolean): string {

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!--
+      Isolated page that shows an HTML email body. The email viewer frames it
+      (opaque-origin sandbox) and posts it the sanitized email document; the
+      email's own policy then allows remote pictures only after the reader
+      has confirmed them. Its own page, so the app page's rule against
+      outside pictures doesn't apply here. The same policy is sent as a
+      header by nginx (docker/nginx*.conf).
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; img-src data: https: http:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'"
+    />
+    <title>Email</title>
+  </head>
+  <body>
+    <script src="frame.js"></script>
+  </body>
+</html>

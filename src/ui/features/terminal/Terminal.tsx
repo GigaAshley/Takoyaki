@@ -1,4 +1,6 @@
 /* eslint-disable react-hooks/exhaustive-deps */
+import { isOutsideAddress } from "@/features/outside-content/outside-address";
+import { confirmOutsideOpen } from "@/features/outside-content/confirm-outside";
 import {
   useEffect,
   useRef,
@@ -2545,7 +2547,9 @@ const TerminalInner = forwardRef<TerminalHandle, SSHTerminalProps>(
           uri.startsWith("http://") || uri.startsWith("https://")
             ? uri
             : `https://${uri}`;
-        window.open(url, "_blank");
+        // A link a program printed may lead outside: ask first.
+        if (isOutsideAddress(url)) void confirmOutsideOpen(url, "link");
+        else window.open(url, "_blank", "noopener,noreferrer");
       });
 
       fitAddonRef.current = fitAddon;

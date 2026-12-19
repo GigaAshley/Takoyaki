@@ -10,6 +10,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { outsideSafeComponents } from "@/features/outside-content/OutsideContent";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { FileText, Pencil } from "lucide-react";
@@ -253,7 +254,7 @@ export function AdminInstanceFilePane({
               )}
               <div className="k-group px-4 py-3.5">
                 <div className={PROSE} data-testid="admin-instance-file-text">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={outsideSafeComponents}>
                     {saved}
                   </ReactMarkdown>
                 </div>

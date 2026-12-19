@@ -13,6 +13,7 @@
  * Skynet's `--color-pv-*` tokens.
  */
 
+import { useOutsideLinkGuard } from "@/features/outside-content/OutsideContent";
 import { useEffect, useRef, type ReactNode } from "react";
 import {
   MDXEditor,
@@ -82,6 +83,9 @@ export function MdxEditorImpl({
   const editorRef = useRef<MDXEditorMethods>(null);
   const lastKnownRef = useRef<string>(content);
   const rootRef = useRef<HTMLDivElement>(null);
+  // Links the editor draws (and its link popup on the page body) ask before
+  // opening an outside address.
+  useOutsideLinkGuard(rootRef, ".mdxeditor-popup-container");
   // The file as loaded and the editor's own re-serialised form of it. When an
   // edit comes back to exactly that form (type then undo), the file as loaded
   // is passed on instead — it's unchanged, not an edit.
