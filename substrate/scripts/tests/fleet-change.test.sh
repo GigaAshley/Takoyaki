@@ -912,6 +912,27 @@ test_agent_edit_changes_only_its_lines() {
   rm -rf "$s"
 }
 
+test_agent_edit_long_term() {
+  local s; s=$(setup)
+  agent "$s" finch ""
+  printf -- '---\nroles: [eng]\ndisplayName: Finch\ntask: "Old"\n---\nBody stays.\n' > "$s/fleet/identities/finch/finch.md"
+  submit "$s" agent-edit '{"name":"finch","set":{"longTerm":true}}' l1
+  submit "$s" agent-edit '{"name":"finch","set":{"longTerm":false}}' l2
+  submit "$s" agent-edit '{"name":"finch","set":{"longTerm":"true"}}' l3
+  serve_once "$s"
+  assert_eq done "$(field "$(fc "$s" status l1)" state)" "turned on"
+  assert_eq "$(printf -- '---\nroles: [eng]\ndisplayName: Finch\ntask: "Old"\nlongTerm: true\n---\nBody stays.')" \
+    "$(cat "$s/fleet/identities/finch/finch.md")" "one line added"
+  assert_eq bad_request "$(field "$(fc "$s" status l2)" code)" "false is refused: turning off is unset"
+  assert_eq bad_request "$(field "$(fc "$s" status l3)" code)" "a string is refused"
+  submit "$s" agent-edit '{"name":"finch","unset":["longTerm"]}' l4
+  serve_once "$s"
+  assert_eq done "$(field "$(fc "$s" status l4)" state)" "turned off"
+  assert_eq "$(printf -- '---\nroles: [eng]\ndisplayName: Finch\ntask: "Old"\n---\nBody stays.')" \
+    "$(cat "$s/fleet/identities/finch/finch.md")" "line removed, the rest untouched"
+  rm -rf "$s"
+}
+
 test_agent_compact_is_accepted_at_its_turn() {
   local s; s=$(setup)
   agent "$s" finch ""; agent "$s" wren ""
@@ -1260,6 +1281,7 @@ run_test test_agent_move_to_a_gone_project_is_refused
 run_test test_pin_then_move_lands_as_the_last_click_says
 run_test test_new_agent_into_a_gone_project_lands_in_conversations
 run_test test_agent_edit_changes_only_its_lines
+run_test test_agent_edit_long_term
 run_test test_agent_changes_refused_while_its_archive_is_claimed
 run_test test_agent_compact_is_accepted_at_its_turn
 run_test test_odd_usernames_and_names_stay_strings

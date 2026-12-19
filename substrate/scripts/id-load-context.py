@@ -30,6 +30,13 @@ for a task (id skill § Borrowing a role). A separate hook gets its own
 own identity, roles or project. No borrowable roles it doesn't already hold
 stays silent.
 
+Run with `--long-term` (installed as ~/.local/bin/long-term-context, also its
+own hook on the same two events), it hands a long-term agent — one whose
+identity file says `longTerm: true` — the "Being long-term" part of the
+long-term instructions the app ships (~/fleet/skills/id/long-term.md). Any
+other agent gets nothing. Its own hook, so the instructions never take room
+from the agent's own identity, roles or project.
+
 The reserved keywords (`/id save`, `/id reset`, `/id archive`) and names with
 no identity file stay silent. Never fails the parent turn.
 
@@ -382,6 +389,53 @@ def _is_borrowable(role_text):
     return any(BORROWABLE_RE.match(line.rstrip("\r")) for line in _frontmatter_lines(role_text))
 
 
+# --- long-term instructions -------------------------------------------------
+
+LONG_TERM_PATH = os.path.expanduser("~/fleet/skills/id/long-term.md")
+LONG_TERM_RE = re.compile(r"^longTerm:\s*(true|True|TRUE)\s*(#.*)?$")
+LONG_TERM_SECTION = "## Being long-term"
+
+
+def is_long_term(identity_text):
+    """`longTerm: true` in the identity file's frontmatter — a YAML boolean
+    true, read the way the app reads it. Same reading as file-watch.py's."""
+    if not identity_text.lstrip("\ufeff").startswith("---"):
+        return False
+    return any(LONG_TERM_RE.match(line.rstrip("\r")) for line in _frontmatter_lines(identity_text))
+
+
+def _long_term_section(text):
+    """The "Being long-term" part of the shipped instructions: from its heading
+    to the next level-2 heading."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    try:
+        start = next(i for i, ln in enumerate(lines) if ln.strip() == LONG_TERM_SECTION)
+    except StopIteration:
+        return None
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    return "\n".join(lines[start:end]).strip()
+
+
+def build_long_term(name):
+    ident_text = _read(os.path.join(FLEET, "identities", name, name + ".md"))
+    if ident_text is None or not is_long_term(ident_text):
+        return None
+    shipped = _read(LONG_TERM_PATH)
+    section = _long_term_section(shipped) if shipped is not None else None
+    if section is None:
+        return ("You are a long-term agent (`longTerm: true` in your identity file), but the "
+                "long-term instructions the app ships at %s are missing or unreadable. Tell the "
+                "user, and until they're back: never offer to archive yourself, and keep your "
+                "lasting knowledge in your own file." % _display(LONG_TERM_PATH))
+    text = ("Long-term instructions — shipped with the app (%s), the same on every machine and "
+            "not edited by anyone. You have them because your identity file says `longTerm: "
+            "true`; they come back after every compaction.\n\n%s" % (_display(LONG_TERM_PATH), section))
+    if _length(text) > CONTEXT_LIMIT:
+        text = ("You are a long-term agent (`longTerm: true` in your identity file). Read %s "
+                "§ Being long-term now and follow it." % _display(LONG_TERM_PATH))
+    return text
+
+
 def build_borrowable(name):
     ident_text = _read(os.path.join(FLEET, "identities", name, name + ".md"))
     if ident_text is None:
@@ -561,7 +615,13 @@ def main():
     name = arg.lower()
     if name in RESERVED or not NAME_RE.match(name):
         return
-    context = build_borrowable(name) if "--borrowable" in sys.argv[1:] else build(name)
+    flags = sys.argv[1:]
+    if "--borrowable" in flags:
+        context = build_borrowable(name)
+    elif "--long-term" in flags:
+        context = build_long_term(name)
+    else:
+        context = build(name)
     if context is None:
         return
     print(json.dumps({"hookSpecificOutput": {

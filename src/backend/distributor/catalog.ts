@@ -259,13 +259,25 @@ export type CatalogEntry = BundledCatalogEntry | RuntimeCatalogEntry;
  * a single block after the single-file skills to keep the diff clean.
  */
 export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
-  // --- id skill (1 row: SKILL.md — companions retired 2026-09-20 with
-  //     the coord-as-mode retirement; coordinator became its own role) ---
+  // --- id skill (2 rows: SKILL.md + long-term.md — earlier companions
+  //     retired 2026-09-20 with the coord-as-mode retirement; coordinator
+  //     became its own role) ---
   {
     slug: "id-skill",
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/id/SKILL.md",
     installPath: "~/fleet/skills/id/SKILL.md",
+    restartHook: null,
+  },
+  // long-term.md: the app's shipped instructions for long-term agents
+  // ("Being long-term", loaded by long-term-context; "Leaving", pointed at by
+  // file-watch's long-term notice). Same text on every machine; nobody edits
+  // it. No restart hook — read fresh on every use.
+  {
+    slug: "long-term-instructions",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/skills/id/long-term.md",
+    installPath: "~/fleet/skills/id/long-term.md",
     restartHook: null,
   },
   {
@@ -632,6 +644,22 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/scripts/borrowable-roles-context.sh",
     installPath: "~/.local/bin/borrowable-roles-context",
+    restartHook: null,
+  },
+
+  // long-term-context: UserPromptSubmit + PostToolUse(Skill) hook on the
+  // same identity loads id-load-context answers. Runs id-load-context in its
+  // --long-term mode: hands a long-term agent (`longTerm: true` in its
+  // identity file) the "Being long-term" part of the id skill's long-term.md, on first
+  // load and on the re-load after every compaction. Its own hook so the
+  // instructions get their own 10K additionalContext allowance. Wired via the
+  // run-bootstrap.ts settings.json patch. No restart hook — new bytes picked
+  // up on next fire.
+  {
+    slug: "long-term-context",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/scripts/long-term-context.sh",
+    installPath: "~/.local/bin/long-term-context",
     restartHook: null,
   },
 

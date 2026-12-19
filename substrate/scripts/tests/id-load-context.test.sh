@@ -411,6 +411,105 @@ test_borrowable_wrapper() {
   pass
 }
 
+# ---- long-term mode (--long-term) ----
+
+run_long_term() {  # prompt
+  printf '%s' "$(jq -n --arg p "$1" '{prompt: $p}')" \
+    | HOME="$SCRATCH/home" "$HOOK" --long-term \
+    | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null
+}
+
+ship_long_term() {  # install the shipped instructions into the scratch home
+  mkdir -p "$SCRATCH/home/fleet/skills/id"
+  cp "$REPO_ROOT/substrate/skills/id/long-term.md" "$SCRATCH/home/fleet/skills/id/long-term.md"
+}
+
+test_long_term_loads_being_section() {
+  local t=test_long_term_loads_being_section
+  reset_home
+  ship_long_term
+  identity ledger 'roles: [finance]
+longTerm: true  # set from the app'
+  local out
+  out="$(run_long_term "/id ledger")"
+  assert_contains $t "$out" "Long-term instructions — shipped with the app (~/fleet/skills/id/long-term.md)" || return
+  assert_contains $t "$out" "## Being long-term" || return
+  assert_contains $t "$out" "Never offer to archive yourself." || return
+  # Only the being part — leaving arrives as a notice when the setting turns off.
+  assert_not_contains $t "$out" "## Leaving" || return
+  assert_not_contains $t "$out" "You are no longer a long-term agent" || return
+  # Never the agent's own load context.
+  assert_not_contains $t "$out" "Gathered by the id-load hook" || return
+  # The re-load after a compaction gets it again.
+  out="$(printf '%s' "$(jq -n '{hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: {skill: "id", args: "ledger"}}')" \
+    | HOME="$SCRATCH/home" "$HOOK" --long-term | jq -r '.hookSpecificOutput | .hookEventName + "|" + .additionalContext')"
+  assert_contains $t "$out" "PostToolUse|Long-term instructions" || return
+  # The main load context doesn't carry them.
+  out="$(run_hook "/id ledger")"
+  assert_not_contains $t "$out" "Long-term instructions" || return
+  pass
+}
+
+test_long_term_silent_for_short_term() {
+  local t=test_long_term_silent_for_short_term
+  reset_home
+  ship_long_term
+  identity plain 'roles: []'
+  identity off 'roles: []
+longTerm: false'
+  identity quoted 'roles: []
+longTerm: "true"'
+  mkdir -p "$F/identities/body"
+  printf -- '# Body
+
+---
+longTerm: true
+---
+' > "$F/identities/body/body.md"
+  [ -z "$(run_long_term "/id plain")" ] || { fail $t "spoke for an agent with no setting"; return; }
+  [ -z "$(run_long_term "/id off")" ] || { fail $t "spoke for longTerm: false"; return; }
+  [ -z "$(run_long_term "/id quoted")" ] || { fail $t "spoke for a quoted string"; return; }
+  [ -z "$(run_long_term "/id body")" ] || { fail $t "spoke for a line outside the frontmatter"; return; }
+  [ -z "$(run_long_term "/id save")" ] || { fail $t "spoke on a reserved keyword"; return; }
+  [ -z "$(run_long_term "/id nobody")" ] || { fail $t "spoke for a missing identity"; return; }
+  [ -z "$(run_long_term "hello")" ] || { fail $t "spoke on a plain prompt"; return; }
+  pass
+}
+
+test_long_term_instructions_missing() {
+  local t=test_long_term_instructions_missing
+  reset_home
+  identity ledger 'longTerm: true'
+  local out
+  out="$(run_long_term "/id ledger")"
+  assert_contains $t "$out" "are missing or unreadable. Tell the user" || return
+  assert_contains $t "$out" "never offer to archive yourself" || return
+  pass
+}
+
+test_long_term_wrapper() {
+  local t=test_long_term_wrapper
+  reset_home
+  ship_long_term
+  identity ledger 'longTerm: true'
+  local bin="$SCRATCH/home/.local/bin" out
+  mkdir -p "$bin"
+  cp "$REPO_ROOT/substrate/scripts/long-term-context.sh" "$bin/long-term-context"
+  run_wrapper() {
+    printf '%s' '{"prompt":"/id ledger"}' | HOME="$SCRATCH/home" "$bin/long-term-context" \
+      | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null
+  }
+  [ -z "$(run_wrapper)" ] || { fail $t "spoke with no load script installed"; return; }
+  printf '#!/bin/sh\necho %s\n' "'{\"hookSpecificOutput\":{\"additionalContext\":\"FULL LOAD\"}}'" > "$bin/id-load-context"
+  chmod +x "$bin/id-load-context"
+  [ -z "$(run_wrapper)" ] || { fail $t "spoke through an old load script"; return; }
+  cp "$HOOK" "$bin/id-load-context"
+  out="$(run_wrapper)"
+  assert_contains $t "$out" "## Being long-term" || return
+  assert_not_contains $t "$out" "Gathered by the id-load hook" || return
+  pass
+}
+
 test_silent_on_other_prompts
 test_agent_invoked_id_skill
 test_fences_enabled_and_listing_cap
@@ -423,6 +522,10 @@ test_borrowable_silent_when_none
 test_borrowable_ignores_sharing
 test_borrowable_budget
 test_borrowable_wrapper
+test_long_term_loads_being_section
+test_long_term_silent_for_short_term
+test_long_term_instructions_missing
+test_long_term_wrapper
 
 printf '\n===============================\nPASS: %d  FAIL: %d\n' "$PASS" "$FAIL"
 if [ "$FAIL" -gt 0 ]; then

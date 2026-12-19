@@ -154,7 +154,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // +1 fleet-activity (the machine's activity log) — 95 → 96.
     // +1 safety-check-answer (PermissionRequest hook) — 96 → 97.
     // +1 shared-folder-check (after-action hook on shared roles/skills) — 97 → 98.
-    expect(FLEET_SUBSTRATE_CATALOG.length).toBe(98);
+    // +2 long-term agents (long-term-context hook + the id skill's long-term.md) — 98 → 100.
+    expect(FLEET_SUBSTRATE_CATALOG.length).toBe(100);
   });
 
   it("Test 2: every bundled row's bundledPath starts with /app/fleet-substrate/skills/, /app/fleet-substrate/scripts/, or /app/fleet-substrate/user-onboarding/", () => {
@@ -316,7 +317,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // +1 for try-app.sh — 51 → 52.
     // +8 skill stand-ins — 52 → 60.
     // +2 for recurring-checks and its stand-in — 60 → 62.
-    expect(skillRows.length).toBe(62);
+    // +1 for the id skill's long-term.md (long-term agents) — 62 → 63.
+    expect(skillRows.length).toBe(63);
     // 18 helper scripts: agent-supervisor + wakeup-scheduler +
     // file-watch (4th ambient monitor) + fleet-status-sweep (Phase 92
     // batch sweep) + (usage-reporter / usage-report / claude-usage-collector
@@ -356,7 +358,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // + fleet-activity (the machine's activity log) — 25 → 26.
     // + safety-check-answer (PermissionRequest hook) — 26 → 27.
     // + shared-folder-check (after-action hook on shared roles/skills) — 27 → 28.
-    expect(scriptRows.length).toBe(28);
+    // + long-term-context (long-term agents' instructions at load) — 28 → 29.
+    expect(scriptRows.length).toBe(29);
     // user-onboarding files: agent-supervisor.service
     // + scheduled-agents-scheduler.service (this ship: move
     // scheduled-agents scheduler from in-process agent-supervisor child
@@ -373,7 +376,7 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     const idRows = skillRows.filter((e) =>
       e.bundledPath.startsWith("/app/fleet-substrate/skills/id/"),
     );
-    expect(idRows.length).toBe(2); // SKILL.md + its stand-in
+    expect(idRows.length).toBe(3); // SKILL.md + its stand-in + long-term.md
 
     // agent-relay has 2 entries (SKILL.md + recv.sh)
     const agentRelayRows = skillRows.filter((e) =>
@@ -528,7 +531,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // +1 for fleet-activity — 94 → 95.
     // +1 for safety-check-answer — 95 → 96.
     // +1 for shared-folder-check — 96 → 97.
-    expect(bundled.length).toBe(97);
+    // +2 for long-term agents (long-term-context + long-term.md) — 97 → 99.
+    expect(bundled.length).toBe(99);
     expect(runtime.length).toBe(1);
 
     // Every bundled row retains bundledPath under /app/fleet-substrate/

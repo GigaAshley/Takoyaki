@@ -97,8 +97,8 @@ Request kinds:
                     project; moving in unpins. "birth": a new agent's filing — a project gone
                     by now leaves it in Conversations (result notFiled says why).
   agent-pin         {"name", "pinned": bool}  pinning takes it out of its project
-  agent-edit        {"name", "set": {displayName|title|task|colorHue|voice: value},
-                     "unset": [title|task|colorHue|voice|avatar],
+  agent-edit        {"name", "set": {displayName|title|task|colorHue|voice: value, "longTerm": true},
+                     "unset": [title|task|colorHue|voice|avatar|longTerm],
                      "avatar"?: {"upload": "<file in uploads/>", "ext"}}
                     only those lines change. A new picture waits in uploads/ (saved there
                     by the server) and is moved into the agent's folder at its turn; it's
@@ -1892,10 +1892,14 @@ def do_agent_edit(args, entry, save_plan):
                 if not isinstance(v, str) or not VOICE_RE.match(v):
                     raise Refused("bad_request", "voice must be a voice id")
                 changes[key] = ["voice: %s" % yaml_str(v, chars="._:-")]
+            elif key == "longTerm":
+                if v is not True:
+                    raise Refused("bad_request", "longTerm is set with true and removed with unset")
+                changes[key] = ["longTerm: true"]
             else:
                 raise Refused("bad_request", "can't set '%s'" % key)
         for key in unset:
-            if key not in ("title", "task", "colorHue", "voice", "avatar") or key in changes:
+            if key not in ("title", "task", "colorHue", "voice", "avatar", "longTerm") or key in changes:
                 raise Refused("bad_request", "can't remove '%s'" % key)
             changes[key] = None
         if upload is not None:

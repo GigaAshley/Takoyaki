@@ -324,6 +324,9 @@ describe("runBootstrapForHost", () => {
     // borrowable-roles-context rides the same two events as its own hook.
     expect(settingsCmd).toContain(`{"hooks":[{"type":"command","command":"$HOME/.local/bin/borrowable-roles-context"}]}`);
     expect(settingsCmd).toContain(`{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/borrowable-roles-context"}]}`);
+    // long-term-context too: a long-term agent's instructions get their own allowance.
+    expect(settingsCmd).toContain(`{"hooks":[{"type":"command","command":"$HOME/.local/bin/long-term-context"}]}`);
+    expect(settingsCmd).toContain(`{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/long-term-context"}]}`);
     // precompact-reground PreCompact hook — no matcher, so every trigger.
     expect(settingsCmd).toContain(`{"hooks":[{"type":"command","command":"$HOME/.local/bin/precompact-reground"}]}`);
     // allow-all-tools PreToolUse hook — the merge must add an entry
@@ -359,6 +362,8 @@ describe("runBootstrapForHost", () => {
     expect(settingsCmd).toContain(`(.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("id-load-context"))`);
     expect(settingsCmd).toContain(`(.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context"))`);
     expect(settingsCmd).toContain(`(.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context"))`);
+    expect(settingsCmd).toContain(`(.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("long-term-context"))`);
+    expect(settingsCmd).toContain(`(.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("long-term-context"))`);
     expect(settingsCmd).toContain(`(.hooks.PreCompact // []) | any(.[]?.hooks[]?.command // ""; test("precompact-reground"))`);
     // person-files SessionStart hook — the About you files of an agent's people.
     expect(settingsCmd).toContain(`test("person-files")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/person-files"}]}] end)`);

@@ -46,6 +46,15 @@ Nested projects: every ancestor's project.md is watched too (event tag
 change anywhere in the chain, or an ancestor's folder going away, re-resolves
 the chain and emits one `project-chain` notice instead of a raw diff.
 
+Long-term setting: `longTerm: true` in the identity file's frontmatter makes
+the agent long-term. A change to it is told once (event tag `long-term`),
+whoever made it, the agent included, and even when it changed while the
+watcher was down (`last-long-term`, kept with the baselines; the very first
+run records it silently). It never re-execs:
+  - `📝 [long-term: <name>] you are now a long-term agent — Read <instructions> § Being long-term …`
+  - `📝 [long-term: <name>] you are no longer a long-term agent — Read <instructions> § Leaving …`
+A flip back while the first notice is still waiting withdraws it.
+
 Role-skill coverage extends to the sentinel file only — `~/fleet/roles/<role>/skills/<slug>/SKILL.md`
 per the id skill's role-skill convention. Companion files in the same subfolder
 (checklists, prompt archives, scripts) are IGNORED — their churn is not a signal
@@ -851,6 +860,65 @@ def _roles_changed(identity_file_path, watched_roles):
     return added, removed
 
 
+# --- Long-term setting ------------------------------------------------------
+# `longTerm: true` in the identity file's frontmatter makes the agent a
+# long-term one (id-load-context.py's --long-term mode loads its instructions).
+# When the setting changes, the agent is told once — whoever changed it, the
+# agent included — the same way a chain change is: the setting it was last told
+# about is kept in `last-long-term` and compared on every identity-file event
+# and at startup. With no state yet (first run, or a new agent) it's recorded
+# silently: an agent born long-term gets its instructions from its load.
+
+LONG_TERM_RE = re.compile(r"^longTerm:\s*(true|True|TRUE)\s*(#.*)?$")
+LONG_TERM_INSTRUCTIONS = "~/fleet/skills/id/long-term.md"
+_LONG_TERM_STATE = "last-long-term"
+
+
+def _read_long_term(identity_file_path):
+    """True/False for the identity's `longTerm:` setting (same reading as
+    id-load-context.py's is_long_term), or None when the file can't be read."""
+    try:
+        with open(identity_file_path, encoding="utf-8-sig") as f:
+            text = f.read(65536)
+    except (OSError, UnicodeDecodeError):
+        return None
+    lines = text.split("\n")
+    if not lines or lines[0].strip() != "---":
+        return False
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        if LONG_TERM_RE.match(line.rstrip("\r")):
+            return True
+    return False
+
+
+def _long_term_check(identity_file_path, baseline_dir):
+    """Tell the agent when its long-term setting differs from the one it was
+    last told about. A flip back while the earlier notice is still waiting
+    withdraws that notice instead: from the agent's side nothing changed."""
+    current = _read_long_term(identity_file_path)
+    if current is None:
+        return
+    state_path = os.path.join(baseline_dir, _LONG_TERM_STATE)
+    try:
+        with open(state_path) as f:
+            prior = f.read().strip() == "1"
+    except OSError:
+        prior = None
+    if prior is not current:
+        name = os.path.splitext(os.path.basename(identity_file_path))[0]
+        if prior is not None and not _drop_pending(["📝 [long-term: %s]" % name]):
+            if current:
+                _out("📝 [long-term: %s] you are now a long-term agent — Read %s § Being long-term "
+                     "now and follow it (it loads with you from now on, after every compaction too)"
+                     % (name, LONG_TERM_INSTRUCTIONS))
+            else:
+                _out("📝 [long-term: %s] you are no longer a long-term agent — Read %s § Leaving "
+                     "and do it now" % (name, LONG_TERM_INSTRUCTIONS))
+        _atomic_write_baseline(baseline_dir, state_path, b"1" if current else b"0")
+
+
 def _restart_if_scope_changed(identity_file_path, watched_project, watched_roles, baseline_dir):
     """Re-exec when the identity's scope — its `project:` or its `roles:` set —
     differs from what this process is watching. The targets list and the
@@ -874,7 +942,11 @@ def _restart_if_scope_changed(identity_file_path, watched_project, watched_roles
     role file (and role skills folder, if any) since the agent never read it;
     each removed role gets a one-line notice and its baselines are dropped.
     Gaining a first role or losing the last one is no different. A malformed
-    new `roles:` value never re-execs (see _roles_changed)."""
+    new `roles:` value never re-execs (see _roles_changed).
+
+    Long-term setting: a change is told here too (see _long_term_check), but
+    it watches nothing new, so it never re-execs."""
+    _long_term_check(identity_file_path, baseline_dir)
     reasons = []
 
     new_slug, new_path = _resolve_project(identity_file_path)
@@ -1130,11 +1202,13 @@ def _out(line):
 
 def _drop_pending(tag_prefixes):
     """Discard queued lines whose tag starts with any of `tag_prefixes` — used
-    when the identity stops watching a target (left a role or project)."""
+    when the identity stops watching a target (left a role or project).
+    Returns how many were discarded."""
+    dropped = 0
     try:
         names = os.listdir(_queue_dir)
     except (OSError, TypeError):
-        return
+        return dropped
     for name in names:
         if not name.endswith(".line"):
             continue
@@ -1144,8 +1218,10 @@ def _drop_pending(tag_prefixes):
                 line = f.read()
             if line.startswith(tuple(tag_prefixes)):
                 os.remove(path)
+                dropped += 1
         except OSError:
             pass
+    return dropped
 
 
 def _migrate_legacy_state(ident_dir, baseline_dir, queue_dir):
@@ -2480,6 +2556,9 @@ def main():
     ):
         _emit_chain_notice(prior_chain, _watched_chain)
     _write_chain_state(baseline_dir, _watched_chain)
+
+    # The long-term setting changed while we were down: say so now.
+    _long_term_check(identity_file_path, baseline_dir)
 
     # The instance-wide file went away while we were down — or appeared: no
     # baseline for it although a run that already watched for it has been
