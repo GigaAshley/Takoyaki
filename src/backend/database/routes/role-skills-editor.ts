@@ -74,6 +74,7 @@
 
 import type { AuthenticatedRequest } from "../../../types/index.js";
 import { guardInstanceWideRoleWrite } from "../../instance-wide/role-guard.js";
+import { guardSharedLimit } from "../../instance-wide/limit-guard.js";
 import express from "express";
 import type { Request, Response } from "express";
 import { AuthManager } from "../../utils/auth-manager.js";
@@ -868,6 +869,7 @@ router.put(
     const skill = rawSkill;
     const relPath = rawPath;
     const content = rawContent;
+    if (!(await guardSharedLimit(res, { userId, hostId, kind: "role", name: role, changes: [{ op: "write", path: `skills/${skill}/${relPath}`, size: Buffer.byteLength(content, "utf-8") }] }))) return;
     const expectedMtime =
       rawExpectedMtime !== undefined
         ? (rawExpectedMtime as number)
@@ -1089,6 +1091,7 @@ router.post(
     if (!(await guardInstanceWideRoleWrite(res, userId, hostId, role))) return;
     const skill = rawSkill;
     const relPath = rawPath;
+    if (!(await guardSharedLimit(res, { userId, hostId, kind: "role", name: role, changes: [{ op: "write", path: `skills/${skill}/${relPath}`, size: 0 }] }))) return;
 
     // 2. Per-user host isolation.
     const host = await resolveHostById(hostId, userId);
@@ -1299,6 +1302,7 @@ router.post(
     const role = rawRole;
     const skill = rawSkill;
     if (!(await guardInstanceWideRoleWrite(res, userId, hostId, role))) return;
+    if (!(await guardSharedLimit(res, { userId, hostId, kind: "role", name: role, changes: [{ op: "write", path: `skills/${skill}/SKILL.md`, size: Buffer.byteLength(composeSkillMdSeed(skill, description), "utf-8") }] }))) return;
 
     const host = await resolveHostById(hostId, userId);
     if (!host) {
@@ -1518,6 +1522,20 @@ router.post(
       return;
     }
     if (!(await guardInstanceWideRoleWrite(res, userId, hostId, role))) return;
+    if (
+      draft &&
+      !(await guardSharedLimit(res, {
+        userId,
+        hostId,
+        kind: "role",
+        name: role,
+        changes: [
+          { op: "rename", from: `skills/${skill}`, to: `skills/${newName}` },
+          { op: "write", path: `skills/${newName}/${draft.path}`, size: Buffer.byteLength(draft.content, "utf-8") },
+        ],
+      }))
+    )
+      return;
 
     const host = await resolveHostById(hostId, userId);
     if (!host) {
@@ -2162,6 +2180,7 @@ router.put(
     if (!(await guardInstanceWideRoleWrite(res, userId, hostId, role))) return;
     const skill = q.skill;
     const relPath = q.path;
+    if (!(await guardSharedLimit(res, { userId, hostId, kind: "role", name: role, changes: [{ op: "write", path: `skills/${q.skill}/${relPath}`, size: req.body.length }] }))) return;
     const host = await resolveHostById(hostId, userId);
     if (!host) {
       res.status(404).json({ error: "Host not found" });

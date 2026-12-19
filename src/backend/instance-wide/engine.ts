@@ -530,6 +530,33 @@ export class InstanceWideEngine {
   }
 
   /**
+   * Every file in an item's folder on one machine right now, path → size —
+   * skipped folders aren't walked, but skipped file names are kept (a rename
+   * can turn one into a counted file; the caller filters). Null when the
+   * machine can't be reached or the folder isn't safely inside its home.
+   */
+  async hostFolderSizes(kind: ItemKind, name: string, machineId: string): Promise<Record<string, number> | null> {
+    const machine = (await this.deps.listMachines()).find((m) => m.machineId === machineId);
+    if (!machine) return null;
+    let channel: SshChannel | null = null;
+    try {
+      channel = await this.deps.acquireChannel(machine);
+    } catch {
+      channel = null;
+    }
+    if (!channel) return null;
+    try {
+      return await hostOps.folderSizes(channel, hostRelDir(kind, name));
+    } finally {
+      try {
+        this.deps.releaseChannel?.(machine, channel);
+      } catch {
+        /* best-effort */
+      }
+    }
+  }
+
+  /**
    * Tell the machine everything shared to it — where each item lives, whether
    * this machine sends its changes back (and which machines do), the limits,
    * and, where it doesn't send back, the master's manifest — for the

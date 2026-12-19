@@ -36,6 +36,7 @@
 
 import express from "express";
 import { guardInstanceWideRoleWrite } from "../../instance-wide/role-guard.js";
+import { guardSharedLimit } from "../../instance-wide/limit-guard.js";
 import type { Request, Response } from "express";
 import multer from "multer";
 import { AuthManager } from "../../utils/auth-manager.js";
@@ -1457,6 +1458,11 @@ workspaceRoutes.put(
     const target = targetResult.target;
     if (!(await guardHostTarget(res, userId, target))) return;
     if (target.kind === "role" && !(await guardInstanceWideRoleWrite(res, userId, Number(hostId), target.roleSlug))) return;
+    if (
+      target.kind === "role" &&
+      !(await guardSharedLimit(res, { userId, hostId: Number(hostId), kind: "role", name: target.roleSlug, changes: [{ op: "write", path: relativePath, size: Buffer.byteLength(content, "utf-8") }] }))
+    )
+      return;
 
     try {
       validateRelativePath(relativePath);
@@ -1697,6 +1703,11 @@ workspaceRoutes.post(
     const target = targetResult.target;
     if (!(await guardHostTarget(res, userId, target))) return;
     if (target.kind === "role" && !(await guardInstanceWideRoleWrite(res, userId, Number(hostId), target.roleSlug))) return;
+    if (
+      target.kind === "role" &&
+      !(await guardSharedLimit(res, { userId, hostId: Number(hostId), kind: "role", name: target.roleSlug, changes: [{ op: "rename", from, to }] }))
+    )
+      return;
 
     // Validate both from and to
     try {
@@ -1913,6 +1924,11 @@ workspaceRoutes.post(
     const target = targetResult.target;
     if (!(await guardHostTarget(res, userId, target))) return;
     if (target.kind === "role" && !(await guardInstanceWideRoleWrite(res, userId, Number(hostId), target.roleSlug))) return;
+    if (
+      target.kind === "role" &&
+      !(await guardSharedLimit(res, { userId, hostId: Number(hostId), kind: "role", name: target.roleSlug, changes: [{ op: "write", path: relativePath, size: 0 }] }))
+    )
+      return;
 
     try {
       validateRelativePath(relativePath);
@@ -2020,6 +2036,11 @@ workspaceRoutes.post(
     const target = targetResult.target;
     if (!(await guardHostTarget(res, userId, target))) return;
     if (target.kind === "role" && !(await guardInstanceWideRoleWrite(res, userId, Number(hostId), target.roleSlug))) return;
+    if (
+      target.kind === "role" &&
+      !(await guardSharedLimit(res, { userId, hostId: Number(hostId), kind: "role", name: target.roleSlug, changes: [{ op: "write", path: relativePath, size: req.file.size }] }))
+    )
+      return;
 
     try {
       validateRelativePath(relativePath);

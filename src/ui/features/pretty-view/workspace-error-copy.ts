@@ -223,6 +223,12 @@ export const WORKSPACE_ERROR_COPY: Record<string, WorkspaceErrorCopy> = {
 // ---------------------------------------------------------------------------
 
 /**
+ * Marks a refusal whose text is already a sentence for the user: a change that
+ * would push a shared role past its limits (workspace-api adds it).
+ */
+export const SHARED_LIMIT_PREFIX = "shared_limit: ";
+
+/**
  * Look up consumer-user copy for a backend error-class string.
  * Returns WORKSPACE_ERROR_COPY.generic if the class is unknown or undefined.
  *
@@ -233,5 +239,10 @@ export const WORKSPACE_ERROR_COPY: Record<string, WorkspaceErrorCopy> = {
 export function resolveWorkspaceErrorCopy(
   errorClass: string | undefined,
 ): WorkspaceErrorCopy {
+  // A change refused because it would push a shared role past its limits: the
+  // server's sentence names the size it would reach and the limit.
+  if (errorClass?.startsWith(SHARED_LIMIT_PREFIX)) {
+    return { heading: "Too big to share", body: errorClass.slice(SHARED_LIMIT_PREFIX.length) };
+  }
   return WORKSPACE_ERROR_COPY[errorClass ?? ""] ?? WORKSPACE_ERROR_COPY.generic;
 }

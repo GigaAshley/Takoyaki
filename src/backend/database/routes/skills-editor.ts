@@ -70,6 +70,7 @@ import type { Request, Response } from "express";
 import { AuthManager } from "../../utils/auth-manager.js";
 import { callerIsAdmin } from "../../instance-wide/admin.js";
 import { getInstanceWide, syncedMachineForHostRow } from "../../instance-wide/production.js";
+import { guardSharedLimit } from "../../instance-wide/limit-guard.js";
 import { invocationFlagsOf, type InvocationFlags } from "../../utils/skill-invocation.js";
 import { FLEET_SKILLS_REL, HARNESS_SKILLS_REL, isStandin, renderStandin } from "../../utils/skill-standin.js";
 import {
@@ -1190,6 +1191,7 @@ router.put(
     const skill = rawSkill;
     const relPath = rawPath;
     const content = rawContent;
+    if (!(await guardSharedLimit(res, { userId, hostId, kind: "skill", name: skill, changes: [{ op: "write", path: relPath, size: Buffer.byteLength(content, "utf-8") }] }))) return;
     const expectedMtime =
       rawExpectedMtime !== undefined
         ? (rawExpectedMtime as number)
@@ -1377,6 +1379,7 @@ router.post(
     const hostId = rawHostId;
     const skill = rawSkill;
     const relPath = rawPath;
+    if (!(await guardSharedLimit(res, { userId, hostId, kind: "skill", name: skill, changes: [{ op: "write", path: relPath, size: 0 }] }))) return;
 
     // 2. Per-user host isolation.
     const host = await resolveHostById(hostId, userId);
@@ -2331,6 +2334,7 @@ router.put(
     }
     const skill = q.skill;
     const relPath = q.path;
+    if (!(await guardSharedLimit(res, { userId, hostId, kind: "skill", name: skill, changes: [{ op: "write", path: relPath, size: req.body.length }] }))) return;
     if (relPath === "SKILL.md" && frontmatterIsDistributed(req.body.toString("utf-8"))) {
       res.status(400).json({ error: "distributed: true is reserved for the fleet distributor" });
       return;

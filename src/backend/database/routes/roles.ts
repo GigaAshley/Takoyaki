@@ -55,6 +55,7 @@
 
 import type { AuthenticatedRequest } from "../../../types/index.js";
 import { guardInstanceWideRoleWrite } from "../../instance-wide/role-guard.js";
+import { guardSharedLimit } from "../../instance-wide/limit-guard.js";
 import express from "express";
 import multer from "multer";
 import yaml from "js-yaml";
@@ -497,6 +498,17 @@ router.post(
       });
     }
     const filename = `${roleName}.${ext}`;
+    if (
+      !(await guardSharedLimit(res, {
+        userId: (req as AuthenticatedRequest).userId,
+        hostId: hostIdNum,
+        kind: "role",
+        name: roleName,
+        changes: [{ op: "write", path: filename, size: req.file.size }],
+      }))
+    ) {
+      return;
+    }
 
     // LOCAL vs REMOTE branch — mirrors GET handler L109-134.
     const local = isLocalHostId(hostIdNum);

@@ -145,6 +145,29 @@ export async function probeFolders(
   return result;
 }
 
+/**
+ * Size of every file in one item folder that the sync counts (the probe's
+ * walk without the hashing; the caller drops ignored paths). `{}` when the
+ * folder doesn't exist, null when it isn't safely inside $HOME.
+ */
+export async function folderSizes(ch: SshChannel, relDir: string): Promise<Record<string, number> | null> {
+  const out = await run(
+    ch,
+    `d=${shq(relDir)}; ` +
+      `if [ ! -e "$H/$d" ] && [ ! -L "$H/$d" ]; then echo '@M'; ` +
+      `elif ! iw_dir "$d" || [ ! -d "$D" ]; then echo '@U'; ` +
+      `else ( cd "$D" && find . ${PRUNE} -type f -printf 'S %s\t%P\n' 2>/dev/null ); fi; echo '@END'`,
+  );
+  if (!out.endsWith("@END")) throw new Error("folder size listing truncated");
+  const sizes: Record<string, number> = {};
+  for (const line of out.split("\n")) {
+    if (line === "@U") return null;
+    const m = /^S (\d+)\t(.+)$/.exec(line);
+    if (m) sizes[m[2]] = parseInt(m[1], 10);
+  }
+  return sizes;
+}
+
 /** Which of these folders exist on the machine. */
 export async function existingFolders(ch: SshChannel, relDirs: string[]): Promise<Set<string>> {
   if (relDirs.length === 0) return new Set();

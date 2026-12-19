@@ -28,6 +28,7 @@
 import axios from "axios";
 import { authApi, handleApiError } from "@/main-axios";
 import { FileChangedError } from "@/api/file-changed-error";
+import { SHARED_LIMIT_PREFIX } from "@/features/pretty-view/workspace-error-copy";
 
 /** A save refused because the file isn't what was opened (or, for a new one, is already there). */
 function changedFrom(error: unknown): FileChangedError | null {
@@ -36,6 +37,18 @@ function changedFrom(error: unknown): FileChangedError | null {
   if (data?.error === "file_changed") return new FileChangedError(data.version ?? null);
   if (data?.error === "file_exists") return new FileChangedError(data.version ?? null, true);
   return null;
+}
+
+/**
+ * The backend's error class. A change that would push a shared role past its
+ * limits comes back as a sentence naming the size and the limit; it travels
+ * behind SHARED_LIMIT_PREFIX so the copy lookup shows it as written.
+ */
+function backendErrorClass(error: unknown): unknown {
+  if (!axios.isAxiosError(error)) return undefined;
+  const data = error.response?.data as { error?: unknown; code?: unknown } | undefined;
+  if (data?.code === "shared_limit" && typeof data.error === "string") return SHARED_LIMIT_PREFIX + data.error;
+  return data?.error;
 }
 
 /** Still waiting its turn on the machine: not saved yet. */
@@ -154,7 +167,7 @@ export async function listWorkspace(
     return response.data as ListResponse;
   } catch (error) {
     if (axios.isAxiosError(error)) {
-      const backendClass = error.response?.data?.error;
+      const backendClass = backendErrorClass(error);
       if (typeof backendClass === "string" && backendClass.length > 0) {
         const rich = new Error(backendClass);
         rich.name = "WorkspaceError";
@@ -204,7 +217,7 @@ export async function searchWorkspace(
   } catch (error) {
     if (axios.isCancel(error)) throw error;
     if (axios.isAxiosError(error)) {
-      const backendClass = error.response?.data?.error;
+      const backendClass = backendErrorClass(error);
       if (typeof backendClass === "string" && backendClass.length > 0) {
         const rich = new Error(backendClass);
         rich.name = "WorkspaceError";
@@ -238,7 +251,7 @@ export async function readWorkspaceFile(
     return response.data as ReadFileResponse;
   } catch (error) {
     if (axios.isAxiosError(error)) {
-      const backendClass = error.response?.data?.error;
+      const backendClass = backendErrorClass(error);
       if (typeof backendClass === "string" && backendClass.length > 0) {
         const rich = new Error(backendClass);
         rich.name = "WorkspaceError";
@@ -281,7 +294,7 @@ export async function writeWorkspaceFile(
     if (changed) throw changed;
     if (error instanceof Error && error.name === "WorkspaceError") throw error;
     if (axios.isAxiosError(error)) {
-      const backendClass = error.response?.data?.error;
+      const backendClass = backendErrorClass(error);
       if (typeof backendClass === "string" && backendClass.length > 0) {
         const rich = new Error(backendClass);
         rich.name = "WorkspaceError";
@@ -323,7 +336,7 @@ export async function deleteWorkspaceEntry(
     });
   } catch (error) {
     if (axios.isAxiosError(error)) {
-      const backendClass = error.response?.data?.error;
+      const backendClass = backendErrorClass(error);
       if (typeof backendClass === "string" && backendClass.length > 0) {
         const rich = new Error(backendClass);
         rich.name = "WorkspaceError";
@@ -357,7 +370,7 @@ export async function renameWorkspaceEntry(
     });
   } catch (error) {
     if (axios.isAxiosError(error)) {
-      const backendClass = error.response?.data?.error;
+      const backendClass = backendErrorClass(error);
       if (typeof backendClass === "string" && backendClass.length > 0) {
         const rich = new Error(backendClass);
         rich.name = "WorkspaceError";
@@ -389,7 +402,7 @@ export async function mkdirWorkspace(
     });
   } catch (error) {
     if (axios.isAxiosError(error)) {
-      const backendClass = error.response?.data?.error;
+      const backendClass = backendErrorClass(error);
       if (typeof backendClass === "string" && backendClass.length > 0) {
         const rich = new Error(backendClass);
         rich.name = "WorkspaceError";
@@ -421,7 +434,7 @@ export async function createWorkspaceFile(
     });
   } catch (error) {
     if (axios.isAxiosError(error)) {
-      const backendClass = error.response?.data?.error;
+      const backendClass = backendErrorClass(error);
       if (typeof backendClass === "string" && backendClass.length > 0) {
         const rich = new Error(backendClass);
         rich.name = "WorkspaceError";
@@ -481,7 +494,7 @@ export async function uploadWorkspaceFile(
     if (changed) throw changed;
     if (error instanceof Error && error.name === "WorkspaceError") throw error;
     if (axios.isAxiosError(error)) {
-      const backendClass = error.response?.data?.error;
+      const backendClass = backendErrorClass(error);
       if (typeof backendClass === "string" && backendClass.length > 0) {
         const rich = new Error(backendClass);
         rich.name = "WorkspaceError";

@@ -1,6 +1,7 @@
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import { createHash, randomBytes } from "node:crypto";
 import { checkInstanceWideRoleWrite, afterAdminWrite, afterWriteBackWrite, INSTANCE_WIDE_ROLE_REFUSAL } from "../instance-wide/role-guard.js";
+import { sharedLimitRefusal } from "../instance-wide/limit-guard.js";
 import { basename } from "node:path";
 import type { Client as SSHClientType } from "ssh2";
 import { AuthManager } from "../utils/auth-manager.js";
@@ -2036,6 +2037,19 @@ export async function handleIdentityUpdateRoleFile(
       if (check.verdict === "admin") instanceWideMachineId = check.machineId;
       if (check.verdict === "writeBack") instanceWideWriteBack = true;
     }
+    if (resolvedRole && userId) {
+      const refusal = await sharedLimitRefusal({
+        userId,
+        hostId: hostIdNum,
+        kind: "role",
+        name: resolvedRole,
+        changes: [{ op: "write", path: `${resolvedRole}.md`, size: Buffer.byteLength(contents, "utf-8") }],
+      });
+      if (refusal) {
+        try { ws.send(JSON.stringify({ type: "identity:role-file-updated", markdown: "", error: refusal, code: "shared_limit" })); } catch (err) { databaseLogger.warn(`[ws-server] send-failed msgType=identity:role-file-updated err="${err instanceof Error ? err.message : String(err)}"`, { operation: "ws_send_failed" }); }
+        return;
+      }
+    }
   }
   const useLocal = isLocalHostId(hostIdNum);
   try {
@@ -2142,6 +2156,19 @@ export async function handleRoleUpdateFile(
     }
     if (check.verdict === "admin") instanceWideMachineId = check.machineId;
     if (check.verdict === "writeBack") instanceWideWriteBack = true;
+  }
+  if (userId) {
+    const refusal = await sharedLimitRefusal({
+      userId,
+      hostId: hostIdNum,
+      kind: "role",
+      name: roleName,
+      changes: [{ op: "write", path: `${roleName}.md`, size: Buffer.byteLength(contents, "utf-8") }],
+    });
+    if (refusal) {
+      try { ws.send(JSON.stringify({ type: "role:file-updated", markdown: "", error: refusal, code: "shared_limit" })); } catch (err) { databaseLogger.warn(`[ws-server] send-failed msgType=role:file-updated err="${err instanceof Error ? err.message : String(err)}"`, { operation: "ws_send_failed" }); }
+      return;
+    }
   }
   const useLocal = isLocalHostId(hostIdNum);
   // Written at its turn, only over the version the editor opened.

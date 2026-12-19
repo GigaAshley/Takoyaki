@@ -715,6 +715,23 @@ describe("InstanceWideEngine — per-item machines", () => {
     expect(items("b")).toBe("");
   });
 
+  it("measures an item's folder on a machine the way the sync counts it", async () => {
+    await share();
+    await engine.syncNow();
+    await put("c", "big.bin", "x".repeat(500));
+    await put("c", "notes.md~", "skipped");
+    await put("c", "repo/.git/pack", "skipped");
+    expect(await engine.hostFolderSizes("skill", "demo", "3")).toEqual({
+      "SKILL.md": "---\nname: demo\n---\nv1\n".length,
+      "scripts/run.sh": "echo hi\n".length,
+      "big.bin": 500,
+      "notes.md~": "skipped".length,
+    });
+    expect(await engine.hostFolderSizes("skill", "nope", "3")).toEqual({});
+    offline.add("3");
+    expect(await engine.hostFolderSizes("skill", "demo", "3")).toBeNull();
+  });
+
   it("it can only stay on a machine it goes to", async () => {
     await engine.promote("skill", "demo", machines[0], { targets: ["1", "2"], writeBack: [] });
     await expect(engine.removeItem("skill", "demo", { keepOn: "3" })).rejects.toMatchObject({ code: "bad_machines" });
