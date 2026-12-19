@@ -80,7 +80,7 @@ Ids are digits, given as strings. Days are `2026-12-31`; times are `2026-12-31T0
 | `my_articles` | — | articles they wrote |
 | `tags` | `search`, `page` | tags (ids for `tag_article`) |
 | `notifications` / `notification_count` | `cursor` / — | their notifications / how many are unread |
-| `download` | `url` (a file's `downloadUrl` or `url` from an answer) or `file` (its `fileId`, e.g. a task attachment's) | the file, from their own Connect only; only file addresses |
+| `download` | `url` (a file's `downloadUrl` or `url` from an answer) or `file` (its `fileId`) — where the network has Connect's Files app off, files on tasks and posts have no address and Connect doesn't hand them to apps by id (`not_found`); say so rather than retry | the file, from their own Connect only; only file addresses |
 
 ## Taking part (Work)
 
