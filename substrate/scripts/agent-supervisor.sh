@@ -4500,6 +4500,143 @@ remind_background_work() {
   return 0
 }
 
+# ---- unused desktops: ask the agent, never close it for them ----
+# Dormancy and archive stop a desktop, but an agent that stays awake (always-on, kept up by
+# background work, or busy with other work for hours) can hold one open long after it last used
+# it — a browser alone is ~500 MB. Once an awake agent's desktop has gone IDLE_DESKTOP_MINUTES
+# unused, the agent gets a notice and decides: close it, or keep it and reply NO_REPLY. Nothing is
+# ever stopped from here. Last use is the mtime of <id>/desktop/last-used, stamped by agent-desktop
+# (start, a program run on it) and desktop-mcp (every tool call), and here while a person is
+# viewing or controlling it. The threshold sits past the dormancy idle time, and an agent that is
+# about to go dormant anyway (at rest, nothing in the background) is skipped: dormancy stops it.
+# While the desktop stays unused the notice repeats every IDLE_DESKTOP_REMIND_MINUTES, and — like
+# the background work check — only once the agent has replied to the last one.
+IDLE_DESKTOP_MINUTES="${IDLE_DESKTOP_MINUTES:-40}"
+IDLE_DESKTOP_REMIND_MINUTES="${IDLE_DESKTOP_REMIND_MINUTES:-120}"
+declare -A DESKTOP_UNIT_UP=()
+DESKTOP_SNAPSHOT_OK=0
+
+# snapshot_desktops — one systemctl per tick: which identities have an agent-desktop@ unit up.
+# Without a usable systemd user manager (agent-desktop's detached fallback) desktop_running
+# falls back to the serve.pid check.
+snapshot_desktops() {
+  DESKTOP_UNIT_UP=(); DESKTOP_SNAPSHOT_OK=0
+  command -v "$SYSTEMCTL_BIN" >/dev/null 2>&1 || return 0
+  local out unit id
+  out="$(timeout -k 5 10 "$SYSTEMCTL_BIN" --user list-units 'agent-desktop@*' --state=active,activating --no-legend --plain 2>/dev/null)" || return 0
+  DESKTOP_SNAPSHOT_OK=1
+  while read -r unit _; do
+    case "$unit" in agent-desktop@*.service) ;; *) continue ;; esac
+    id="$(systemd-escape --unescape --instance -- "$unit" 2>/dev/null)" || continue
+    [ -n "$id" ] && DESKTOP_UNIT_UP[$id]=1
+  done <<<"$out"
+  return 0
+}
+
+desktop_running() {
+  local ddir="$IDENTITIES_DIR/$1/desktop" pid
+  [ -f "$ddir/display" ] || return 1
+  if [ "$DESKTOP_SNAPSHOT_OK" = 1 ]; then
+    [ -n "${DESKTOP_UNIT_UP[$1]:-}" ]
+    return
+  fi
+  pid="$(cat "$ddir/serve.pid" 2>/dev/null)"
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null
+}
+
+# desktop_memory_mb <name> — what the desktop and its browser hold (MB), empty when unknown.
+# Programs started on the desktop run in their own scopes, so this is a floor.
+desktop_memory_mb() {
+  command -v "$SYSTEMCTL_BIN" >/dev/null 2>&1 || return 0
+  local esc total=0 u b
+  esc="$(systemd-escape -- "$1" 2>/dev/null)" || return 0
+  for u in "agent-desktop@$esc.service" "agent-browser@$esc.service"; do
+    b="$(timeout -k 2 5 "$SYSTEMCTL_BIN" --user show -p MemoryCurrent --value "$u" 2>/dev/null)"
+    case "$b" in ''|*[!0-9]*) continue ;; esac
+    total=$((total + b))
+  done
+  [ "$total" -gt 0 ] && printf '%d' $((total / 1048576))
+  return 0
+}
+
+# _pane_shows_bg_work <session> — the footer counts a shell, monitor or background agent.
+# Unreadable pane → true (busy is the safe answer for both callers).
+_pane_shows_bg_work() {
+  local pane
+  pane="$(timeout -k 5 10 tmux capture-pane -pt "$1" -S -20 2>/dev/null | tail -10)" || return 0
+  printf '%s' "$pane" | grep -qE '([1-9][0-9]* shell|[1-9][0-9]* monitor|[1-9][0-9]* background)'
+}
+
+idle_desktop_event() {
+  local name="$1" idle="$2" mb="$3" mem_line="" every="$IDLE_DESKTOP_REMIND_MINUTES minutes"
+  [ -n "$mb" ] && mem_line=" It is holding at least ${mb} MB of memory."
+  [ $((IDLE_DESKTOP_REMIND_MINUTES % 60)) = 0 ] && every="$((IDLE_DESKTOP_REMIND_MINUTES / 60)) hours"
+  [ "$IDLE_DESKTOP_REMIND_MINUTES" = 60 ] && every="hour"
+  printf '%s' "<task-notification>
+<summary>Unused desktop check ($name) — delivered by agent-supervisor</summary>
+<event>Unused desktop check. This is not a message from the user and answers nothing you asked.
+
+Your virtual desktop has been running unused for $(_bg_duration "$idle"): no desktop or browser tool calls, no program started on it, and nobody viewing it.$mem_line
+
+If you are finished with it, close it: run agent-desktop down. It starts again by itself the next time you use a desktop or browser tool, with your browser sign-ins kept, but whatever is open on it now is lost: tabs, half-filled forms, unsaved work in programs.
+
+Keep it only if someone still needs to use something on it, or something open there would be lost and is still needed. Otherwise close it.
+
+Either way, reply with exactly NO_REPLY and nothing else unless the user needs to hear about it. This check comes again every $every while the desktop stays unused.</event>
+</task-notification>"
+}
+
+# remind_idle_desktop <name> <session> <dormancy-exempt 0|1> — send the notice when due.
+# State in $DORMANCY_STATE_DIR/<name>.desktop-notice: 1 when the last notice was sent (epoch)
+# 2 the same as ISO (for the replied-since check). Cleared when the desktop stops.
+remind_idle_desktop() {
+  local name="$1" sess="$2" exempt="${3:-0}" state="$DORMANCY_STATE_DIR/$1.desktop-notice"
+  local ddir="$IDENTITIES_DIR/$1/desktop" mark now last sent="" sent_iso="" main="" mb
+  if ! desktop_running "$name"; then rm -f "$state"; return 0; fi
+  mark="$ddir/last-used"
+  if desktop_in_use "$name" || [ ! -f "$mark" ]; then
+    # Being viewed counts as use; a desktop with no mark yet (started before marks existed)
+    # starts its clock now rather than being reported at once.
+    touch "$mark" 2>/dev/null
+    return 0
+  fi
+  now="$(date +%s)"
+  last="$(stat -c %Y "$mark" 2>/dev/null)" || return 0
+  [ $(( now - last )) -ge $((IDLE_DESKTOP_MINUTES * 60)) ] || return 0
+  [ -f "$state" ] && { IFS= read -r sent; IFS= read -r sent_iso; } < "$state"
+  case "$sent" in ''|*[!0-9]*) sent="" ;; esac
+  # Unused since the last notice: wait out the reminder gap. Used since: due again now.
+  if [ -n "$sent" ] && [ "$last" -lt "$sent" ] \
+     && [ $(( now - sent )) -lt $((IDLE_DESKTOP_REMIND_MINUTES * 60)) ]; then
+    return 0
+  fi
+  # About to go dormant anyway: dormancy stops the desktop without a turn spent on it.
+  if [ "$DORMANCY" = on ] && [ "$exempt" = 0 ] && agent_at_rest "$sess" && ! _pane_shows_bg_work "$sess"; then
+    return 0
+  fi
+  [ -e "$IDENTITIES_DIR/$name/.compacting" ] && return 0
+  main="$(main_session_file "$name" 2>/dev/null)" || main=""
+  [ -n "$sent_iso" ] && [ -n "$main" ] && ! _bg_turn_since "$main" "$sent_iso" && return 0
+  _bg_pane_blocked "$sess" && return 0
+  mb="$(desktop_memory_mb "$name")"
+  if [ "${DRY_RUN:-0}" = 1 ]; then
+    log "DRY_RUN would send '$name' an unused desktop check (unused $(_bg_duration $((now - last))))"
+    return 0
+  fi
+  mkdir -p "$DORMANCY_STATE_DIR" 2>/dev/null
+  if ! inbox_drop "$name" "$(idle_desktop_event "$name" $((now - last)) "$mb")"; then
+    log "ERROR: '$name' unused desktop check: inbox drop failed — retrying next tick"
+    return 0
+  fi
+  log "'$name' unused desktop check sent via inbox (unused $(_bg_duration $((now - last)))${mb:+, ${mb} MB})"
+  metric event=idle-desktop-notice identity="$name" idle_s=$((now - last)) mb="${mb:-}"
+  if ! printf '%s\n%s\n' "$(date +%s)" "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" > "$state" 2>/dev/null; then
+    log "ERROR: '$name' unused desktop check: state not saved"
+  fi
+  return 0
+}
+
 # idle_check: two conditions REQUIRED, either alone insufficient.
 #  (a) claude code footer shows zero shells, zero monitors AND zero background agents. If a
 #      non-zero shell/monitor/background count appears in the last 10 lines, not idle. A running
@@ -4510,9 +4647,8 @@ remind_background_work() {
 # Returns 0 = idle, non-zero = not idle.
 idle_check() {
   local name="$1" sess="$2"
-  local pane; pane="$(timeout -k 5 10 tmux capture-pane -pt "$sess" -S -20 2>/dev/null | tail -10)" || return 1
-  # match ANY non-zero "N shells", "N monitors" or "N background" phrase → not idle
-  printf '%s' "$pane" | grep -qE '([1-9][0-9]* shell|[1-9][0-9]* monitor|[1-9][0-9]* background)' && return 1
+  # ANY non-zero "N shells", "N monitors" or "N background" phrase (or an unreadable pane) → not idle
+  _pane_shows_bg_work "$sess" && return 1
   local newest; newest="$(_newest_jsonl_for "$name")"
   [ -n "$newest" ] || return 1
   local now m idle_s threshold_s
@@ -5128,6 +5264,7 @@ reconcile() {
   snapshot_sessions                                # one tmux ls per tick; match_session reads from the snapshot. MUST run before archive-scan (which calls match_session via retire_identity).
   snapshot_claude_running                          # one ps + one tmux list-panes -a per tick; claude_running_cached reads from CLAUDE_RUNNING_SNAPSHOT.
   snapshot_procs                                   # one ps per tick; remind_background_work finds each claude's child shells from it.
+  snapshot_desktops                                # one systemctl per tick; remind_idle_desktop reads which desktops are up.
   snapshot_ambient_monitors                        # one ps per tick; repair_ambient_monitor reads from AMBIENT_MONITOR_SNAPSHOT.
   snapshot_helper_code                             # fingerprint of the installed helper code + this pass's swap budget (maybe_swap_helpers).
   ensure_fleet_changes_up                          # the front door's listener (fleet-changes.service) is running
@@ -5228,6 +5365,7 @@ reconcile() {
       # FRESH claude_running() to catch transient misreads.
       if claude_running_cached "$actual"; then
         remind_background_work "$name" "$actual" "$exempt"
+        remind_idle_desktop "$name" "$actual" "$exempt"
         # DORMANCY idle-check: active session that meets both idleness signals + nothing pending
         # → kill + mark dormant. Only when DORMANCY=on; otherwise this whole block is skipped and
         # behavior is identical to pre-dormancy supervisor.

@@ -225,6 +225,26 @@ test_run_launches_app() {
   if kill -0 "$pid" 2>/dev/null; then pass test_run_detached_alive; kill "$pid"; else fail test_run_detached_alive "pid $pid not running"; fi
 }
 
+# Starting the desktop, running a program on it and every desktop-mcp call stamp last-used,
+# which the supervisor reads to ask an awake agent about a desktop left unused.
+test_last_used_marks() {
+  local mark="$FIXTURE/fleet/identities/alice/desktop/last-used" age
+  fresh() { age=$(( $(date +%s) - $(stat -c %Y "$mark" 2>/dev/null || echo 0) )); [ "$age" -lt 5 ]; }
+  rm -f "$mark"
+  FLEET_IDENTITY=alice agent-desktop up --quiet >/dev/null
+  if fresh; then pass test_last_used_up; else fail test_last_used_up "age $age"; fi
+  touch -d '2 hours ago' "$mark"
+  FLEET_IDENTITY=alice agent-desktop run -- true >/dev/null
+  if fresh; then pass test_last_used_run; else fail test_last_used_run "age $age"; fi
+  touch -d '2 hours ago' "$mark"
+  FLEET_IDENTITY=alice mcp_session \
+    '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cursor_position","arguments":{}}}' >/dev/null
+  if fresh; then pass test_last_used_mcp_call; else fail test_last_used_mcp_call "age $age"; fi
+  touch -d '2 hours ago' "$mark"
+  agent-desktop status --identity alice >/dev/null
+  if fresh; then fail test_last_used_status_is_not_use "status stamped it"; else pass test_last_used_status_is_not_use; fi
+}
+
 # A host's graphical login leaks WAYLAND_DISPLAY into agent sessions; apps
 # started on the desktop must not see it or they draw on the host's screen.
 test_run_strips_wayland() {
@@ -513,6 +533,7 @@ if [ "$HAVE_X" = 1 ]; then
   test_down_then_up_keeps_display
   test_run_launches_app
   test_run_strips_wayland
+  test_last_used_marks
   test_mcp_actions_and_control_lock
   test_browser_call_runs_on_desktop
   test_http_actions

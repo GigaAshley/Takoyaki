@@ -47,6 +47,8 @@
 #   browser.sock   the browser host's socket (desktop-mcp connects here)
 #   browser.log    browser host + Playwright output
 #   browser-profile/, browser-output/   Chromium profile (sign-ins) and Playwright output
+#   last-used      mtime = when the desktop was last used (started, a program run on it, a
+#                  desktop-mcp call, or a person viewing it); the supervisor reads it
 #
 # Browser: `browser up` starts the browser host (`desktop-mcp browser-host`), which runs
 # Playwright MCP (headed Chromium on this desktop) and serves it on browser.sock, so the
@@ -457,6 +459,11 @@ cmd_browser() {
   esac
 }
 
+# Starting the desktop or a program on it counts as use (as does every desktop-mcp call):
+# the supervisor asks an awake agent about a desktop left unused (agent-supervisor's
+# remind_idle_desktop).
+mark_used() { touch "$STATE_DIR/last-used" 2>/dev/null || true; }
+
 # ---- subcommands -------------------------------------------------------------
 
 cmd_up() {
@@ -475,6 +482,7 @@ cmd_up() {
   local n
   n="$(read_display)"
   if server_ready "$n"; then
+    mark_used
     printf 'DISPLAY=:%s\n' "$n"
     return 0
   fi
@@ -486,6 +494,7 @@ cmd_up() {
   [ "$quiet" = 1 ] || printf 'agent-desktop: starting desktop :%s for %s\n' "$n" "$identity" >&2
   start_server
   wait_ready "$n" || die "desktop :$n did not come up within ${START_TIMEOUT}s (see $STATE_DIR/serve.log)"
+  mark_used
   printf 'DISPLAY=:%s\n' "$n"
 }
 

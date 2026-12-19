@@ -371,6 +371,18 @@ class Desktop:
             return False
         return age < CONTROL_LEASE_SECONDS
 
+    def mark_used(self):
+        """Stamp last-used: the supervisor asks an awake agent about a desktop left unused."""
+        if not self.identity or not os.path.isdir(self.state_dir):
+            return
+        path = os.path.join(self.state_dir, "last-used")
+        try:
+            with open(path, "a"):
+                pass
+            os.utime(path)
+        except OSError:
+            pass
+
     def check_point(self, x, y):
         if not (0 <= x < self.width and 0 <= y < self.height):
             raise ToolError(
@@ -858,6 +870,7 @@ def run_tool(identity, name, args, path=None):
         except Exception as e:  # never let one bad call take the server down
             log("[desktop-mcp] call identity=%s tool=%s crash=%s: %s" % (identity, name, type(e).__name__, e))
             result = {"content": [{"type": "text", "text": "desktop error: internal %s: %s" % (type(e).__name__, e)}], "isError": True}
+        agent.desktop.mark_used()
     log("[desktop-mcp] call identity=%s tool=%s ok=%s ms=%d" % (
         identity, name, str(not result.get("isError")).lower(), int((time.monotonic() - started) * 1000)))
     return result
