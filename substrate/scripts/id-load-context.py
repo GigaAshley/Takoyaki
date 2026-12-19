@@ -524,7 +524,19 @@ def build_roles(name):
         return [header(k, n) + "\n" + "\n".join(part) for k, part in enumerate(parts, 1)]
     list_path = os.path.join(os.path.dirname(ident_path), ROLES_LIST_FILE)
     if not _write_atomic(list_path, "# %s\n\n%s\n" % (intro, "\n".join(lines))):
-        return [header(k, n) + "\n" + "\n".join(part) for k, part in enumerate(parts[:ROLES_SLOTS], 1)]
+        # The file couldn't be saved: fill every slot, and say plainly how many didn't fit.
+        kept = [list(part) for part in parts[:ROLES_SLOTS]]
+        while True:
+            missing = len(lines) - sum(len(part) for part in kept)
+            note = ("- … and %d more roles not shown here — the full list couldn't be saved; "
+                    "the rest are the role files under %s/" % (missing, _display(root)))
+            last = header(ROLES_SLOTS, ROLES_SLOTS) + "\n" + "\n".join(kept[-1] + [note])
+            if _length(last) <= CONTEXT_LIMIT or len(kept[-1]) <= 1:
+                break
+            kept[-1].pop()
+        texts = [header(k, ROLES_SLOTS) + "\n" + "\n".join(part) for k, part in enumerate(kept, 1)]
+        texts[-1] = last
+        return texts
     return ["%s There are too many to list here (%d): Read %s now — it lists them all, "
             "each with its description and role file." % (intro, len(lines), _display(list_path))]
 

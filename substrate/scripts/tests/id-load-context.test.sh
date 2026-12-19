@@ -413,6 +413,24 @@ $out"
   local file="$F/identities/alpha/roles-on-this-machine.md"
   [ "$(grep -c '^- ' "$file")" = 200 ] || { fail $t "file doesn't list every role"; return; }
   grep -q "^- role-with-a-rather-long-name-200 — word" "$file" || { fail $t "file lacks a description"; return; }
+  # The file can't be saved: every slot is filled, and the last says how many
+  # roles didn't fit and where they are — never a silent cut.
+  rm -f "$file"
+  chmod 555 "$F/identities/alpha"
+  all=""
+  for k in 1 2 3 4; do
+    out="$(run_roles "/id alpha" $k)"
+    [ -n "$out" ] || { chmod 755 "$F/identities/alpha"; fail $t "slot $k silent when the file couldn't be saved"; return; }
+    [ "${#out}" -le 9500 ] || { chmod 755 "$F/identities/alpha"; fail $t "slot $k over its allowance: ${#out}"; return; }
+    all="$all
+$out"
+  done
+  chmod 755 "$F/identities/alpha"
+  local shown missing
+  shown="$(printf '%s\n' "$all" | grep -c '^- r\|^- role-with')"
+  missing="$(printf '%s\n' "$out" | sed -n 's/^- … and \([0-9]*\) more roles not shown here — the full list couldn.t be saved; the rest are the role files under ~\/fleet\/roles\/$/\1/p')"
+  [ -n "$missing" ] || { fail $t "last slot doesn't say the list is incomplete: $(printf '%s' "$out" | tail -2)"; return; }
+  [ $((shown + missing)) = 200 ] || { fail $t "shown $shown + missing $missing != 200"; return; }
   pass
 }
 
