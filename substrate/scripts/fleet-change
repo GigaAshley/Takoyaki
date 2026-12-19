@@ -108,8 +108,8 @@ Request kinds:
                     removed when the change is refused, or after an hour if it never comes.
                     Every agent change is refused with being_archived while its archive is
                     claimed.
-  role-edit         {"name", "set": {displayName|title|description|colorHue|voice|avatar: value,
-                     "borrowable": true}, "unset": [title|description|colorHue|voice|avatar|borrowable]}
+  role-edit         {"name", "set": {displayName|title|description|colorHue|voice|avatar: value},
+                     "unset": [title|description|colorHue|voice|avatar]}
                     the roles window's one-line edits: only those lines of the role file
                     change, read at its turn. Refused with being_archived while its archive is
                     claimed. The result carries the file as it now is.
@@ -2019,7 +2019,7 @@ def do_agent_edit(args, entry, save_plan):
     return {"name": name, "changed": sorted(changes)}
 
 
-ROLE_EDIT_KEYS = ("displayName", "title", "description", "colorHue", "voice", "avatar", "borrowable")
+ROLE_EDIT_KEYS = ("displayName", "title", "description", "colorHue", "voice", "avatar")
 ROLE_AVATAR_RE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]{0,90}\.(webp|png|jpg|jpeg|gif|svg)$")
 
 
@@ -2051,10 +2051,6 @@ def do_role_edit(args, entry, save_plan):
             if not isinstance(v, str) or not ROLE_AVATAR_RE.match(v):
                 raise Refused("bad_request", "avatar must be a picture file's name")
             changes[key] = ["avatar: %s" % yaml_str(v, chars="._-")]
-        elif key == "borrowable":
-            if v is not True:
-                raise Refused("bad_request", "borrowable is set with true and removed with unset")
-            changes[key] = ["borrowable: true"]
         else:
             raise Refused("bad_request", "can't set '%s'" % key)
     for key in unset:

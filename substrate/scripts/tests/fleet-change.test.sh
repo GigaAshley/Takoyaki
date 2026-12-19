@@ -1149,14 +1149,21 @@ test_role_edit_changes_only_its_lines() {
   local s; s=$(setup)
   mkdir -p "$s/fleet/roles/eng"
   printf -- '---\ndisplayName: Engineer\ndescription: >-\n  Old words\n  over two lines\ncustom: keep\n---\nAn agent wrote this.\n' > "$s/fleet/roles/eng/eng.md"
-  submit "$s" role-edit '{"name":"eng","set":{"description":"Builds: things","colorHue":40,"borrowable":true}}' r1
+  submit "$s" role-edit '{"name":"eng","set":{"description":"Builds: things","colorHue":40}}' r1
   serve_once "$s"
   assert_eq done "$(field "$(fc "$s" status r1)" state)" "edited"
-  assert_eq "$(printf -- '---\ndisplayName: Engineer\ndescription: "Builds: things"\ncolorHue: '"'"'40'"'"'\nborrowable: true\ncustom: keep\n---\nAn agent wrote this.')" \
+  assert_eq "$(printf -- '---\ndisplayName: Engineer\ndescription: "Builds: things"\ncolorHue: '"'"'40'"'"'\ncustom: keep\n---\nAn agent wrote this.')" \
     "$(cat "$s/fleet/roles/eng/eng.md")" "only those lines; the body an agent wrote stays"
-  submit "$s" role-edit '{"name":"eng","unset":["borrowable","description"]}' r2
+  submit "$s" role-edit '{"name":"eng","unset":["description"]}' r2
   serve_once "$s"
-  grep -q '^borrowable:\|^description:' "$s/fleet/roles/eng/eng.md" && fail "removed lines still there"
+  grep -q '^description:' "$s/fleet/roles/eng/eng.md" && fail "removed line still there"
+  # Borrowable is no longer a setting: neither set nor removed.
+  submit "$s" role-edit '{"name":"eng","set":{"borrowable":true}}' r5
+  serve_once "$s"
+  assert_eq bad_request "$(field "$(fc "$s" status r5)" code)" "borrowable can't be set"
+  submit "$s" role-edit '{"name":"eng","unset":["borrowable"]}' r6
+  serve_once "$s"
+  assert_eq bad_request "$(field "$(fc "$s" status r6)" code)" "borrowable can't be removed"
   submit "$s" role-edit '{"name":"eng","unset":["displayName"]}' r3
   serve_once "$s"
   assert_eq bad_request "$(field "$(fc "$s" status r3)" code)" "the name can't be removed"

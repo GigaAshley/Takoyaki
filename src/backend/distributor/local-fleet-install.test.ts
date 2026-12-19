@@ -729,7 +729,9 @@ describe("BR2 — bootstrap patches settings.json + runs gsd-context-monitor cle
     expect(upsCommands).toContain("$HOME/.local/bin/task-field-check");
     expect(upsCommands).toContain("$HOME/.local/bin/resume-gap-notice");
     expect(upsCommands).toContain("$HOME/.local/bin/id-load-context");
-    expect(upsCommands).toContain("$HOME/.local/bin/borrowable-roles-context");
+    for (const slot of ["", " 2", " 3", " 4"]) {
+      expect(upsCommands).toContain(`$HOME/.local/bin/borrowable-roles-context${slot}`);
+    }
     expect(upsCommands).toContain("$HOME/.local/bin/long-term-context");
     // allow-all-tools PreToolUse hook — universal auto-allow. The entry
     // has NO matcher field (fires for every tool call). Verify the
@@ -772,10 +774,12 @@ describe("BR2 — bootstrap patches settings.json + runs gsd-context-monitor cle
       (g.hooks ?? []).some((h) => h.command === "$HOME/.local/bin/id-load-context"),
     );
     expect(idLoadOnSkill?.matcher).toBe("Skill");
-    const borrowableOnSkill = (parsed.hooks.PostToolUse as Group[]).find((g) =>
-      (g.hooks ?? []).some((h) => h.command === "$HOME/.local/bin/borrowable-roles-context"),
-    );
-    expect(borrowableOnSkill?.matcher).toBe("Skill");
+    for (const slot of ["", " 2", " 3", " 4"]) {
+      const rolesOnSkill = (parsed.hooks.PostToolUse as Group[]).filter((g) =>
+        (g.hooks ?? []).some((h) => h.command === `$HOME/.local/bin/borrowable-roles-context${slot}`),
+      );
+      expect(rolesOnSkill.map((g) => g.matcher), `slot${slot || " 1"}`).toEqual(["Skill"]);
+    }
     const longTermOnSkill = (parsed.hooks.PostToolUse as Group[]).find((g) =>
       (g.hooks ?? []).some((h) => h.command === "$HOME/.local/bin/long-term-context"),
     );

@@ -9,8 +9,10 @@
 # Covers:
 #   T-L1 — cold start (a new agent, or the first run after rollout) is silent,
 #          and records the setting
-#   T-L2 — turned on: "you are now a long-term agent", pointing at § Being long-term
-#   T-L3 — turned off: "you are no longer a long-term agent", pointing at § Leaving
+#   T-L2 — turned on: "you are now a long-term agent", pointing at § Being long-term,
+#           and saying it borrows roles from now on
+#   T-L3 — turned off: "you are no longer a long-term agent", pointing at § Leaving,
+#           and saying it takes roles on from now on
 #   T-L4 — the agent's own edit (self-edit hook) still notifies
 #   T-L5 — changed while the watcher was down: told at the next start
 #   T-L6 — flipped back before the agent saw the notice: the notice is
@@ -167,6 +169,7 @@ test_T_L2_turned_on() {
   local pid=$WATCHER_PID
   write_identity "longTerm: true"
   wait_for 50 out_has "$ON" || { fail "no turned-on notice; $(logs)"; return; }
+  out_has "$ON.*from now on you borrow roles instead of taking them on" || { fail "turned-on notice doesn't say roles are borrowed now; $(logs)"; return; }
   sleep 1
   alive || { fail "watcher died; $(logs)"; return; }
   [ "$WATCHER_PID" = "$pid" ] || { fail "watcher changed"; return; }
@@ -179,6 +182,7 @@ test_T_L3_turned_off() {
   wait_armed
   write_identity ""
   wait_for 50 out_has "$OFF" || { fail "no turned-off notice; $(logs)"; return; }
+  out_has "$OFF.*from now on you take roles on yourself instead of borrowing them" || { fail "turned-off notice doesn't say roles are taken on now; $(logs)"; return; }
   if out_has "$ON"; then fail "turned-on notice on a turn-off; $(logs)"; return; fi
 }
 

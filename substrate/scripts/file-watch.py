@@ -51,8 +51,10 @@ the agent long-term. A change to it is told once (event tag `long-term`),
 whoever made it, the agent included, and even when it changed while the
 watcher was down (`last-long-term`, kept with the baselines; only an identity
 the watcher has never run for records it silently). It never re-execs:
-  - `📝 [long-term: <name>] you are now a long-term agent — Read <instructions> § Being long-term …`
-  - `📝 [long-term: <name>] you are no longer a long-term agent — Read <instructions> § Leaving …`
+  - `📝 [long-term: <name>] you are now a long-term agent — Read <instructions> § Being long-term …;
+    from now on you borrow roles instead of taking them on`
+  - `📝 [long-term: <name>] you are no longer a long-term agent — Read <instructions> § Leaving …;
+    from now on you take roles on yourself instead of borrowing them`
 A flip back while the first notice is still waiting withdraws it.
 
 Role-skill coverage extends to the sentinel file only — `~/fleet/roles/<role>/skills/<slug>/SKILL.md`
@@ -919,11 +921,13 @@ def _long_term_check(identity_file_path, baseline_dir):
         if prior is not None and prior is not current and not _drop_pending(["📝 [long-term: %s]" % name]):
             if current:
                 _out("📝 [long-term: %s] you are now a long-term agent — Read %s § Being long-term "
-                     "now and follow it (it loads with you from now on, after every compaction too)"
+                     "now and follow it (it loads with you from now on, after every compaction too); "
+                     "from now on you borrow roles instead of taking them on"
                      % (name, LONG_TERM_INSTRUCTIONS))
             else:
                 _out("📝 [long-term: %s] you are no longer a long-term agent — Read %s § Leaving "
-                     "and do it now" % (name, LONG_TERM_INSTRUCTIONS))
+                     "and do it now; from now on you take roles on yourself instead of borrowing them"
+                     % (name, LONG_TERM_INSTRUCTIONS))
         try:
             _atomic_write_baseline(baseline_dir, state_path, b"1" if current else b"0")
         except OSError as e:

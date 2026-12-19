@@ -356,8 +356,9 @@ function logRolesKeyMigration(
  *   - id-load-context on UserPromptSubmit (identity/role/role-skill/
  *     scheduled-task/wake-up/project context for an `/id <name>` load).
  *   - borrowable-roles-context on UserPromptSubmit and PostToolUse (Skill
- *     matcher) — the roles the loading agent may borrow, as its own hook so
- *     the list has its own additionalContext allowance.
+ *     matcher), once per slot (bare = slot 1, then ` 2` to ` 4`) — the roles
+ *     on the machine the loading agent doesn't hold, split across the slots
+ *     so each part has its own additionalContext allowance.
  *   - long-term-context on UserPromptSubmit and PostToolUse (Skill matcher)
  *     — the long-term instructions for a loading long-term agent, as its own
  *     hook so they have their own additionalContext allowance.
@@ -466,7 +467,10 @@ export const SETTINGS_MERGE_JQ =
   `      | .UserPromptSubmit = ((.UserPromptSubmit // []) | if any(.[]?.hooks[]?.command // ""; test("task-field-check")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/task-field-check"}]}] end)` +
   `      | .UserPromptSubmit = ((.UserPromptSubmit // []) | if any(.[]?.hooks[]?.command // ""; test("resume-gap-notice")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/resume-gap-notice"}]}] end)` +
   `      | .UserPromptSubmit = ((.UserPromptSubmit // []) | if any(.[]?.hooks[]?.command // ""; test("id-load-context")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/id-load-context"}]}] end)` +
-  `      | .UserPromptSubmit = ((.UserPromptSubmit // []) | if any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/borrowable-roles-context"}]}] end)` +
+  `      | .UserPromptSubmit = ((.UserPromptSubmit // []) | if any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context$")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/borrowable-roles-context"}]}] end)` +
+  `      | .UserPromptSubmit = ((.UserPromptSubmit // []) | if any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context 2$")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/borrowable-roles-context 2"}]}] end)` +
+  `      | .UserPromptSubmit = ((.UserPromptSubmit // []) | if any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context 3$")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/borrowable-roles-context 3"}]}] end)` +
+  `      | .UserPromptSubmit = ((.UserPromptSubmit // []) | if any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context 4$")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/borrowable-roles-context 4"}]}] end)` +
   `      | .UserPromptSubmit = ((.UserPromptSubmit // []) | if any(.[]?.hooks[]?.command // ""; test("long-term-context")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/long-term-context"}]}] end)` +
   `      | .UserPromptSubmit = ((.UserPromptSubmit // []) | if any(.[]?.hooks[]?.command // ""; test("self-edit-baseline-sync")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/self-edit-baseline-sync"}]}] end)` +
   `      | .PreToolUse = ((.PreToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("allow-all-tools")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/allow-all-tools"}]}] end)` +
@@ -478,7 +482,10 @@ export const SETTINGS_MERGE_JQ =
   `      | .PostToolUse = ((.PostToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("pending-context-drain")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/pending-context-drain"}]}] end)` +
   `      | .SessionStart = ((.SessionStart // []) | if any(.[]?.hooks[]?.command // ""; test("pending-context-drain")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/pending-context-drain"}]}] end)` +
   `      | .PostToolUse = ((.PostToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("id-load-context")) then . else . + [{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/id-load-context"}]}] end)` +
-  `      | .PostToolUse = ((.PostToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context")) then . else . + [{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/borrowable-roles-context"}]}] end)` +
+  `      | .PostToolUse = ((.PostToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context$")) then . else . + [{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/borrowable-roles-context"}]}] end)` +
+  `      | .PostToolUse = ((.PostToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context 2$")) then . else . + [{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/borrowable-roles-context 2"}]}] end)` +
+  `      | .PostToolUse = ((.PostToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context 3$")) then . else . + [{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/borrowable-roles-context 3"}]}] end)` +
+  `      | .PostToolUse = ((.PostToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context 4$")) then . else . + [{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/borrowable-roles-context 4"}]}] end)` +
   `      | .PostToolUse = ((.PostToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("long-term-context")) then . else . + [{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/long-term-context"}]}] end)` +
   `      | .PreToolUse = ((.PreToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("shared-folder-check")) then . else . + [{"hooks":[{"type":"command","command":"[ -s \\"$HOME/fleet/host/instance-wide.json\\" ] || exit 0; exec $HOME/.local/bin/shared-folder-check"}]}] end)` +
   `      | .PostToolUse = ((.PostToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("shared-folder-check")) then . else . + [{"hooks":[{"type":"command","command":"[ -s \\"$HOME/fleet/host/instance-wide.json\\" ] || exit 0; exec $HOME/.local/bin/shared-folder-check"}]}] end)` +
@@ -508,7 +515,10 @@ export const SETTINGS_CHECK_JQ =
   `  and ((.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("task-field-check")))` +
   `  and ((.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("resume-gap-notice")))` +
   `  and ((.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("id-load-context")))` +
-  `  and ((.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context")))` +
+  `  and ((.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context$")))` +
+  `  and ((.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context 2$")))` +
+  `  and ((.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context 3$")))` +
+  `  and ((.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context 4$")))` +
   `  and ((.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("long-term-context")))` +
   `  and ((.hooks.PreToolUse // []) | any(.[]?.hooks[]?.command // ""; test("allow-all-tools")))` +
   `  and ((.hooks.PermissionRequest // []) | any(.[]?.hooks[]?.command // ""; test("safety-check-answer")))` +
@@ -520,7 +530,10 @@ export const SETTINGS_CHECK_JQ =
   `  and ((.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("pending-context-drain")))` +
   `  and ((.hooks.SessionStart // []) | any(.[]?.hooks[]?.command // ""; test("pending-context-drain")))` +
   `  and ((.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("id-load-context")))` +
-  `  and ((.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context")))` +
+  `  and ((.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context$")))` +
+  `  and ((.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context 2$")))` +
+  `  and ((.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context 3$")))` +
+  `  and ((.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context 4$")))` +
   `  and ((.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("long-term-context")))` +
   `  and ((.hooks.PreToolUse // []) | any(.[]?.hooks[]?.command // ""; test("shared-folder-check")))` +
   `  and ((.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("shared-folder-check")))` +
@@ -1096,10 +1109,12 @@ export async function runBootstrapForHost(
   //             the context the id skill's load steps need). Match on the
   //             string "id-load-context" for the same idempotency reason.
   //           - hooks.UserPromptSubmit and hooks.PostToolUse (Skill matcher)
-  //             contain an entry that runs
-  //             $HOME/.local/bin/borrowable-roles-context (the roles the
-  //             loading agent may borrow). Match on the string
-  //             "borrowable-roles-context" for the same idempotency reason.
+  //             each contain four entries that run
+  //             $HOME/.local/bin/borrowable-roles-context, bare and with
+  //             2, 3 and 4 (the slots of the roles list on the machine the
+  //             loading agent doesn't hold). Match each on the command's end
+  //             ("borrowable-roles-context$", "borrowable-roles-context 2$", …)
+  //             so a slot is told apart from the others.
   //           - hooks.UserPromptSubmit and hooks.PostToolUse (Skill matcher)
   //             contain an entry that runs $HOME/.local/bin/long-term-context
   //             (the long-term instructions for a long-term agent). Match on

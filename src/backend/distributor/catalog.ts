@@ -680,12 +680,13 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
   },
 
   // borrowable-roles-context: UserPromptSubmit + PostToolUse(Skill) hook on
-  // the same identity loads id-load-context answers. Runs id-load-context in
-  // its --borrowable mode: lists the roles on the host marked `borrowable:
-  // true` that the agent doesn't hold, so it can borrow one for a task (id
-  // skill § Borrowing a role). Its own hook so the list gets its own 10K
-  // additionalContext allowance. Wired via the run-bootstrap.ts settings.json
-  // patch. No restart hook — new bytes picked up on next fire.
+  // the same identity loads id-load-context answers, registered once per
+  // slot (four). Runs id-load-context in its --roles mode: lists every role
+  // on the host the agent doesn't hold — a long-term agent borrows them, any
+  // other takes them on (id skill § Taking on a role) — split so each slot's
+  // part gets its own 10K additionalContext allowance. The name is from when
+  // only roles marked borrowable were listed. Wired via the run-bootstrap.ts
+  // settings.json patch. No restart hook — new bytes picked up on next fire.
   {
     slug: "borrowable-roles-context",
     sourceKind: "bundled",

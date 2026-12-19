@@ -64,6 +64,7 @@
  * NEVER-THROW contract: every test calls runBootstrapForHost and awaits the
  * result with `resolves` — it must never reject.
  */
+import { execFileSync } from "child_process";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { SshChannel } from "../fleet-status/ssh-poll-orchestrator.js";
 import {
@@ -74,6 +75,8 @@ import {
   RETIRED_USER_UNITS,
   AUTOCOMPACT_PCT,
   TRANSCRIPT_RETENTION_DAYS,
+  SETTINGS_MERGE_JQ,
+  SETTINGS_CHECK_JQ,
 } from "./run-bootstrap.js";
 import { systemLogger } from "../utils/logger.js";
 import { ROLES_KEY_MIGRATION_SENTINEL } from "./roles-key-migration.js";
@@ -321,9 +324,11 @@ describe("runBootstrapForHost", () => {
     // id-load-context also answers the agent's own id-skill invocation
     // (PostToolUse, Skill matcher) — the re-ground after compaction.
     expect(settingsCmd).toContain(`{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/id-load-context"}]}`);
-    // borrowable-roles-context rides the same two events as its own hook.
-    expect(settingsCmd).toContain(`{"hooks":[{"type":"command","command":"$HOME/.local/bin/borrowable-roles-context"}]}`);
-    expect(settingsCmd).toContain(`{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/borrowable-roles-context"}]}`);
+    // borrowable-roles-context rides the same two events once per roles-list slot.
+    for (const slot of ["", " 2", " 3", " 4"]) {
+      expect(settingsCmd).toContain(`{"hooks":[{"type":"command","command":"$HOME/.local/bin/borrowable-roles-context${slot}"}]}`);
+      expect(settingsCmd).toContain(`{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/borrowable-roles-context${slot}"}]}`);
+    }
     // long-term-context too: a long-term agent's instructions get their own allowance.
     expect(settingsCmd).toContain(`{"hooks":[{"type":"command","command":"$HOME/.local/bin/long-term-context"}]}`);
     expect(settingsCmd).toContain(`{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/long-term-context"}]}`);
@@ -360,8 +365,10 @@ describe("runBootstrapForHost", () => {
     expect(settingsCmd).toContain(`test("resume-gap-notice")`);
     expect(settingsCmd).toContain(`test("id-load-context")`);
     expect(settingsCmd).toContain(`(.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("id-load-context"))`);
-    expect(settingsCmd).toContain(`(.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context"))`);
-    expect(settingsCmd).toContain(`(.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context"))`);
+    for (const slot of ["", " 2", " 3", " 4"]) {
+      expect(settingsCmd).toContain(`(.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context${slot}$"))`);
+      expect(settingsCmd).toContain(`(.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context${slot}$"))`);
+    }
     expect(settingsCmd).toContain(`(.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("long-term-context"))`);
     expect(settingsCmd).toContain(`(.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("long-term-context"))`);
     expect(settingsCmd).toContain(`(.hooks.PreCompact // []) | any(.[]?.hooks[]?.command // ""; test("precompact-reground"))`);
@@ -384,6 +391,38 @@ describe("runBootstrapForHost", () => {
     // Absent-file path must use the same MERGE template applied to {}
     // (single source of truth for what "correct" means).
     expect(settingsCmd).toContain(`echo '{}' | jq "$MERGE"`);
+  });
+
+  it("(e3) a host with the one older roles-list hook gains slots 2-4 once each — real jq", () => {
+    const jq = (expr: string, input: unknown): string =>
+      execFileSync("jq", ["-c", expr], { input: JSON.stringify(input), encoding: "utf-8" }).trim();
+    const slot1 = "$HOME/.local/bin/borrowable-roles-context";
+    const before = {
+      hooks: {
+        UserPromptSubmit: [{ hooks: [{ type: "command", command: slot1 }] }],
+        PostToolUse: [{ matcher: "Skill", hooks: [{ type: "command", command: slot1 }] }],
+      },
+    };
+    const once = JSON.parse(jq(SETTINGS_MERGE_JQ, before));
+    const twice = JSON.parse(jq(SETTINGS_MERGE_JQ, once));
+    expect(twice).toEqual(once);
+    type Group = { matcher?: string; hooks?: Array<{ command?: string }> };
+    for (const event of ["UserPromptSubmit", "PostToolUse"]) {
+      for (const slot of ["", " 2", " 3", " 4"]) {
+        const groups = (once.hooks[event] as Group[]).filter((g) =>
+          (g.hooks ?? []).some((h) => h.command === `${slot1}${slot}`),
+        );
+        expect(groups, `${event} slot${slot || " 1"}`).toHaveLength(1);
+        if (event === "PostToolUse") expect(groups[0].matcher).toBe("Skill");
+      }
+    }
+    // The check fails until every slot is registered.
+    const merged = JSON.parse(jq(SETTINGS_MERGE_JQ, {}));
+    expect(jq(SETTINGS_CHECK_JQ, merged)).toBe("true");
+    merged.hooks.PostToolUse = (merged.hooks.PostToolUse as Group[]).filter(
+      (g) => !(g.hooks ?? []).some((h) => h.command === `${slot1} 3`),
+    );
+    expect(jq(SETTINGS_CHECK_JQ, merged)).toBe("false");
   });
 
   it("(f) channel returns null on is-enabled check — hadError=true, still resolves", async () => {
