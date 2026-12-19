@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { FrozenRoomNotice } from "./FrozenRoomNotice";
 import { takeAgentWindowReopen, type AgentWindowState } from "@/features/archived-view/archived-identity";
 import { ArrowDown } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -4981,6 +4982,9 @@ export function PrettyView({
   // shape-quote-reply: in a room, your own bubbles are quoted under your
   // relay name — the name the room's agents know you by.
   const roomSelfName = source.kind === "relay" && viewingUserMxid ? mxidLocalpart(viewingUserMxid) : null;
+  // Relay isolation: a frozen room shows why in place of the compose box.
+  const relayReach = source.kind === "relay" ? chatSurfaceAdapter.reach ?? null : null;
+  const relayFrozen = relayReach?.frozen === true;
 
   return (
     <div
@@ -5586,12 +5590,13 @@ export function PrettyView({
         {archived && archived.footer}
         <QuoteButton
           rootRef={scrollElRef}
-          enabled={composeShown}
+          enabled={composeShown && !relayFrozen}
           touch={isTouchDevice}
           onQuote={handleQuote}
           focusCompose={focusComposeForQuote}
         />
-        {composeShown && (
+        {relayFrozen && relayReach && <FrozenRoomNotice clashes={relayReach.clashes} />}
+        {composeShown && !relayFrozen && (
           <ComposeBox
             // shape-interactive-responses: the agent's open question, shown in
             // the tray above the composer; answers and typed replies both go

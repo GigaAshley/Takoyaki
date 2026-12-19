@@ -24,6 +24,7 @@ export function ParticipantList({
   filterActive = false,
   humansTotal,
   agentsTotal,
+  blockedReasons,
 }: {
   humans: PickedParticipant[];
   agents: PickedParticipant[];
@@ -32,6 +33,8 @@ export function ParticipantList({
   filterActive?: boolean;
   humansTotal?: number;
   agentsTotal?: number;
+  /** Relay isolation: why a candidate can't be picked ("Can't reach ripley"). */
+  blockedReasons?: ReadonlyMap<string, string>;
 }) {
   return (
     <KitList role="listbox" aria-label="Participant picker">
@@ -51,6 +54,7 @@ export function ParticipantList({
             participant={p}
             selected={pickedMxids.has(p.mxid)}
             onToggle={onToggle}
+            blockedReason={blockedReasons?.get(p.mxid)}
           />
         ))
       )}
@@ -71,6 +75,7 @@ export function ParticipantList({
             participant={p}
             selected={pickedMxids.has(p.mxid)}
             onToggle={onToggle}
+            blockedReason={blockedReasons?.get(p.mxid)}
           />
         ))
       )}
@@ -111,11 +116,16 @@ function ParticipantRow({
   participant,
   selected,
   onToggle,
+  blockedReason,
 }: {
   participant: PickedParticipant;
   selected: boolean;
   onToggle: (mxid: string) => void;
+  blockedReason?: string;
 }) {
+  // Greyed out when they can't reach someone already picked; a picked
+  // participant can always be taken out.
+  const blocked = !selected && blockedReason !== undefined;
   const hue = participant.colorHue;
 
   // Avatar disc background colour — hsl(${hue}, 60%, 45%) or fallback 210.
@@ -129,7 +139,9 @@ function ParticipantRow({
       role="option"
       aria-selected={selected}
       selected={selected}
-      onActivate={() => onToggle(participant.mxid)}
+      onActivate={blocked ? undefined : () => onToggle(participant.mxid)}
+      dim={blocked}
+      aria-disabled={blocked || undefined}
       avatarColor={avatarBg}
       avatar={
         <span
@@ -142,7 +154,9 @@ function ParticipantRow({
       }
       title={displayName}
       subtitle={
-        participant.role === "agent" && participant.subtitle ? (
+        blocked ? (
+          <span data-testid="row-blocked-reason">{blockedReason}</span>
+        ) : participant.role === "agent" && participant.subtitle ? (
           <span data-testid="row-subtitle">{participant.subtitle}</span>
         ) : undefined
       }

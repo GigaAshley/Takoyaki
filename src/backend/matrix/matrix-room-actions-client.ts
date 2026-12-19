@@ -23,6 +23,7 @@ import {
   loginAsUser,
   ONE_CALL_TOKEN_TTL_MS,
   evictUserToken,
+  refusalReason,
 } from "./matrix-admin-client.js";
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -109,7 +110,9 @@ async function asUser(
       continue;
     }
     if (!res.response.ok) {
-      return { ok: false, status: res.response.status, error: ERR_NON_2XX };
+      // Relay isolation: a change refused because the room is frozen says so.
+      const frozen = res.response.status === 403 && (await refusalReason(res.response)) === "frozen";
+      return { ok: false, status: res.response.status, error: frozen ? "frozen" : ERR_NON_2XX };
     }
     return { ok: true, status: res.response.status };
   }

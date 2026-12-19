@@ -46,6 +46,8 @@ interface State {
   lastError: string | null;
   failingSince: number | null;
   lastVersion: number;
+  /** The list as Takoyaki last worked it out, whether or not the relay has it yet. */
+  currentList: ReachList | null;
 }
 
 export function hashList(list: ReachList): string {
@@ -60,6 +62,7 @@ export function createHandoff(deps: HandoffDeps) {
     lastError: null,
     failingSince: null,
     lastVersion: 0,
+    currentList: null,
   };
 
   function fail(error: string, version?: number): void {
@@ -91,6 +94,7 @@ export function createHandoff(deps: HandoffDeps) {
     }
     const hash = hashList(list);
     state.currentHash = hash;
+    state.currentList = list;
     const now = deps.now();
     const due =
       hash !== state.confirmedHash || state.confirmedAt === null || now - state.confirmedAt >= FULL_RESEND_MS;
@@ -179,6 +183,10 @@ export function createHandoff(deps: HandoffDeps) {
       requestSoon();
     },
     runOnce: run,
+    /** The latest list Takoyaki worked out, or null before the first pass. */
+    currentList(): ReachList | null {
+      return state.currentList;
+    },
     status(): RelayIsolationStatus {
       return {
         inEffect: state.currentHash !== null && state.currentHash === state.confirmedHash,

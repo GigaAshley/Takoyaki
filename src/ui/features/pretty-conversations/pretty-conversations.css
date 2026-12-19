@@ -620,6 +620,17 @@
   font-weight: 400;
   color: var(--pv-sb-t3);
 }
+/* Frozen relay room (relay isolation): a quiet snowflake after the title. */
+.pv-body .pv-label .pv-frozen-mark {
+  display: inline-flex;
+  vertical-align: -1px;
+  margin-left: 5px;
+  color: var(--pv-sb-t3);
+}
+.pv-body .pv-label .pv-frozen-mark-icon {
+  width: 12px;
+  height: 12px;
+}
 .pv-body .pv-ai-title {
   font: 400 13px/1.25 var(--font-sans);
   color: var(--k-t2);

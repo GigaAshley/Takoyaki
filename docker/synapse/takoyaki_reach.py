@@ -143,6 +143,7 @@ class TakoyakiReach:
             check_username_for_spam=self.check_username_for_spam,
             user_may_publish_room=self.user_may_publish_room,
             user_may_create_room_alias=self.user_may_create_room_alias,
+            user_may_create_room=self.user_may_create_room,
         )
         api.register_third_party_rules_callbacks(check_event_allowed=self.check_event_allowed)
         api.register_web_resource(PATH, _ReachResource(self))
@@ -303,6 +304,18 @@ class TakoyakiReach:
                 invitee, inviter, room_id, blocked,
             )
             return (Codes.FORBIDDEN, {"error": UNREACHABLE, "takoyaki_reason": "unreachable"})
+        return NOT_SPAM
+
+    async def user_may_create_room(self, user_id, room_config):
+        # A room whose starting invites can't all reach each other (and its
+        # creator) is never made, rather than made with some invites refused.
+        invites = room_config.get("invite") or []
+        everyone = [user_id] + [i for i in invites if isinstance(i, str)]
+        for i, a in enumerate(everyone):
+            for b in everyone[i + 1:]:
+                if not self.can_reach(a, b):
+                    logger.info("takoyaki_reach: refused room by %s (%s can't reach %s)", user_id, a, b)
+                    return (Codes.FORBIDDEN, {"error": UNREACHABLE, "takoyaki_reason": "unreachable"})
         return NOT_SPAM
 
     async def user_may_join_room(self, user, room_id, is_invited):

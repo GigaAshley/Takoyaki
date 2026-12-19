@@ -19,6 +19,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 vi.mock("../matrix/matrix-admin-client.js", () => ({
   getRoomJoinedMembers: vi.fn(),
 }));
+vi.mock("../relay-isolation/index.js", () => ({ frozenRooms: {} }));
 
 // eslint-disable-next-line import/first
 import {
@@ -38,6 +39,9 @@ import {
   subscribeRoom,
   memberSetsEqual,
   makeHistoryDeps,
+  runReachTick,
+  forViewer,
+  type ReachFrame,
   RELAY_ROOM_STREAM_PORT,
   type WsAuthContext,
   type HandleConnectToRoomDeps,
@@ -1096,5 +1100,77 @@ describe("handleConnectToRoom — partial initial-load failure", () => {
     );
     expect(outcome.close).toBeUndefined();
     expect(outcome.subscription?.initialSinceToken).toBe("now-1");
+  });
+});
+
+// ─── Relay isolation: the room's frozen state ───────────────────────────────
+
+describe("reach frames (relay isolation — frozen rooms)", () => {
+  const FROZEN: ReachFrame = {
+    type: "reach",
+    frozen: true,
+    clashes: [
+      { a: { mxid: OWNER_MXID, name: "Owner", you: false }, b: { mxid: AGENT_MXID, name: "agent1", you: false } },
+    ],
+  };
+  const OPEN: ReachFrame = { type: "reach", frozen: false, clashes: [] };
+
+  it("connect sends the room's frozen state right after participants, from its members", async () => {
+    const roomReach = vi.fn(async () => FROZEN);
+    const deps = { ...makeConnectDeps(), roomReach };
+    const outcome = await handleConnectToRoom(
+      makeAuth(OWNER_USER, OWNER_MXID),
+      { type: "connectToRoom", roomId: ROOM_ID },
+      deps,
+    );
+    expect(outcome.frames.map((f) => f.type)).toEqual(["session", "participants", "reach", "history_batch"]);
+    expect(roomReach).toHaveBeenCalledWith(ROOM_ID, [OWNER_MXID, AGENT_MXID]);
+  });
+
+  it("the reach tick sends only changes", async () => {
+    const sub = { lastMemberSet: new Set([OWNER_MXID, AGENT_MXID]), lastReachKey: null as string | null };
+    let next: ReachFrame = FROZEN;
+    const roomReach = async () => next;
+    expect(await runReachTick(ROOM_ID, sub, roomReach)).toEqual(FROZEN);
+    expect(await runReachTick(ROOM_ID, sub, roomReach)).toBeNull();
+    next = OPEN; // an admin opened a connection: the room comes back
+    expect(await runReachTick(ROOM_ID, sub, roomReach)).toEqual(OPEN);
+  });
+
+  it("a post the relay refuses as frozen answers send_error 'frozen' plus the room's state", async () => {
+    const frozenRefused = vi.fn(async () => FROZEN);
+    const deps: HandleSendMessageDeps = {
+      ownsRelayRoomSession: () => true,
+      send: async () => ({ ok: false, status: 403, error: "frozen" }),
+      checkRate: () => true,
+      frozenRefused,
+    };
+    const out = await handleSendMessage(
+      makeAuth(OWNER_USER, OWNER_MXID),
+      ROOM_ID,
+      { type: "send_message", body: "hi", txnId: "t1" },
+      deps,
+    );
+    expect(out).toEqual([{ type: "send_error", txnId: "t1", reason: "frozen" }, FROZEN]);
+    expect(frozenRefused).toHaveBeenCalledWith(ROOM_ID);
+  });
+
+  it("other refusals don't touch the frozen state", async () => {
+    const frozenRefused = vi.fn(async () => FROZEN);
+    const out = await handleSendMessage(
+      makeAuth(OWNER_USER, OWNER_MXID),
+      ROOM_ID,
+      { type: "send_message", body: "hi", txnId: "t2" },
+      { ownsRelayRoomSession: () => true, send: async () => ({ ok: false, status: 403, error: "x" }), checkRate: () => true, frozenRefused },
+    );
+    expect(out).toEqual([{ type: "send_error", txnId: "t2", reason: "x" }]);
+    expect(frozenRefused).not.toHaveBeenCalled();
+  });
+
+  it("each viewer sees their own end of a clash marked as them", () => {
+    const mine = forViewer(FROZEN, OWNER_MXID) as ReachFrame;
+    expect(mine.clashes[0].a.you).toBe(true);
+    expect(mine.clashes[0].b.you).toBe(false);
+    expect(forViewer({ type: "error", message: "x" }, OWNER_MXID)).toEqual({ type: "error", message: "x" });
   });
 });

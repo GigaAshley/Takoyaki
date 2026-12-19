@@ -13,6 +13,7 @@
  *           via source-file assertions).
  */
 
+import type { RoomReach } from "@/lib/relay-frozen";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, fireEvent } from "@testing-library/react";
 import { readFileSync } from "fs";
@@ -146,6 +147,7 @@ type AdapterState = {
   loadOlderStatus?: "idle" | "loading" | "error";
   loadOlderError?: string | null;
   fetchOlder?: () => Promise<void>;
+  reach?: RoomReach | null;
 };
 const adapterMock = vi.fn<() => AdapterState>();
 const sendMessageSpy = vi.fn(async (_b: string, _m: string) => true);
@@ -380,6 +382,34 @@ describe("PrettyView relay source (Phase 93 Slice 3 Task 3)", () => {
       container.querySelector('[data-testid="compose-primary-wrapper"]'),
     ).not.toBeNull();
     expect(container.querySelector('[data-testid="compose-row"]')).not.toBeNull();
+  });
+
+  it("relay isolation: a frozen room shows why where the compose box was, and no compose box", () => {
+    adapterMock.mockReturnValue(
+      defaultAdapterState({
+        isReady: true,
+        reach: {
+          frozen: true,
+          clashes: [{ a: { mxid: "@ripley:x", name: "ripley", you: false }, b: { mxid: "@bob:x", name: "Bob", you: false } }],
+        },
+      }),
+    );
+    const { container, getByTestId } = render(
+      <PrettyView source={{ kind: "relay", roomId: "!room:x", roomTitle: null }} hostId={0} tmuxSession="" isVisible={true} onSend={() => true} />,
+    );
+    expect(container.querySelector(".pv-composebox")).toBeNull();
+    const text = getByTestId("frozen-room-notice-text").textContent ?? "";
+    expect(text).toContain("ripley and Bob can't reach each other.");
+    expect(text).toContain("Its history is still here.");
+  });
+
+  it("relay isolation: the compose box comes back when the room isn't frozen", () => {
+    adapterMock.mockReturnValue(defaultAdapterState({ isReady: true, reach: { frozen: false, clashes: [] } }));
+    const { container, queryByTestId } = render(
+      <PrettyView source={{ kind: "relay", roomId: "!room:x", roomTitle: null }} hostId={0} tmuxSession="" isVisible={true} onSend={() => true} />,
+    );
+    expect(container.querySelector(".pv-composebox")).not.toBeNull();
+    expect(queryByTestId("frozen-room-notice")).toBeNull();
   });
 
   it("Test 5b (ComposeBox mode wiring, harness path): PrettyView passes mode='harness' — harness controls render as normal", () => {

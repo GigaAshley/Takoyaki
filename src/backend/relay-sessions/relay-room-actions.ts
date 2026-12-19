@@ -22,7 +22,8 @@
  */
 
 import { databaseLogger } from "../utils/logger.js";
-import { invalidateRoomMembers, joinedMembersInJoinOrder } from "./relay-room-faces.js";
+import { getRoomMembersInJoinOrder, invalidateRoomMembers, joinedMembersInJoinOrder } from "./relay-room-faces.js";
+import { frozenRooms } from "../relay-isolation/index.js";
 import {
   claimRoomUnlocked,
   readRoomLevels,
@@ -153,6 +154,8 @@ export interface RoomActionDeps {
   claimRoom: (roomId: string) => Promise<ClaimOutcome>;
   /** Pause between attempts to take the admin back out. */
   sleep: (ms: number) => Promise<void>;
+  /** Whether the room is frozen under Takoyaki's latest reach list. */
+  isFrozen: (roomId: string) => Promise<boolean>;
 }
 
 const defaultDeps: RoomActionDeps = {
@@ -168,6 +171,10 @@ const defaultDeps: RoomActionDeps = {
   putPowerLevelsAsAdmin,
   claimRoom: (roomId) => claimRoomUnlocked(roomId),
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  isFrozen: async (roomId) => {
+    const members = await getRoomMembersInJoinOrder(roomId);
+    return frozenRooms.roomReach(roomId, members ?? []).frozen;
+  },
 };
 
 export async function leaveRelayRoom(
@@ -199,6 +206,8 @@ export type RenameResult =
   | { ok: false; reason: "not_allowed" }
   /** Everyone who had control of the room has left; nobody can rename it. */
   | { ok: false; reason: "stranded" }
+  /** The room is frozen: some members can't reach each other (relay isolation). */
+  | { ok: false; reason: "frozen" }
   | { ok: false; reason: "failed"; status: number; error: string };
 
 type Failure = { ok: false; reason: "failed"; status: number; error: string };
@@ -215,6 +224,7 @@ export async function renameRelayRoom(
   isHuman: (mxid: string) => boolean,
   deps: RoomActionDeps = defaultDeps,
 ): Promise<RenameResult> {
+  if (await deps.isFrozen(roomId)) return { ok: false, reason: "frozen" };
   const first = await deps.setRoomNameAsUser(userMxid, roomId, name);
   if (first.ok === true) {
     await deps.materializeRelayRoomSession(userId, roomId, name);
@@ -226,6 +236,7 @@ export async function renameRelayRoom(
     });
     return { ok: true, granted: false };
   }
+  if (first.error === "frozen") return { ok: false, reason: "frozen" };
   if (first.status !== 403) {
     databaseLogger.warn("relay room rename failed", {
       operation: "relay_room_rename_failed",

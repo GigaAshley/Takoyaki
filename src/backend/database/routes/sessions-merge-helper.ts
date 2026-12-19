@@ -57,6 +57,8 @@ export interface HarnessSessionRow {
  * discriminator. The handler maps each store row to this shape before
  * concatenating.
  */
+import type { NamedClash } from "../../relay-isolation/frozen.js";
+
 export interface RelayRoomSessionRow {
   kind: "relay-room";
   id: string;
@@ -70,6 +72,8 @@ export interface RelayRoomSessionRow {
   roomFaces?: RoomFace[];
   /** Members besides the viewer (faces + the "+N"). */
   roomOthersCount?: number;
+  /** Present when the room is frozen (relay isolation): who can't reach whom. */
+  roomFrozen?: { clashes: NamedClash[] };
 }
 
 /**

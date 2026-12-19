@@ -13,7 +13,8 @@
  *   Test 9:  mxid grammar filter — invalid mxid dropped (T-91-BE-04 layer 1)
  *   Test 10: fleet-registry filter — non-fleet human mxid dropped (T-91-BE-04 layer 2)
  *   Test 11: createRoomAsUser failure → 502 { ok:false, error:'proxy' }
- *   Test 12: invite fan-out best-effort — failed invite does NOT block 201 response
+ *   Test 12: the relay refuses the room → 409 unreachable, nothing made (relay isolation)
+ *   Test 12b: Takoyaki's reach list refuses first, naming who can't reach whom
  *   Test 13: materialize failure — route still returns 201 (observation-loop safety net)
  *   Test 14: response shape locked — only { ok, roomId, sessionId, roomTitle } (T-91-BE-05)
  *   Test 15: idempotency shape — two requests with same roomName produce different roomIds
@@ -156,6 +157,19 @@ vi.mock("../../matrix/matrix-admin-client.js", () => ({
   joinRoom: vi.fn(),
 }));
 
+// Relay isolation: Takoyaki's reach list (null = no list yet).
+let __clashes: Array<{ a: string; b: string }> | null = null;
+let __canReach: (a: string, b: string) => boolean | null = () => true;
+vi.mock("../../relay-isolation/index.js", () => ({
+  frozenRooms: {
+    clashesAmong: () => __clashes,
+    canReach: (a: string, b: string) => __canReach(a, b),
+  },
+}));
+vi.mock("../../relay-room-stream/participants-classifier.js", () => ({
+  lookupHumansFromUsersTable: async () => new Map(),
+}));
+
 // ---------------------------------------------------------------------------
 // Mock relay-room-sessions-store — materializeRelayRoomSession.
 // ---------------------------------------------------------------------------
@@ -194,6 +208,11 @@ const mockCreateRoomAsUser = createRoomAsUser as unknown as ReturnType<typeof vi
 const mockInviteToRoom = inviteToRoom as unknown as ReturnType<typeof vi.fn>;
 const mockJoinRoom = joinRoom as unknown as ReturnType<typeof vi.fn>;
 const mockMaterialize = materializeRelayRoomSession as unknown as ReturnType<typeof vi.fn>;
+
+/** Who the create call invited. */
+function invitedAtCreation(): string[] {
+  return (mockCreateRoomAsUser.mock.calls[0]?.[1] as { invite?: string[] } | undefined)?.invite ?? [];
+}
 
 // ---------------------------------------------------------------------------
 // Server lifecycle.
@@ -250,6 +269,8 @@ describe("POST /relay-room/create (Phase 91 Plan 03)", () => {
     __viewerMxidDbError = false;
     __createRoomAsUserResult = { ok: true, roomId: "!room:server" };
     __inviteToRoomResult = { ok: true };
+    __clashes = null;
+    __canReach = () => true;
     __joinRoomResult = { ok: true, roomId: "!room:server" };
     __materializeThrows = false;
 
@@ -304,8 +325,9 @@ describe("POST /relay-room/create (Phase 91 Plan 03)", () => {
     expect(body.sessionId).toBe("session-abc");
     expect(body.roomTitle).toBe("Chat");
     expect(mockCreateRoomAsUser).toHaveBeenCalledTimes(1);
-    expect(mockInviteToRoom).toHaveBeenCalledWith("!room:server", BOB_MXID, VIEWER_MXID);
-    expect(mockInviteToRoom).toHaveBeenCalledWith("!room:server", AGENT_MXID, VIEWER_MXID);
+    // Everyone is invited in the create call itself (relay isolation: all or nothing).
+    expect(mockCreateRoomAsUser).toHaveBeenCalledWith(VIEWER_MXID, expect.objectContaining({ invite: [BOB_MXID, AGENT_MXID] }));
+    expect(mockInviteToRoom).not.toHaveBeenCalled();
     expect(mockMaterialize).toHaveBeenCalledWith("user-1", "!room:server", "Chat");
   });
 
@@ -415,8 +437,8 @@ describe("POST /relay-room/create (Phase 91 Plan 03)", () => {
       body: JSON.stringify(makeBody({ humanMxids: ["not-an-mxid", BOB_MXID], agentMxids: [AGENT_MXID] })),
     });
     expect(res.status).toBe(201);
-    // 'not-an-mxid' must NOT have reached inviteToRoom
-    const inviteCalls = mockInviteToRoom.mock.calls.map((c) => c[1]);
+    // 'not-an-mxid' must NOT have been invited
+    const inviteCalls = invitedAtCreation();
     expect(inviteCalls).not.toContain("not-an-mxid");
     expect(inviteCalls).toContain(BOB_MXID);
     // H2: Layer-1 grammar drop must be logged with distinct op code
@@ -477,31 +499,30 @@ describe("POST /relay-room/create (Phase 91 Plan 03)", () => {
 
   // ─── Test 12: Invite fan-out best-effort ─────────────────────────────────
 
-  it("Test 12: one inviteToRoom fails → route logs relay_room_create_invite_failed + returns 201; materialize IS called", async () => {
-    // First invite (BOB) fails; second (AGENT) succeeds.
-    mockInviteToRoom
-      .mockResolvedValueOnce({ ok: false, status: 403, error: "ERR_NON_2XX" })
-      .mockResolvedValueOnce({ ok: true });
-
+  it("Test 12: the relay refuses the room (someone can't reach the others) → 409 unreachable; nothing materialized", async () => {
+    __createRoomAsUserResult = { ok: false, status: 403, error: "unreachable" };
     const res = await fetch(`${baseUrl}/relay-room/create`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(makeBody({ humanMxids: [BOB_MXID], agentMxids: [AGENT_MXID] })),
     });
-    expect(res.status).toBe(201);
-    const body = await res.json() as Record<string, unknown>;
-    expect(body.ok).toBe(true);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ ok: false, error: "unreachable", clashes: [] });
+    expect(mockMaterialize).not.toHaveBeenCalled();
+  });
 
-    // materialize was still called
-    expect(mockMaterialize).toHaveBeenCalledTimes(1);
-
-    // Failed invite was logged
-    expect(databaseLogger.warn).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        operation: "relay_room_create_invite_failed",
-      }),
-    );
+  it("Test 12b: Takoyaki's reach list says they can't reach each other → 409 with who, before any room is made", async () => {
+    __clashes = [{ a: BOB_MXID, b: AGENT_MXID }];
+    const res = await fetch(`${baseUrl}/relay-room/create`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(makeBody({ humanMxids: [BOB_MXID], agentMxids: [AGENT_MXID] })),
+    });
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { error: string; clashes: Array<{ a: { mxid: string }; b: { mxid: string } }> };
+    expect(body.error).toBe("unreachable");
+    expect(body.clashes.map((c) => [c.a.mxid, c.b.mxid])).toEqual([[BOB_MXID, AGENT_MXID]]);
+    expect(mockCreateRoomAsUser).not.toHaveBeenCalled();
   });
 
   // ─── Test 13: Materialize failure → still 201 ────────────────────────────
@@ -598,8 +619,8 @@ describe("POST /relay-room/create (Phase 91 Plan 03)", () => {
     });
     expect(res.status).toBe(201);
 
-    // VIEWER_MXID must NOT appear in any inviteToRoom call
-    const inviteCalls = mockInviteToRoom.mock.calls.map((c) => c[1]);
+    // VIEWER_MXID must NOT be invited
+    const inviteCalls = invitedAtCreation();
     expect(inviteCalls).not.toContain(VIEWER_MXID);
     // BOB_MXID and AGENT_MXID should still be invited
     expect(inviteCalls).toContain(BOB_MXID);
@@ -676,5 +697,30 @@ describe("POST /relay-room/create (Phase 91 Plan 03)", () => {
     expect(body.error).toBe("room_name_too_long");
     // createRoomAsUser must NOT have been called
     expect(mockCreateRoomAsUser).not.toHaveBeenCalled();
+  });
+
+  // ─── reach-check: the picker's greying (relay isolation) ─────────────────
+
+  it("reach-check: names whom each candidate can't reach among you and the picked", async () => {
+    const OTHER = "@other-agent:server";
+    __canReach = (a, b) => !((a === OTHER && b === AGENT_MXID) || (a === AGENT_MXID && b === OTHER));
+    const res = await fetch(`${baseUrl}/relay-room/reach-check`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ picked: [AGENT_MXID], candidates: [BOB_MXID, OTHER] }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, blockedBy: { [OTHER]: [AGENT_MXID] } });
+  });
+
+  it("reach-check: says nothing about accounts the viewer can't reach (no probing)", async () => {
+    const HIDDEN = "@hidden-agent:server";
+    __canReach = (a, b) => !(a === HIDDEN || b === HIDDEN);
+    const res = await fetch(`${baseUrl}/relay-room/reach-check`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ picked: [HIDDEN], candidates: [HIDDEN, BOB_MXID] }),
+    });
+    expect(await res.json()).toEqual({ ok: true, blockedBy: {} });
   });
 });

@@ -49,6 +49,15 @@ vi.mock("../../relay-sessions/relay-room-actions.js", () => ({
   renameRelayRoom: vi.fn(),
 }));
 
+vi.mock("../../relay-sessions/relay-room-faces.js", () => ({
+  getRoomMembersInJoinOrder: vi.fn().mockResolvedValue(["@me_human:hs", "@zed_human:hs", "@far:hs"]),
+}));
+vi.mock("../../relay-isolation/index.js", () => ({
+  frozenRooms: {
+    roomReach: () => ({ frozen: true, clashes: [{ a: "@zed_human:hs", b: "@far:hs" }] }),
+  },
+}));
+
 const files = vi.hoisted(() => ({
   checkRoomFile: vi.fn(),
   getRoomUploadLimit: vi.fn(),
@@ -135,6 +144,15 @@ describe("relay room Leave / Rename routes", () => {
     const res = await post("rename", { name: "Plans" });
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ error: "not_allowed" });
+  });
+
+  it("rename in a frozen room → 409 frozen, naming who can't reach whom", async () => {
+    mockRename.mockResolvedValue({ ok: false, reason: "frozen" });
+    const res = await post("rename", { name: "Plans" });
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { error: string; clashes: Array<{ a: { mxid: string }; b: { mxid: string; name: string } }> };
+    expect(body.error).toBe("frozen");
+    expect(body.clashes.map((c) => [c.a.mxid, c.b.mxid, c.b.name])).toEqual([["@zed_human:hs", "@far:hs", "far"]]);
   });
 
   it("rename other failure → 502", async () => {

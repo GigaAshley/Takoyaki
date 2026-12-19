@@ -5,7 +5,7 @@
 // convention established in user-management-api.ts.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { createRelayRoom } from "./relay-room-create-api";
+import { checkRelayRoomReach, createRelayRoom } from "./relay-room-create-api";
 
 // ─── Mocks (hoisted before imports by Vitest) ─────────────────────────────
 vi.mock("@/main-axios", () => ({
@@ -80,6 +80,51 @@ describe("relay-room-create-api (Phase 91 Plan 04)", () => {
     expect(mockHandleApiError).toHaveBeenCalledWith(
       axiosError,
       "create relay room",
+    );
+  });
+
+  // ─── Relay isolation ─────────────────────────────────────────────────────
+  it("a refusal for reach says who can't reach whom", async () => {
+    const { authApi } = await import("@/main-axios");
+    vi.mocked(authApi.post).mockRejectedValueOnce(
+      Object.assign(new Error("Conflict"), {
+        isAxiosError: true,
+        response: {
+          status: 409,
+          data: {
+            ok: false,
+            error: "unreachable",
+            clashes: [{ a: { mxid: "@bob:s", name: "bob", you: false }, b: { mxid: "@far:s", name: "far", you: false } }],
+          },
+        },
+      }),
+    );
+    await expect(createRelayRoom({ roomName: "x", humanMxids: ["@bob:s"], agentMxids: ["@far:s"] })).rejects.toThrow(
+      "bob and far can't reach each other. Remove one of them to create the room.",
+    );
+  });
+
+  it("a refusal from the relay alone still says so plainly", async () => {
+    const { authApi } = await import("@/main-axios");
+    vi.mocked(authApi.post).mockRejectedValueOnce(
+      Object.assign(new Error("Conflict"), {
+        isAxiosError: true,
+        response: { status: 409, data: { ok: false, error: "unreachable", clashes: [] } },
+      }),
+    );
+    await expect(createRelayRoom({ roomName: "x", humanMxids: ["@bob:s"], agentMxids: [] })).rejects.toThrow(
+      /can't be reached under the current relay rules, so no room was made/,
+    );
+  });
+
+  it("checkRelayRoomReach answers who each candidate can't reach", async () => {
+    const { authApi } = await import("@/main-axios");
+    vi.mocked(authApi.post).mockResolvedValueOnce({ data: { ok: true, blockedBy: { "@n:s": ["@bob:s"] } } });
+    expect(await checkRelayRoomReach(["@bob:s"], ["@n:s"])).toEqual({ "@n:s": ["@bob:s"] });
+    expect(vi.mocked(authApi.post)).toHaveBeenCalledWith(
+      "/relay-room/reach-check",
+      { picked: ["@bob:s"], candidates: ["@n:s"] },
+      { signal: undefined },
     );
   });
 });

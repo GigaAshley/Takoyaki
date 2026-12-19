@@ -151,6 +151,8 @@ export interface RoomFaces {
   faces: RoomFace[];
   /** How many members besides the viewer (for the "+N"). */
   othersCount: number;
+  /** Every joined member, viewer included (for the frozen check; not sent to the browser). */
+  members?: string[];
 }
 
 /** The first two members besides the viewer, in join order. */
@@ -335,7 +337,7 @@ export async function loadRoomFacesForViewer(
     const work = Promise.all(
       roomIds.map(async (roomId) => {
         const members = await deps.getMembers(roomId);
-        if (members !== null) out.set(roomId, pickRoomFaces(members, viewerMxid, humans.byMxid));
+        if (members !== null) out.set(roomId, { ...pickRoomFaces(members, viewerMxid, humans.byMxid), members });
       }),
     );
     let timer: ReturnType<typeof setTimeout> | undefined;

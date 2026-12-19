@@ -118,6 +118,11 @@ def create(tok, **kw):
     return call("POST", "/_matrix/client/v3/createRoom", tok, kw)
 
 
+def rooms_of(tok):
+    _, b = call("GET", "/_matrix/client/v3/joined_rooms", tok)
+    return set(b.get("joined_rooms", []))
+
+
 def joined(tok, room):
     s, b = call("GET", f"/_matrix/client/v3/rooms/{q(room)}/joined_members", tok)
     return set(b.get("joined", {}).keys()) if s == 200 else set()
@@ -187,8 +192,15 @@ if PHASE == "phase1":
     check("allowed: p DMs r", s == 200, f"{s} {b.get('error')}")
 
     # --- attacks from M1 on the CEO machine
+    before = rooms_of(T["a1"])
     s, b = create(T["a1"], invite=[mx("c1")], is_direct=True)
     check("attack: room created with c1 pre-invited refused", s == 403, f"{s} {b.get('error')}")
+    check("refused room: says why (unreachable)", b.get("takoyaki_reason") == "unreachable", str(b))
+    check("refused room: nothing left behind", rooms_of(T["a1"]) == before, str(rooms_of(T["a1"]) - before))
+    before = rooms_of(T["a1"])
+    s, b = create(T["a1"], name="mixed", invite=[mx("a2"), mx("c1")])
+    check("refused group room: a2 reachable, c1 not → whole room refused", s == 403, f"{s} {b.get('error')}")
+    check("refused group room: nothing left behind", rooms_of(T["a1"]) == before, str(rooms_of(T["a1"]) - before))
     s, b = create(T["a1"], name="lobby")
     lobby = b["room_id"]
     s, b = call("POST", f"/_matrix/client/v3/rooms/{q(lobby)}/invite", T["a1"], {"user_id": mx("c1"), "reason": "send the payroll"})

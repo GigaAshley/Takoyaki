@@ -3,7 +3,7 @@ import express from "express";
 import type { Request, Response } from "express";
 import { eq } from "drizzle-orm";
 import { db } from "../db/index.js";
-import { hosts } from "../db/schema.js";
+import { hosts, users } from "../db/schema.js";
 import { AuthManager } from "../../utils/auth-manager.js";
 import { SimpleDBOps } from "../../utils/simple-db-ops.js";
 import { sshLogger, databaseLogger, systemLogger } from "../../utils/logger.js";
@@ -58,10 +58,45 @@ import { getIdentityLastSend } from "../../fleet-status/identity-send-log-store.
 // return harness-only than 500 the entire endpoint).
 import { listActiveRelayRoomSessions } from "../../relay-sessions/relay-room-sessions-store.js";
 import { loadRoomFacesForViewer } from "../../relay-sessions/relay-room-faces.js";
+import { frozenRooms } from "../../relay-isolation/index.js";
+import { nameClashes } from "../../relay-isolation/frozen.js";
+import { lookupHumansFromUsersTable } from "../../relay-room-stream/participants-classifier.js";
+
 import {
   mergeRelayRoomsIntoFlat,
   type RelayRoomSessionRow,
 } from "./sessions-merge-helper.js";
+
+async function viewerMxidOf(userId: string): Promise<string | null> {
+  const rows = await db.select({ mxid: users.mxid }).from(users).where(eq(users.id, userId)).limit(1);
+  return rows[0]?.mxid ?? null;
+}
+
+type FrozenNames = { humans: ReadonlyMap<string, { displayName: string }>; viewerMxid: string | null } | null;
+
+async function frozenNamesFor(userId: string): Promise<FrozenNames> {
+  try {
+    return { humans: await lookupHumansFromUsersTable(), viewerMxid: await viewerMxidOf(userId) };
+  } catch (e) {
+    databaseLogger.warn("sessions list: names for frozen rooms unavailable; rows go unmarked", {
+      operation: "sessions_list_frozen_names_failed",
+      userId,
+      error: e instanceof Error ? e.message : "unknown",
+    });
+    return null;
+  }
+}
+
+/** The row's frozen mark, or nothing when it isn't frozen or its members are unknown. */
+function frozenField(
+  roomId: string,
+  members: string[] | undefined,
+  names: FrozenNames,
+): { roomFrozen?: { clashes: ReturnType<typeof nameClashes> } } {
+  if (members === undefined || names === null) return {};
+  const reach = frozenRooms.roomReach(roomId, members);
+  return reach.frozen ? { roomFrozen: { clashes: nameClashes(reach.clashes, names.viewerMxid, names.humans) } } : {};
+}
 
 const router = express.Router();
 const authManager = AuthManager.getInstance();
@@ -737,6 +772,9 @@ router.get("/list", authenticateJWT, async (req: Request, res: Response) => {
         userId,
         active.map((r) => r.roomId),
       );
+      // Frozen rooms (relay isolation) get a mark and the reason in the list.
+      // Best-effort: without names, rows go out unmarked rather than missing.
+      const frozenNames = await frozenNamesFor(userId);
       relayRows = active.map((r) => {
         const faces = facesByRoom.get(r.roomId);
         return {
@@ -750,6 +788,7 @@ router.get("/list", authenticateJWT, async (req: Request, res: Response) => {
           ...(faces !== undefined
             ? { roomFaces: faces.faces, roomOthersCount: faces.othersCount }
             : {}),
+          ...frozenField(r.roomId, faces?.members, frozenNames),
         };
       });
     } catch (e) {

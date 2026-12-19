@@ -66,6 +66,10 @@ class World:
         self.v1_media = True  # False: authenticated-media endpoint 404s (older homeserver)
         self.leaves = []
         self.message_queries = []  # parsed query dicts of /messages calls
+        # Relay isolation, as the relay's add-on answers it.
+        self.hidden = set()  # profiles the relay won't show this account (403)
+        self.unreachable = set()  # accounts this one can't invite
+        self.frozen = set()  # rooms nobody can post in
 
     def add_room(self, members, name="", last_ts=0):
         with self.lock:
@@ -153,6 +157,8 @@ class FakeHS(BaseHTTPRequestHandler):
         with w.lock:
             if method == "GET" and p.startswith("/profile/"):
                 mx = p[len("/profile/"):]
+                if mx in w.hidden:
+                    return self._send(403, {"errcode": "M_FORBIDDEN", "error": "Profile isn't available"})
                 if mx in w.users:
                     return self._send(200, {"displayname": w.users[mx]})
                 return self._send(404, {"errcode": "M_NOT_FOUND"})
@@ -175,6 +181,10 @@ class FakeHS(BaseHTTPRequestHandler):
                 w.seq += 1
                 rid = f"!r{w.seq}:{HS}"
                 mem = {ME: "join"}
+                if any(inv in w.unreachable for inv in body.get("invite", [])):
+                    # The relay's add-on refuses the whole room before it is made.
+                    return self._send(403, {"errcode": "M_FORBIDDEN", "takoyaki_reason": "unreachable",
+                                            "error": "You can't reach that account under the current relay rules."})
                 for inv in body.get("invite", []):
                     mem[inv] = "invite"
                 w.rooms[rid] = {"members": mem, "name": body.get("name", ""), "events": [], "create": body}
@@ -226,6 +236,9 @@ class FakeHS(BaseHTTPRequestHandler):
                 if method == "PUT" and sub.startswith("send/m.room.message/"):
                     if room["members"].get(ME) != "join":
                         return self._send(403, {"errcode": "M_FORBIDDEN"})
+                    if rid in w.frozen:
+                        return self._send(403, {"errcode": "M_FORBIDDEN", "takoyaki_reason": "frozen",
+                                                "error": "This room is frozen."})
                     eid = f"$e{len(room['events']) + 1}-{rid}"
                     room["events"].append({"origin_server_ts": int(time.time() * 1000), "content": body, "event_id": eid})
                     return self._send(200, {"event_id": eid})
@@ -387,7 +400,7 @@ def t_ignores_dm_peer_has_left(e):
 
 def t_refuses_unknown_and_ambiguous(e):
     _, err = e.call("send", {"to": f"@ghost:{HS}", "body": "x"})
-    assert err and "does not exist" in err, err
+    assert err and "doesn't exist, or it's on a machine you can't reach" in err, err
     _, err = e.call("send", {"to": "robin", "body": "x"})
     assert err and "several accounts" in err and ROBIN in err, err
     _, err = e.call("send", {"to": "nobody-at-all", "body": "x"})
@@ -469,10 +482,50 @@ def t_m_direct_read_failure_never_overwrites(e):
 
 
 def t_profile_error_is_not_does_not_exist(e):
-    e.world.fail[("GET", f"/profile/{BETA}")] = (403, "M_FORBIDDEN")
+    e.world.fail[("GET", f"/profile/{BETA}")] = (500, "M_UNKNOWN")
     _, err = e.call("send", {"to": BETA, "body": "x"})
-    assert err and "couldn't check" in err and "does not exist" not in err, err
+    assert err and "couldn't check" in err and "doesn't exist" not in err, err
     assert e.world.create_calls == 0
+
+
+# --- relay isolation ---------------------------------------------------------
+
+def t_hidden_account_is_neither_confirmed_nor_denied(e):
+    e.world.hidden.add(BETA)
+    _, err = e.call("send", {"to": BETA, "body": "x"})
+    assert err and "doesn't exist, or it's on a machine you can't reach" in err, err
+    assert "admin can open a connection" in err and "homeserver said" not in err, err
+    assert e.world.create_calls == 0
+
+
+def t_unreachable_dm_says_why(e):
+    e.world.unreachable.add(BETA)
+    _, err = e.call("send", {"to": BETA, "body": "x"})
+    assert err and "You can't reach that account: it's on another machine" in err, err
+    assert "homeserver said" not in err, err
+    assert e.world.rooms == {}, e.world.rooms
+
+
+def t_unreachable_group_room_says_why(e):
+    keep = e.world.add_room({ME: "join"}, name="team")
+    e.world.unreachable.add(ROBIN)
+    _, err = e.call("create_room", {"name": "team", "invite": [BETA, ROBIN]})
+    assert err and "You can't reach that account" in err, err
+    assert list(e.world.rooms) == [keep], e.world.rooms
+
+
+def t_frozen_room_says_so(e):
+    rid = e.world.add_room({ME: "join", BETA: "join"})
+    e.world.frozen.add(rid)
+    _, err = e.call("send", {"room": rid, "body": "x"})
+    assert err and err.startswith("relay error: That room is frozen") and "read_room" in err, err
+    assert "leave_room" in err and "homeserver said" not in err, err
+
+
+def t_empty_lookup_mentions_other_machines(e):
+    out, err = e.call("find", {"name": "nobody-at-all"})
+    assert err is None, err
+    assert out["results"] == [] and "machines you can't reach" in out["note"], out
 
 
 def t_params_must_be_objects(e):

@@ -104,7 +104,8 @@ import {
   type DragEvent,
   type KeyboardEvent,
 } from "react";
-import { Archive, GitPullRequestDraft, Mail } from "lucide-react";
+import { Archive, GitPullRequestDraft, Mail, Snowflake } from "lucide-react";
+import { clashSentence, frozenMarkLabel } from "@/lib/relay-frozen";
 
 import { tabIcon } from "@/shell/tabUtils";
 import { sessionMatchKey } from "@/features/terminal/session-hue";
@@ -621,10 +622,21 @@ function PrettyConversationRowImpl({
     // Relay rooms: Rename… sets the room's real name for every member.
     const relayRoomId = row.kind === "relay-room" ? row.roomId : undefined;
     const relayRoomTitle = row.roomTitle || row.label;
+    if (relayRoomId && row.roomFrozen) {
+      // Frozen (relay isolation): the reason heads the menu, which is how a
+      // phone's press-and-hold shows it.
+      items.unshift({
+        label: "Frozen",
+        hint: clashSentence(row.roomFrozen.clashes),
+        disabled: true,
+        testId: "pv-row-kebab-item-frozen",
+      });
+    }
     if (relayRoomId) {
+      const frozen = row.roomFrozen?.clashes ?? null;
       items.push({
         label: "Rename…",
-        onClick: () => promptAndRenameRelayRoom({ roomId: relayRoomId, currentTitle: relayRoomTitle }),
+        onClick: () => promptAndRenameRelayRoom({ roomId: relayRoomId, currentTitle: relayRoomTitle, frozen }),
         testId: "pv-row-kebab-item-rename-room",
       });
     }
@@ -920,6 +932,17 @@ function PrettyConversationRowImpl({
               <span className={identity?.longTerm === true ? "pv-label-line pv-label-line--long-term" : "pv-label-line"}>
               <span className="pv-label" onMouseEnter={setTitleIfOverflowing}>
                 {identity ? identity.displayName : isRdp ? rdpDisplayName(row.label) : row.label}
+                {row.kind === "relay-room" && row.roomFrozen && (
+                  <span
+                    className="pv-frozen-mark"
+                    data-testid="pv-frozen-mark"
+                    role="img"
+                    aria-label={frozenMarkLabel(row.roomFrozen.clashes)}
+                    title={frozenMarkLabel(row.roomFrozen.clashes)}
+                  >
+                    <Snowflake className="pv-frozen-mark-icon" aria-hidden="true" />
+                  </span>
+                )}
                 {(() => {
                   // inline-261001-conv-title-role-suffix: prefer role display
                   // name over host.name in the parens; host.name is the

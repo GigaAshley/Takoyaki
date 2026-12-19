@@ -511,6 +511,7 @@ vi.mock("@/api/user-management-api", () => ({
   getUsersListBasic: vi.fn(async () => []),
 }));
 vi.mock("@/api/relay-room-create-api", () => ({
+  checkRelayRoomReach: async () => ({}),
   createRelayRoom: vi.fn(async () => ({ ok: true, roomId: "!r:s", sessionId: "s1", roomTitle: "T" })),
 }));
 vi.mock("@/state/viewing-user-store", () => ({

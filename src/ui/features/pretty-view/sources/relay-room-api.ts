@@ -45,6 +45,7 @@
  * listeners are attached via `addEventListener` (which coexists with
  * caller-owned `.onclose`/`.onmessage` in `use-relay-adapter.ts`).
  */
+import type { Clash } from "@/lib/relay-frozen";
 import { CLIENT_BUILD_ID } from "@/lib/client-build-id";
 import { lockSkewedSession } from "@/state/skew-lock-store";
 
@@ -279,6 +280,13 @@ export interface ErrorFrame {
   message: string;
 }
 
+/** Whether the room is frozen and who can't reach whom (relay isolation). */
+export interface ReachFrame {
+  type: "reach";
+  frozen: boolean;
+  clashes: Clash[];
+}
+
 /**
  * Discriminated union covering every frame type Plan 04's WS server emits.
  * Consumers `switch (event.type)` to narrow.
@@ -293,7 +301,8 @@ export type RelayRoomServerEvent =
   | SendAckFrame
   | SendErrorFrame
   | InactiveFrame
-  | ErrorFrame;
+  | ErrorFrame
+  | ReachFrame;
 
 // ────────────────────────────────────────────────────────────────────────────
 // Client → server frame types (mirror relay-room-stream-server.ts L114-128)

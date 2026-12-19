@@ -114,6 +114,8 @@ vi.mock("@/api/user-management-api", () => ({
 // ─── relay-room-create-api (Plan 06 mock: the key seam assertion) ─────────────
 
 vi.mock("@/api/relay-room-create-api", () => ({
+  // Relay isolation: who can't reach whom, for the picker's greying.
+  checkRelayRoomReach: vi.fn(async () => ({})),
   createRelayRoom: vi.fn(async () => ({
     ok: true as const,
     roomId: "!room:s",
@@ -244,7 +246,7 @@ import { NewConversationModal } from "./NewConversationModal";
 // ─── Additional imports for mock handle access ────────────────────────────────
 
 import { getUsersListBasic } from "@/api/user-management-api";
-import { createRelayRoom } from "@/api/relay-room-create-api";
+import { checkRelayRoomReach, createRelayRoom } from "@/api/relay-room-create-api";
 import { useViewingUserMxid } from "@/state/viewing-user-store";
 
 // ─── Fixture helpers ──────────────────────────────────────────────────────────
@@ -335,6 +337,8 @@ beforeEach(() => {
     roomTitle: "Test chat",
   });
 
+  vi.mocked(checkRelayRoomReach).mockResolvedValue({});
+
   // Re-arm default viewing-user (user, so she's excluded from picker).
   vi.mocked(useViewingUserMxid).mockReturnValue("@alex:s");
 
@@ -417,6 +421,21 @@ describe("NewConversationModal — full user flow", () => {
         screen.queryByRole("dialog", { name: /new group conversation/i }),
       ).not.toBeInTheDocument();
     });
+  });
+
+  it("relay isolation: anyone who can't reach someone picked is greyed out with the reason and can't be picked", async () => {
+    vi.mocked(checkRelayRoomReach).mockImplementation(async (picked: readonly string[]) =>
+      picked.includes("@bob:s") ? { "@nelly:s": ["@bob:s"] } : {},
+    );
+    renderPanel();
+    const dialog = await openNewConversationModal();
+    fireEvent.click(within(dialog).getByText("bob"));
+    await waitFor(() => expect(within(dialog).getByText("Can't reach bob")).toBeInTheDocument());
+    expect(vi.mocked(checkRelayRoomReach)).toHaveBeenLastCalledWith(["@bob:s"], ["@bob:s", "@nelly:s"], expect.anything());
+    const nellyRow = within(dialog).getByText("Nelly").closest('[role="option"]') as HTMLElement;
+    expect(nellyRow.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(within(dialog).getByText("Nelly"));
+    expect(nellyRow.getAttribute("aria-selected")).toBe("false");
   });
 
   // ──────────────────────────────────────────────────────────────────────────

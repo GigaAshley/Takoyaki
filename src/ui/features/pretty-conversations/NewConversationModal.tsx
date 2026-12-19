@@ -31,7 +31,7 @@ import { useNewConversationForm } from "./useNewConversationForm";
 import { ParticipantChipStrip } from "./ParticipantChipStrip";
 import { ParticipantSearchInput } from "./ParticipantSearchInput";
 import { ParticipantList } from "./ParticipantList";
-import { createRelayRoom } from "@/api/relay-room-create-api";
+import { checkRelayRoomReach, createRelayRoom } from "@/api/relay-room-create-api";
 import { getUsersListBasic } from "@/api/user-management-api";
 // Phase 117 Plan 117-09 Task 2 — preSelectedProject prop follow-up. When
 // non-null, after createRelayRoom resolves the modal fires
@@ -174,6 +174,51 @@ export function NewConversationModal({
   // ─── Form hook ──────────────────────────────────────────────────────────────
   const form = useNewConversationForm({ humans, agents, viewingUserMxid });
 
+  // Relay isolation: grey out anyone who can't reach you or someone already
+  // picked, with the reason. The create route refuses such a mix too.
+  const [blockedBy, setBlockedBy] = useState<Record<string, string[]>>({});
+  const pickedKey = form.picked.map((p) => p.mxid).join(",");
+  const candidateKey = useMemo(
+    () => [...humans, ...agents].map((p) => p.mxid).filter((m) => m !== viewingUserMxid).join(","),
+    [humans, agents, viewingUserMxid],
+  );
+  useEffect(() => {
+    if (!open || candidateKey === "") {
+      setBlockedBy({});
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      checkRelayRoomReach(pickedKey === "" ? [] : pickedKey.split(","), candidateKey.split(","), controller.signal)
+        .then((next) => {
+          if (!controller.signal.aborted) setBlockedBy(next);
+        })
+        .catch((err: unknown) => {
+          if (controller.signal.aborted) return;
+          // Unknown: nothing greyed out; the create route still refuses a bad mix.
+          setBlockedBy({});
+          // eslint-disable-next-line no-console
+          console.warn({
+            operation: "new_conversation_modal_reach_check_failed",
+            err: err instanceof Error ? err.message : "unknown",
+          });
+        });
+    }, 150);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [open, pickedKey, candidateKey]);
+  const blockedReasons = useMemo(() => {
+    const names = new Map([...humans, ...agents].map((p) => [p.mxid, p.displayName]));
+    const out = new Map<string, string>();
+    for (const [mxid, blockers] of Object.entries(blockedBy)) {
+      const who = blockers.map((b) => (b === viewingUserMxid ? "you" : names.get(b) ?? b));
+      out.set(mxid, `Can't reach ${who.join(", ")}`);
+    }
+    return out;
+  }, [blockedBy, humans, agents, viewingUserMxid]);
+
   // M1: Reset form state when the modal closes so the next open sees a clean
   // slate (no stale roomName, picked participants, searchQuery, or error).
   // The effect fires when `open` transitions false → true as well, but
@@ -299,6 +344,7 @@ export function NewConversationModal({
             filterActive={form.searchQuery.trim() !== ""}
             humansTotal={humans.length}
             agentsTotal={agents.length}
+            blockedReasons={blockedReasons}
           />
         </div>
       </ModalBody>

@@ -16,6 +16,7 @@ import { listAgentMachinesForAdmin, type AdminDeps } from "./admin.js";
 import { isLocalHostId } from "../claude-session/identity-artifact-reader.js";
 import { placeExistingAgents, type PlacementReport } from "./initial-placement.js";
 import { getAgentRecord, machineIdForHostRow, recordAgentMachine } from "./store.js";
+import { createFrozenRooms } from "./frozen.js";
 
 let handoff: Handoff | null = null;
 
@@ -32,6 +33,13 @@ export function startRelayIsolation(): void {
 export function relayIsolationStatus(): RelayIsolationStatus | null {
   return handoff?.status() ?? null;
 }
+
+/** Frozen rooms and who can't reach whom, from Takoyaki's latest list. */
+export const frozenRooms = createFrozenRooms({
+  currentList: () => handoff?.currentList() ?? null,
+  status: () => relayIsolationStatus(),
+  now: () => Date.now(),
+});
 
 /** Ask for a reach-list pass now, after a change Takoyaki made itself. */
 export function requestReachHandoff(): void {

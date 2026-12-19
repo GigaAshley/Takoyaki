@@ -3,18 +3,23 @@
 
 import axios from "axios";
 import { authApi } from "@/main-axios";
+import type { Clash } from "@/lib/relay-frozen";
 
 /** Leave the room for real. Throws on failure. */
 export async function leaveRelayRoom(roomId: string): Promise<void> {
   await authApi.post(`/relay-room/${encodeURIComponent(roomId)}/leave`, {});
 }
 
-export type RenameRelayRoomResult = "renamed" | "not_allowed" | "stranded";
+/** The room is frozen (relay isolation): nothing can be changed in it. */
+export type RenameFrozen = { frozen: Clash[] };
+
+export type RenameRelayRoomResult = "renamed" | "not_allowed" | "stranded" | RenameFrozen;
 
 /**
  * Set the room's name for every member. "not_allowed" when another person
  * controls the room; "stranded" when everyone who had control of it has
- * left, so nobody can rename it. Throws on any other failure.
+ * left, so nobody can rename it; `{frozen}` when the room is frozen. Throws on
+ * any other failure.
  */
 export async function renameRelayRoom(
   roomId: string,
@@ -28,6 +33,10 @@ export async function renameRelayRoom(
       const code = (err.response.data as { error?: unknown } | undefined)?.error;
       if (code === "not_allowed") return "not_allowed";
       if (code === "stranded") return "stranded";
+    }
+    if (axios.isAxiosError(err) && err.response?.status === 409) {
+      const data = err.response.data as { error?: unknown; clashes?: unknown } | undefined;
+      if (data?.error === "frozen") return { frozen: Array.isArray(data.clashes) ? (data.clashes as Clash[]) : [] };
     }
     throw err;
   }

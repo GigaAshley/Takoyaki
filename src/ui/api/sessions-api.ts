@@ -1,4 +1,5 @@
 import { authApi } from "@/main-axios";
+import type { Clash } from "@/lib/relay-frozen";
 import type { AxiosError } from "axios";
 
 export interface RemoteTmuxSession {
@@ -52,6 +53,8 @@ export interface RemoteTmuxSession {
   // are. Absent when the backend couldn't read the room's members.
   roomFaces?: RelayRoomFace[];
   roomOthersCount?: number;
+  /** Present when the room is frozen (relay isolation): who can't reach whom. */
+  roomFrozen?: { clashes: Clash[] };
 }
 
 /** One stacked face on a relay-room row (mirrors the backend's RoomFace). */

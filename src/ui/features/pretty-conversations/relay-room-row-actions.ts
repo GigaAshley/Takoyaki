@@ -5,6 +5,7 @@
 import { kitAlert, kitConfirm, kitPrompt } from "@/components/kit";
 import { leaveRelayRoom, renameRelayRoom } from "@/api/relay-room-actions-api";
 import { removeRelayRoomSession, setRelayRoomTitle } from "@/state/conversation-store";
+import { frozenNotice, type Clash } from "@/lib/relay-frozen";
 
 /** Matches the server's cap on a room name. */
 export const RELAY_ROOM_NAME_MAX_LENGTH = 255;
@@ -52,8 +53,22 @@ export function confirmAndLeaveRelayRoom(args: { roomId: string; title: string }
   })();
 }
 
-export function promptAndRenameRelayRoom(args: { roomId: string; currentTitle: string }): void {
-  const { roomId, currentTitle } = args;
+function alertFrozen(roomId: string, clashes: readonly Clash[]): void {
+  console.info({ operation: "relay_room_rename_frozen", roomId });
+  void kitAlert({ title: "You can't rename this room", body: frozenNotice(clashes) });
+}
+
+/** `frozen`: the room's clashes when the caller already knows it's frozen (no prompt then). */
+export function promptAndRenameRelayRoom(args: {
+  roomId: string;
+  currentTitle: string;
+  frozen?: readonly Clash[] | null;
+}): void {
+  const { roomId, currentTitle, frozen } = args;
+  if (frozen) {
+    alertFrozen(roomId, frozen);
+    return;
+  }
   void (async () => {
     const raw = await kitPrompt({
       title: "Rename room",
@@ -72,6 +87,10 @@ export function promptAndRenameRelayRoom(args: { roomId: string; currentTitle: s
     if (next.length === 0 || next === currentTitle || next.length > RELAY_ROOM_NAME_MAX_LENGTH) return;
     try {
       const result = await renameRelayRoom(roomId, next);
+      if (typeof result === "object") {
+        alertFrozen(roomId, result.frozen);
+        return;
+      }
       if (result === "not_allowed") {
         console.info({ operation: "relay_room_rename_not_allowed", roomId });
         void kitAlert({

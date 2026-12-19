@@ -92,6 +92,8 @@ import {
 // module load below; the gate runs before any JWT auth work.
 import { extractSkewTag } from "../utils/skew-tag.js";
 import { getServerBuildId } from "../config/server-build-id.js";
+import { nameClashes, type NamedClash } from "../relay-isolation/frozen.js";
+import { frozenRooms } from "../relay-isolation/index.js";
 
 // ============================================================================
 // PORT + CONSTANTS
@@ -207,6 +209,12 @@ export type InactiveFrame = {
   reason: "not_member" | "not_found";
 };
 export type ErrorFrame = { type: "error"; message: string };
+/** Whether the room is frozen, and who in it can't reach whom (relay isolation). */
+export type ReachFrame = {
+  type: "reach";
+  frozen: boolean;
+  clashes: NamedClash[];
+};
 export type ServerFrame =
   | SessionFrame
   | ParticipantsFrame
@@ -217,7 +225,8 @@ export type ServerFrame =
   | SendAckFrame
   | SendErrorFrame
   | InactiveFrame
-  | ErrorFrame;
+  | ErrorFrame
+  | ReachFrame;
 
 // ============================================================================
 // PER-USER RATE LIMITER (T-90-04-D1)
@@ -419,6 +428,8 @@ export interface ComputeParticipantsDeps {
     | { ok: false; status: number; error: string }
   >;
   classifierDeps: ClassifyParticipantsDeps;
+  /** The room's frozen state for these members. Absent = never frozen (tests). */
+  roomReach?: (roomId: string, members: readonly string[]) => Promise<ReachFrame>;
 }
 
 /**
@@ -566,6 +577,7 @@ export async function handleConnectToRoom(
   if (participantsResult !== null) {
     outcome.frames.push(participantsResult.frame);
     initialMemberSet = participantsResult.memberSet;
+    if (deps.roomReach) outcome.frames.push(await deps.roomReach(roomId, [...initialMemberSet]));
   }
   // If participants fetch failed, don't fail the whole connect — the
   // periodic membership tick will retry. lastMemberSet stays empty; the
@@ -691,6 +703,11 @@ export interface HandleSendMessageDeps extends AccessGateDeps {
     | { ok: false; status: number; error: string }
   >;
   checkRate: (userId: string) => boolean;
+  /**
+   * The relay refused a post as frozen: remember it and answer the room's
+   * frozen state now. Absent in tests that don't cover isolation.
+   */
+  frozenRefused?: (roomId: string) => Promise<ReachFrame | null>;
 }
 
 /**
@@ -727,6 +744,15 @@ export async function handleSendMessage(
     let reason = result.error;
     if (result.status === 502) reason = "proxy";
     if (result.status === 504) reason = "timeout";
+    if (reason === "frozen") {
+      databaseLogger.info("relay room post refused: room frozen", {
+        operation: "relay_room_send_frozen",
+        userId: auth.userId,
+        roomId,
+      });
+      const reach = deps.frozenRefused ? await deps.frozenRefused(roomId) : null;
+      return reach ? [{ type: "send_error", txnId, reason }, reach] : [{ type: "send_error", txnId, reason }];
+    }
     return [{ type: "send_error", txnId, reason }];
   }
 
@@ -799,6 +825,10 @@ interface RoomSubscription {
   sinceToken: string | null;
   membershipTimer: NodeJS.Timeout | null;
   liveEventTimer: NodeJS.Timeout | null;
+  /** Re-checks the frozen state from the known members (no relay reads). */
+  reachTimer: NodeJS.Timeout | null;
+  /** The last reach frame broadcast, to send only changes. */
+  lastReachKey: string | null;
 }
 
 const roomSubscriptions = new Map<string, RoomSubscription>();
@@ -930,11 +960,38 @@ export async function runLiveEventTick(
   };
 }
 
+/** Mark which end of each clash is the person this frame goes to. */
+export function forViewer(frame: ServerFrame, viewerMxid: string | null): ServerFrame {
+  if (frame.type !== "reach") return frame;
+  const mark = (e: NamedClash["a"]) => ({ ...e, you: e.mxid === viewerMxid });
+  return { ...frame, clashes: frame.clashes.map((c) => ({ a: mark(c.a), b: mark(c.b) })) };
+}
+
+/** How often an open room re-checks whether it is frozen. In memory only. */
+export const REACH_CHECK_INTERVAL_MS = 3_000;
+
+/**
+ * Work out the room's frozen state from its last known members. Returns a
+ * frame only when it differs from the last one broadcast.
+ */
+export async function runReachTick(
+  roomId: string,
+  subscription: Pick<RoomSubscription, "lastMemberSet" | "lastReachKey">,
+  roomReach: (roomId: string, members: readonly string[]) => Promise<ReachFrame>,
+): Promise<ReachFrame | null> {
+  const frame = await roomReach(roomId, [...subscription.lastMemberSet]);
+  const key = JSON.stringify(frame);
+  if (key === subscription.lastReachKey) return null;
+  subscription.lastReachKey = key;
+  return frame;
+}
+
 /** Test-only reset — clears all room subscriptions and their timers. */
 export function __resetRoomSubscriptionsForTests(): void {
   for (const sub of roomSubscriptions.values()) {
     if (sub.membershipTimer !== null) clearInterval(sub.membershipTimer);
     if (sub.liveEventTimer !== null) clearInterval(sub.liveEventTimer);
+    if (sub.reachTimer !== null) clearInterval(sub.reachTimer);
   }
   roomSubscriptions.clear();
 }
@@ -982,6 +1039,7 @@ export function subscribeRoom(
   intervals: {
     membershipMs?: number;
     liveEventMs?: number;
+    reachMs?: number;
   } = {},
 ): () => void {
   const membershipMs = intervals.membershipMs ?? MEMBERSHIP_POLL_INTERVAL_MS;
@@ -995,6 +1053,8 @@ export function subscribeRoom(
       sinceToken: initialSinceToken,
       membershipTimer: null,
       liveEventTimer: null,
+      reachTimer: null,
+      lastReachKey: null,
     };
     roomSubscriptions.set(roomId, sub);
   } else if (sub.sinceToken === null && initialSinceToken !== null) {
@@ -1041,6 +1101,30 @@ export function subscribeRoom(
         }
       })();
     }, membershipMs);
+  }
+  if (subscription.reachTimer === null && deps.roomReach) {
+    const roomReach = deps.roomReach;
+    subscription.reachTimer = setInterval(() => {
+      void (async () => {
+        try {
+          const frame = await runReachTick(roomId, subscription, roomReach);
+          if (frame === null) return;
+          for (const s of subscription.subscribers) {
+            try {
+              s(frame);
+            } catch {
+              /* ws may be mid-close */
+            }
+          }
+        } catch (err) {
+          databaseLogger.warn("relay_room_stream reach tick failed", {
+            operation: "relay_room_stream_reach_tick_failed",
+            roomId,
+            error: err instanceof Error ? err.message : "unknown",
+          });
+        }
+      })();
+    }, intervals.reachMs ?? REACH_CHECK_INTERVAL_MS);
   }
   if (subscription.liveEventTimer === null) {
     subscription.liveEventTimer = setInterval(() => {
@@ -1092,6 +1176,10 @@ export function subscribeRoom(
       if (subscription.liveEventTimer !== null) {
         clearInterval(subscription.liveEventTimer);
         subscription.liveEventTimer = null;
+      }
+      if (subscription.reachTimer !== null) {
+        clearInterval(subscription.reachTimer);
+        subscription.reachTimer = null;
       }
       roomSubscriptions.delete(roomId);
     }
@@ -1145,7 +1233,18 @@ export function makeProductionDeps() {
     if (result.ok === false) return result;
     return { ok: true, memberMxids: result.memberMxids };
   };
+  const roomReach = async (roomId: string, members: readonly string[]): Promise<ReachFrame> => {
+    const reach = frozenRooms.roomReach(roomId, members);
+    const humans = await lookupHumansFromUsersTable();
+    return { type: "reach", frozen: reach.frozen, clashes: nameClashes(reach.clashes, null, humans) };
+  };
   return {
+    roomReach,
+    frozenRefused: async (roomId: string): Promise<ReachFrame | null> => {
+      frozenRooms.noteRefused(roomId);
+      const members = await fetchMembers(roomId);
+      return roomReach(roomId, members.ok ? members.memberMxids : []);
+    },
     ownsRelayRoomSession,
     lookupRoomTitle,
     fetchMembers,
@@ -1310,7 +1409,7 @@ function startWebSocketServer(): void {
      */
     const emit = (frame: ServerFrame): void => {
       try {
-        ws.send(JSON.stringify({ ...frame, build: SERVER_BUILD_ID }));
+        ws.send(JSON.stringify({ ...forViewer(frame, auth.mxid), build: SERVER_BUILD_ID }));
       } catch {
         /* ws may be mid-close */
       }

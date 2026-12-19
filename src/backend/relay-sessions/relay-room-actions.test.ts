@@ -86,6 +86,7 @@ function makeDeps(over: Partial<RoomActionDeps> = {}): RoomActionDeps {
     putPowerLevelsAsAdmin: vi.fn().mockResolvedValue({ ok: true }),
     claimRoom: vi.fn().mockResolvedValue("claimed"),
     sleep: vi.fn().mockResolvedValue(undefined),
+    isFrozen: vi.fn().mockResolvedValue(false),
     ...over,
   };
 }
@@ -464,6 +465,20 @@ describe("renameRelayRoom", () => {
     });
     expect(deps.inviteAsUser).not.toHaveBeenCalled();
     expect(deps.claimRoom).not.toHaveBeenCalled();
+  });
+
+  it("refuses a frozen room up front, without touching the relay (relay isolation)", async () => {
+    const deps = makeDeps({ isFrozen: vi.fn().mockResolvedValue(true) });
+    expect(await renameRelayRoom("u-me", ME, "!r:hs", "Plans", isHuman, deps)).toEqual({ ok: false, reason: "frozen" });
+    expect(deps.setRoomNameAsUser).not.toHaveBeenCalled();
+  });
+
+  it("says frozen when the relay refuses the name as frozen, bringing nobody in", async () => {
+    const deps = makeDeps({
+      setRoomNameAsUser: vi.fn().mockResolvedValue({ ok: false, status: 403, error: "frozen" }),
+    });
+    expect(await renameRelayRoom("u-me", ME, "!r:hs", "Plans", isHuman, deps)).toEqual({ ok: false, reason: "frozen" });
+    expect(deps.adminJoinRoom).not.toHaveBeenCalled();
   });
 
   it("reports other failures as failed, not as not-allowed", async () => {

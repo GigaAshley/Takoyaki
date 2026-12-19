@@ -85,6 +85,29 @@ describe("Rename…", () => {
     expect(kit.kitAlert).toHaveBeenCalledWith(expect.objectContaining({ title: "You can't rename this room" }));
   });
 
+  it("relay isolation: a room already known to be frozen says why without asking for a name", async () => {
+    const clashes = [{ a: { mxid: "@ripley:hs", name: "ripley", you: false }, b: { mxid: "@bob:hs", name: "Bob", you: false } }];
+    promptAndRenameRelayRoom({ roomId: "!r:hs", currentTitle: "Plans", frozen: clashes });
+    await flush();
+    expect(kit.kitPrompt).not.toHaveBeenCalled();
+    expect(api.renameRelayRoom).not.toHaveBeenCalled();
+    expect(kit.kitAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.stringContaining("This room is frozen. ripley and Bob can't reach each other.") }),
+    );
+  });
+
+  it("relay isolation: the server answering frozen says why, name unchanged", async () => {
+    kit.kitPrompt.mockResolvedValue("New name");
+    api.renameRelayRoom.mockResolvedValue({ frozen: [] });
+    promptAndRenameRelayRoom({ roomId: "!r:hs", currentTitle: "Plans" });
+    await flush();
+    await flush();
+    expect(kit.kitAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.stringContaining("This room is frozen.") }),
+    );
+    expect(store.setRelayRoomTitle).not.toHaveBeenCalled();
+  });
+
   it("same name or cancel sends nothing", async () => {
     kit.kitPrompt.mockResolvedValueOnce("Plans").mockResolvedValueOnce(null);
     promptAndRenameRelayRoom({ roomId: "!r:hs", currentTitle: "Plans" });

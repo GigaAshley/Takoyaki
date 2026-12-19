@@ -47,6 +47,7 @@
 // functions. No dependency on zustand / jotai / redux / mobx — the fork
 // rolls its own stores (identities-store.ts is the reference).
 
+import type { Clash } from "@/lib/relay-frozen";
 import { useSyncExternalStore } from "react";
 import type { Host, HostFolder, Tab, TabType } from "@/types/ui-types";
 import { setIdentityPinned } from "@/api/user-preferences-api";
@@ -183,6 +184,8 @@ export type ConversationRow = {
   // Relay-room rows: stacked faces + members besides the viewer (the "+N").
   roomFaces?: RelayRoomFace[];
   roomOthersCount?: number;
+  // Relay-room rows: present when the room is frozen (relay isolation).
+  roomFrozen?: { clashes: Clash[] };
   // Sidebar unread mark: the agent finished a turn this user hasn't seen, or
   // (relay rooms) someone posted that they haven't seen (attention-store).
   // Absent otherwise.
@@ -316,6 +319,8 @@ export type FleetSession = {
   updatedAt?: string;
   roomFaces?: RelayRoomFace[];
   roomOthersCount?: number;
+  /** Present when the room is frozen (relay isolation). Never cached. */
+  roomFrozen?: { clashes: Clash[] };
 };
 
 type SnapshotForTest = ConversationList & {
@@ -704,9 +709,10 @@ function resolveLastMessageAt(
 /** The stacked-faces fields a relay-room row copies from its fleet session. */
 function relayRoomFacesFields(
   session: FleetSession | undefined,
-): Pick<ConversationRow, "roomFaces" | "roomOthersCount"> {
+): Pick<ConversationRow, "roomFaces" | "roomOthersCount" | "roomFrozen"> {
   if (!session || !Array.isArray(session.roomFaces)) return {};
   return {
+    ...(session.roomFrozen ? { roomFrozen: session.roomFrozen } : {}),
     roomFaces: session.roomFaces,
     roomOthersCount:
       typeof session.roomOthersCount === "number"
@@ -1996,7 +2002,12 @@ function keepKnownRoomFaces(
     const prev = known.get(s.roomId);
     if (!prev) return s;
     carried++;
-    return { ...s, roomFaces: prev.roomFaces, roomOthersCount: prev.roomOthersCount };
+    return {
+      ...s,
+      roomFaces: prev.roomFaces,
+      roomOthersCount: prev.roomOthersCount,
+      ...(prev.roomFrozen ? { roomFrozen: prev.roomFrozen } : {}),
+    };
   });
   if (carried > 0) {
     console.info("[conversation-store] room faces missing from list — kept known faces", {

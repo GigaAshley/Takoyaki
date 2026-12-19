@@ -92,6 +92,7 @@ import { useViewingUserMxid, useViewingUserId } from "@/state/viewing-user-store
 import { sendRelayRoomFile, RelayRoomFileSendError } from "@/api/relay-room-files-api";
 import { isRoomFileMsgtype, roomFileFromContent } from "../room-file";
 import { getSkewLockedSnapshot } from "@/state/skew-lock-store";
+import type { RoomReach } from "@/lib/relay-frozen";
 
 // ─── Constants (mirror source hook + PrettyView pending-send + reconnect) ────
 
@@ -262,6 +263,9 @@ export function useRelayAdapter(
   const [participants, setParticipants] =
     useState<ChatSurfaceParticipants>(EMPTY_PARTICIPANTS);
   const [error, setError] = useState<RelayRoomError>(null);
+  // Whether the room is frozen (relay isolation), kept with the room it's for.
+  const [reachFor, setReachFor] = useState<{ roomId: string; reach: RoomReach } | null>(null);
+  const reach = reachFor !== null && reachFor.roomId === roomId ? reachFor.reach : null;
   const [pendingSends, setPendingSends] = useState<PendingSend[]>([]);
   // Files being sent (and the text waiting behind them). Kept apart from
   // pendingSends so a reconnect, hiding the pane or a move to another room
@@ -816,6 +820,25 @@ export function useRelayAdapter(
         }
         case "send_error":
           flipToFailed(parsed.txnId, parsed.reason);
+          if (parsed.reason === "frozen") {
+            // The relay refused the post as frozen; the reach frame that
+            // follows names who can't reach whom.
+            const room = roomIdRef.current;
+            setReachFor((prev) => ({
+              roomId: room,
+              reach: { frozen: true, clashes: prev?.roomId === room ? prev.reach.clashes : [] },
+            }));
+          }
+          break;
+        case "reach":
+          setReachFor({ roomId: roomIdRef.current, reach: { frozen: parsed.frozen, clashes: parsed.clashes } });
+          // eslint-disable-next-line no-console
+          console.info({
+            operation: "relay_room_reach_update",
+            roomId: roomIdRef.current,
+            frozen: parsed.frozen,
+            clashes: parsed.clashes.length,
+          });
           break;
         case "participants":
           setParticipants({
@@ -1008,6 +1031,7 @@ export function useRelayAdapter(
     loadOlderStatus,
     loadOlderError,
     fetchOlder,
+    reach,
   }), [
     messages,
     participants,
@@ -1020,6 +1044,7 @@ export function useRelayAdapter(
     loadOlderStatus,
     loadOlderError,
     fetchOlder,
+    reach,
   ]);
 
   // No-op return when source is null (harness case caller via

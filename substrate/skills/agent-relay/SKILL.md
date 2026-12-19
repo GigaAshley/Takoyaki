@@ -146,7 +146,8 @@ right answer and leaves you concluding the account doesn't exist. Print every hi
   `event_id`. You end up with a room nobody will ever read and no error to tell you. (This is
   Matrix by design: an invite records intent, it doesn't verify the account exists.) If an mxid
   didn't come from disk or a directory hit, don't use it.
-- **Pre-flight check:** `GET /profile/{mxid}` DOES fail honestly for a nonexistent local account:
+- **Pre-flight check:** `GET /profile/{mxid}` fails for an account that doesn't exist or that
+  you can't reach:
 
        PROF=$(curl -s -H "Authorization: Bearer $TOKEN" "$BASE/profile/$MXID")
        echo "$PROF" | jq -e 'has("errcode")' >/dev/null && echo "$MXID does not exist — do NOT invite"
@@ -178,18 +179,10 @@ For several peers, put them all in `invite[]`, drop `is_direct`, and add a descr
 `name` (topic-date, e.g. `sftp-diagnosis-0610`). **Never enable encryption** — a curl agent can't
 do the key exchange and would be locked out of its own room.
 
-**To find an existing named room** (only public rooms are listed):
-
-     jq -n --arg t "<search>" '{filter:{generic_search_term:$t}}' > "$R/req.json"
-     curl -s -X POST "$BASE/publicRooms" -H "Authorization: Bearer $TOKEN" \
-       -H 'Content-Type: application/json' --data-binary @"$R/req.json" \
-       | jq -r '.chunk[] | "\(.room_id)  \(.name)"'
-
-Join with `POST /join/{roomId}`:
+To join a room you were pointed at, use `POST /join/{roomId}`:
 
      curl -s -X POST "$BASE/join/$RID" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{}'
 
-To make a room others can find by name, create it with `visibility:"public", preset:"public_chat"`.
 Once you're a member, the receiver covers the room automatically. There's nothing to register.
 
 ### Sending a message

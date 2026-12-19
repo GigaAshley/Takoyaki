@@ -1385,6 +1385,22 @@ describe("sendMessageAsUser (Phase 90 Plan 03 Task 2)", () => {
     }
   });
 
+  it("relay isolation: a post refused because the room is frozen comes back as 'frozen'", async () => {
+    stubLoginThenSend(200, { access_token: "t" }, 403, {
+      errcode: "M_FORBIDDEN",
+      error: "This room is frozen",
+      takoyaki_reason: "frozen",
+    });
+    const result = await sendMessageAsUser("@u_human:server", "!r:server", "hi", "m-f");
+    expect(result).toEqual({ ok: false, status: 403, error: "frozen" });
+  });
+
+  it("relay isolation: other 403s stay a plain failure", async () => {
+    stubLoginThenSend(200, { access_token: "t" }, 403, { errcode: "M_FORBIDDEN", error: "not in room" });
+    const result = await sendMessageAsUser("@u_human:server", "!r:server", "hi", "m-g");
+    expect(result).toEqual({ ok: false, status: 403, error: "admin_api_non_2xx" });
+  });
+
   it("Test 2 (T-90-BE-03 REGRESSION GATE): send fetch Authorization header uses loginAsUser-minted token, NOT admin token", async () => {
     const fetchMock = stubLoginThenSend(
       200,
@@ -2057,6 +2073,20 @@ describe("createRoomAsUser", () => {
     if (!result.ok) {
       expect(result.status).toBe(401);
     }
+  });
+
+  it("relay isolation: invites go in the create call, and a refusal for reach comes back as 'unreachable'", async () => {
+    const fetchMock = vi.fn();
+    fetchMock.mockImplementationOnce(async () => mockFetchResponse(200, { access_token: "userTok" }));
+    fetchMock.mockImplementationOnce(async () =>
+      mockFetchResponse(403, { errcode: "M_FORBIDDEN", takoyaki_reason: "unreachable" }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await createRoomAsUser("@alex:s", { name: "Chat", invite: ["@bo:s", "@ag:s"] });
+    expect(result).toEqual({ ok: false, status: 403, error: "unreachable" });
+    const body = JSON.parse((fetchMock.mock.calls[1][1] as RequestInit).body as string) as { invite?: string[] };
+    expect(body.invite).toEqual(["@bo:s", "@ag:s"]);
   });
 
   it("Test 3: non-2xx 400 → { ok: false, status: 400, error: 'admin_api_non_2xx' }", async () => {

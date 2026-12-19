@@ -1478,6 +1478,8 @@ export async function createRoomAsUser(
     preset?: string;
     visibility?: "private" | "public";
     roomAliasName?: string;
+    /** Invited at creation. The relay refuses the whole room (makes nothing) if they can't all reach each other. */
+    invite?: string[];
   },
 ): Promise<CreateRoomAsUserOk | AdminErr> {
   const creds = await getMatrixAdminCreds();
@@ -1500,6 +1502,9 @@ export async function createRoomAsUser(
   if (opts.roomAliasName !== undefined) {
     body.room_alias_name = opts.roomAliasName;
   }
+  if (opts.invite !== undefined && opts.invite.length > 0) {
+    body.invite = opts.invite;
+  }
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -1515,7 +1520,9 @@ export async function createRoomAsUser(
     });
     clearTimeout(timeoutId);
     if (!response.ok) {
-      return { ok: false, status: response.status, error: ERR_NON_2XX };
+      // Relay isolation: refused because someone invited can't reach the others.
+      const unreachable = response.status === 403 && (await refusalReason(response)) === "unreachable";
+      return { ok: false, status: response.status, error: unreachable ? "unreachable" : ERR_NON_2XX };
     }
     const parsed = (await response.json()) as {
       room_id?: unknown;
@@ -1551,6 +1558,16 @@ export async function createRoomAsUser(
  * (invalid/expired user token — evict cache + retry with a fresh mint);
  * returns `retryable: false` for every other outcome so the caller stops.
  */
+/** The relay's isolation marker on a refusal ("frozen", "unreachable"), if any. */
+export async function refusalReason(response: Response): Promise<string | null> {
+  try {
+    const body = (await response.json()) as { takoyaki_reason?: unknown };
+    return typeof body.takoyaki_reason === "string" ? body.takoyaki_reason : null;
+  } catch {
+    return null;
+  }
+}
+
 async function sendMessageOnce(
   userToken: string,
   _senderMxid: string,
@@ -1594,8 +1611,10 @@ async function sendMessageOnce(
       // non-2xx responses go straight back to the caller so a rate-
       // limit or Matrix outage isn't hidden behind a retry.
       const retryable = response.status === 401;
+      // Relay isolation: a post refused because the room is frozen says so.
+      const error = response.status === 403 && (await refusalReason(response)) === "frozen" ? "frozen" : ERR_NON_2XX;
       return {
-        result: { ok: false, status: response.status, error: ERR_NON_2XX },
+        result: { ok: false, status: response.status, error },
         retryable,
       };
     }

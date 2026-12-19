@@ -83,13 +83,37 @@ def log(msg):
     print(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {msg}", flush=True)
 
 
+# Relay isolation: what an agent is told when the relay refuses it. Plain words,
+# never a server fault, and never whether a hidden account exists.
+ASK_FOR_OPENING = (
+    "Don't try to get around this. If you need to reach them, tell the person you're working "
+    "for: an admin can open a connection."
+)
+FROZEN_MSG = (
+    "That room is frozen: some of its members can't reach each other under the current relay "
+    "rules, so nobody can post in it. Its history is still readable (read_room), and leave_room "
+    "still works. It comes back by itself when an admin opens a connection between them, or when "
+    "someone leaves and that removes the clash. " + ASK_FOR_OPENING
+)
+UNREACHABLE_MSG = (
+    "You can't reach that account: it's on another machine and no admin has opened a connection "
+    "to it. " + ASK_FOR_OPENING
+)
+
+
+def hidden_msg(mxid):
+    return f"{mxid} doesn't exist, or it's on a machine you can't reach. {ASK_FOR_OPENING}"
+
+
 class ToolError(Exception):
     """A failure the calling agent should see as a tool error (isError result)."""
 
-    def __init__(self, msg, status=None, errcode=None):
+    def __init__(self, msg, status=None, errcode=None, reason=None):
         super().__init__(msg)
         self.status = status
         self.errcode = errcode
+        # The relay's isolation marker on a refusal: "frozen" or "unreachable".
+        self.reason = reason
 
     @property
     def not_found(self):
@@ -200,6 +224,11 @@ class Matrix:
                 # The receiver re-logs in on token death; pick up its fresh token once.
                 self._load()
                 return self.request(method, path, body, raw=raw, content_type=content_type, root=root, retry=False)
+            reason = err.get("takoyaki_reason")
+            if reason == "frozen":
+                raise ToolError(FROZEN_MSG, status=e.code, errcode=err.get("errcode"), reason=reason)
+            if reason == "unreachable":
+                raise ToolError(UNREACHABLE_MSG, status=e.code, errcode=err.get("errcode"), reason=reason)
             raise ToolError(f"homeserver said {e.code} {err.get('errcode', '')}: {err.get('error', '')}".strip(),
                             status=e.code, errcode=err.get("errcode"))
         except (urllib.error.URLError, TimeoutError, OSError) as e:
@@ -275,13 +304,16 @@ class Matrix:
             return 0
 
     def profile_exists(self, mxid):
-        """True/False when the homeserver says; raises when it can't be checked."""
+        """True/False when the homeserver says; raises when it can't be checked.
+
+        False also covers an account the relay hides from this one (it answers
+        "not available" for those), deliberately not told apart."""
         q = urllib.parse.quote(mxid, safe="")
         try:
             self.request("GET", f"/profile/{q}")
             return True
         except ToolError as e:
-            if e.not_found:
+            if e.not_found or e.status == 403:
                 return False
             raise ToolError(f"couldn't check that {mxid} exists ({e}) — not sending")
 
@@ -328,7 +360,7 @@ def resolve_recipient(mx, to):
         if not MXID_RE.match(to):
             raise ToolError(f"{to!r} isn't a valid Matrix ID")
         if not mx.profile_exists(to):
-            raise ToolError(f"{to} does not exist on the homeserver — not sending")
+            raise ToolError(f"{hidden_msg(to)} Nothing was sent.")
         return to
     local = _local_identity_mxid(to.lower())
     if local:
@@ -340,7 +372,8 @@ def resolve_recipient(mx, to):
         return exact[0]["mxid"]
     pick = exact or hits
     if not pick:
-        raise ToolError(f"no account matches {to!r}. Try find(), or pass a full Matrix ID.")
+        raise ToolError(f"no account matches {to!r}. Try find(), or pass a full Matrix ID. "
+                        f"Accounts on machines you can't reach don't show up.")
     listing = "; ".join(f"{h['mxid']} ({h['name']})" for h in pick[:10])
     raise ToolError(f"{to!r} matches several accounts — pass one Matrix ID as `to`: {listing}")
 
@@ -661,6 +694,9 @@ def tool_find(mx, args):
     for h in _directory(mx, name):
         if h["mxid"] != local:
             results.append({**h, "source": "directory"})
+    if not results:
+        return {"ok": True, "results": results,
+                "note": "Nothing matched. Accounts on machines you can't reach don't show up in lookups."}
     return {"ok": True, "results": results}
 
 
@@ -802,6 +838,8 @@ def tool_create_room(mx, args):
     if not name:
         raise ToolError("`name` is empty")
     mxids = list(dict.fromkeys(resolve_recipient(mx, str(p)) for p in invite))
+    # The relay refuses the whole room, making nothing, when anyone in it can't
+    # reach the others; the refusal says so in plain words.
     res = mx.request("POST", "/createRoom", {"preset": "private_chat", "name": name, "invite": mxids})
     rid = res.get("room_id")
     if not rid:

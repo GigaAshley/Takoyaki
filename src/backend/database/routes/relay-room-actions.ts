@@ -5,6 +5,7 @@
  *   POST /relay-room/:roomId/leave              → { ok: true }
  *   POST /relay-room/:roomId/rename { name }    → { ok: true }
  *                                               | 403 { error: "not_allowed" }
+ *                                               | 409 { error: "frozen", clashes }
  *
  *   GET  /relay-room/:roomId/upload-limit       → { maxUploadBytes: number | null }
  *   POST /relay-room/:roomId/files?filename=&type=&txnId=
@@ -21,6 +22,9 @@
  * "no such room" and "not yours" (no existence oracle).
  */
 
+import { getRoomMembersInJoinOrder } from "../../relay-sessions/relay-room-faces.js";
+import { frozenRooms } from "../../relay-isolation/index.js";
+import { nameClashes } from "../../relay-isolation/frozen.js";
 import type { AuthenticatedRequest } from "../../../types/index.js";
 import express from "express";
 import type { Request, Response } from "express";
@@ -120,6 +124,12 @@ router.post("/:roomId/rename", authenticateJWT, async (req: Request, res: Respon
     }
     if (result.ok === false && result.reason === "not_allowed") {
       res.status(403).json({ error: "not_allowed" });
+      return;
+    }
+    if (result.ok === false && result.reason === "frozen") {
+      const members = await getRoomMembersInJoinOrder(caller.roomId);
+      const reach = frozenRooms.roomReach(caller.roomId, members ?? []);
+      res.status(409).json({ error: "frozen", clashes: nameClashes(reach.clashes, caller.mxid, humans) });
       return;
     }
     if (result.ok === false && result.reason === "stranded") {

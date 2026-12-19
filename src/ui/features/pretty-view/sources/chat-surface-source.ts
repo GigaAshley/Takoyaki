@@ -13,6 +13,7 @@
 // this shape. See .planning/phases/92-relay-rooms-use-the-chat-surface-one-
 // surface-two-data-source/92-CONTEXT.md D-07 for the rejected alternatives
 // (explicit `mode` prop; duck-typed inference from present optional props).
+import type { RoomReach } from "@/lib/relay-frozen";
 import type {
   MessageEvent as ChatMessageEvent,
   ImageEvent,
@@ -100,4 +101,6 @@ export interface ChatSurfaceAdapterState {
   loadOlderStatus?: "idle" | "loading" | "error";
   loadOlderError?: string | null;
   fetchOlder?: () => Promise<void>;
+  /** Relay rooms only: whether the room is frozen (relay isolation). */
+  reach?: RoomReach | null;
 }

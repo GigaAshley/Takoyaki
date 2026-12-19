@@ -612,6 +612,37 @@ describe("useRelayAdapter (Phase 93 Slice 3)", () => {
     expect(result.current.participants!.agents).toHaveLength(1);
   });
 
+  it("relay isolation: a reach frame sets the room's frozen state, and a later one clears it", () => {
+    const { result } = renderHook(() => useRelayAdapter(RELAY_SOURCE, true));
+    expect(result.current.reach ?? null).toBeNull();
+    const clashes = [
+      { a: { mxid: OTHER_MXID, name: "Tina", you: false }, b: { mxid: "@far:m", name: "far", you: false } },
+    ];
+    act(() => {
+      instances[0].simulateOpen();
+      instances[0].simulateFrame({ type: "reach", frozen: true, clashes });
+    });
+    expect(result.current.reach).toEqual({ frozen: true, clashes });
+    act(() => {
+      instances[0].simulateFrame({ type: "reach", frozen: false, clashes: [] });
+    });
+    expect(result.current.reach).toEqual({ frozen: false, clashes: [] });
+  });
+
+  it("relay isolation: a post refused as frozen marks the room frozen at once", async () => {
+    const { result } = renderHook(() => useRelayAdapter(RELAY_SOURCE, true));
+    act(() => {
+      instances[0].simulateOpen();
+    });
+    await act(async () => {
+      await result.current.sendMessage("hi", "relay-optim-frozen");
+    });
+    act(() => {
+      instances[0].simulateFrame({ type: "send_error", txnId: "relay-optim-frozen", reason: "frozen" });
+    });
+    expect(result.current.reach).toEqual({ frozen: true, clashes: [] });
+  });
+
   it("Test 15: unmount clears WS + pending timers (no orphan callbacks)", async () => {
     const { result, unmount } = renderHook(() =>
       useRelayAdapter(RELAY_SOURCE, true),

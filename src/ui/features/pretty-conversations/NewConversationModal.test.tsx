@@ -86,6 +86,7 @@ const mockCreateRelayRoom = vi.fn(async () => ({
 }));
 
 vi.mock("@/api/relay-room-create-api", () => ({
+  checkRelayRoomReach: async () => ({}),
   createRelayRoom: (...args: unknown[]) =>
     mockCreateRelayRoom(...args),
 }));

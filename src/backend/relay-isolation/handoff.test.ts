@@ -48,6 +48,16 @@ describe("reach list hand-off", () => {
     expect(h.handoff.status()).toMatchObject({ inEffect: true, lastError: null });
   });
 
+  it("keeps the latest list it worked out, even while the relay is down", async () => {
+    const h = harness();
+    expect(h.handoff.currentList()).toBeNull();
+    h.setRelayUp(false);
+    h.setInputs({ openings: [{ kind: "all" }] });
+    await h.handoff.runOnce();
+    expect(h.handoff.currentList()?.open_all).toBe(true);
+    expect(h.handoff.status().inEffect).toBe(false);
+  });
+
   it("doesn't resend an unchanged list until the full resend is due", async () => {
     const h = harness();
     await h.handoff.runOnce();

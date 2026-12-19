@@ -2,10 +2,11 @@
  * relay-room-create.ts — Phase 91 Plan 03.
  *
  * POST /relay-room/create — Express router module.
+ * POST /relay-room/reach-check — the new-room picker's greying (relay isolation).
  *
  * Orchestrates the new-conversation modal's create flow:
- *   auth → validation → Matrix room creation → invite fan-out →
- *   session materialization → response.
+ *   auth → validation → reach check → Matrix room creation with everyone
+ *   invited → session materialization → response.
  *
  * ## STRIDE mitigations implemented here
  *
@@ -38,14 +39,13 @@
  * because it attributes the room to @skynet-admin, which confuses per-user
  * notifications in Matrix clients.
  *
- * ## Invite policy (planner-locked)
+ * ## Invite policy (relay isolation)
  *
- * Best-effort per-invite. A single failed invite does NOT roll back the room
- * — per shape §Philosophy "v1 has no post-creation membership changes, so a
- * partial-invited room is the worst outcome, not an undefined one". Rolling
- * back the room would force the user to re-do the flow end-to-end (worse
- * UX). Slice B's observation loop (Phase 89-03) is the safety net that
- * catches missed invites on its next tick.
+ * Everyone is invited in the create call itself, so a room is made with all
+ * of them or not at all. Participants who can't reach each other are
+ * refused with 409 { error: "unreachable", clashes } before anything is
+ * made: by Takoyaki's own reach list, or by the relay when it disagrees
+ * (clashes then empty).
  *
  * ## forceSave note (MUST NOT add here)
  *
@@ -73,12 +73,12 @@ import { db } from "../db/index.js";
 import { users } from "../db/schema.js";
 import { AuthManager } from "../../utils/auth-manager.js";
 import { databaseLogger } from "../../utils/logger.js";
-import {
-  createRoomAsUser,
-  inviteToRoom,
-} from "../../matrix/matrix-admin-client.js";
+import { createRoomAsUser } from "../../matrix/matrix-admin-client.js";
 import { assertNotOk } from "../../matrix/matrix-admin-narrow.js";
 import { materializeRelayRoomSession } from "../../relay-sessions/relay-room-sessions-store.js";
+import { frozenRooms } from "../../relay-isolation/index.js";
+import { nameClashes } from "../../relay-isolation/frozen.js";
+import { lookupHumansFromUsersTable } from "../../relay-room-stream/participants-classifier.js";
 
 const router = express.Router();
 const authManager = AuthManager.getInstance();
@@ -221,6 +221,32 @@ async function loadFleetMxidRegistry(): Promise<{ humans: Set<string> }> {
  *       502:
  *         description: Downstream Matrix proxy failure
  */
+/**
+ * POST /relay-room/reach-check {picked, candidates} → {blockedBy}
+ *
+ * For the new-room picker: each candidate that can't reach the viewer or
+ * someone already picked, with whom. Only accounts the viewer can reach
+ * are answered (what the picker offers), so it can't be used to probe
+ * who has access to which machine beyond that.
+ */
+router.post("/reach-check", authenticateJWT, async (req: Request, res: Response) => {
+  const userId = (req as AuthenticatedRequest).userId;
+  const body = (req.body ?? {}) as { picked?: unknown; candidates?: unknown };
+  const strings = (v: unknown): string[] =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && MXID_RE.test(x)).slice(0, 500) : [];
+  const viewer = await lookupViewingUserMxid(userId);
+  if (!viewer.ok) return res.status(400).json({ ok: false, error: "viewer_no_mxid" });
+  const reachable = (m: string) => frozenRooms.canReach(viewer.mxid, m) === true;
+  const picked = [viewer.mxid, ...strings(body.picked).filter(reachable)];
+  const blockedBy: Record<string, string[]> = {};
+  for (const c of strings(body.candidates)) {
+    if (!reachable(c)) continue;
+    const blockers = picked.filter((p) => p !== c && frozenRooms.canReach(c, p) === false);
+    if (blockers.length > 0) blockedBy[c] = blockers;
+  }
+  return res.json({ ok: true, blockedBy });
+});
+
 router.post("/create", authenticateJWT, async (req: Request, res: Response) => {
   // M5: top-level try/catch so any unhandled synchronous throw (e.g. the direct
   // db.$client.prepare().get() at Step 12) returns a structured 500 rather than
@@ -348,18 +374,49 @@ router.post("/create", authenticateJWT, async (req: Request, res: Response) => {
     // PL100 room creator via createRoomAsUser — no invite needed.
     humanMxids = humanMxids.filter((m) => m !== viewerMxid);
 
-    // ─── Step 9: Create room as the viewer (planner-locked: createRoomAsUser)
+    // ─── Step 8b: Relay isolation — never create a room frozen from birth.
+    // The picker greys out anyone who can't reach someone already picked;
+    // this is the backstop.
+    const clashes = frozenRooms.clashesAmong([viewerMxid, ...humanMxids, ...agentMxids]);
+    if (clashes !== null && clashes.length > 0) {
+      databaseLogger.info("relay-room-create: refused, participants can't reach each other", {
+        operation: "relay_room_create_unreachable",
+        userId,
+        clashes: clashes.length,
+      });
+      const humans = await lookupHumansFromUsersTable();
+      return res.status(409).json({
+        ok: false,
+        error: "unreachable",
+        clashes: nameClashes(clashes, viewerMxid, humans),
+      });
+    }
+
+    // ─── Step 9: Create room as the viewer, everyone invited at creation.
     // createRoomAsUser mints a per-user token via loginAsUser(viewerMxid) so
     // the viewer is PL100 creator — matches shape §Shape "via the user's own
     // relay identity". See file docblock for path-choice rationale.
+    // Relay isolation: inviting at creation lets the relay refuse the whole
+    // room, making nothing, when someone picked can't reach the others (it
+    // may not have the latest reach list yet) — never a room with invites
+    // quietly missing.
+    const allInvitees = [...humanMxids, ...agentMxids];
     const roomResult = await createRoomAsUser(viewerMxid, {
       name: trimmed,
       preset: "private_chat",
       visibility: "private",
+      invite: allInvitees,
     });
 
     if (!roomResult.ok) {
       assertNotOk(roomResult);
+      if (roomResult.error === "unreachable") {
+        databaseLogger.info("relay-room-create: refused by the relay, participants can't reach each other", {
+          operation: "relay_room_create_unreachable_relay",
+          userId,
+        });
+        return res.status(409).json({ ok: false, error: "unreachable", clashes: [] });
+      }
       databaseLogger.warn(
         "relay-room-create: createRoomAsUser failed",
         {
@@ -373,32 +430,6 @@ router.post("/create", authenticateJWT, async (req: Request, res: Response) => {
     }
 
     const roomId = roomResult.roomId;
-
-    // ─── Step 10: Invite loop — best-effort (planner-locked policy) ──────
-    // On any per-invite failure: log relay_room_create_invite_failed and
-    // CONTINUE the loop. Do NOT roll back the room. Shape §Philosophy:
-    // "v1 has no post-creation membership changes — a rollback would force
-    // the user to redo the flow end-to-end, which is worse UX than a
-    // partial room." Slice B's observation loop (Phase 89-03) is the safety
-    // net that catches missed invites on its next ~10s tick.
-    const allInvitees = [...humanMxids, ...agentMxids];
-    for (const mxid of allInvitees) {
-      const inviteResult = await inviteToRoom(roomId, mxid, viewerMxid);
-      if (!inviteResult.ok) {
-        assertNotOk(inviteResult);
-        databaseLogger.warn(
-          "relay-room-create: invite failed (best-effort — not rolling back)",
-          {
-            operation: "relay_room_create_invite_failed",
-            userId,
-            roomId,
-            inviteeMxid: mxid,
-            downstreamStatus: inviteResult.status,
-          },
-        );
-        // Continue loop — do not roll back the room (policy locked above).
-      }
-    }
 
     // ─── Step 11: Materialize session row — D-14 schema-as-coordinator ───
     // Fast-path: inserts the relay_room_sessions row NOW so the sidebar entry

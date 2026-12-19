@@ -84,11 +84,36 @@ describe("relay-room row menu", () => {
     const { container } = renderRow(roomRow());
     const menu = await openMenu(container);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Rename…" }));
-    expect(renameMock).toHaveBeenCalledWith({ roomId: "!room:hs", currentTitle: "Launch plans" });
+    expect(renameMock).toHaveBeenCalledWith({ roomId: "!room:hs", currentTitle: "Launch plans", frozen: null });
 
     const menu2 = await openMenu(container);
     fireEvent.click(within(menu2).getByRole("menuitem", { name: "Leave" }));
     expect(leaveMock).toHaveBeenCalledWith({ roomId: "!room:hs", title: "Launch plans" });
+  });
+
+  it("relay isolation: a frozen room gets a snowflake whose label says who can't reach whom", () => {
+    const clashes = [{ a: { mxid: "@ripley:hs", name: "ripley", you: false }, b: { mxid: "@bob:hs", name: "Bob", you: false } }];
+    const { getByTestId } = renderRow(roomRow({ roomFrozen: { clashes } }));
+    const mark = getByTestId("pv-frozen-mark");
+    expect(mark.getAttribute("title")).toBe("Frozen: ripley and Bob can't reach each other.");
+    expect(mark.getAttribute("aria-label")).toBe("Frozen: ripley and Bob can't reach each other.");
+  });
+
+  it("relay isolation: no snowflake on a room that isn't frozen", () => {
+    const { queryByTestId } = renderRow(roomRow());
+    expect(queryByTestId("pv-frozen-mark")).toBeNull();
+  });
+
+  it("relay isolation: a frozen room's menu leads with the reason (a phone's press-and-hold), and Rename… knows", async () => {
+    const clashes = [{ a: { mxid: "@ripley:hs", name: "ripley", you: false }, b: { mxid: "@bob:hs", name: "Bob", you: false } }];
+    const { container } = renderRow(roomRow({ roomFrozen: { clashes } }));
+    const menu = await openMenu(container);
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items[0].textContent).toContain("Frozen");
+    expect(items[0].textContent).toContain("ripley and Bob can't reach each other.");
+    expect(items[0].getAttribute("aria-disabled") ?? items[0].getAttribute("data-disabled")).toBeTruthy();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Rename…" }));
+    expect(renameMock).toHaveBeenCalledWith({ roomId: "!room:hs", currentTitle: "Launch plans", frozen: clashes });
   });
 
   it("agent rows get no Leave", async () => {
