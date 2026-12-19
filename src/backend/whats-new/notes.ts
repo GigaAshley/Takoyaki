@@ -51,6 +51,10 @@ export const WHATS_NEW_NOTES: readonly WhatsNewNote[] = [
     id: "markdown-review",
     text: "Markdown files have a new Review view beside Formatted and Plain text: go through a file line by line to cut, reword or leave a note, typed or spoken. Save sends your changes back marked up, and Copy or Download gives you the clean text.",
   },
+  {
+    id: "long-term-agents",
+    text: "Want one go-to named agent, like a personal assistant, instead of a new conversation for each job? Turn on Long-term when starting a conversation or ask an existing agent to make themselves long-term. They will show by name in the sidebar and can't be archived by accident.",
+  },
 ];
 
 // Ids of withdrawn notes. Never reuse one: people who saw the old note would
