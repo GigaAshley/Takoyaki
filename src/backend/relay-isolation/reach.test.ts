@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { computeReachList, type ReachInputs } from "./reach.js";
+import { canReach } from "./frozen.js";
 
 // Machines: m1 (agents a1, a2), m2 (b1), m3 (c1 — the "CEO" machine).
 // People: p (access to m1), q (m2), r (m3), boss (m1 and m3), nobody (no machines).
@@ -36,8 +37,8 @@ function inputs(overrides: Partial<ReachInputs> = {}): ReachInputs {
   };
 }
 
-const reaches = (list: ReturnType<typeof computeReachList>, x: string, y: string) =>
-  (list.reach[x] ?? []).includes(y);
+// The rule the relay's add-on and frozen.ts both apply to the list.
+const reaches = (list: ReturnType<typeof computeReachList>, x: string, y: string) => canReach(list, x, y);
 
 describe("computeReachList — the default", () => {
   const list = computeReachList(inputs());
@@ -180,5 +181,19 @@ describe("computeReachList — doors", () => {
 
   it("no door key yet: none is handed over", () => {
     expect(computeReachList(inputs({ doorKeySha256: null })).door_key_sha256).toBeUndefined();
+  });
+});
+
+describe("computeReachList — size", () => {
+  it("stays small with a thousand agents on each of two opened machines", () => {
+    const many = (m: string) => Array.from({ length: 1000 }, (_, i) => ({ mxid: `@${m}-${i}:s`, machineId: m }));
+    const list = computeReachList(
+      inputs({ agents: [...many("m1"), ...many("m2")], openings: [{ kind: "machine-machine", a: "m1", b: "m2" }] }),
+    );
+    const entries = Object.values(list.reach).reduce((n, v) => n + v.length, 0);
+    expect(entries).toBeLessThan(20_000);
+    expect(list.machine_links).toEqual([["m1", "m2"]]);
+    expect(reaches(list, "@m1-0:s", "@m1-999:s")).toBe(true);
+    expect(reaches(list, "@m1-0:s", "@m2-5:s")).toBe(true);
   });
 });

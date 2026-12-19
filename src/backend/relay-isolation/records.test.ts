@@ -3,6 +3,7 @@
  * which machine, placing agents at birth and by the admin's one-time step,
  * and conflicts. The relay's own side is tested by docker/synapse/test/run.sh.
  */
+import { canReach } from "./frozen.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
@@ -144,7 +145,8 @@ describe("recording where agents live", () => {
     await recordAgentCreatedFor({ mxid: "@ceo-agent:s", hostId: 30, identityName: "ceo-agent" });
     sqlite.exec(`INSERT INTO relay_openings (kind, a, b) VALUES ('machine-machine', '10', '30')`);
     const list = computeReachList(await gatherReachInputs(async () => new Set()));
-    expect(list.reach["@ace:s"]).toContain("@ceo-agent:s");
+    expect(list.machine_links).toEqual([["10", "30"]]);
+    expect(canReach(list, "@ace:s", "@ceo-agent:s")).toBe(true);
     sqlite.exec(`DELETE FROM relay_openings; INSERT INTO relay_openings (kind) VALUES ('all')`);
     expect(computeReachList(await gatherReachInputs(async () => new Set())).open_all).toBe(true);
   });

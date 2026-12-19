@@ -10,6 +10,10 @@
  *     other person.
  *   - Openings add agent reach, always two-way: machine↔machine, agent↔agent,
  *     agent↔machine, and "all machines" (every agent reaches every agent).
+ *   - Agents on one machine, and agents on two machines with an opening
+ *     between them, aren't written out pair by pair (a machine can hold a
+ *     thousand agents): the list carries each agent's machine and the opened
+ *     machine pairs, and the add-on and frozen.ts check those.
  *     Openings never give a person reach to a machine they lack access to.
  *   - The relay admin account is exempt. Any account not listed reaches nobody.
  *   - Agents' accounts work only through their own machine's door (doors/):
@@ -46,6 +50,8 @@ export interface ReachList {
   exempt: string[];
   directory_rooms: string[];
   reach: Record<string, string[]>;
+  /** Machine pairs with an opening between them: their agents reach each other. */
+  machine_links: Array<[string, string]>;
   /** People's accounts: never tied to a machine. */
   people: string[];
   /** The machine each placed agent's requests must come through. */
@@ -80,12 +86,6 @@ export function computeReachList(inputs: ReachInputs): ReachList {
   }
   const onMachine = (machineId: string): readonly string[] => agentsByMachine.get(machineId) ?? [];
 
-  for (const agents of agentsByMachine.values()) {
-    for (let i = 0; i < agents.length; i++) {
-      for (let j = i + 1; j < agents.length; j++) link(agents[i], agents[j]);
-    }
-  }
-
   // An account placed as an agent gets agent reach only, never a person's too.
   const people = inputs.people.filter((p) => !agentMxids.has(p.mxid));
   for (const person of people) {
@@ -99,13 +99,14 @@ export function computeReachList(inputs: ReachInputs): ReachList {
   }
 
   let openAll = false;
+  const machineLinks = new Set<string>();
   for (const opening of inputs.openings) {
     switch (opening.kind) {
       case "all":
         openAll = true;
         break;
       case "machine-machine":
-        for (const x of onMachine(opening.a)) for (const y of onMachine(opening.b)) link(x, y);
+        if (opening.a !== opening.b) machineLinks.add(JSON.stringify([opening.a, opening.b].sort()));
         break;
       case "agent-agent":
         if (agentMxids.has(opening.a) && agentMxids.has(opening.b)) link(opening.a, opening.b);
@@ -130,6 +131,7 @@ export function computeReachList(inputs: ReachInputs): ReachList {
     exempt: inputs.adminMxid ? [inputs.adminMxid] : [],
     directory_rooms: [...inputs.directoryRooms].sort(),
     reach: sortedReach,
+    machine_links: [...machineLinks].sort().map((k) => JSON.parse(k) as [string, string]),
     people: people.map((p) => p.mxid).sort(),
     machines,
     ...(inputs.doorKeySha256 ? { door_key_sha256: inputs.doorKeySha256 } : {}),

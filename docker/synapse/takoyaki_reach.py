@@ -11,10 +11,14 @@ The list (POSTed by Takoyaki's relay admin account to /_synapse/client/takoyaki/
     "exempt": [mxid],            reach anyone (Takoyaki's admin account)
     "directory_rooms": [roomid], Takoyaki's internal directory rooms
     "reach": {mxid: [mxid]},     two-way by construction
+    "machine_links": [[m, m]],   opened machine pairs: their agents reach each other
     "people": [mxid],            people's accounts (not tied to any machine)
     "machines": {mxid: machine}, the machine each placed agent is on
     "door_key_sha256": hex       hash of the key only Takoyaki and the relay hold
   }
+
+Agents on one machine, or on two machines in "machine_links", reach each other without
+being listed pair by pair in "reach" (see "machines" below).
 
 A local account missing from the list reaches nobody. With no list at all, everyone is
 isolated. The last list survives relay restarts.
@@ -207,6 +211,7 @@ class TakoyakiReach:
         self.reach = {}
         self.people = frozenset()
         self.machines = {}
+        self.machine_links = set()
         self.door_key_sha256 = None
         _switch_off_side_doors()
         _guard_doors()
@@ -268,6 +273,11 @@ class TakoyakiReach:
             isinstance(k, str) and isinstance(v, str) for k, v in raw_machines.items()
         ):
             raise TypeError("machines must map accounts to machine names")
+        raw_links = record.get("machine_links", [])
+        if not isinstance(raw_links, list) or not all(
+            isinstance(p, list) and len(p) == 2 and all(isinstance(m, str) for m in p) for p in raw_links
+        ):
+            raise TypeError("machine_links must be pairs of machine names")
         door_key_sha256 = record.get("door_key_sha256")
         if door_key_sha256 is not None and (
             not isinstance(door_key_sha256, str) or len(door_key_sha256) != 64
@@ -284,6 +294,7 @@ class TakoyakiReach:
         self.reach = reach
         self.people = people
         self.machines = dict(raw_machines)
+        self.machine_links = {(a, b) for a, b in raw_links} | {(b, a) for a, b in raw_links}
         self.door_key_sha256 = door_key_sha256.lower() if door_key_sha256 else None
         logger.info(
             "takoyaki_reach: reach list v%s in effect (open_all=%s, accounts=%d, exempt=%d)",
@@ -356,6 +367,10 @@ class TakoyakiReach:
         if a in self.exempt or b in self.exempt:
             return True
         if self.open_all and a in self.agents and b in self.agents:
+            return True
+        # Agents on one machine, or on two machines with an opening between them.
+        ma, mb = self.machines.get(a), self.machines.get(b)
+        if ma is not None and mb is not None and (ma == mb or (ma, mb) in self.machine_links):
             return True
         return b in self.reach.get(a, ())
 

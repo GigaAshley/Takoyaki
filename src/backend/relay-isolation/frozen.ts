@@ -18,6 +18,7 @@ interface ListIndex {
   exempt: Set<string>;
   agents: Set<string>;
   reach: Map<string, Set<string>>;
+  machineLinks: Set<string>;
 }
 
 // One index per list, built on first use: lookups are then constant time.
@@ -30,6 +31,7 @@ function indexOf(list: ReachList): ListIndex {
       exempt: new Set(list.exempt),
       agents: new Set(list.agents),
       reach: new Map(Object.entries(list.reach).map(([k, v]) => [k, new Set(v)])),
+      machineLinks: new Set((list.machine_links ?? []).map(([x, y]) => `${x}\n${y}`)),
     };
     indexes.set(list, index);
   }
@@ -42,6 +44,12 @@ export function canReach(list: ReachList, a: string, b: string): boolean {
   const index = indexOf(list);
   if (index.exempt.has(a) || index.exempt.has(b)) return true;
   if (list.open_all && index.agents.has(a) && index.agents.has(b)) return true;
+  // Agents on one machine, or on two machines with an opening between them.
+  const ma = list.machines?.[a];
+  const mb = list.machines?.[b];
+  if (ma !== undefined && mb !== undefined) {
+    if (ma === mb || index.machineLinks.has(`${ma}\n${mb}`) || index.machineLinks.has(`${mb}\n${ma}`)) return true;
+  }
   return index.reach.get(a)?.has(b) ?? false;
 }
 

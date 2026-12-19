@@ -107,12 +107,11 @@ def reach_list(openings=(), open_all=False, directory_rooms=()):
     def link(x, y):
         reach.setdefault(mx(x), set()).add(mx(y))
         reach.setdefault(mx(y), set()).add(mx(x))
+    # Same-machine agents and opened machine pairs aren't listed pair by pair: the add-on
+    # works them out from "machines" and "machine_links".
     for agents in MACHINES.values():
         for x in agents:
             reach.setdefault(mx(x), set())
-            for y in agents:
-                if x != y:
-                    link(x, y)
     for person, ms in ACCESS.items():
         reach.setdefault(mx(person), set())
         for m in ms:
@@ -121,16 +120,13 @@ def reach_list(openings=(), open_all=False, directory_rooms=()):
         for other in ACCESS:
             if other != person:
                 link(person, other)
-    for m1, m2 in openings:
-        for x in MACHINES[m1]:
-            for y in MACHINES[m2]:
-                link(x, y)
     version[0] += 1
     agents = [mx(a) for ms in MACHINES.values() for a in ms]
     return {"version": version[0], "open_all": open_all, "agents": agents, "exempt": [mx("svc")],
             "directory_rooms": list(directory_rooms), "reach": {k: sorted(v) for k, v in reach.items()},
             "people": [mx(p) for p in ACCESS], "door_key_sha256": DOOR_KEY_SHA256,
-            "machines": {mx(a): m for m, ms in MACHINES.items() for a in ms}}
+            "machines": {mx(a): m for m, ms in MACHINES.items() for a in ms},
+            "machine_links": [list(p) for p in openings]}
 
 
 def hand_over(token, record):
