@@ -31,7 +31,9 @@ Agents can be **long-term**. A long-term agent is one named agent you keep comin
 - What's-new note: hold until the second piece makes the setting reachable in the app, then bring exact text to the user at campaign close. The user wrote the final text; committed 2026-12-19. Done.
 - Notes for the second piece (all done in it, 2026-12-19): the app reads the setting with the same rule as the load hook and the watcher; changing it goes through the machine's agent edit; the birth request carries it; the 180-day sleep sweep skips long-term agents. Done.
 - Found in the second piece's review and fixed there: a stray undecodable byte in an identity file made several of the machine's readers give up on the file (the setting, fleet-change's own reads, the sweep's whole appearance). Every reader now decodes leniently. Done.
-- Live check after the campaign's deploy: make a real agent long-term and confirm it gets the instructions at load and after a compaction, the change notice, and the leaving steps. Open.
+- Live check after the campaign's deploy: make a real agent long-term and confirm it gets the instructions at load and after a compaction, the change notice, and the leaving steps. Done 2026-12-19 on the live app with a test agent (switch, joining, ∞, tag, menus and machine refusing archive, reload after compaction, turning off from the tag, leaving, archive unlocked).
+- Found in the live check: the task-line reminder told a new long-term agent to fill in its task line. It now stays quiet for long-term agents (7490496, committed, not pushed). Done.
+- The switch's help text in New conversation says a long-term agent "builds up what it knows", which the user said isn't the use case (that's what roles are for). Rewording to match the what's-new note goes to the user. Open.
 
 ## Lingerers (explicitly approved)
 
