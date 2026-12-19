@@ -14,6 +14,12 @@
  *   and their connected account (services with account) → rate limit →
  *   handle() → write response
  *
+ * A send that would reach someone outside the organisation is held for the
+ * person's press while the instance holds them (ctx.outside, see
+ * ../outside-sends/). On Send, runHeld() runs the same request again from
+ * the start; it goes only if it still describes itself exactly as the card
+ * showed it.
+ *
  * Core handlers (identity-reactivate) ride the same requests but are the
  * app's own machinery, not services: never switched, never recorded. Every
  * service answer is recorded (agent-services/admin/usage.ts).
@@ -37,12 +43,14 @@ import type {
   ActingUser,
   ConnectedAccount,
   EngineErrorCode,
+  OutsideSendGate,
   ServiceAttachment,
   ServiceContext,
   ServiceDefinition,
   ServiceOutputFile,
   ServiceResult,
 } from "./types.js";
+import { describeError, fingerprint, reachesOutside, shownSend, type ShownSend } from "../outside-sends/describe.js";
 
 export interface RequestHost {
   id: string;
@@ -58,6 +66,38 @@ export type ActingUserResolution =
       code: "ambiguous_user" | "unknown_user" | "not_permitted";
       message: string;
     };
+
+/** Holding outside sends for the person's press (../outside-sends/). */
+export interface OutsideSendsDeps {
+  /** Whether the instance holds outside sends now. */
+  holding(): Promise<boolean>;
+  /** Keep this send for the person. The answer for the agent: held, or why it can't be. */
+  hold(h: {
+    service: string;
+    host: RequestHost;
+    conversation: string | undefined;
+    asUser: string | undefined;
+    user: ActingUser;
+    input: unknown;
+    attachments: Record<string, ServiceAttachment>;
+    shown: ShownSend;
+    fingerprint: string;
+  }): Promise<ServiceResult<never>>;
+}
+
+/** A held send the person pressed Send on, to run again. */
+export interface ApprovedRun {
+  /** The held send's id, for logs. */
+  id: string;
+  service: string;
+  /** The person it acts for, and pressed Send. */
+  userId: string;
+  asUser: string | undefined;
+  input: unknown;
+  attachments: Record<string, ServiceAttachment>;
+  /** What the card showed. */
+  fingerprint: string;
+}
 
 export interface EngineDeps {
   /** The services: switched per machine, set up in Admin → Services. */
@@ -120,6 +160,8 @@ export interface EngineDeps {
   >;
   now?: () => number;
   createTokenBucket?: (rpm: number) => TokenBucket;
+  /** Absent: outside sends are never held (tests, and engines built without them). */
+  outsideSends?: OutsideSendsDeps;
   /**
    * Most attachment bytes held by queued and running requests, across every
    * service (default MAX_HELD_ATTACHMENT_BYTES). Past it, new requests with
@@ -137,6 +179,12 @@ export interface ServiceAnswer {
 export interface AgentServiceEngine {
   /** Validate, queue and run one request. Resolves with its answer; never rejects. */
   submit(host: RequestHost, request: IncomingRequest): Promise<ServiceAnswer>;
+  /**
+   * Run a held send again after the person pressed Send. It goes only if it
+   * still describes itself as the card did; otherwise the answer is
+   * changed_since_shown. Never rejects.
+   */
+  runHeld(host: RequestHost, run: ApprovedRun): Promise<ServiceAnswer>;
   /** Stop starting new jobs. Running handlers finish. */
   stop(): void;
   queueSnapshot(): Record<string, { pending: number; running: number }>;
@@ -295,6 +343,8 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
     input: unknown,
     attachments: Record<string, ServiceAttachment>,
     asUser: string | undefined,
+    conversation: string | undefined,
+    approved: ApprovedRun | null = null,
   ): Promise<ServiceAnswer> {
     const { def } = rt;
     // The named connection the handler opened, recorded with its outcome.
@@ -398,6 +448,9 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
         return answer(engineFailure(resolution.code, resolution.message));
       }
       user = resolution.user;
+      if (approved && user.id !== approved.userId) {
+        return answer(engineFailure("not_permitted", "this send now acts for someone else than the person who approved it; nothing was sent"));
+      }
       for (const [name, spec] of userSecretSpecs) {
         let value: string | null;
         try {
@@ -499,9 +552,11 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
       fleetHostId: host.id,
       ...(user ? { actingUser: user.username } : {}),
     };
+    const outside = outsideGate(def, host, user, input, attachments, asUser, conversation, approved);
     const ctx: ServiceContext = {
       requestId: id,
       host,
+      ...(conversation !== undefined ? { conversation } : {}),
       attachments,
       secrets,
       settings,
@@ -509,6 +564,7 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
       userSecrets,
       account,
       connections,
+      outside,
       now,
       log: {
         info: (m, c) =>
@@ -531,6 +587,54 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
       result = engineFailure("internal", message);
     }
     return answer(result);
+  }
+
+  /** ctx.outside for one run: holds outside sends, or, on an approved run, lets through only what the card showed. */
+  function outsideGate(
+    def: ServiceDefinition,
+    host: RequestHost,
+    user: ActingUser | undefined,
+    input: unknown,
+    attachments: Record<string, ServiceAttachment>,
+    asUser: string | undefined,
+    conversation: string | undefined,
+    approved: ApprovedRun | null,
+  ): OutsideSendGate {
+    let checks = 0;
+    return {
+      async check(send) {
+        checks++;
+        const problem = describeError(send, attachments);
+        if (problem) {
+          systemLogger.error("agent-services: a service described a send wrongly", {
+            operation: "agent_services_outside_describe_error",
+            service: def.name,
+            problem,
+          });
+          return engineFailure("internal", `${def.name} couldn't describe this send (${problem}); nothing was sent`);
+        }
+        const shown = shownSend(send, attachments);
+        if (approved) {
+          // One send per request, and only the one the person saw.
+          if (checks > 1 || fingerprint(shown) !== approved.fingerprint) {
+            systemLogger.info("agent-services: approved send changed since it was shown", {
+              operation: "agent_services_outside_changed",
+              service: def.name,
+              heldId: approved.id,
+            });
+            return engineFailure(
+              "changed_since_shown",
+              "what this would send now isn't what the person approved (the recipients, the text or the files changed since the card was shown); nothing was sent",
+            );
+          }
+          return null;
+        }
+        if (!reachesOutside(send) || !deps.outsideSends) return null;
+        if (!(await deps.outsideSends.holding())) return null;
+        if (!user) return engineFailure("internal", `${def.name} sends outside the organisation without acting for anyone`);
+        return deps.outsideSends.hold({ service: def.name, host, conversation, asUser, user, input, attachments, shown, fingerprint: fingerprint(shown) });
+      },
+    };
   }
 
   async function submitOne(
@@ -627,6 +731,7 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
               input.data,
               attachments,
               request.asUser,
+              request.conversation,
             ).catch((err) =>
               respond(
                 host,
@@ -664,7 +769,45 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
     return done;
   }
 
+  async function runHeldOne(host: RequestHost, run: ApprovedRun): Promise<ServiceAnswer> {
+    const id = run.id;
+    const rt = runtimes.get(run.service);
+    if (!rt || rt.core) {
+      return respond(host, id, run.service, engineFailure("unknown_service", `no agent service named "${run.service}"`));
+    }
+    const input = rt.def.input.safeParse(run.input);
+    if (!input.success) {
+      return respond(host, id, run.service, engineFailure("malformed", "the held request no longer fits this service"));
+    }
+    let resolveAnswer!: (a: ServiceAnswer) => void;
+    const done = new Promise<ServiceAnswer>((r) => (resolveAnswer = r));
+    const queued = rt.queue.enqueue({
+      key: rt.def.serializeBy?.(input.data),
+      run: async () => {
+        resolveAnswer(
+          await runJob(rt, host, id, now(), input.data, run.attachments, run.asUser, undefined, run).catch((err) =>
+            respond(host, id, run.service, engineFailure("internal", err instanceof Error ? err.message : String(err))),
+          ),
+        );
+      },
+    });
+    if (!queued) return respond(host, id, run.service, engineFailure("queue_full", "queue full, try again later"));
+    return done;
+  }
+
   return {
+    async runHeld(host, run) {
+      try {
+        return await runHeldOne(host, run);
+      } catch (err) {
+        systemLogger.error("agent-services: running a held send threw", {
+          operation: "agent_services_run_held_threw",
+          heldId: run.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return { body: buildResponse(run.service, engineFailure("internal", err instanceof Error ? err.message : String(err))), files: [] };
+      }
+    },
     async submit(host, request) {
       try {
         return await submitOne(host, request);

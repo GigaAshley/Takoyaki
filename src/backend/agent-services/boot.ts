@@ -24,7 +24,17 @@ import { getHostSemaphore } from "../ssh/host-semaphore-registry.js";
 import { isLocalHostId } from "../claude-session/identity-artifact-reader.js";
 import { createAgentServiceEngine } from "./engine/engine.js";
 import { createJobStore } from "./engine/jobs.js";
-import { setServiceRuntime } from "./http/production.js";
+import { hostForMachine, setServiceRuntime } from "./http/production.js";
+import outsideSendWithdraw from "./outside-sends/withdraw.js";
+import {
+  outsideSendsDeps,
+  setHeldSendsNotifier,
+  setOutsideSendsRuntime,
+  settleInterrupted,
+  sweepUntold,
+} from "./outside-sends/held.js";
+import { getRegistry } from "../fleet-status/registry-holder.js";
+import { FRAME_SCHEMA_VERSION } from "../fleet-status/wire-protocol.js";
 import { AGENT_SERVICES } from "./registry.js";
 import { resolveActingUser } from "./user-secrets/acting-user.js";
 import { getUserSecret } from "./user-secrets/store.js";
@@ -49,6 +59,8 @@ import {
 } from "./machine-credentials/delivery.js";
 
 const JOB_SWEEP_INTERVAL_MS = 60_000;
+/** Retry telling agents the outcome of their held sends. */
+const HELD_SWEEP_INTERVAL_MS = 60_000;
 /** Retry cancellations a provider didn't answer, and cancel deleted people's connections. */
 const ACCOUNT_SWEEP_INTERVAL_MS = 10 * 60 * 1000;
 const DELIVERY_SSH_CONNECT_TIMEOUT_MS = 10_000;
@@ -121,7 +133,7 @@ export async function startAgentServices(): Promise<void> {
     },
   };
   const directBirth = createDirectBirthServices(directRouteDeps);
-  const coreHandlers = [identityReactivate, ...directBirth];
+  const coreHandlers = [identityReactivate, outsideSendWithdraw, ...directBirth];
   const engine = createAgentServiceEngine({
     services: AGENT_SERVICES,
     coreHandlers,
@@ -152,10 +164,33 @@ export async function startAgentServices(): Promise<void> {
     resolveActingUser,
     loadUserSecret: getUserSecret,
     openAccount,
+    outsideSends: outsideSendsDeps,
   });
   const jobs = createJobStore();
   const sweepTimer = setInterval(() => jobs.sweep(), JOB_SWEEP_INTERVAL_MS);
   setServiceRuntime({ engine, jobs, services: [...AGENT_SERVICES, ...coreHandlers] });
+
+  // Outside sends held for the person's press (outside-sends/).
+  setOutsideSendsRuntime({ engine, hostForMachine });
+  setHeldSendsNotifier((userId) =>
+    getRegistry()?.publishToUser(userId, { schemaVersion: FRAME_SCHEMA_VERSION, type: "held-sends-changed" }),
+  );
+  const heldSweep = () =>
+    sweepUntold().catch((err) =>
+      systemLogger.warn("outside-sends: telling agents failed", {
+        operation: "outside_sends_sweep_failed",
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
+  await settleInterrupted().catch((err) =>
+    systemLogger.warn("outside-sends: couldn't settle sends interrupted by the restart", {
+      operation: "outside_sends_settle_failed",
+      error: err instanceof Error ? err.message : String(err),
+    }),
+  );
+  void heldSweep();
+  const heldSweepTimer = setInterval(() => void heldSweep(), HELD_SWEEP_INTERVAL_MS);
+  heldSweepTimer.unref?.();
 
   delivery = createCredentialDelivery({
     listHosts: () => listSubstrateHosts({ getDb }),
@@ -193,6 +228,7 @@ export async function startAgentServices(): Promise<void> {
     setActiveDelivery(null);
     clearInterval(sweepTimer);
     clearInterval(accountSweepTimer);
+    clearInterval(heldSweepTimer);
     engine.stop();
     setServiceRuntime(null);
   });

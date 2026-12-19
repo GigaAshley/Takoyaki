@@ -151,6 +151,10 @@ import { flashScrollbars } from "@/lib/scrollbar-reveal";
 import { QuoteButton } from "./QuoteButton";
 import { COMPOSE_PRIMARY_ATTR, formatQuote } from "./quote-selection";
 import { mxidLocalpart } from "./relay-addressing";
+import { useHeldSends } from "@/state/held-sends-store";
+import type { HeldState } from "@/api/outside-sends-api";
+import { ApprovalCard } from "./outside-sends/ApprovalCard";
+import { DecidedLine } from "./outside-sends/DecidedLine";
 
 
 // Patch #148: mirror Terminal.tsx's proven WebSocket auto-reconnect pattern.
@@ -690,6 +694,22 @@ function guessMimeFromFilename(filename: string): string | null {
 // How far below its summary a condense's guidance line may sit (on disk it's
 // two lines: the local-command caveat, then the command).
 const CONDENSE_GUIDANCE_MAX_LINES = 6;
+
+/** A decided send's line, placed among the messages by when it was decided. */
+type DecidedLineItem = { id: string; state: HeldState; summary: string; ts: number };
+function withDecidedLines<T extends { ts?: number }>(
+  rows: readonly T[],
+  lines: readonly DecidedLineItem[],
+): Array<{ m: T } | { line: DecidedLineItem }> {
+  const out: Array<{ m: T } | { line: DecidedLineItem }> = [];
+  let i = 0;
+  for (const m of rows) {
+    while (i < lines.length && typeof m.ts === "number" && lines[i].ts < m.ts) out.push({ line: lines[i++] });
+    out.push({ m });
+  }
+  while (i < lines.length) out.push({ line: lines[i++] });
+  return out;
+}
 
 // The working orb's line while it shows only for a compaction.
 const COMPACTING_NARRATION = { short: "Compacting…", long: "Compacting the conversation…" };
@@ -2779,6 +2799,22 @@ export function PrettyView({
     [isWorking, messages, speakVoices],
   );
   const pvIdentityKey = sessionMatchKey(tmuxSession);
+  // Sends of this agent's waiting for the person's approval (a card above the
+  // compose box, before the agent's own question), and the lines decided ones
+  // leave among the messages. Held by the server, never read from the transcript.
+  const heldSends = useHeldSends(source.kind === "relay" ? null : hostId, source.kind === "relay" ? null : pvIdentityKey);
+  const waitingSends = useMemo(
+    () => heldSends.filter((s) => (s.state === "waiting" || s.state === "sending") && s.shown !== null),
+    [heldSends],
+  );
+  const decidedLines = useMemo(
+    () =>
+      heldSends
+        .filter((s) => s.state === "sent" || s.state === "not_sent" || s.state === "refused")
+        .map((s) => ({ id: s.id, state: s.state, summary: s.summary, ts: Date.parse(s.decidedAt ?? s.createdAt) }))
+        .sort((a, b) => a.ts - b.ts),
+    [heldSends],
+  );
   // An identity with no roles and no colorHue paints in the neutral grey.
   const pvNeutralLook = hasNeutralLook(pvIdentity);
   const pvHue = pvIdentityHue ?? (pvNeutralLook ? NEUTRAL_HUE : 35);
@@ -2800,6 +2836,16 @@ export function PrettyView({
       });
     },
     [pvIdentity?.displayName],
+  );
+
+  // A file on an approval card opens in the same file window as a chip.
+  const handleOpenHeldFile = useCallback(
+    (url: string, filename: string) => {
+      const first = waitingSends[0];
+      if (!first) return;
+      handleOpenEditor({ messageEventId: `held-send:${first.id}`, url, filename });
+    },
+    [waitingSends, handleOpenEditor],
   );
 
   // A file option in the tray opens in the same file window as a chip.
@@ -5305,7 +5351,18 @@ export function PrettyView({
               remount repainted the backdrop-blur bubble for a frame, which
               read as a blink once the spinner no longer marked the swap. */}
           {[
-            ...renderedMessages.filter((m) => !waitingBelowWork.has(m.eventId)).map(renderMessageRow),
+            ...withDecidedLines(
+              renderedMessages.filter((m) => !waitingBelowWork.has(m.eventId)),
+              decidedLines,
+            ).map((item) =>
+              "line" in item ? (
+                <div key={`decided:${item.line.id}`} data-pv-decided={item.line.id} style={{ paddingBottom: 9 }}>
+                  <DecidedLine state={item.line.state} summary={item.line.summary} ts={item.line.ts} />
+                </div>
+              ) : (
+                renderMessageRow(item.m)
+              ),
+            ),
             // Phase 50 Plan 03 Task 3b (D-04/D-19): optimistic bubbles AFTER
             // confirmed messages (chronological). 'sending' pendings render as
             // plain bubbles (the optimistic WipBubble carries in-flight
@@ -5539,7 +5596,10 @@ export function PrettyView({
             // shape-interactive-responses: the agent's open question, shown in
             // the tray above the composer; answers and typed replies both go
             // through the composer's own send path.
-            openAsk={openAsk}
+            // A send waiting for the person's approval comes first: its card
+            // takes the tray's place, and the question waits behind it.
+            openAsk={waitingSends.length > 0 ? null : openAsk}
+            approvalCard={waitingSends.length > 0 ? <ApprovalCard waiting={waitingSends} onOpenFile={handleOpenHeldFile} /> : null}
             hostName={hostName}
             onOpenAskFile={handleOpenAskFile}
             // Phase 93 D-11: pass mode based on source.kind — "relay" hides

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createLogDedup } from "@/lib/log-dedup";
 import { AudioLines, Paperclip, RefreshCw, ThumbsUp, X } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -425,6 +425,9 @@ export interface ComposeBoxProps {
   // where a secret answered in the tray is written. Null outside an agent's
   // own conversation — a secret can't be given there.
   agentKey?: string | null;
+  // A send waiting for the person's approval: shown in the tray's place, and
+  // never tied to the compose box (its own Send and Don't send).
+  approvalCard?: ReactNode;
   // Target host name — the tray resolves picture / file options given as paths.
   hostName?: string;
   onOpenAskFile?: (url: string, filename: string) => void;
@@ -680,6 +683,7 @@ export function ComposeBox({
   voiceModeFeed,
   className,
   openAsk = null,
+  approvalCard = null,
   agentKey = null,
   hostName,
   onOpenAskFile,
@@ -2256,7 +2260,8 @@ export function ComposeBox({
 
   return (
     <>
-    {openAsk && (
+    {approvalCard}
+    {!approvalCard && openAsk && (
       <AskTray
         open={openAsk}
         drafts={trayDrafts}

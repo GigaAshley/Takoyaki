@@ -12,6 +12,7 @@
  */
 
 import type { z } from "zod";
+import type { OutsideSend } from "../outside-sends/describe.js";
 
 /** A file the agent sent alongside the request (e.g. a reference image). */
 export interface ServiceAttachment {
@@ -216,6 +217,8 @@ export interface ServiceContext {
   requestId: string;
   /** The host the request came from. Use it for per-host permission checks. */
   host: { id: string; idNum: number };
+  /** The agent whose conversation sent it, as the machine says (absent: none said). */
+  conversation?: string;
   /** Attachments, keyed by the slot name declared in `attachments`. */
   attachments: Record<string, ServiceAttachment>;
   /**
@@ -236,8 +239,22 @@ export interface ServiceContext {
   account?: ConnectedAccount;
   /** For services that declare `connections`. */
   connections?: ConnectionsContext;
+  /**
+   * Sends that may reach people outside the organisation. Call it right
+   * before every send (an email, an invitation, anything put in front of
+   * people), before anything is written anywhere, with every recipient and
+   * everything the agent chose or wrote. Null: go ahead and send. Otherwise
+   * return the result as it is: the send is held for the person's press, or
+   * refused. See outside-sends/README.md.
+   */
+  outside: OutsideSendGate;
   log: ServiceLogger;
   now(): number;
+}
+
+/** See ServiceContext.outside. */
+export interface OutsideSendGate {
+  check(send: OutsideSend): Promise<ServiceResult<never> | null>;
 }
 
 export type ServiceResult<R = unknown> =
@@ -392,4 +409,9 @@ export type EngineErrorCode =
   | "not_allowed"
   | "not_connected"
   | "needs_reconnect"
-  | "account_unavailable";
+  | "account_unavailable"
+  // outside sends (outside-sends/)
+  | "awaiting_approval"
+  | "changed_since_shown"
+  | "needs_conversation"
+  | "too_many_waiting";

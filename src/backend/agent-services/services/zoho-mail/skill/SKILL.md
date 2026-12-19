@@ -102,6 +102,8 @@ The answer says what happened: `sent`, `scheduled` or `drafted`, with `from`, `t
 
 **Inside the organisation.** At Send inside, every recipient (to, cc, bcc and the reply's own recipients) must be in the organisation's domains: the person's own domain (unless anyone can sign up there, like gmail.com) and the ones an admin listed. If any isn't, nothing is sent and you get `outside_recipients` with the `outside` addresses. Leave them off, or save it as a `draft` for the person to send themselves. Don't work around it.
 
+**Approval for outside sends.** Where the instance requires it, a send, reply, forward or out-of-office reply that would reach anyone outside the organisation (blind copies included) isn't done straight away. You get `awaiting_approval` with an `approval` id: nothing has gone out yet, and the person sees exactly what would (every recipient, everything you wrote, your files) in your conversation, with Send and Don't send. Don't send it again, and don't ask them to approve it in chat: the card is the only way it goes. When they decide, a message tells you the outcome: sent (with the usual answer), not sent, or refused at the press (`changed_since_shown` when the recipients, text or files changed after they saw it; ask again if it still should go). To replace one still waiting, withdraw it first (`fleet-service call outside-send-withdraw --input '{"approval":"<id>"}'`), then send the new version.
+
 **Hourly cap.** Each person can send only so many messages an hour (`send_limit`, with `next_free`). Drafts don't count.
 
 ## Times
@@ -120,6 +122,9 @@ Failure: non-zero exit, `{reason, message?, ...}` on **stderr**.
 | not_connected | They haven't connected Zoho. Ask them to connect in Preferences → Services. |
 | needs_reconnect | Their level changed (or Zoho cancelled the connection); they reconnect in Preferences → Services. |
 | outside_recipients | See above. Nothing was sent. |
+| awaiting_approval | Held for the person's press (see "Approval for outside sends"). Nothing was sent yet; don't resend. |
+| needs_conversation | It reaches outside the organisation and can only be approved in a conversation the person can see; it can't come from an app, a sensor or a script. Nothing was sent. |
+| too_many_waiting | The person already has too many sends waiting for approval. Nothing was sent; ask again once they've decided some. |
 | choose_from_address | See above. Retry with `from`. |
 | from_not_theirs | `from` isn't one of their addresses (`your_addresses` lists them). |
 | send_limit | Wait until `next_free`, or save a draft. |

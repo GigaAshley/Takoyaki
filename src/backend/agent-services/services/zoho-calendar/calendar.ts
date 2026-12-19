@@ -12,7 +12,7 @@
  * invitees on every change, even when asked not to.
  */
 
-import { fail, type ServiceResult } from "../../engine/types.js";
+import { fail, type OutsideSendGate, type ServiceResult } from "../../engine/types.js";
 import { formatTime, parseTimeIn, wallClock, zoneOk } from "../../zoho/times.js";
 import { domainOf, plainAddress } from "../../zoho/domains.js";
 import type { In, ZohoCalendarInput } from "./input.js";
@@ -36,6 +36,8 @@ export interface CalCtx {
   deleteOn: boolean;
   sentFile: { bytes: Buffer; name: string } | null;
   now(): number;
+  /** Changes that email people outside the organisation (ServiceContext.outside); absent in some tests. */
+  outside?: OutsideSendGate;
 }
 
 export type Outcome = { ok: true; result: Record<string, unknown> } | Extract<ServiceResult<never>, { ok: false }>;
@@ -179,6 +181,58 @@ function insideOnly(m: CalCtx, addresses: Array<string | null>, why: string): Ou
 }
 
 const peopleOn = (e: Raw): Array<string | null> => [str(e.organizer), ...arr(e.attendees).map((a) => str(a.email))];
+
+/** What the agent set on an event, as the card lists it. */
+const FIELD_LABELS: Array<[string, string]> = [
+  ["title", "Title"],
+  ["start", "Starts"],
+  ["end", "Ends"],
+  ["start_date", "Starts on"],
+  ["end_date", "Ends on"],
+  ["time_zone", "Time zone"],
+  ["repeat", "Repeats"],
+  ["location", "Location"],
+  ["description", "Description"],
+  ["link", "Link"],
+  ["meeting", "Meeting link"],
+  ["private", "Private"],
+  ["free", "Shows as free"],
+];
+function setParts(input: Record<string, unknown>): Array<{ label: string; text: string }> {
+  return FIELD_LABELS.filter(([k]) => input[k] !== undefined).map(([k, label]) => ({
+    label,
+    text: typeof input[k] === "boolean" ? (input[k] ? "Yes" : "No") : String(input[k]),
+  }));
+}
+
+/**
+ * Zoho emails everyone on an event when it's created, changed, moved or
+ * deleted: the person approves it first when anyone on it is outside the
+ * organisation (or can't be vouched for). Null: go ahead.
+ */
+async function approveEventMail(
+  m: CalCtx,
+  what: string,
+  people: Array<{ kind: string; address: string | null }>,
+  parts: Array<{ label: string; text: string }>,
+  /** The name of the file the agent attaches, if it does. */
+  file: string | null = null,
+): Promise<Outcome | null> {
+  if (!m.outside) return null;
+  const me = (m.address ?? "").toLowerCase();
+  const seen = new Set<string>();
+  const recipients = [];
+  for (const p of people) {
+    const address = p.address ? p.address.toLowerCase() : null;
+    if (address && address === me) continue;
+    const key = `${p.kind}:${address ?? "?"}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    recipients.push(address ? { kind: p.kind, address, outside: !inside(m, address) } : { kind: p.kind, address: "People Zoho didn't list", outside: true });
+  }
+  if (recipients.length === 0) return null;
+  return m.outside.check({ what, recipients, parts, ...(file ? { files: [{ slot: "file", name: file }] } : {}) });
+}
 
 const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 /** Zoho's default event length codes. */
@@ -479,6 +533,14 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
       const people = (input.attendees ?? []).map((a) => plainAddress(a.address)!);
       const out = insideOnly(m, people, "an event with people outside the organisation emails them");
       if (out) return out;
+      const held = await approveEventMail(
+        m,
+        "Calendar invitation",
+        (input.attendees ?? []).map((a) => ({ kind: a.optional ? "Optional attendee" : "Attendee", address: plainAddress(a.address) })),
+        setParts(input),
+        input.file ? input.file.name : null,
+      );
+      if (held) return held;
       const calendar = input.calendar ?? (await defaultCalendar(m));
       const eventdata: Raw = {
         ...times.value,
@@ -564,6 +626,25 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
         if (r !== null && typeof r === "object") return r.error;
         rule = r as string | null;
       }
+      const staying = known === null
+        ? [{ kind: "Attendee", address: null }]
+        : known.filter((a): a is string => a !== null && !removing.has(a.toLowerCase())).map((a) => ({ kind: "Attendee", address: a }));
+      const held = await approveEventMail(
+        m,
+        "Event change",
+        [
+          ...staying,
+          ...adding.map((a) => ({ kind: "Added", address: a.address })),
+          ...[...removing].map((a) => ({ kind: "Removed", address: a })),
+        ],
+        [
+          { label: "Event", text: str(current.title) ?? input.event },
+          ...(scope !== "all" ? [{ label: "Changes", text: scope === "this" ? `this occurrence (${input.occurrence})` : `this occurrence (${input.occurrence}) and the ones after it` }] : []),
+          ...setParts(input),
+        ],
+        input.file ? input.file.name : null,
+      );
+      if (held) return held;
       let fileId: string | null = null;
       const eventdata: Raw = {
         title: str(current.title) ?? "",
@@ -623,6 +704,16 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
       if (known === null && !m.anywhere) return fail("outside_recipients", "Zoho didn't say who's on this event, so it can't be checked; that needs the Work anywhere level");
       const out = insideOnly(m, known ?? [], "this event has people outside the organisation, and Zoho emails them on every change");
       if (out) return out;
+      const held = await approveEventMail(
+        m,
+        "Event move",
+        known === null ? [{ kind: "Attendee", address: null }] : known.filter((a) => a !== null).map((a) => ({ kind: "Attendee", address: a })),
+        [
+          { label: "Event", text: str(current.title) ?? input.event },
+          { label: "To calendar", text: input.to_calendar },
+        ],
+      );
+      if (held) return held;
       await m.api.call({
         method: "POST",
         path: `/calendars/${encodeURIComponent(input.calendar)}/events/${encodeURIComponent(input.event)}`,
@@ -648,6 +739,16 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
       if (known === null && !m.anywhere) return fail("outside_recipients", "Zoho didn't say who's on this event, so it can't be checked; that needs the Work anywhere level");
       const out = insideOnly(m, known ?? [], "this event has people outside the organisation, and deleting it emails them");
       if (out) return out;
+      const held = await approveEventMail(
+        m,
+        "Event cancellation",
+        known === null ? [{ kind: "Attendee", address: null }] : known.filter((a) => a !== null).map((a) => ({ kind: "Attendee", address: a })),
+        [
+          { label: "Event", text: str(current.title) ?? input.event },
+          ...(scope !== "all" ? [{ label: "Cancels", text: scope === "this" ? `this occurrence (${input.occurrence})` : `this occurrence (${input.occurrence}) and the ones after it` }] : []),
+        ],
+      );
+      if (held) return held;
       const version = etagOf(current);
       if (!version) return fail("zoho_unavailable", "Zoho didn't give this event's version, so it can't be deleted safely");
       const eventdata: Raw = {

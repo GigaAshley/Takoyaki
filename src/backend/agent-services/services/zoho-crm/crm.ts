@@ -13,8 +13,9 @@
  *   anything goes out.
  */
 
-import { fail, type ServiceResult } from "../../engine/types.js";
-import { plainAddress } from "../../zoho/domains.js";
+import { fail, type OutsideSendGate, type ServiceResult } from "../../engine/types.js";
+import { domainOf, plainAddress } from "../../zoho/domains.js";
+import { htmlToText } from "../zoho-mail/mail-text.js";
 import type { SendLog } from "../../zoho/send-log.js";
 import { firstItem, ZohoError, type CrmApi } from "./crm-api.js";
 import type { In, ZohoCrmInput } from "./input.js";
@@ -36,7 +37,11 @@ export interface CrmCtx {
   emailCap: number;
   emails: SendLog;
   /** Files sent with the request, in the order given. */
-  sentFiles: { bytes: Buffer; name: string }[];
+  sentFiles: { bytes: Buffer; name: string; slot: string }[];
+  /** The person's own domain and the ones an admin listed: inside the organisation. */
+  insideDomains: readonly string[];
+  /** Emails that reach outside the organisation (ServiceContext.outside); absent in some tests. */
+  outside?: OutsideSendGate;
   now: () => number;
   /** Adds an output file; returns its place in the answer's files. */
   addFile: (ext: string, bytes: Buffer) => number;
@@ -533,6 +538,21 @@ async function emailTemplates(m: CrmCtx, input: In<"email_templates">): Promise<
   });
 }
 
+/**
+ * The template the agent picked, as the card shows it: its name, and its own
+ * subject and text with the blanks as written (CRM fills them in when it sends).
+ */
+async function templateParts(m: CrmCtx, id: string): Promise<Array<{ label: string; text: string }>> {
+  const r = await m.api.call({ method: "GET", path: `/settings/email_templates/${id}` });
+  const t = list(r.email_templates)[0] ?? {};
+  const content = str(t.content);
+  return [
+    { label: "Template", text: `${str(t.name) ?? "(unnamed)"} (${id})` },
+    ...(str(t.subject) ? [{ label: "Template subject", text: str(t.subject)! }] : []),
+    ...(content ? [{ label: "Template text", text: htmlToText(content) }] : []),
+  ];
+}
+
 /** The record's own address: its Email field, else its secondary one. */
 async function recordAddress(m: CrmCtx, module: string, id: string): Promise<string | null> {
   const r = await m.api.call({ method: "GET", path: `/${module}/${id}` });
@@ -548,6 +568,38 @@ async function sendEmail(m: CrmCtx, input: In<"send_email">): Promise<Outcome> {
   if (!input.template && !(input.subject && input.content)) return fail("invalid_request", "give a template, or a subject and content");
   if (m.sentFiles.reduce((n, f) => n + f.bytes.byteLength, 0) > MAX_EMAIL_BYTES) return fail("too_large", "CRM sends up to 10 MB of attachments with one email");
 
+  const froms = await fromAddressList(m);
+  const from = input.from ? froms.find((a) => a.email === plainAddress(input.from!)) : (froms.find((a) => a.type === "primary") ?? froms[0]);
+  if (!from) {
+    return input.from
+      ? fail("invalid_request", "that isn't one of this person's own CRM addresses (see from_addresses)")
+      : fail("no_address", "this person has no from-address in CRM");
+  }
+  const to = input.to ? input.to.map((a) => plainAddress(a)!) : [await recordAddress(m, input.module, input.id)].filter((a): a is string => a !== null);
+  if (to.length === 0) return fail("no_address", "the record has no email address; give one in to");
+
+  // ── outside the organisation: the person approves it first, when the instance says so ──
+  if (m.outside) {
+    const isOutside = (a: string) => !m.insideDomains.includes(domainOf(a));
+    const held = await m.outside.check({
+      what: "CRM email",
+      from: from.email,
+      recipients: [
+        ...to.map((a) => ({ kind: "To", address: a, outside: isOutside(a) })),
+        ...(input.cc ?? []).map((a) => plainAddress(a)!).map((a) => ({ kind: "Cc", address: a, outside: isOutside(a) })),
+      ],
+      parts: [
+        { label: "From the record", text: `${input.module} ${input.id}` },
+        ...(input.template ? await templateParts(m, input.template) : []),
+        ...(input.subject ? [{ label: "Subject", text: input.subject }] : []),
+        ...(input.content ? [{ label: "Text", text: input.format === "html" ? htmlToText(input.content) : input.content }] : []),
+        ...(input.content && input.format === "html" ? [{ label: "Written as HTML", text: input.content }] : []),
+      ],
+      files: m.sentFiles.map((f) => ({ slot: f.slot, name: f.name })),
+    });
+    if (held) return held;
+  }
+
   // ── the hourly cap, held before anything goes out ──
   const reservedAt = m.now();
   if (!m.emails.reserve(m.userId, m.emailCap, reservedAt)) {
@@ -559,19 +611,6 @@ async function sendEmail(m: CrmCtx, input: In<"send_email">): Promise<Outcome> {
   }
   let sent = false;
   try {
-    const froms = await fromAddressList(m);
-    const from = input.from ? froms.find((a) => a.email === plainAddress(input.from!)) : (froms.find((a) => a.type === "primary") ?? froms[0]);
-    if (!from) {
-      m.emails.release(m.userId, reservedAt);
-      return input.from
-        ? fail("invalid_request", "that isn't one of this person's own CRM addresses (see from_addresses)")
-        : fail("no_address", "this person has no from-address in CRM");
-    }
-    const to = input.to ? input.to.map((a) => plainAddress(a)!) : [await recordAddress(m, input.module, input.id)].filter((a): a is string => a !== null);
-    if (to.length === 0) {
-      m.emails.release(m.userId, reservedAt);
-      return fail("no_address", "the record has no email address; give one in to");
-    }
     const fileIds: string[] = [];
     if (m.sentFiles.length > 0) {
       // One upload for all of them: CRM keeps them and hands back an id each.

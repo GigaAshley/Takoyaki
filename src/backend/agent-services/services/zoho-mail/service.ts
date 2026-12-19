@@ -204,6 +204,7 @@ export function createZohoMailService(
               : "This person hasn't set a time zone yet, so times are in UTC. They can set one in Preferences → Account → Time zone.",
           now: () => ctx.now(),
           addFile: (ext, bytes) => files.push({ ext, bytes }) - 1,
+          outside: ctx.outside,
         };
         const outcome = await run(m, input, ctx, account.level);
         ctx.log.info(outcome.ok ? "done" : "refused", {
@@ -252,6 +253,7 @@ export function createZohoMailService(
           sends,
           attachments: ctx.attachments,
           log: ctx.log,
+          outside: ctx.outside,
         }, ctx.user!.id);
       default:
         return organizeAction(m, input);

@@ -257,6 +257,7 @@ export function createAgentServicesRouter(deps: AgentServicesRouterDeps): Router
         service: parsed.envelope.service,
         input: parsed.envelope.input,
         ...(parsed.envelope.as_user !== undefined ? { asUser: parsed.envelope.as_user } : {}),
+        ...(parsed.envelope.conversation !== undefined ? { conversation: parsed.envelope.conversation } : {}),
         attachments,
       };
       const { joined } = rt.jobs.start(host.machineId, id, () => rt.engine.submit(host, request));

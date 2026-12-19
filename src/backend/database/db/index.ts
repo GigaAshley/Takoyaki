@@ -750,6 +750,36 @@ async function initializeCompleteDatabase(): Promise<void> {
     CREATE UNIQUE INDEX IF NOT EXISTS agent_service_named_connections_name
         ON agent_service_named_connections (service, lower(name));
 
+    -- Outside sends held for the person's press (agent-services/outside-sends/).
+    -- While the instance holds them, a service request that would reach
+    -- someone outside the organisation waits here until the person it acts
+    -- for presses Send or Don't send in the conversation that asked. input
+    -- and shown are the request and what the card shows; its files are on
+    -- disk, encrypted (outside-sends/store.ts). Once decided, only the line
+    -- the conversation keeps (summary) and the outcome are kept. Drizzle
+    -- mirror agentServiceHeldSends.
+    CREATE TABLE IF NOT EXISTS agent_service_held_sends (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        service TEXT NOT NULL,
+        machine_id TEXT NOT NULL,
+        conversation TEXT NOT NULL,
+        as_user TEXT,
+        input TEXT,
+        shown TEXT,
+        fingerprint TEXT,
+        bytes INTEGER NOT NULL DEFAULT 0,
+        state TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        outcome TEXT,
+        agent_told INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        decided_at TEXT,
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS agent_service_held_sends_user
+        ON agent_service_held_sends (user_id, state);
+
     -- Which machines may use which named connection. A missing row is off.
     CREATE TABLE IF NOT EXISTS agent_service_named_connection_grants (
         connection_id INTEGER NOT NULL,

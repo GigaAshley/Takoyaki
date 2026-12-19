@@ -11,7 +11,8 @@
  * - Each person has an hourly cap on sends. Drafts don't count.
  */
 
-import { fail, type ServiceAttachment, type ServiceLogger } from "../../engine/types.js";
+import { fail, type OutsideSendGate, type ServiceAttachment, type ServiceLogger } from "../../engine/types.js";
+import type { OutsideSend } from "../../outside-sends/describe.js";
 import type { ComposeInput } from "./input.js";
 import {
   domainOf,
@@ -50,7 +51,11 @@ export interface ComposeEnv {
   sends: SendLog;
   attachments: Record<string, ServiceAttachment>;
   log?: ServiceLogger;
+  /** Sends that may reach outside the organisation (ServiceContext.outside); absent in some tests. */
+  outside?: OutsideSendGate;
 }
+
+const WHAT: Record<ComposeInput["kind"], string> = { new: "Email", reply: "Reply", reply_all: "Reply to all", forward: "Forward" };
 
 /** Zoho's answer when it has stopped the account sending ("550 5.4.6 Unusual sending activity detected"). */
 const SENDING_BLOCKED = /5\.4\.6|unusual sending activity|sending (has been |is )?(blocked|restricted|suspended)/i;
@@ -257,6 +262,34 @@ export async function compose(m: MailCtx, input: ComposeInput, env: ComposeEnv, 
     return fail("too_large", "attachments together are over Zoho's 40 MB limit for one message");
   }
 
+  // ── outside the organisation: the person approves it first, when the instance says so ──
+  if (sending && env.outside) {
+    const inside = new Set(insideDomains(m.acct.main, env.insideDomains));
+    const send: OutsideSend = {
+      what: WHAT[input.kind],
+      from,
+      recipients: [
+        ...toList.map((r) => ({ kind: "To", address: r.address, outside: !inside.has(domainOf(r.address)) })),
+        ...ccList.map((r) => ({ kind: "Cc", address: r.address, outside: !inside.has(domainOf(r.address)) })),
+        ...bccList.map((r) => ({ kind: "Bcc", address: r.address, outside: !inside.has(domainOf(r.address)) })),
+      ],
+      parts: [
+        { label: "Subject", text: subject ?? "" },
+        ...(orig ? [{ label: input.kind === "forward" ? "Forwarding" : "Replying to", text: earlierMessageLine(orig, m.zone) }] : []),
+        ...(sendAt !== null ? [{ label: "Goes out at", text: formatTime(sendAt, m.zone) }] : []),
+        // What the agent wrote; a reply's quote and a forward's original are the provider's.
+        { label: "Text", text: input.html !== undefined ? htmlToText(input.html) : (input.text ?? "") },
+        ...(input.html !== undefined ? [{ label: "Written as HTML", text: input.html }] : []),
+      ],
+      files: (input.attachments ?? []).map((a) => ({ slot: a.slot, name: a.name })),
+      ...(orig && input.kind === "forward" && input.include_attachments !== false && orig.attachments.length
+        ? { otherFiles: orig.attachments.map((a) => ({ name: a.name })) }
+        : {}),
+    };
+    const held = await env.outside.check(send);
+    if (held) return held;
+  }
+
   // ── the hourly cap (sends only), held before anything goes out ──
   const reservedAt = m.now();
   if (sending && !env.sends.reserve(userId, env.sendCap, reservedAt)) {
@@ -366,6 +399,14 @@ export async function compose(m: MailCtx, input: ComposeInput, env: ComposeEnv, 
     if (sending) env.sends.release(userId, reservedAt);
     throw err;
   }
+}
+
+/** The earlier message, as the card names it: who sent it, its subject, when. */
+function earlierMessageLine(orig: MessageFacts, zone: string): string {
+  const sender = addressesOf(orig, "from")[0];
+  const subject = typeof orig.details.subject === "string" ? htmlToText(orig.details.subject) : "";
+  const when = zohoTime(orig.details.receivedTime ?? orig.details.sentDateInGMT);
+  return [sender ? formatMailbox(sender) : "someone", subject || "(no subject)", when ? humanTime(when, zone) : null].filter(Boolean).join(" · ");
 }
 
 /** A name Zoho takes for an upload: no path, no control characters. */

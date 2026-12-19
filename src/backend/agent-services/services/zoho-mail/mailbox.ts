@@ -3,7 +3,7 @@
  * their own addresses, folders and labels, and the look / tidy actions.
  */
 
-import { fail, type ServiceResult } from "../../engine/types.js";
+import { fail, type OutsideSendGate, type ServiceResult } from "../../engine/types.js";
 import type { ZohoMailInput } from "./input.js";
 import { decodeEntities, htmlToText, looksLikeHtml, lower, parseAddressList, textToHtml, type Mailbox } from "./mail-text.js";
 import { formatTime, fromZohoClock, parseTimeIn, zohoClock, zohoTime, zoneOk } from "../../zoho/times.js";
@@ -32,6 +32,8 @@ export interface MailCtx {
   now(): number;
   /** Add an output file; its index in the answer's files. */
   addFile(ext: string, bytes: Buffer): number;
+  /** Sends that may reach outside the organisation (ServiceContext.outside); absent in some tests. */
+  outside?: OutsideSendGate;
 }
 
 export type Outcome = { ok: true; result: Record<string, unknown> } | Extract<ServiceResult<never>, { ok: false }>;
@@ -543,6 +545,13 @@ export async function organizeAction(m: MailCtx, input: ZohoMailInput): Promise<
 }
 
 const AUDIENCE: Record<string, number> = { everyone: 0, inside: 1, outside: 2, outside_contacts: 3, outside_non_contacts: 4 };
+const AUDIENCE_LABEL: Record<string, string> = {
+  everyone: "Everyone who writes in",
+  inside: "Senders inside the organisation",
+  outside: "Senders outside the organisation",
+  outside_contacts: "Senders outside the organisation who are in the contacts",
+  outside_non_contacts: "Senders outside the organisation who aren't in the contacts",
+};
 
 async function outOfOffice(m: MailCtx, input: In<"out_of_office">): Promise<Outcome> {
   const from = parseTimeIn(input.from, input.time_zone, "from");
@@ -554,6 +563,19 @@ async function outOfOffice(m: MailCtx, input: In<"out_of_office">): Promise<Outc
   // Zoho reads these on the account's own clock.
   const zz = m.acct.zohoTimeZone && zoneOk(m.acct.zohoTimeZone) ? m.acct.zohoTimeZone : "UTC";
   const existing = m.acct.vacation[0];
+  // The reply goes to whoever writes in: held for the person when it answers senders outside.
+  const audience = input.audience ?? "everyone";
+  const held = await m.outside?.check({
+    what: "Out-of-office reply",
+    recipients: [{ kind: "Answers", address: AUDIENCE_LABEL[audience] ?? audience, outside: audience !== "inside" }],
+    parts: [
+      { label: "From", text: formatTime(from.ms, m.zone) },
+      { label: "Until", text: formatTime(to.ms, m.zone) },
+      { label: "Subject", text: input.subject },
+      { label: "Text", text: input.text },
+    ],
+  });
+  if (held) return held;
   const vacationResponse: Record<string, unknown> = {
     subject: input.subject,
     content: textToHtml(input.text),

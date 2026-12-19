@@ -1048,6 +1048,34 @@ export const agentServiceNamedConnections = sqliteTable("agent_service_named_con
   updatedBy: text("updated_by"),
 });
 
+/**
+ * Outside sends held for the person's press (agent-services/outside-sends/).
+ * state: waiting | sending | sent | not_sent | refused | withdrawn. input,
+ * shown and fingerprint are cleared once decided; summary is the line the
+ * conversation keeps.
+ */
+export const agentServiceHeldSends = sqliteTable("agent_service_held_sends", {
+  id: text("id").primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  service: text("service").notNull(),
+  machineId: text("machine_id").notNull(),
+  /** The agent (identity name) whose conversation shows it. */
+  conversation: text("conversation").notNull(),
+  asUser: text("as_user"),
+  input: text("input"),
+  shown: text("shown"),
+  fingerprint: text("fingerprint"),
+  bytes: integer("bytes").notNull().default(0),
+  state: text("state").notNull(),
+  summary: text("summary").notNull(),
+  outcome: text("outcome"),
+  agentTold: integer("agent_told", { mode: "boolean" }).notNull().default(false),
+  createdAt: text("created_at").notNull(),
+  decidedAt: text("decided_at"),
+});
+
 /** Which machines may use which named connection; no row = not ticked. */
 export const agentServiceNamedConnectionGrants = sqliteTable(
   "agent_service_named_connection_grants",

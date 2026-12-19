@@ -17,7 +17,8 @@ vi.mock("../../../utils/person-time-zone.js", () => ({ getPersonTimeZone: vi.fn(
 import { createZohoCalendarService } from "./service.js";
 import { zohoCalendarInput, actionLevel } from "./input.js";
 import { readZohoTime, zohoUtc } from "./calendar.js";
-import { fail, type ServiceContext, type ServiceResult } from "../../engine/types.js";
+import { fail, type OutsideSendGate, type ServiceContext, type ServiceResult } from "../../engine/types.js";
+import type { OutsideSend } from "../../outside-sends/describe.js";
 import type { RequestInitLike, ResponseLike } from "./calendar-api.js";
 
 const CAL = "1683be4ab6c74d2ab02e6450a0b34d4a";
@@ -92,7 +93,7 @@ function standIn(overrides: Record<string, (c: Call) => Answer> = {}) {
   return { fetch, calls };
 }
 
-function setup(opts: { level?: string; zone?: string | null; region?: string; settings?: Record<string, string>; routes?: Parameters<typeof standIn>[0] } = {}) {
+function setup(opts: { level?: string; zone?: string | null; region?: string; settings?: Record<string, string>; outside?: OutsideSendGate; routes?: Parameters<typeof standIn>[0] } = {}) {
   const z = standIn(opts.routes);
   const svc = createZohoCalendarService({ fetch: z.fetch, personTimeZone: async () => (opts.zone === undefined ? "America/New_York" : opts.zone) });
   const rejected = vi.fn();
@@ -121,7 +122,8 @@ function setup(opts: { level?: string; zone?: string | null; region?: string; se
     },
     log,
     now: () => now,
-  });
+    ...(opts.outside ? { outside: opts.outside } : {}),
+  }) as ServiceContext;
   const call = async (input: unknown, attachments: ServiceContext["attachments"] = {}) => svc.handle(zohoCalendarInput.parse(input), ctx(attachments));
   return { z, svc, call, log, rejected };
 }
@@ -480,3 +482,62 @@ describe("zoho-calendar: splitting a counted series", () => {
   });
 });
 
+
+/** A stand-in for the approval gate: records each send, holds any that reaches outside. */
+function holdingGate() {
+  const seen: OutsideSend[] = [];
+  const gate: OutsideSendGate = {
+    async check(s) {
+      seen.push(s);
+      return s.recipients.some((r) => r.outside) ? (fail("awaiting_approval", "held") as ServiceResult<never>) : null;
+    },
+  };
+  return { seen, gate };
+}
+
+describe("zoho-calendar: changes that email outsiders wait for approval", () => {
+  it("an invitation names its attendees and what the agent set, and uploads nothing first", async () => {
+    const g = holdingGate();
+    const t = setup({ level: "work_anywhere", outside: g.gate });
+    const r = await t.call(
+      {
+        action: "create_event",
+        title: "Client call",
+        start: "2026-12-18T15:00:00Z",
+        end: "2026-12-18T15:30:00Z",
+        description: "Pricing",
+        attendees: [{ address: "sam@client.example" }, { address: "ann@org.example", optional: true }],
+        file: { slot: "file", name: "deck.pdf" },
+      },
+      { file: { filename: "file.pdf", ext: "pdf", bytes: Buffer.from("PDF") } },
+    );
+    expect(failed(r).code).toBe("awaiting_approval");
+    expect(writes(t.z.calls)).toEqual([]);
+    expect(g.seen[0]).toMatchObject({
+      what: "Calendar invitation",
+      recipients: [
+        { kind: "Attendee", address: "sam@client.example", outside: true },
+        { kind: "Optional attendee", address: "ann@org.example", outside: false },
+      ],
+      files: [{ slot: "file", name: "deck.pdf" }],
+    });
+    expect(g.seen[0]!.parts).toEqual(expect.arrayContaining([{ label: "Title", text: "Client call" }, { label: "Description", text: "Pricing" }]));
+  });
+
+  it("changing, moving or deleting an event with an outsider on it waits too", async () => {
+    const g = holdingGate();
+    const t = setup({ level: "work_anywhere", outside: g.gate, settings: { allow_delete: "on" } });
+    expect(failed(await t.call({ action: "update_event", calendar: CAL, event: OUTEV, title: "Moved" })).code).toBe("awaiting_approval");
+    expect(failed(await t.call({ action: "move_event", calendar: CAL, event: OUTEV, to_calendar: CAL })).code).toBe("awaiting_approval");
+    expect(failed(await t.call({ action: "delete_event", calendar: CAL, event: OUTEV })).code).toBe("awaiting_approval");
+    expect(writes(t.z.calls)).toEqual([]);
+    expect(g.seen.map((s) => s.what)).toEqual(["Event change", "Event move", "Event cancellation"]);
+    expect(g.seen[0]!.recipients).toContainEqual({ kind: "Attendee", address: "sam@client.example", outside: true });
+  });
+
+  it("an event with only people inside goes straight through", async () => {
+    const g = holdingGate();
+    const t = setup({ level: "work_anywhere", outside: g.gate });
+    okResult(await t.call({ action: "update_event", calendar: CAL, event: EV, title: "x", add_attendees: [{ address: "kim@org.example" }] }));
+  });
+});

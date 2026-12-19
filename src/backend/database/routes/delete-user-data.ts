@@ -6,6 +6,7 @@ import { deactivateUser } from "../../matrix/matrix-admin-client.js";
 import { assertAdminErr } from "../../matrix/matrix-admin-narrow.js";
 import { cancelForUser as cancelConnectedAccounts } from "../../agent-services/accounts/connections.js";
 import {
+  agentServiceHeldSends,
   agentServiceUserSecrets,
   auditLogs,
   commandHistory,
@@ -91,6 +92,8 @@ export async function deleteUserAndRelatedData(userId: string): Promise<void> {
     await db
       .delete(agentServiceUserSecrets)
       .where(eq(agentServiceUserSecrets.userId, userId));
+    // Their held sends' files go with the next sweep of files with no send.
+    await db.delete(agentServiceHeldSends).where(eq(agentServiceHeldSends.userId, userId));
 
     db.$client
       .prepare("DELETE FROM settings WHERE key LIKE ?")

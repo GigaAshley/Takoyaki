@@ -90,6 +90,7 @@ import type { Client as SSHClientType } from "ssh2";
 import { RELAY_ROOM_FILE_HOST } from "../../relay-sessions/relay-room-files.js";
 import { serveRoomFileGet, serveRoomFilePost } from "./relay-room-file-serve.js";
 import { WORKSPACE_FILE_HOST, readWorkspaceFileAt, streamWorkspaceFileAt } from "./workspace-routes.js";
+import { HELD_SEND_FILE_HOST, readHeldFileAt, serveHeldFileGet } from "../../agent-services/outside-sends/files.js";
 
 /* ------------------------------------------------------------------------ */
 /*  Constants                                                               */
@@ -427,6 +428,31 @@ async function postHandler(req: Request, res: Response): Promise<void> {
     return;
   }
 
+  // A file on a send waiting for the caller's approval.
+  if (hostname === HELD_SEND_FILE_HOST) {
+    const read = await readHeldFileAt(userId, absolutePath);
+    if (read.ok === false) {
+      res.status(read.status).json({ error: read.error });
+      return;
+    }
+    if (read.bytes.byteLength > MAX_BYTES_POST) {
+      res.status(413).json({ error: "too_large" });
+      return;
+    }
+    const extension = extractExtension(read.filename);
+    const isTextByExt = classifyByExtension(extension, read.filename);
+    res.status(200).json({
+      contentBase64: read.bytes.toString("base64"),
+      sizeBytes: read.bytes.byteLength,
+      contentType: null,
+      extension,
+      filename: read.filename,
+      isTextByExt,
+      isTextByBytes: isTextByExt ? undefined : sniffTextBytes(new Uint8Array(read.bytes)),
+    });
+    return;
+  }
+
   // A file from a Files tab — read from its agent's, role's or project's
   // folder, through the Files tab's own checks.
   if (hostname === WORKSPACE_FILE_HOST) {
@@ -552,6 +578,12 @@ async function getHandler(req: Request, res: Response): Promise<void> {
       });
       if (!res.headersSent) sendErrorText(res, 502, "host_unreachable");
     }
+    return;
+  }
+
+  // A file on a send waiting for the caller's approval.
+  if (hostname === HELD_SEND_FILE_HOST) {
+    await serveHeldFileGet(req, res, userId, absolutePath);
     return;
   }
 

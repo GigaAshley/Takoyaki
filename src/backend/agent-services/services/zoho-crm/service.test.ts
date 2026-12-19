@@ -14,7 +14,8 @@ vi.mock("../../../utils/logger.js", () => {
 
 import { createZohoCrmService } from "./service.js";
 import { zohoCrmInput, actionLevel } from "./input.js";
-import { fail, type ServiceContext, type ServiceResult } from "../../engine/types.js";
+import { fail, type OutsideSendGate, type ServiceContext, type ServiceResult } from "../../engine/types.js";
+import type { OutsideSend } from "../../outside-sends/describe.js";
 import type { RequestInitLike, ResponseLike } from "./crm-api.js";
 
 const LEVEL_ORDER = ["read", "work", "work_email"];
@@ -124,7 +125,7 @@ function standIn(overrides: Record<string, (c: Call) => Answer> = {}) {
 }
 
 function setup(
-  opts: { level?: string; region?: string; apiDomain?: string | null; settings?: Record<string, string>; routes?: Parameters<typeof standIn>[0] } = {},
+  opts: { level?: string; region?: string; apiDomain?: string | null; settings?: Record<string, string>; outside?: OutsideSendGate; routes?: Parameters<typeof standIn>[0] } = {},
 ) {
   const z = standIn(opts.routes);
   const svc = createZohoCrmService({ fetch: z.fetch });
@@ -154,7 +155,8 @@ function setup(
     },
     log,
     now: () => now,
-  });
+    ...(opts.outside ? { outside: opts.outside } : {}),
+  }) as ServiceContext;
   const call = async (input: unknown, attachments: ServiceContext["attachments"] = {}) => svc.handle(zohoCrmInput.parse(input), ctx(attachments));
   return { z, svc, call, log, rejected, advance: (ms: number) => (now += ms) };
 }
@@ -586,5 +588,60 @@ describe("zoho-crm: regions, refusals, and the log", () => {
     const logged = JSON.stringify([...t.log.info.mock.calls, ...t.log.warn.mock.calls]);
     expect(logged).not.toContain(SECRET);
     expect(logged).not.toContain("lee@client.example");
+  });
+});
+
+/** A stand-in for the approval gate: records each send, holds any that reaches outside. */
+function holdingGate() {
+  const seen: OutsideSend[] = [];
+  const gate: OutsideSendGate = {
+    async check(s) {
+      seen.push(s);
+      return s.recipients.some((r) => r.outside) ? (fail("awaiting_approval", "held") as ServiceResult<never>) : null;
+    },
+  };
+  return { seen, gate };
+}
+
+describe("zoho-crm: emails to outsiders wait for approval", () => {
+  it("names the recipients, the template as written and the files; uploads and spends nothing first", async () => {
+    const g = holdingGate();
+    const t = setup({
+      outside: g.gate,
+      routes: {
+        "GET /crm/v8/settings/email_templates/5001": () => ({
+          json: { email_templates: [{ id: "5001", name: "Welcome", subject: "Hi ${Leads.First Name}", content: "<p>Dear ${Leads.First Name},</p>" }] },
+        }),
+      },
+    });
+    const r = await t.call(
+      { action: "send_email", module: "Leads", id: "1001", template: "5001", to: ["ann@client.example"], cc: ["sam@org.example"], files: slots("a.pdf") },
+      sent(1),
+    );
+    expect(failed(r).code).toBe("awaiting_approval");
+    expect(writes(t.z.calls)).toEqual([]);
+    expect(g.seen[0]).toMatchObject({
+      what: "CRM email",
+      recipients: [
+        { kind: "To", address: "ann@client.example", outside: true },
+        { kind: "Cc", address: "sam@org.example", outside: false },
+      ],
+      files: [{ slot: "file1", name: "a.pdf" }],
+    });
+    expect(g.seen[0]!.parts).toEqual(
+      expect.arrayContaining([
+        { label: "Template", text: "Welcome (5001)" },
+        { label: "Template subject", text: "Hi ${Leads.First Name}" },
+      ]),
+    );
+    // Held sends don't count against the hourly cap.
+    for (let i = 0; i < 25; i++) await t.call({ action: "send_email", module: "Leads", id: "1001", subject: "x", content: "y", to: ["ann@client.example"] });
+    expect(failed(await t.call({ action: "send_email", module: "Leads", id: "1001", subject: "x", content: "y", to: ["ann@client.example"] })).code).toBe("awaiting_approval");
+  });
+
+  it("an email inside the organisation goes straight out", async () => {
+    const g = holdingGate();
+    const t = setup({ outside: g.gate });
+    okResult(await t.call({ action: "send_email", module: "Leads", id: "1001", subject: "Hi", content: "x", to: ["sam@org.example"] }));
   });
 });

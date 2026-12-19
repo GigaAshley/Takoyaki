@@ -31,6 +31,7 @@
 
 import { defineService, fail, ok, type ConnectedAccount, type ServiceContext, type ServiceOutputFile } from "../../engine/types.js";
 import { DAY_MS, SendLog } from "../../zoho/send-log.js";
+import { checkInsideDomains, insideDomains, parseDomains } from "../../zoho/domains.js";
 import { runAction, MAX_FILE_BYTES, type CrmCtx } from "./crm.js";
 import { actionLevel, LEVELS, zohoCrmInput } from "./input.js";
 import { CRM_HOSTS, CrmApi, ZohoError, type CrmFetch } from "./crm-api.js";
@@ -124,6 +125,13 @@ export function createZohoCrmService(deps: ZohoCrmDeps = { fetch: (url, init) =>
         ],
         default: "500",
       },
+      inside_domains: {
+        label: "Also inside the organisation",
+        description:
+          "Emails from CRM to anyone else count as outside the organisation, and wait for the person's approval while the instance requires it. The person's own domain is always inside. Separate domains with commas.",
+        options: [],
+        text: { placeholder: "example.org, partner.com", check: checkInsideDomains },
+      },
       email_cap: {
         label: "Emails per person per hour",
         description: "For people at Work and email: an agent can't send more than this from CRM for one person in an hour.",
@@ -164,7 +172,9 @@ export function createZohoCrmService(deps: ZohoCrmDeps = { fetch: (url, init) =>
         requestsUsed: () => requests.used(userId, ctx.now()),
         emailCap: Number(ctx.settings.email_cap) || 20,
         emails,
-        sentFiles: named.flatMap((f) => (ctx.attachments[f.slot] ? [{ bytes: ctx.attachments[f.slot].bytes, name: f.name }] : [])),
+        sentFiles: named.flatMap((f) => (ctx.attachments[f.slot] ? [{ bytes: ctx.attachments[f.slot].bytes, name: f.name, slot: f.slot }] : [])),
+        insideDomains: insideDomains(account.address, parseDomains(ctx.settings.inside_domains ?? "")),
+        outside: ctx.outside,
         now: () => ctx.now(),
         addFile: (ext, bytes) => files.push({ ext, bytes }) - 1,
       };

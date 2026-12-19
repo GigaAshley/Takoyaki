@@ -51,6 +51,7 @@ still have their own scanner.
 | `distribution.ts`             | Turns each service's `skill/` and `bin/` into distributor rows               |
 | `services/<name>/`            | One service each: everything about it lives in its folder                    |
 | `zoho/`                       | Shared by the Zoho services: times, inside-the-organisation domains, send caps |
+| `outside-sends/`              | Sends to people outside the organisation held for the person's press (its README) |
 | `user-secrets/`               | Per-person keys: encrypted store, acting-user resolution                     |
 | `accounts/`                   | Connected accounts: providers, people's levels, connect/return, tokens       |
 | `admin/key-store.ts`          | The key store contract, and the encrypted database store                     |

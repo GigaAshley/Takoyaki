@@ -148,6 +148,7 @@ export function createZohoCalendarService(
         insideDomains: insideDomains(account.address, parseDomains(ctx.settings.inside_domains ?? "")),
         anywhere: account.require("work_anywhere") === null,
         deleteOn: ctx.settings.allow_delete === "on",
+        outside: ctx.outside,
         sentFile: sent ? { bytes: sent.bytes, name: "file" in input && input.file ? input.file.name : sent.filename } : null,
         now: () => ctx.now(),
       };

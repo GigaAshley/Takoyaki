@@ -51,6 +51,7 @@ import { ServiceKeyRow } from "./ServiceKeyRow";
 import { CurrentModels } from "./AdminModelsPane";
 import { ServiceAccountSections } from "./ServiceAccountSections";
 import { ServiceConnectionsSection } from "./ServiceConnectionsSection";
+import { getHoldingOutsideSends, setHoldingOutsideSends } from "@/api/outside-sends-api";
 
 const STATE_CHIP: Record<ServiceState, { text: string; tone: "warn" | "ok" | "danger" }> = {
   not_set_up: { text: "Not set up", tone: "warn" },
@@ -117,6 +118,52 @@ export function AdminServicesPane({
   );
 }
 
+/**
+ * The instance's one switch: while it's on, anything a service would send to
+ * people outside the organisation waits until the person presses Send on it
+ * in their conversation.
+ */
+function OutsideSendsSwitch() {
+  const [holding, setHolding] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    getHoldingOutsideSends()
+      .then(setHolding)
+      .catch((err) => setError(adminErrorMessage(err, "Couldn't read this setting.")));
+  }, []);
+  async function change(on: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      setHolding(await setHoldingOutsideSends(on));
+    } catch (err) {
+      setError(adminErrorMessage(err, "Couldn't change this setting."));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <KitSettingsGroup
+      footer={error ?? "Levels still decide what each person's agents may do at all. Sends inside the organisation aren't affected."}
+    >
+      <KitSettingsRow
+        label="Ask before sending outside the organisation"
+        description="Emails, invitations and anything else a service would send to someone outside the organisation wait until the person presses Send on them in the agent's conversation."
+        control={
+          <KitSwitch
+            checked={holding === true}
+            disabled={holding === null || busy}
+            aria-label="Ask before sending outside the organisation"
+            onCheckedChange={(on) => void change(on)}
+            data-testid="admin-outside-sends-switch"
+          />
+        }
+      />
+    </KitSettingsGroup>
+  );
+}
+
 /** Where keys live, and whether that store can be used right now. */
 function KeyStoreLine({ store }: { store: KeyStoreInfo }) {
   if (store.problem) {
@@ -170,6 +217,7 @@ function AdminServicesList({ onOpen }: { onOpen: (name: string) => void }) {
   return (
     <div className="flex flex-col gap-5" data-testid="admin-services-list">
       <KeyStoreLine store={data.keyStore} />
+      <OutsideSendsSwitch />
       <KitSettingsGroup
         footer="A service is off on every host until you switch it on. Keys are kept encrypted and can never be read back."
       >

@@ -58,6 +58,7 @@ import { applyRemoteDm, applyRemoteRoom, applyRemoteSeen, loadReadState, publish
 import { handleAgentNotified, handleRoomNotified } from "@/features/notifications/browser-notifications";
 import { applyRoomPlacement } from "@/state/conversation-store";
 import { setMachineChanges } from "@/state/machine-changes-store";
+import { refreshHeldSends } from "@/state/held-sends-store";
 
 // ---------------------------------------------------------------------------
 // Constants — mirror patch #148 backoff schedule verbatim
@@ -273,8 +274,9 @@ export function createFleetStatusClient(
             publishLastFinishAt(s.hostId, s.tmuxSession, s.lastFinishAt);
           }
           // Every (re)connect: catch up on read marks cleared elsewhere
-          // while this tab was offline.
+          // while this tab was offline, and on sends waiting for approval.
           void loadReadState();
+          refreshHeldSends();
           // A snapshot is the full fleet: rebuild the desktop flags from it so
           // a session missing from it can't keep a stale "running".
           replaceSessionDesktopRunning(parsed.states);
@@ -344,6 +346,10 @@ export function createFleetStatusClient(
             break;
           }
           applyRemoteSeen(parsed.hostId, parsed.identityName, parsed.seenFinishAt);
+          break;
+        case "held-sends-changed":
+          // This person's sends waiting for approval changed: read them again.
+          refreshHeldSends();
           break;
         case "dm-state-changed":
           // An agent DM'd this user, or they saw a DM on another tab or

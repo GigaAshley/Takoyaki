@@ -99,6 +99,7 @@ import {
   type RawCosmetics,
 } from "./identity-appearance.js";
 import type { IdentityAppearance } from "./wire-protocol.js";
+import { conversationGone } from "../agent-services/outside-sends/held.js";
 
 // ---------------------------------------------------------------------------
 /** A sweep `changes` entry as the registry holds it (camelCase; gate-only fields kept for the filter). */
@@ -2314,6 +2315,18 @@ export function createSshPollOrchestrator(
       if (!thisTickLiveTreeIdentities.has(previousName)) {
         departedThisTick.add(previousName);
         deps.registry.publishIdentityGoneByName(host.id, previousName);
+        // An archived conversation's sends waiting for approval go with it.
+        const hostIdNum = Number(host.id);
+        if (Number.isInteger(hostIdNum)) {
+          void conversationGone(hostIdNum, previousName).catch((err) =>
+            systemLogger.warn("outside-sends: couldn't discard an archived conversation's sends", {
+              operation: "outside_sends_conversation_gone_failed",
+              hostId: hostIdNum,
+              identity: previousName,
+              error: err instanceof Error ? err.message : String(err),
+            }),
+          );
+        }
       }
     }
     hostState.lastTickLiveTreeIdentities = thisTickLiveTreeIdentities;

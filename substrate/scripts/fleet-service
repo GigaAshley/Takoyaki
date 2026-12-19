@@ -163,8 +163,12 @@ if [ "$mode" = call ]; then
   fi
   jq -e . "$input_tmp" >/dev/null 2>&1 || die "input is not valid JSON"
 
-  jq -cn --arg service "$service" --slurpfile input "$input_tmp" --arg as_user "$as_user" \
-    '{service: $service, input: $input[0]} + (if $as_user != "" then {as_user: $as_user} else {} end)' \
+  # The conversation it comes from (the agent's own name, set when the agent
+  # starts): a send that needs the person's approval shows in it.
+  conversation="${FLEET_IDENTITY:-}"
+  [[ "$conversation" =~ ^[a-z0-9_-]{1,64}$ ]] || conversation=""
+  jq -cn --arg service "$service" --slurpfile input "$input_tmp" --arg as_user "$as_user" --arg conversation "$conversation" \
+    '{service: $service, input: $input[0]} + (if $as_user != "" then {as_user: $as_user} else {} end) + (if $conversation != "" then {conversation: $conversation} else {} end)' \
     > "$work/request.json" || die "cannot write request"
 
   form=(-F "request=<$work/request.json;type=application/json")

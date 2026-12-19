@@ -464,6 +464,13 @@ export interface FrontendReadStateChangedFrame {
   seenFinishAt: number;
 }
 
+// held-sends-changed — this user's outside sends waiting for approval changed;
+// read them again. Mirrors wire-protocol.ts FrontendHeldSendsChangedFrameSchema.
+export interface FrontendHeldSendsChangedFrame {
+  schemaVersion: typeof FRAME_SCHEMA_VERSION;
+  type: "held-sends-changed";
+}
+
 // dm-state-changed — an agent DM'd this user, or they saw the DM (on this or
 // another tab/device). DM'd while lastDmAt > seenDmAt. Mirrors wire-protocol.ts
 // FrontendDmStateChangedFrameSchema.
@@ -554,6 +561,7 @@ export type FrontendOutboundFrame =
   | FrontendProjectListChangedFrame
   | FrontendSessionProjectChangedFrame
   | FrontendReadStateChangedFrame
+  | FrontendHeldSendsChangedFrame
   | FrontendDmStateChangedFrame
   | FrontendAgentNotifiedFrame
   | FrontendRelayRoomsChangedFrame

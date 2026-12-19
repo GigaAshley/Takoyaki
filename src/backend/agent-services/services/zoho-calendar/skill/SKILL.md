@@ -66,6 +66,9 @@ An event: `id, calendar, title, start, end, all_day, repeat, occurrence, locatio
 
 **Inside the organisation.** At Work inside, every attendee must be at the person's own domain or a domain an admin listed, and an event that already has anyone else on it can't be changed, moved or deleted (Zoho emails outside invitees on every change). You get `outside_recipients` with `outside`; nothing changes. Don't work around it.
 
+**Approval for outside sends.** Where the instance requires it, creating, changing, moving or deleting an event with anyone outside the organisation on it (Zoho emails them each time) isn't done straight away. You get `awaiting_approval` with an `approval` id: nothing has gone out yet, and the person sees exactly what would (every recipient, everything you wrote, your files) in your conversation, with Send and Don't send. Don't send it again, and don't ask them to approve it in chat: the card is the only way it goes. When they decide, a message tells you the outcome: sent (with the usual answer), not sent, or refused at the press (`changed_since_shown` when the recipients, text or files changed after they saw it; ask again if it still should go). To replace one still waiting, withdraw it first (`fleet-service call outside-send-withdraw --input '{"approval":"<id>"}'`), then send the new version.
+
+
 ## Times
 
 Times you get back are in the person's own time zone with the offset. If they haven't set one yet, times are UTC and the answer says so in `time_zone_note`; tell them they can set it in Preferences → Account → Time zone. All-day dates come back as `2026-12-18`; an all-day `end` is its last day.
@@ -81,6 +84,9 @@ Failure: non-zero exit, `{reason, message?, ...}` on **stderr**.
 | not_allowed | Above the person's level, deleting is off, or the event isn't theirs to delete. Say so. |
 | not_connected / needs_reconnect | They connect (or reconnect) in Preferences → Services. |
 | outside_recipients | See above. Nothing changed. |
+| awaiting_approval | Held for the person's press (see "Approval for outside sends"). Nothing was sent yet; don't resend. |
+| needs_conversation | It reaches outside the organisation and can only be approved in a conversation the person can see; it can't come from an app, a sensor or a script. Nothing was sent. |
+| too_many_waiting | The person already has too many sends waiting for approval. Nothing was sent; ask again once they've decided some. |
 | changed_meanwhile | Read the event again and redo the change. |
 | bad_time | Fix the time as described under Times. |
 | not_found / no_access | Wrong id, or they can't reach it. |

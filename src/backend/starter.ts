@@ -890,6 +890,9 @@ if (process.env.VITEST !== "true") {
       // convo-scoped apps: the HTTP routes that serve a conversation app
       // (pane proxy, icon, Move-to-sidebar) ask the same question.
       setIdentityGate(resolveIdentityGate);
+      // A held outside send shows only in a conversation its person can see.
+      const { setConversationGate } = await import("./agent-services/outside-sends/held.js");
+      setConversationGate((identity, hostId, userId) => resolveIdentityGate(identity, String(hostId), userId));
 
       const fleetStatusServer = startFleetStatusServer({
         port: 30012,

@@ -44,6 +44,7 @@ import { normalizePersonName } from "../../utils/person-name.js";
 import { getSessionTimeoutHours } from "../../utils/session-timeout.js";
 import { signInLifetimeMs } from "../../utils/session-end.js";
 import { registerServicesAdminRoutes } from "../../agent-services/admin/routes.js";
+import { registerOutsideSendsAdminRoutes } from "../../agent-services/outside-sends/routes.js";
 import { registerModelsAdminRoutes } from "../../models/routes.js";
 import { registerAccountRoutes } from "../../agent-services/accounts/routes.js";
 import { cancelForUser as cancelConnectedAccounts } from "../../agent-services/accounts/connections.js";
@@ -2691,6 +2692,7 @@ router.post("/change-username", authenticateJWT, async (req, res) => {
 registerUserAdminRoutes(router, authenticateJWT);
 registerAdminHostsRoutes(router, requireAdmin);
 registerServicesAdminRoutes(router, requireAdmin);
+registerOutsideSendsAdminRoutes(router, requireAdmin);
 registerModelsAdminRoutes(router, requireAdmin);
 registerAccountRoutes(router, authenticateJWT, requireAdmin);
 

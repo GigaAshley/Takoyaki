@@ -813,6 +813,15 @@ export const FrontendReadStateChangedFrameSchema = z.object({
 // of lastDmAt, 0 when never seen). Additive — FRAME_SCHEMA_VERSION stays at 1.
 // ---------------------------------------------------------------------------
 
+// held-sends-changed — this user's outside sends waiting for approval (or
+// their decided lines) changed. Sent ONLY to that user's own subscribers; it
+// carries nothing, and the tab reads them again. Additive —
+// FRAME_SCHEMA_VERSION stays at 1.
+export const FrontendHeldSendsChangedFrameSchema = z.object({
+  schemaVersion: z.literal(FRAME_SCHEMA_VERSION),
+  type: z.literal("held-sends-changed"),
+});
+
 export const FrontendDmStateChangedFrameSchema = z.object({
   schemaVersion: z.literal(FRAME_SCHEMA_VERSION),
   type: z.literal("dm-state-changed"),
@@ -966,6 +975,7 @@ export const FrontendOutboundFrame = z.discriminatedUnion("type", [
   FrontendSessionProjectChangedFrameSchema,
   FrontendReadStateChangedFrameSchema,
   FrontendDmStateChangedFrameSchema,
+  FrontendHeldSendsChangedFrameSchema,
   FrontendAgentNotifiedFrameSchema,
   FrontendRelayRoomsChangedFrameSchema,
   FrontendRelayRoomAttentionChangedFrameSchema,

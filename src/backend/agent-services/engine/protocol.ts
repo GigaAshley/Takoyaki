@@ -5,7 +5,7 @@
  * A request is `POST /agent-services/v1/jobs/<id>` from the machine, with its
  * credential, as multipart form data:
  *
- *   request              JSON: {service, input, as_user?}
+ *   request              JSON: {service, input, as_user?, conversation?}
  *   attachment.<slot>    one file per attachment slot; its filename's
  *                        extension is the attachment's type
  *
@@ -44,6 +44,11 @@ export interface IncomingRequest {
   input: unknown;
   /** App username the request acts for (services with userSecrets). */
   asUser?: string;
+  /**
+   * The agent (identity name) whose conversation sent it, as the machine
+   * says. Only decides where a held outside send's card shows.
+   */
+  conversation?: string;
   /** slot → the file sent in it. */
   attachments: Record<string, { ext: string; bytes: Buffer }>;
 }
@@ -56,9 +61,12 @@ interface RequestEnvelope {
   service: string;
   input: unknown;
   as_user?: string;
+  conversation?: string;
 }
 
-const ENVELOPE_KEYS = new Set(["service", "input", "as_user"]);
+const ENVELOPE_KEYS = new Set(["service", "input", "as_user", "conversation"]);
+/** An agent's name, as identity folders are named. */
+export const CONVERSATION_RE = /^[a-z0-9_-]{1,64}$/;
 
 export type EnvelopeParse =
   | { ok: true; envelope: RequestEnvelope }
@@ -101,6 +109,9 @@ export function parseEnvelope(body: string): EnvelopeParse {
   ) {
     return fail("as_user must be a username");
   }
+  if (obj.conversation !== undefined && (typeof obj.conversation !== "string" || !CONVERSATION_RE.test(obj.conversation))) {
+    return fail("conversation must be an agent's name");
+  }
 
   return {
     ok: true,
@@ -108,6 +119,7 @@ export function parseEnvelope(body: string): EnvelopeParse {
       service,
       input: obj.input,
       ...(obj.as_user !== undefined ? { as_user: obj.as_user as string } : {}),
+      ...(obj.conversation !== undefined ? { conversation: obj.conversation as string } : {}),
     },
   };
 }

@@ -86,6 +86,8 @@ Lists cut long text fields short; `record` gives them whole.
 
 The email is logged on the record, as CRM does. It goes to whoever `to` names, usually a customer outside the organisation. **It's the person speaking.** Send only what they asked for or clearly agreed to; when unsure, draft it in your answer and ask. Each person's agents can send only so many an hour (`send_limit`, with `next_free`).
 
+**Approval for outside sends.** Where the instance requires it, an email to anyone outside the organisation (the person's own domain and the ones an admin listed count as inside) isn't done straight away. You get `awaiting_approval` with an `approval` id: nothing has gone out yet, and the person sees exactly what would (every recipient, everything you wrote, your files) in your conversation, with Send and Don't send. Don't send it again, and don't ask them to approve it in chat: the card is the only way it goes. When they decide, a message tells you the outcome: sent (with the usual answer), not sent, or refused at the press (`changed_since_shown` when the recipients, text or files changed after they saw it; ask again if it still should go). To replace one still waiting, withdraw it first (`fleet-service call outside-send-withdraw --input '{"approval":"<id>"}'`), then send the new version.
+
 ## The daily cap
 
 The organisation's daily CRM allowance is shared by everything connected to it, so each person's agents may make only so many CRM requests a day (most actions are one request; listing records without `fields`, deleting and emailing take a few). At the cap you get `daily_limit` with `next_free`: stop and tell the user. Ask for only what the task needs: name `fields`, page only as far as needed.
@@ -101,6 +103,9 @@ Failure: non-zero exit, `{reason, message?, ...}` on **stderr**.
 | needs_reconnect | Their level changed (or Zoho cancelled the connection); they reconnect in Preferences → Services. |
 | daily_limit | Stop until `next_free`; tell the user. |
 | send_limit | Wait until `next_free`, or ask the user. Nothing was sent. |
+| awaiting_approval | Held for the person's press (see "Approval for outside sends"). Nothing was sent yet; don't resend. |
+| needs_conversation | It reaches outside the organisation and can only be approved in a conversation the person can see; it can't come from an app, a sensor or a script. Nothing was sent. |
+| too_many_waiting | The person already has too many sends waiting for approval. Nothing was sent; ask again once they've decided some. |
 | no_address | The record has no email address (give `to`), or the person has no from-address in CRM. |
 | no_access | Their role or profile doesn't allow it, or the record is locked (e.g. waiting for approval). |
 | not_found | Wrong module, record, list or id. Check `modules`, `related_lists`. |
