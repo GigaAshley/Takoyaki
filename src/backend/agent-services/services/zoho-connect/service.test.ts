@@ -482,6 +482,30 @@ describe("zoho-connect: posting, files and downloads", () => {
     expect(JSON.stringify(f)).toContain("File type not allowed");
   });
 
+  it("finds a private post among the person's private posts, for editing and comments", async () => {
+    const t = setup({
+      clients: true,
+      routes: {
+        "GET /pulse/api/v1/singleStream": () => ({ json: {} }),
+        "GET /pulse/api/privateStreams": (c) =>
+          c.params.get("modifiedTime")
+            ? { json: { modifiedTime: "2", streams: [{ id: "5009", type: "STATUS", author: { zuid: ME } }] } }
+            : { json: { modifiedTime: "1", streams: [{ id: "5008", type: "STATUS", author: { zuid: ME } }] } },
+      },
+    });
+    okResult(await t.call({ action: "edit_post", post: "5009", content: "new words" }));
+    expect(to(t.z.calls, "/updateStream")[0].params.get("streamId")).toBe("5009");
+    okResult(await t.call({ action: "write_comment", post: "5009", content: "hi" }));
+    expect(to(t.z.calls, "/privateStreams")[0].params.get("commentLimit")).toBe("1");
+    expect(failed(await t.call({ action: "edit_post", post: "5010", content: "x" })).code).toBe("not_found");
+  });
+
+  it("reads uploaded files given as plain ids", async () => {
+    const t = setup({ routes: { "POST /pulse/api/uploadFiles": () => ({ json: { uploadFiles: { uploadedFiles: ["950"] } } }) } });
+    okResult(await t.call({ action: "private_post", content: "x", people: [COLLEAGUE], files: slots("cx.txt") }, sent(1)));
+    expect(to(t.z.calls, "/addPrivatePost")[0].params.get("fileIds")).toBe("950");
+  });
+
   it("gives back the ids of what it makes", async () => {
     const t = setup({ routes: { "POST /pulse/api/addBoard": () => ({ json: { addBoard: { board: { id: "77", name: "B", sections: [{ id: "78", name: "To do" }] } } } }) } });
     const b = okResult(await t.call({ action: "create_board", name: "B" }));

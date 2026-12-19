@@ -185,11 +185,29 @@ async function groupCheck(m: ConnectCtx, net: string, group: string, outsiders: 
   return no("outside", "that group is too big to check for people from outside the organisation, so agents don't act there");
 }
 
+/** How many pages of the person's private posts are looked through for one. */
+const PRIVATE_PAGES = 5;
+
 async function postOf(m: ConnectCtx, net: string, post: string): Promise<Json> {
-  const r = await m.api.call({ method: "GET", path: "/v1/singleStream", params: { scopeID: net, streamId: post, commentLimit: 1 } });
-  const s = (r.stream ?? {}) as Json;
-  if (!str(s.id) && !str(s.type)) throw new ZohoError("not_found", "Connect has no such post", null);
-  return s;
+  try {
+    const r = await m.api.call({ method: "GET", path: "/v1/singleStream", params: { scopeID: net, streamId: post, commentLimit: 1 } });
+    const s = (r.stream ?? {}) as Json;
+    if (str(s.id) || str(s.type)) return s;
+  } catch (err) {
+    if (!(err instanceof ZohoError && err.kind === "not_found")) throw err;
+  }
+  // A private post isn't shown singly; it's found among the person's private posts.
+  let cursor: string | undefined;
+  for (let page = 0; page < PRIVATE_PAGES; page++) {
+    const r = await m.api.call({ method: "GET", path: "/privateStreams", params: { scopeID: net, streamLimit: 200, commentLimit: 1, modifiedTime: cursor } });
+    const streams = list(r.streams ?? ((r.privateStreams ?? {}) as Json).streams);
+    const found = streams.find((x) => str(x.id) === post);
+    if (found) return found;
+    const next = str(r.modifiedTime);
+    if (streams.length === 0 || !next || next === cursor) break;
+    cursor = next;
+  }
+  throw new ZohoError("not_found", "Connect has no such post", null);
 }
 
 /** Connect wraps most answers in one object named after the call (`{"addTask": {…}}`). */
@@ -277,8 +295,9 @@ async function uploaded(m: ConnectCtx, net: string): Promise<string | Failure | 
   });
   // The lists come on the answer itself or inside its one wrapper.
   const body = (Array.isArray(r.uploadedFiles) ? r : (Object.values(r).find((v) => isObj(v) && Array.isArray(v.uploadedFiles)) ?? r)) as Json;
-  const ids = list(body.uploadedFiles)
-    .map((f) => str(f.attachmentId) ?? str(f.fileId) ?? str(f.id))
+  // Each file is its id, or an object holding it.
+  const ids = (Array.isArray(body.uploadedFiles) ? (body.uploadedFiles as unknown[]) : [])
+    .map((f) => (isObj(f) ? (str(f.attachmentId) ?? str(f.fileId) ?? str(f.id)) : str(f)))
     .filter((x): x is string => !!x);
   if (ids.length !== m.sentFiles.length) {
     const why = list(body.notUploadedFiles)
