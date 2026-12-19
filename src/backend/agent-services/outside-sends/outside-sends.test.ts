@@ -126,7 +126,7 @@ const DDL = `
   CREATE TABLE ssh_data (
     id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, name TEXT,
     ip TEXT NOT NULL DEFAULT '', port INTEGER NOT NULL DEFAULT 22, username TEXT NOT NULL DEFAULT '',
-    runs_fleet_substrate INTEGER NOT NULL DEFAULT 0, machine_id INTEGER
+    runs_fleet_substrate INTEGER NOT NULL DEFAULT 0, machine_id INTEGER, key_machine_id INTEGER
   );
   CREATE TABLE agent_service_settings (
     service TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL,
@@ -278,7 +278,7 @@ beforeEach(async () => {
   // Alice and Bob each added the same machine (machine 100): host rows 1 and 2.
   sqlite
     .prepare(
-      "INSERT INTO ssh_data (id, user_id, ip, username, runs_fleet_substrate, machine_id) VALUES (1, ?, '10.0.0.1', 'ubuntu', 1, 100), (2, ?, '10.0.0.1', 'ubuntu', 1, 100)",
+      "INSERT INTO ssh_data (id, user_id, ip, username, runs_fleet_substrate, machine_id, key_machine_id) VALUES (1, ?, '10.0.0.1', 'ubuntu', 1, 100, 100), (2, ?, '10.0.0.1', 'ubuntu', 1, 100, 100)",
     )
     .run(ALICE, BOB);
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "held-sends-"));

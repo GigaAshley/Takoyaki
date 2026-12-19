@@ -17,6 +17,7 @@ import { getDb } from "../../database/db/index.js";
 import { hosts, users } from "../../database/db/schema.js";
 import { systemLogger } from "../../utils/logger.js";
 import { sameMachineAs } from "../user-secrets/acting-user.js";
+import { loadClaimedMachineIds, recordsMachineId } from "../../host-trust/ids.js";
 import { storedSettings, setSetting } from "../admin/settings-store.js";
 import { recordUsage } from "../admin/usage.js";
 import { fail, type ServiceResult } from "../engine/types.js";
@@ -95,12 +96,7 @@ export async function personsHostRow(
   const db = getDb();
   const origin = (
     await db
-      .select({
-        ip: hosts.ip,
-        port: hosts.port,
-        username: hosts.username,
-        machineId: hosts.machineId,
-      })
+      .select({ id: hosts.id, keyMachineId: hosts.keyMachineId })
       .from(hosts)
       .where(eq(hosts.id, hostIdNum))
       .limit(1)
@@ -122,28 +118,13 @@ export async function machineOfHostRow(
   const db = getDb();
   const origin = (
     await db
-      .select({
-        id: hosts.id,
-        ip: hosts.ip,
-        port: hosts.port,
-        username: hosts.username,
-        machineId: hosts.machineId,
-      })
+      .select({ id: hosts.id, machineId: hosts.machineId, keyMachineId: hosts.keyMachineId })
       .from(hosts)
       .where(eq(hosts.id, hostIdNum))
       .limit(1)
   )[0];
   if (!origin) return null;
-  if (origin.machineId !== null) return String(origin.machineId);
-  const first = (
-    await db
-      .select({ id: hosts.id, machineId: hosts.machineId })
-      .from(hosts)
-      .where(and(eq(hosts.runsFleetSubstrate, true), sameMachineAs(origin)))
-      .orderBy(asc(hosts.id))
-      .limit(1)
-  )[0];
-  return first ? String(first.machineId ?? first.id) : String(origin.id);
+  return recordsMachineId(origin, await loadClaimedMachineIds(db as never));
 }
 
 // ── holding ──────────────────────────────────────────────────────────────
