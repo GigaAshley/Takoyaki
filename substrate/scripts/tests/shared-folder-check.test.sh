@@ -114,6 +114,15 @@ t_overlapping_action_is_worded_as_such() {
   teardown
 }
 
+t_left_behind_snapshot_is_not_an_overlap() {
+  setup; write_list true
+  printf '{"hook_event_name":"PreToolUse","tool_use_id":"interrupted"}' | python3 "$SCRIPT"
+  touch -d '20 minutes ago' "$T/fleet/identities/agent1/shared-folder-check/pre/interrupted.json"
+  local out; out=$(step "big \$HOME/fleet/roles/helper/x 5000")
+  [[ "$out" == *"Your last step pushed"* ]] && ok "${FUNCNAME[0]}" || bad "${FUNCNAME[0]}" "$out"
+  teardown
+}
+
 t_odd_names_dont_count() {
   setup; write_list true
   export ODD1="$T/fleet/roles/helper/back\\slash" ODD2="$T/fleet/roles/helper/new

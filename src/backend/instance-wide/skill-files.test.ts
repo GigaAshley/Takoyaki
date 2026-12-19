@@ -108,6 +108,16 @@ describe("editing a shared skill's master copy stays within the limits", () => {
     expect(engine.editMaster).not.toHaveBeenCalled();
   });
 
+  it("handles a binary body too big to treat as fields (over ~16 MB)", async () => {
+    const r = res();
+    await writeInstanceSkillBinary(
+      { query: { hostId: "0", skill: "demo", path: "more.bin" }, body: Buffer.alloc(20 * MB), userId: "u1" } as unknown as Request,
+      r as unknown as Response,
+    );
+    expect(r.statusCode).toBe(413);
+    expect(r.body).toMatchObject({ code: "shared_limit" });
+  });
+
   it("lets a smaller replacement through even when the skill is already over", async () => {
     engine.masterStore.statFile.mockImplementation(async (_k?: string, _n?: string, rel?: string) =>
       rel === "data.bin" ? { mtime: 5, size: 30 * MB } : rel === "SKILL.md" ? { mtime: 5, size: 100 } : null,

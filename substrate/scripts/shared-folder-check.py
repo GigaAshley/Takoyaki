@@ -439,12 +439,16 @@ def post(lst, state_dir, tool_use_id, roles):
 
 
 PRE_STALE_SEC = 6 * 3600
+# A before-snapshot this old is taken as left behind (an action that was
+# interrupted or refused never runs its after-check), not one still running.
+# A helper's own actions are short and leave fresh ones while it works.
+IN_FLIGHT_SEC = 15 * 60
 
 
 def others_in_flight(state_dir):
     """Another of this agent's actions (a parallel call, a helper) is still running."""
     d = os.path.join(state_dir, "pre")
-    cutoff = time.time() - PRE_STALE_SEC
+    cutoff = time.time() - IN_FLIGHT_SEC
     try:
         for n in os.listdir(d):
             try:

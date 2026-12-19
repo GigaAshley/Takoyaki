@@ -58,7 +58,10 @@ function isTextBuf(buf: Buffer): boolean {
 }
 
 function args(req: Request): Record<string, unknown> {
-  return { ...(req.query as Record<string, unknown>), ...((req.body ?? {}) as Record<string, unknown>) };
+  // A binary save's body is the file's raw bytes, not fields — spreading a
+  // Buffer would copy every byte as a property (and fails outright past ~16 MB).
+  const body = Buffer.isBuffer(req.body) ? {} : ((req.body ?? {}) as Record<string, unknown>);
+  return { ...(req.query as Record<string, unknown>), ...body };
 }
 
 async function skillOr404(req: Request, res: Response, skill: unknown): Promise<string | null> {
