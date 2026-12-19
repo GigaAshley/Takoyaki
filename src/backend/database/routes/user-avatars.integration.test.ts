@@ -339,13 +339,6 @@ vi.mock("./user-admin-password-routes.js", () => ({ registerUserAdminPasswordRou
 vi.mock("./user-admin-routes.js", () => ({ registerUserAdminRoutes: vi.fn() }));
 vi.mock("./user-admin-host-routes.js", () => ({ registerUserAdminHostRoutes: vi.fn() }));
 vi.mock("./user-data-access-routes.js", () => ({ registerUserDataAccessRoutes: vi.fn() }));
-vi.mock("../../utils/shared-credential-manager.js", () => ({
-  SharedCredentialManager: {
-    getInstance: () => ({
-      reEncryptPendingCredentialsForUser: vi.fn().mockResolvedValue(undefined),
-    }),
-  },
-}));
 
 // ---------------------------------------------------------------------------
 // Phase 88 Plan 03: mocks for matrix-admin-client, username-to-mxid,

@@ -8,8 +8,8 @@
  * `.limit(...)` returns the next queued result-set (a plain array). Tests
  * enqueue result-sets in the order isHostMultiUser issues its queries:
  *   1. hosts (owner lookup)
- *   2. hostAccess (direct-user + role-scoped shares)
- *   3. userRoles (RBAC-role expansion — only issued if any role-scoped shares)
+ *   2. hosts (SSH-connection collision)
+ * Host sharing (host_access) is switched off and never queried.
  * getUsernameForUserId issues a single query.
  *
  * Structured-log assertions (Test 10) verify the debug entries at gate seam
@@ -66,15 +66,6 @@ vi.mock("../database/db/schema.js", () => ({
     port: { _col: "hosts.port" },
     username: { _col: "hosts.username" },
   },
-  hostAccess: {
-    hostId: { _col: "hostAccess.hostId" },
-    userId: { _col: "hostAccess.userId" },
-    roleId: { _col: "hostAccess.roleId" },
-  },
-  userRoles: {
-    roleId: { _col: "userRoles.roleId" },
-    userId: { _col: "userRoles.userId" },
-  },
   users: {
     id: { _col: "users.id" },
     username: { _col: "users.username" },
@@ -85,12 +76,6 @@ vi.mock("drizzle-orm", () => ({
   eq: vi.fn((col: unknown, val: unknown) => ({ __op: "eq", col, val })),
   and: vi.fn((...clauses: unknown[]) => ({ __op: "and", clauses })),
   ne: vi.fn((col: unknown, val: unknown) => ({ __op: "ne", col, val })),
-  inArray: vi.fn((col: unknown, vals: unknown[]) => ({
-    __op: "inArray",
-    col,
-    vals,
-  })),
-  isNotNull: vi.fn((col: unknown) => ({ __op: "isNotNull", col })),
 }));
 
 const debugLog = vi.fn();
@@ -131,17 +116,11 @@ const {
 // Test helpers — enqueue mock query result-sets in the order the module
 // issues them for isHostMultiUser:
 //   1. owner (hosts): [{userId, ip, port, username}] or []
-//   2. direct-user shares (hostAccess where userId not null): [{userId: "..."}]
-//   3. role-scoped shares (hostAccess where roleId not null): [{roleId: N}]
-//   4. userRoles expansion (if step 3 non-empty): [{userId: "..."}]
-//   5. SSH-connection collision (hosts where ip/port/username match, id != hostId):
-//      [{userId: "..."}] — Skynet's actual sharing model today (Phase 129
-//      post-deploy fix 2026-09-23; see host-user-counter.ts Query 5 docblock).
+//   2. SSH-connection collision (hosts where ip/port/username match, id != hostId):
+//      [{userId: "..."}]
 //
 // Owner rows carry a default (ip, port, username) tuple ("10.0.0.1", 22, "u")
-// unless a test overrides it. The collision query is issued unconditionally
-// after Query 4 — every test MUST enqueue a 5th result-set (empty [] if no
-// collision expected).
+// unless a test overrides it.
 // ---------------------------------------------------------------------------
 
 const DEFAULT_OWNER_CONN = { ip: "10.0.0.1", port: 22, username: "u" };
@@ -163,92 +142,41 @@ beforeEach(() => {
 });
 
 // ---------------------------------------------------------------------------
-// isHostMultiUser — 7 behavior tests + 1 structured-log test
+// isHostMultiUser — behavior tests + 1 structured-log test
 // ---------------------------------------------------------------------------
 
 describe("isHostMultiUser — Phase 129 multi-user host detection", () => {
   it("Test 1: unknown hostId returns false (defensive — no phantom auto-tag)", async () => {
     // owner lookup returns empty rows → unknown host. Early-return skips
-    // queries 2-5, so no additional enqueues needed.
+    // the collision query, so no additional enqueues needed.
     enqueue([]);
     const result = await isHostMultiUser(9999);
     expect(result).toBe(false);
   });
 
-  it("Test 2: owner-only, no shares, no SSH collision → false (single-user host)", async () => {
+  it("Test 2: owner-only, no SSH collision → false (single-user host)", async () => {
     enqueue(
       [ownerRow("U1")], // owner
-      [], // no direct-user shares
-      [], // no role-scoped shares
       [], // no SSH-connection collision
     );
     expect(await isHostMultiUser(1)).toBe(false);
   });
 
-  it("Test 3: direct-user share → true (owner + other user = 2 distinct)", async () => {
+  it("Test 3: host sharing is switched off — host_access is never consulted", async () => {
     enqueue(
       [ownerRow("U1")], // owner
-      [{ userId: "U2" }], // direct share to U2
-      [], // no role-scoped shares
       [], // no SSH-connection collision
-    );
-    expect(await isHostMultiUser(1)).toBe(true);
-  });
-
-  it("Test 4: share back to owner is not double-counted (Set dedup)", async () => {
-    enqueue(
-      [ownerRow("U1")], // owner
-      [{ userId: "U1" }], // defensive: hostAccess row back to owner
-      [], // no role-scoped shares
-      [], // no SSH-connection collision
+      [{ userId: "U2" }], // would be a share row if anything still read one
     );
     expect(await isHostMultiUser(1)).toBe(false);
+    expect(resultQueue).toHaveLength(1); // only two queries issued
   });
 
-  it("Test 5: RBAC-role share (Assumption A6) — role expands to non-owner member → true", async () => {
-    enqueue(
-      [ownerRow("U1")], // owner
-      [], // no direct-user shares
-      [{ roleId: 42 }], // one role-scoped share
-      [{ userId: "U2" }], // role R42 members includes U2
-      [], // no SSH-connection collision
-    );
-    expect(await isHostMultiUser(1)).toBe(true);
-  });
-
-  it("Test 6: RBAC-role share where role's sole member IS the owner → false", async () => {
-    enqueue(
-      [ownerRow("U1")], // owner
-      [], // no direct-user shares
-      [{ roleId: 99 }], // one role-scoped share
-      [{ userId: "U1" }], // role R99 has only owner as member
-      [], // no SSH-connection collision
-    );
-    expect(await isHostMultiUser(1)).toBe(false);
-  });
-
-  it("Test 7: overlapping direct + role share → dedup to size 2, still true", async () => {
-    enqueue(
-      [ownerRow("U1")], // owner
-      [{ userId: "U2" }], // direct share to U2
-      [{ roleId: 7 }], // role-scoped share
-      [{ userId: "U2" }], // role R7 also contains U2 (overlap with direct)
-      [], // no SSH-connection collision
-    );
-    // Owner U1 + share U2 + role-member U2 → Set size 2, still > 1.
-    expect(await isHostMultiUser(1)).toBe(true);
-  });
-
-  it("Test 7b: SSH-connection collision — another user's host row on same (ip, port, username) → true (Skynet's actual shared-host model)", async () => {
-    // Post-deploy fix 2026-09-23: Skynet's real sharing model is per-user
-    // connection profiles pointing at the same physical (ip, port, ssh-user).
-    // host_access is empty in prod (verified in the live boreal repro).
+  it("Test 7b: SSH-connection collision — another user's host row on same (ip, port, username) → true", async () => {
     // Same (ip, port, username) on a different user's row → same filesystem
     // → multi-user for auto-tag purposes.
     enqueue(
       [ownerRow("U1", { ip: "1.2.3.4", port: 22, username: "svc" })], // owner
-      [], // no direct-user shares (production shape)
-      [], // no role-scoped shares
       [{ userId: "U2" }], // another user has ssh_data row on same connection
     );
     expect(await isHostMultiUser(1)).toBe(true);
@@ -260,29 +188,15 @@ describe("isHostMultiUser — Phase 129 multi-user host detection", () => {
     // owner user_id) the Set dedup keeps distinctUsers correct.
     enqueue(
       [ownerRow("U1")], // owner
-      [], // no direct shares
-      [], // no role shares
       [{ userId: "U1" }], // same-connection row happens to belong to owner
     );
     expect(await isHostMultiUser(1)).toBe(false);
   });
 
-  it("Test 7d: SSH-connection collision + direct share (dedup across paths) → true, count stays honest", async () => {
-    enqueue(
-      [ownerRow("U1")], // owner
-      [{ userId: "U2" }], // direct share to U2
-      [], // no role shares
-      [{ userId: "U2" }], // collision row also for U2 (dedup — Set size still 2)
-    );
-    expect(await isHostMultiUser(1)).toBe(true);
-  });
-
   it("Test 8: structured log fires at entry and exit with hostId + distinctUsers count", async () => {
     enqueue(
       [ownerRow("U1")], // owner
-      [{ userId: "U2" }], // direct share
-      [], // no role-scoped shares
-      [], // no SSH-connection collision
+      [{ userId: "U2" }], // SSH-connection collision
     );
     await isHostMultiUser(42);
     // Entry log — hostId present, no count yet.

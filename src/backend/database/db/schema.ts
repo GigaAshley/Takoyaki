@@ -209,6 +209,13 @@ export const hosts = sqliteTable("ssh_data", {
   // SQLite triggers (machine-id-migration.ts), never written by app code.
   machineId: integer("machine_id"),
 
+  // The machine this entry reached, known by its SSH key (host-trust/).
+  // Null until Takoyaki has connected through the entry and seen the key, and
+  // again after the entry is pointed at a new address. Membership (relay
+  // reach, outside-service grants, instance-wide sync) goes by this, never by
+  // the address grouping above. Written only by host-trust/machines.ts.
+  keyMachineId: integer("key_machine_id"),
+
   sshPort: integer("ssh_port").default(22),
   rdpPort: integer("rdp_port").default(3389),
   vncPort: integer("vnc_port").default(5900),
@@ -987,6 +994,23 @@ export const relayAgentConflicts = sqliteTable("relay_agent_conflicts", {
 
 // Relay isolation: admin-granted openings, always two-way.
 // kind: all | machine-machine | agent-agent | agent-machine.
+/**
+ * Host trust: one row per machine, known by its SSH host key. `pending_*` is
+ * a different key the machine has shown since, waiting for an admin.
+ * Store: host-trust/machines.ts.
+ */
+export const hostMachines = sqliteTable("host_machines", {
+  id: integer("id").primaryKey(),
+  keyType: text("key_type").notNull(),
+  keyHex: text("key_hex").notNull().unique(),
+  firstSeenAt: text("first_seen_at").notNull(),
+  lastSeenAt: text("last_seen_at"),
+  pendingKeyType: text("pending_key_type"),
+  pendingKeyHex: text("pending_key_hex"),
+  pendingSince: text("pending_since"),
+  pendingEntries: text("pending_entries"),
+});
+
 export const relayOpenings = sqliteTable("relay_openings", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   kind: text("kind").notNull(),

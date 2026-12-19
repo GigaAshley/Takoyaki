@@ -64,12 +64,12 @@ export async function providerAppMissing(def: ServiceDefinition, keyStore: Insta
   return missing;
 }
 
-/** People registered on any of these machines. */
+/** People with an entry tied by key to any of these machines (host-trust/). */
 async function registrantsOf(machineIds: Set<string>): Promise<string[]> {
   if (machineIds.size === 0) return [];
   const ids = [...machineIds].map(Number).filter(Number.isFinite);
   if (ids.length === 0) return [];
-  const rows = await getDb().select({ userId: hosts.userId }).from(hosts).where(inArray(hosts.machineId, ids));
+  const rows = await getDb().select({ userId: hosts.userId }).from(hosts).where(inArray(hosts.keyMachineId, ids));
   return [...new Set(rows.map((r) => r.userId))];
 }
 

@@ -29,29 +29,21 @@ export async function resolveHostById(
 
   const host = hostResults[0] as Record<string, unknown>;
 
-  // Authorization gate: the caller must own the host or hold an unexpired
-  // host_access grant (direct or via role). Without this, any authenticated
-  // user could resolve another user's host by id — and for substrate hosts
-  // the CSKEK branch below would hand back decrypted credentials. Callers
-  // already treat null as "not found / not yours" (404).
+  // Authorization gate: the caller must own the host entry. Host sharing is
+  // switched off, so nobody else — not even someone holding a stored share —
+  // resolves it. Without this, any authenticated user could resolve another
+  // user's host by id — and for substrate hosts the CSKEK branch below would
+  // hand back decrypted credentials. Callers already treat null as
+  // "not found / not yours" (404).
   if (host.userId !== userId) {
-    const { PermissionManager } =
-      await import("../utils/permission-manager.js");
-    const access = await PermissionManager.getInstance().canAccessHost(
-      userId,
+    // debug, not warn: the fleet poller's host refresh resolves every
+    // SSH-enabled host for each subscribed user, so denials are routine.
+    sshLogger.debug("Denied host resolve for non-owner", {
+      operation: "host_resolver_access_denied",
       hostId,
-      "read",
-    );
-    if (!access.hasAccess) {
-      // debug, not warn: the fleet poller's host refresh resolves every
-      // SSH-enabled host for each subscribed user, so denials are routine.
-      sshLogger.debug("Denied host resolve for non-owner without access", {
-        operation: "host_resolver_access_denied",
-        hostId,
-        userId,
-      });
-      return null;
-    }
+      userId,
+    });
+    return null;
   }
 
   // Parse JSON fields
@@ -167,91 +159,8 @@ export async function resolveHostById(
       });
     }
 
-    const ownerId = (host.userId || userId) as string;
+    const ownerId = userId;
     try {
-      // Try user's own override credential first
-      if (userId !== ownerId) {
-        try {
-          const { hostAccess } = await import("../database/db/schema.js");
-          const accessRecords = await db
-            .select()
-            .from(hostAccess)
-            .where(
-              and(eq(hostAccess.hostId, hostId), eq(hostAccess.userId, userId)),
-            )
-            .limit(1);
-          const overrideCredId = accessRecords[0]?.overrideCredentialId as
-            | number
-            | null;
-          if (overrideCredId) {
-            const userCreds = await SimpleDBOps.select(
-              db
-                .select()
-                .from(sshCredentials)
-                .where(
-                  and(
-                    eq(sshCredentials.id, overrideCredId),
-                    eq(sshCredentials.userId, userId),
-                  ),
-                ),
-              "ssh_credentials",
-              userId,
-            );
-            if (userCreds.length > 0) {
-              const cred = userCreds[0] as Record<string, unknown>;
-              host.password = cred.password;
-              host.key = cred.key;
-              host.keyPassword = cred.keyPassword;
-              host.keyType = cred.keyType;
-              if (!host.overrideCredentialUsername) {
-                host.username = cred.username;
-              }
-              host.authType = cred.key
-                ? "key"
-                : cred.password
-                  ? "password"
-                  : "none";
-              return host as unknown as SSHHost;
-            }
-          }
-        } catch {
-          // fall through to shared credential
-        }
-
-        try {
-          const { SharedCredentialManager } =
-            await import("../utils/shared-credential-manager.js");
-          const sharedCredManager = SharedCredentialManager.getInstance();
-          const sharedCred = await sharedCredManager.getSharedCredentialForUser(
-            hostId,
-            userId,
-          );
-          if (sharedCred) {
-            host.password = sharedCred.password;
-            host.key = sharedCred.key;
-            host.keyPassword = sharedCred.keyPassword;
-            host.keyType = sharedCred.keyType;
-            if (!host.overrideCredentialUsername) {
-              host.username = sharedCred.username;
-            }
-            host.authType = sharedCred.key
-              ? "key"
-              : sharedCred.password
-                ? "password"
-                : "none";
-            return host as unknown as SSHHost;
-          }
-        } catch (e) {
-          sshLogger.warn("Failed to get shared credential", {
-            operation: "host_resolver_shared_credential",
-            hostId,
-            error: e instanceof Error ? e.message : "Unknown",
-          });
-        }
-
-        return null;
-      }
-
       const credentials = await SimpleDBOps.select(
         db
           .select()
@@ -383,8 +292,8 @@ export async function resolveHostById(
  * mapped to its machine group, and the caller's own row in that group wins
  * (the oldest, unless `ref` itself is theirs) —
  * so a link minted from one user's row works for every user who has the box.
- * With no own row, falls back to `resolveHostById(ref)`, which still honours
- * host_access grants. Returns null when the caller has no way in.
+ * With no own row, falls back to `resolveHostById(ref)`, which refuses
+ * anyone but the row's owner. Returns null when the caller has no way in.
  *
  * Callers must use the returned `host.id` (not `ref`) for anything keyed per
  * row: registry lookups, tunnel caches, access checks.
@@ -562,27 +471,15 @@ export async function resolveHostByName(
 }
 
 /**
- * Check if a user has access to a host (owner or shared access).
+ * Check if a user has access to a host. Only the owner does — host sharing is
+ * switched off. `requiredPermission` is kept for callers' signatures; every
+ * level answers the same.
  */
 export async function checkHostAccess(
-  hostId: number,
+  _hostId: number,
   userId: string,
   hostUserId: string,
-  requiredPermission: "read" | "execute" = "execute",
+  _requiredPermission: "read" | "execute" = "execute",
 ): Promise<boolean> {
-  if (userId === hostUserId) return true;
-
-  try {
-    const { PermissionManager } =
-      await import("../utils/permission-manager.js");
-    const permissionManager = PermissionManager.getInstance();
-    const accessInfo = await permissionManager.canAccessHost(
-      userId,
-      hostId,
-      requiredPermission,
-    );
-    return accessInfo.hasAccess;
-  } catch {
-    return false;
-  }
+  return userId === hostUserId;
 }

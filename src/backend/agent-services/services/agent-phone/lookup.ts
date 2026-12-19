@@ -23,8 +23,8 @@ export async function getUserByUsername(
 
 /**
  * True when `userId` has registered the machine behind host row
- * `hostIdNum` — either they own that row, or they own another row that
- * points at the same machine (same machine id, or same ip + port + login).
+ * `hostIdNum` — either they own that row, or they own another row tied to
+ * the same machine by its SSH key (host-trust/).
  * `ssh_data` rows are per-user, so a box two users both registered appears
  * as two rows, and a machine's requests run as one of them.
  *
@@ -38,11 +38,9 @@ export async function userHasRegisteredHost(
   const db = getDb();
   const rows = await db
     .select({
+      id: hosts.id,
       userId: hosts.userId,
-      ip: hosts.ip,
-      port: hosts.port,
-      username: hosts.username,
-      machineId: hosts.machineId,
+      keyMachineId: hosts.keyMachineId,
     })
     .from(hosts)
     .where(eq(hosts.id, hostIdNum))

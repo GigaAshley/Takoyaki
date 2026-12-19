@@ -594,14 +594,6 @@ router.put(
         userId,
       );
 
-      const { SharedCredentialManager } =
-        await import("../../utils/shared-credential-manager.js");
-      const sharedCredManager = SharedCredentialManager.getInstance();
-      await sharedCredManager.updateSharedCredentialsForOriginal(
-        parseInt(id),
-        userId,
-      );
-
       authLogger.success("SSH credential updated", {
         operation: "credential_update_success",
         userId,
@@ -712,11 +704,6 @@ router.delete(
           }
         }
       }
-
-      const { SharedCredentialManager } =
-        await import("../../utils/shared-credential-manager.js");
-      const sharedCredManager = SharedCredentialManager.getInstance();
-      await sharedCredManager.deleteSharedCredentialsForOriginal(parseInt(id));
 
       await db
         .delete(sshCredentials)

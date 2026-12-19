@@ -39,15 +39,18 @@ function save(reason: string): void {
   });
 }
 
-/** The machine a host row belongs to: every user's row for one box shares it. */
+/**
+ * The machine a host entry reached, known by its SSH key (host-trust/); null
+ * until Takoyaki has connected through the entry.
+ */
 export async function machineIdForHostRow(hostId: number): Promise<string | null> {
   const rows = await db
-    .select({ id: hosts.id, machineId: hosts.machineId })
+    .select({ keyMachineId: hosts.keyMachineId })
     .from(hosts)
     .where(eq(hosts.id, hostId))
     .limit(1);
-  if (rows.length === 0) return null;
-  return String(rows[0].machineId ?? rows[0].id);
+  if (rows.length === 0 || rows[0].keyMachineId === null) return null;
+  return String(rows[0].keyMachineId);
 }
 
 export async function listAgentRecords(): Promise<AgentMachineRecord[]> {

@@ -15,8 +15,6 @@ vi.mock("../utils/logger.js", () => ({
 import * as schema from "../database/db/schema.js";
 import { listMachinePeople } from "./machine-people.js";
 
-const NOW = Date.parse("2026-10-29T00:00:00Z");
-
 let sqlite: InstanceType<typeof Database>;
 let database: ReturnType<typeof drizzle<typeof schema>>;
 
@@ -46,6 +44,7 @@ beforeEach(() => {
   host.run(3, "u-gus", "box.example", 22, "other", 1); // same box, different login (other home)
   host.run(4, "u-fay", "elsewhere.example", 22, "agent", 4); // unrelated box
   const grant = sqlite.prepare("INSERT INTO host_access (host_id, user_id, role_id, expires_at) VALUES (?, ?, ?, ?)");
+  // Stored shares — host sharing is switched off, so none of these count.
   grant.run(1, "u-cat", null, null); // direct share
   grant.run(2, null, 9, "2027-01-01T00:00:00Z"); // live group share on the second row
   grant.run(1, "u-fay", null, "2026-10-01T00:00:00Z"); // expired
@@ -57,25 +56,25 @@ beforeEach(() => {
 afterEach(() => sqlite.close());
 
 describe("listMachinePeople (real SQLite)", () => {
-  it("lists owners, shares and group members for this login's home only", async () => {
-    const people = await listMachinePeople(1, NOW, database);
-    expect(people?.map((p) => p.username).sort()).toEqual(["amy", "ben", "cat", "dan"]);
-    expect(people?.find((p) => p.username === "cat")?.mxid).toBeNull();
+  it("lists the owners of this login's home only — stored shares grant nothing", async () => {
+    const people = await listMachinePeople(1, database);
+    expect(people?.map((p) => p.username).sort()).toEqual(["amy", "ben"]);
+    expect(people?.find((p) => p.username === "ben")?.mxid).toBe("@ben_human:x");
     expect(people?.every((p) => p.timeZone === null)).toBe(true);
   });
 
   it("gives the same list from either row of the same login", async () => {
-    const a = (await listMachinePeople(1, NOW, database))?.map((p) => p.username).sort();
-    const b = (await listMachinePeople(2, NOW, database))?.map((p) => p.username).sort();
+    const a = (await listMachinePeople(1, database))?.map((p) => p.username).sort();
+    const b = (await listMachinePeople(2, database))?.map((p) => p.username).sort();
     expect(b).toEqual(a);
   });
 
   it("a different login on the same box gets its own list", async () => {
-    const people = await listMachinePeople(3, NOW, database);
-    expect(people?.map((p) => p.username).sort()).toEqual(["eve", "gus"]);
+    const people = await listMachinePeople(3, database);
+    expect(people?.map((p) => p.username).sort()).toEqual(["gus"]);
   });
 
   it("unknown host → null", async () => {
-    expect(await listMachinePeople(99, NOW, database)).toBeNull();
+    expect(await listMachinePeople(99, database)).toBeNull();
   });
 });

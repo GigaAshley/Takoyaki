@@ -7,6 +7,7 @@
  *
  * Shape: shape-relay-isolation-enforcement (campaign relay-isolation).
  */
+import { probeEntryNow } from "../host-trust/probe.js";
 import { getMatrixAdminCreds } from "../matrix/matrix-admin-creds-store.js";
 import { acquireMachineChannel, getMachines } from "../instance-wide/production.js";
 import { databaseLogger } from "../utils/logger.js";
@@ -70,7 +71,9 @@ async function notAgentAccounts(): Promise<ReadonlySet<string>> {
 export async function runInitialPlacement(): Promise<PlacementReport> {
   const report = await placeExistingAgents({
     machines: async () =>
-      (await getMachines()).map((m) => ({
+      // Only machines known by their key: an entry Takoyaki hasn't connected
+      // through yet belongs to no machine (host-trust/).
+      (await getMachines()).filter((m) => m.keyed).map((m) => ({
         machineId: m.machineId,
         name: m.hostName,
         exec: async (command: string) => {
@@ -96,7 +99,12 @@ export async function recordAgentCreatedFor(opts: {
   hostId: number;
   identityName: string;
 }): Promise<void> {
-  const machineId = await machineIdForHostRow(opts.hostId);
+  let machineId = await machineIdForHostRow(opts.hostId);
+  if (!machineId) {
+    // The entry hasn't shown Takoyaki its machine's key yet (host-trust/): look now.
+    await probeEntryNow(opts.hostId).catch(() => undefined);
+    machineId = await machineIdForHostRow(opts.hostId);
+  }
   if (!machineId) {
     databaseLogger.error("relay isolation: no machine for host row; birth can't place the agent", undefined, {
       operation: "relay_isolation_agent_unplaced",

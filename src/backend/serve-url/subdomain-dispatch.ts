@@ -19,7 +19,7 @@
  *     primary /login?return=<original>). If it calls next(), req.userId
  *     is populated.
  *  4. Resolve host via resolveHostByUniversalId(machineId, userId) — the
- *     caller's own row for that machine (or a host_access grant).
+ *     caller's own row for that machine (host sharing is switched off).
  *     Null → host_unreachable interstitial (info-leak-safe per T-103-23 —
  *     unknown vs offline are indistinguishable).
  *  5. Run permissionManager.canAccessHost(userId, host.id, 'read') per

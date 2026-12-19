@@ -32,6 +32,8 @@ export interface DeliveryHost {
   id: string;
   name: string;
   machineId?: string;
+  /** The machine the entry reached, by its SSH key (host-trust/). */
+  keyMachineId?: string | null;
   _connDetails: Record<string, unknown>;
 }
 
@@ -161,7 +163,8 @@ export function createCredentialDelivery(deps: DeliveryDeps): CredentialDelivery
       });
     }
 
-    const machineOf = (h: DeliveryHost) => h.machineId ?? h.id;
+    // Named as in admin/machines.ts (host-trust/ids.ts).
+    const machineOf = (h: DeliveryHost) => h.keyMachineId ?? h.machineId ?? h.id;
     const byMachine = new Map<string, CurrentCredential | null>();
     const writes: Array<() => Promise<void>> = [];
     for (const host of hosts) {

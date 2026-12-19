@@ -424,6 +424,15 @@ if (process.env.VITEST !== "true") {
         });
       });
 
+    // Host trust — learn the key of entries nothing has connected through yet.
+    void import("./host-trust/probe.js")
+      .then((m) => m.startKeyProbe())
+      .catch((err) => {
+        systemLogger.error("host trust: key probe failed to start", err, {
+          operation: "host_trust_probe_start_failed",
+        });
+      });
+
     // Relay isolation — keep the relay's reach list current (relay-isolation/).
     // Until the first hand-off lands the relay treats everyone as isolated.
     void import("./relay-isolation/index.js")
@@ -1692,7 +1701,8 @@ if (process.env.VITEST !== "true") {
         machinePeopleFile: machinePeopleFileFor,
         // Agent services install only where they're switched on.
         catalogFor: async (host) =>
-          catalogForMachine(await enabledServices(host.machineId ?? host.id)),
+          // Grants go by the machine as admin/machines.ts names it (host-trust/ids.ts).
+          catalogForMachine(await enabledServices(host.keyMachineId ?? host.machineId ?? host.id)),
       });
 
       // Populate the singleton so the host-create route (75-06) can reach it.

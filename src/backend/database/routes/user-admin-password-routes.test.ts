@@ -165,7 +165,6 @@ describe("admin sets a user's password", () => {
       fileManagerPins: 1,
       fileManagerRecents: 1,
       fileManagerShortcuts: 1,
-      accessTheyGaveOthers: 1,
       twoStepCodes: true,
     });
     expect(user().password_hash).toBe("old-hash");

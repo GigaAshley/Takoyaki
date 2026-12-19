@@ -1,3 +1,4 @@
+import { KEY_CHANGED_MESSAGE } from "../host-trust/verify.js";
 import express from "express";
 import net from "net";
 import { createCorsMiddleware } from "../utils/cors-config.js";
@@ -794,39 +795,8 @@ async function resolveHostCredentials(
     if (host.credentialId) {
       try {
         const ownerId = host.userId;
-        const isSharedHost = userId !== ownerId;
 
-        if (isSharedHost) {
-          const { SharedCredentialManager } =
-            await import("../utils/shared-credential-manager.js");
-          const sharedCredManager = SharedCredentialManager.getInstance();
-          const sharedCred = await sharedCredManager.getSharedCredentialForUser(
-            host.id as number,
-            userId,
-          );
-
-          if (sharedCred) {
-            baseHost.credentialId = host.credentialId;
-            baseHost.authType = sharedCred.authType;
-
-            if (!host.overrideCredentialUsername) {
-              baseHost.username = sharedCred.username;
-            }
-
-            if (sharedCred.password) {
-              baseHost.password = sharedCred.password;
-            }
-            if (sharedCred.key) {
-              baseHost.key = sharedCred.key;
-            }
-            if (sharedCred.keyPassword) {
-              baseHost.keyPassword = sharedCred.keyPassword;
-            }
-            if (sharedCred.keyType) {
-              baseHost.keyType = sharedCred.keyType;
-            }
-          }
-        } else {
+        if (userId === ownerId) {
           const credentials = await SimpleDBOps.select(
             getDb()
               .select()
@@ -2107,7 +2077,7 @@ app.post("/metrics/start/:id", validateHostId, async (req, res) => {
               createConnectionLog(
                 "error",
                 errorStage,
-                `SSH host key has changed. For security, please open a Terminal connection to this host first to verify and accept the new key fingerprint.`,
+                KEY_CHANGED_MESSAGE,
               ),
             );
           } else {

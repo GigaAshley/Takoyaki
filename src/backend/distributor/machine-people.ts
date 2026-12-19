@@ -8,11 +8,10 @@
  * instance without anything hand-written.
  *
  * "Access" is the same rule host-user-counter.ts uses to decide a machine is
- * shared — owner, direct shares, members of groups it's shared with, and
- * anyone who added the same box on their own — taken across every host row
- * that reaches the same home (same ip/port/SSH user; machineId is NOT used,
- * since it groups different logins whose homes, and so files, differ), so
- * every such row's sweep writes the same bytes. Expired shares don't count.
+ * shared — the owner of every host row that reaches the same home (same
+ * ip/port/SSH user; machineId is NOT used, since it groups different logins
+ * whose homes, and so files, differ), so every such row's sweep writes the
+ * same bytes. Host sharing (host_access) is switched off and grants nothing.
  *
  * Each person's line also carries their time zone (utils/person-time-zone.ts),
  * so a zone change reaches their machines with the next people-list refresh.
@@ -30,7 +29,7 @@
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../database/db/index.js";
-import { hostAccess, hosts, userRoles, users } from "../database/db/schema.js";
+import { hosts, users } from "../database/db/schema.js";
 import { systemLogger } from "../utils/logger.js";
 import { plainField } from "./person-file-name.js";
 export { plainField };
@@ -76,16 +75,9 @@ export function renderMachinePeopleFile(people: readonly MachinePerson[]): strin
   return [MACHINE_PEOPLE_HEADING, "", ...lines].join("\n") + "\n";
 }
 
-function isUnexpired(expiresAt: string | null, nowMs: number): boolean {
-  if (!expiresAt) return true;
-  const t = Date.parse(expiresAt);
-  return Number.isNaN(t) || t > nowMs;
-}
-
 /** Everyone with access to the box the given host row belongs to. */
 export async function listMachinePeople(
   hostId: number,
-  nowMs: number = Date.now(),
   database: Pick<typeof db, "select"> = db,
 ): Promise<MachinePerson[] | null> {
   const seed = await database
@@ -102,7 +94,7 @@ export async function listMachinePeople(
 
   // IP compared the way machine-id-migration.ts does (LOWER(TRIM(ip))).
   const rows = await database
-    .select({ id: hosts.id, userId: hosts.userId })
+    .select({ userId: hosts.userId })
     .from(hosts)
     .where(
       and(
@@ -111,28 +103,7 @@ export async function listMachinePeople(
         eq(hosts.username, username),
       ),
     );
-  const rowIds = rows.map((r) => r.id);
-  if (!rowIds.includes(hostId)) rowIds.push(hostId);
-
   const userIds = new Set<string>(rows.map((r) => r.userId));
-
-  const grants = await database
-    .select({ userId: hostAccess.userId, roleId: hostAccess.roleId, expiresAt: hostAccess.expiresAt })
-    .from(hostAccess)
-    .where(inArray(hostAccess.hostId, rowIds));
-  const roleIds: number[] = [];
-  for (const g of grants) {
-    if (!isUnexpired(g.expiresAt, nowMs)) continue;
-    if (g.userId != null) userIds.add(g.userId);
-    if (g.roleId != null) roleIds.push(g.roleId);
-  }
-  if (roleIds.length > 0) {
-    const members = await database
-      .select({ userId: userRoles.userId })
-      .from(userRoles)
-      .where(inArray(userRoles.roleId, roleIds));
-    for (const m of members) userIds.add(m.userId);
-  }
 
   if (userIds.size === 0) return [];
   const people = await database

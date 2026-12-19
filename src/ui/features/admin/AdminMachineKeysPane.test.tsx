@@ -1,0 +1,106 @@
+/**
+ * AdminMachineKeysPane — the admin's path through Machine keys against a fake
+ * server: a changed key listed first with both fingerprints and who saw it,
+ * accepting it (asks first), keeping the old one, and the two-addresses note.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { autoAnswerKitDialogs, __resetKitDialogsForTests } from "@/components/kit";
+import type { MachineKeyView } from "@/api/host-trust-api";
+import { AdminMachineKeysPane } from "./AdminMachineKeysPane";
+
+const server = vi.hoisted(() => ({
+  machines: [] as MachineKeyView[],
+  accepted: [] as string[],
+  kept: [] as string[],
+}));
+
+vi.mock("@/api/host-trust-api", () => ({
+  getMachineKeys: vi.fn(async () => server.machines),
+  acceptMachineKey: vi.fn(async (id: string) => {
+    server.accepted.push(id);
+    server.machines = server.machines.map((m) =>
+      m.machineId === id && m.pending ? { ...m, fingerprint: m.pending.fingerprint, pending: null } : m,
+    );
+  }),
+  keepMachineKey: vi.fn(async (id: string) => {
+    server.kept.push(id);
+    server.machines = server.machines.map((m) => (m.machineId === id ? { ...m, pending: null } : m));
+  }),
+}));
+
+function machine(over: Partial<MachineKeyView> & { machineId: string; name: string }): MachineKeyView {
+  return {
+    keyType: "ssh-ed25519",
+    fingerprint: `SHA256:old-${over.machineId}`,
+    firstSeenAt: "2026-12-01T00:00:00Z",
+    lastSeenAt: null,
+    entries: [{ id: Number(over.machineId), name: over.name, address: "10.0.0.1", owner: "ana" }],
+    addresses: ["10.0.0.1"],
+    pending: null,
+    ...over,
+  };
+}
+
+beforeEach(() => {
+  server.accepted = [];
+  server.kept = [];
+  server.machines = [
+    machine({
+      machineId: "7",
+      name: "ceo-box",
+      pending: { keyType: "ssh-ed25519", fingerprint: "SHA256:new-7", since: "2026-12-19T10:00:00Z", entryIds: [7] },
+    }),
+    machine({
+      machineId: "9",
+      name: "lab",
+      addresses: ["100.64.0.9", "192.168.1.9"],
+      entries: [
+        { id: 9, name: "lab", address: "100.64.0.9", owner: "ana" },
+        { id: 12, name: "lab-lan", address: "192.168.1.9", owner: "bob" },
+      ],
+    }),
+  ];
+});
+
+afterEach(() => __resetKitDialogsForTests());
+
+describe("AdminMachineKeysPane", () => {
+  it("lists a changed key first, with both fingerprints and the entry that saw it", async () => {
+    render(<AdminMachineKeysPane />);
+    const row = await screen.findByTestId("machine-key-7");
+    expect(within(screen.getByTestId("machine-keys-changed")).getByText("ceo-box")).toBeTruthy();
+    expect(row.textContent).toContain("Remembered: SHA256:old-7");
+    expect(row.textContent).toContain("Now shows: SHA256:new-7");
+    expect(row.textContent).toContain("Seen through: ceo-box (ana)");
+  });
+
+  it("accepting asks first, then clears the change", async () => {
+    render(<AdminMachineKeysPane />);
+    let dialogs = autoAnswerKitDialogs({ confirm: false });
+    fireEvent.click(await screen.findByTestId("machine-key-accept-7"));
+    await waitFor(() => expect(dialogs.calls.length).toBe(1));
+    expect(server.accepted).toEqual([]);
+    dialogs = autoAnswerKitDialogs({ confirm: true });
+    fireEvent.click(screen.getByTestId("machine-key-accept-7"));
+    await waitFor(() => expect(server.accepted).toEqual(["7"]));
+    await waitFor(() => expect(screen.queryByTestId("machine-keys-changed")).toBeNull());
+    expect(screen.getByTestId("machine-key-7").textContent).toContain("SHA256:new-7");
+  });
+
+  it("keeping the old key clears the change without asking", async () => {
+    render(<AdminMachineKeysPane />);
+    fireEvent.click(await screen.findByTestId("machine-key-keep-7"));
+    await waitFor(() => expect(server.kept).toEqual(["7"]));
+    await waitFor(() => expect(screen.queryByTestId("machine-keys-changed")).toBeNull());
+  });
+
+  it("notes a machine reached at two addresses", async () => {
+    render(<AdminMachineKeysPane />);
+    const note = await screen.findByTestId("machine-key-two-addresses-9");
+    expect(note.textContent).toContain("Reached at 2 addresses");
+    expect(note.textContent).toContain("one was copied from the other and needs new keys");
+    expect(screen.queryByTestId("machine-key-two-addresses-7")).toBeNull();
+  });
+});

@@ -38,7 +38,7 @@ beforeEach(() => {
     CREATE TABLE ssh_data (
       id INTEGER PRIMARY KEY, user_id TEXT NOT NULL,
       ip TEXT NOT NULL, port INTEGER NOT NULL, username TEXT NOT NULL,
-      machine_id INTEGER
+      machine_id INTEGER, key_machine_id INTEGER
     );
     CREATE TABLE agent_service_user_secrets (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -51,11 +51,13 @@ beforeEach(() => {
   u.run("u-alice", "alice");
   u.run("u-bob", "bob");
   u.run("u-carol", "carol");
-  const h = sqlite.prepare("INSERT INTO ssh_data (id, user_id, ip, port, username) VALUES (?, ?, ?, ?, ?)");
-  h.run(1, "u-alice", "10.0.0.5", 22, "agent"); // shared box: alice + bob
-  h.run(2, "u-bob", "10.0.0.5", 22, "agent");
-  h.run(3, "u-carol", "10.0.0.9", 22, "agent"); // carol's own box
-  h.run(4, "u-alice", "10.0.0.9", 2222, "agent"); // same ip, other port
+  // key_machine_id: the machine each entry reached, by its SSH key (host-trust/).
+  const h = sqlite.prepare("INSERT INTO ssh_data (id, user_id, ip, port, username, key_machine_id) VALUES (?, ?, ?, ?, ?, ?)");
+  h.run(1, "u-alice", "10.0.0.5", 22, "agent", 1); // shared box: alice + bob
+  h.run(2, "u-bob", "10.0.0.5", 22, "agent", 1);
+  h.run(3, "u-carol", "10.0.0.9", 22, "agent", 3); // carol's own box
+  h.run(4, "u-alice", "10.0.0.9", 2222, "agent", 4); // same ip, other port: another box
+  h.run(5, "u-bob", "10.0.0.9", 22, "agent", null); // carol's address, never connected
   drizzleInstance = drizzle(sqlite);
 });
 
@@ -107,10 +109,15 @@ describe("user secret store", () => {
 });
 
 describe("acting user", () => {
-  it("lists everyone who registered the same machine", async () => {
+  it("lists everyone with an entry tied to the same machine", async () => {
     expect((await listHostRegistrants(1)).map((u) => u.username)).toEqual(["alice", "bob"]);
     expect((await listHostRegistrants(3)).map((u) => u.username)).toEqual(["carol"]);
     expect(await listHostRegistrants(999)).toEqual([]);
+  });
+
+  it("an entry that never connected makes nobody a registrant of the machine at its address", async () => {
+    expect((await listHostRegistrants(3)).map((u) => u.username)).not.toContain("bob");
+    expect((await listHostRegistrants(5)).map((u) => u.username)).toEqual(["bob"]);
   });
 
   it("uses the only registrant when there is one", async () => {

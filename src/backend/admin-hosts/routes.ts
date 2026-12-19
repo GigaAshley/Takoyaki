@@ -262,7 +262,7 @@ async function build(userId: string): Promise<AdminHostsResponse> {
       return execOn(row, own as unknown as Record<string, unknown>);
     },
     canOpen: async (id, action) =>
-      (await permissionManager.canAccessHost(userId, id, action, { touch: false })).hasAccess,
+      (await permissionManager.canAccessHost(userId, id, action)).hasAccess,
     tcpPing: (ip, port) => tcpPing(ip, port),
     sweepStatus: (id) => orch?.getHostSweepStatus(id) ?? null,
     now: () => Date.now(),

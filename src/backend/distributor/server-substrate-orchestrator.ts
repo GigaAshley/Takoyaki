@@ -68,6 +68,8 @@ export interface SubstrateHostRecord {
   id: string;
   name: string;
   machineId?: string;
+  /** The machine the entry reached, by its SSH key (host-trust/). */
+  keyMachineId?: string | null;
   _connDetails: Record<string, unknown>;
 }
 

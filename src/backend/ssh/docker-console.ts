@@ -1,3 +1,4 @@
+import { HOST_KEY_ALGORITHMS, hostKeyVerifier } from "../host-trust/verify.js";
 import { Client as SSHClient } from "ssh2";
 import { SSH_ALGORITHMS } from "../utils/ssh-algorithms.js";
 import { WebSocketServer, WebSocket } from "ws";
@@ -180,6 +181,13 @@ async function createJumpHostChain(
       host: jumpHost.ip?.replace(/^\[|\]$/g, "") || jumpHost.ip,
       port: jumpHost.port || 22,
       username: jumpHost.username,
+      hostVerifier: hostKeyVerifier({
+        hostId: jumpHostId,
+        ip: String(jumpHost.ip),
+        port: Number(jumpHost.port || 22),
+        purpose: "docker-console-jump-host",
+        userId,
+      }),
       tryKeyboard: resolvedCredentials.authType !== "none",
       readyTimeout: 60000,
       keepaliveInterval: 30000,
@@ -482,6 +490,14 @@ wss.on("connection", async (ws: WebSocket, req) => {
               host: resolvedHost.ip?.replace(/^\[|\]$/g, "") || resolvedHost.ip,
               port: resolvedHost.port || 22,
               username: resolvedHost.username,
+              hostVerifier: hostKeyVerifier({
+                hostId,
+                ip: String(resolvedHost.ip),
+                port: Number(resolvedHost.port || 22),
+                purpose: "docker-console",
+                userId,
+              }),
+              algorithms: { serverHostKey: HOST_KEY_ALGORITHMS },
               tryKeyboard: true,
               readyTimeout: 60000,
               keepaliveInterval: 30000,

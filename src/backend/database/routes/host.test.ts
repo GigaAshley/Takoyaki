@@ -15,6 +15,7 @@
  *   P1-P6: POST /host/db/host guard and happy-path
  *   U1-U5: PUT /host/db/host/:id guard and happy-path
  *   A1-A6: Admin cross-user read + write + non-admin regression + sensitive-field-block guard (260910-439)
+ *   M1-M5: Only an admin adds machines or changes where an entry points
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -339,12 +340,16 @@ beforeEach(async () => {
     },
   ]);
 
-  // Set up db.select chain to return owner record for PUT handler auth checks
+  // Set up db.select chain to return owner record for PUT handler auth checks.
+  // Awaited without .limit() it is the callerIsAdmin users lookup — the
+  // default caller is an admin (only admins add machines).
   const { db } = await import("../../database/db/index.js");
   const selectChain = {
     from: vi.fn().mockReturnThis(),
     where: vi.fn().mockReturnThis(),
-    limit: vi.fn(() => Promise.resolve([{ userId: "user-1", credentialId: null, authType: "password", runsFleetSubstrate: false }])),
+    limit: vi.fn(() => Promise.resolve([{ userId: "user-1", credentialId: null, authType: "password", runsFleetSubstrate: false, ip: "1.1.1.1", port: 22 }])),
+    then: (onFulfilled: (rows: unknown[]) => unknown) =>
+      Promise.resolve([{ isAdmin: true }]).then(onFulfilled),
   };
   (db.select as ReturnType<typeof vi.fn>).mockReturnValue(selectChain);
 
@@ -901,6 +906,8 @@ async function mockDbSelectForPut(beforeState: {
           credentialId: beforeState.credentialId,
           authType: "password",
           runsFleetSubstrate: beforeState.runsFleetSubstrate,
+          ip: "1.1.1.1",
+          port: 22,
         },
       ]),
     ),
@@ -1102,27 +1109,6 @@ async function mockDbSelectForAdmin(isAdmin: boolean, hostOwnerUserId = "other-u
 }
 
 describe("Admin cross-user extensions (A1-A6)", () => {
-  it("A1: Non-admin POST without targetUserId — proceeds normally, callerIsAdmin not invoked", async () => {
-    // Regression: when body has no targetUserId, the admin gate condition does not fire and
-    // callerIsAdmin is never called. Normal POST succeeds without touching the isAdmin path.
-    // The default beforeEach db.select mock is used (no db override needed here).
-    const req = makePostReq({
-      ip: "1.1.1.1",
-      port: 22,
-      runsFleetSubstrate: false,
-      credentialId: 42,
-    }, NON_ADMIN_ID);
-    const res = makeMockRes();
-
-    await postHandler!(req, res);
-
-    expect(res._status).toBe(200);
-    expect(SimpleDBOps.insert).toHaveBeenCalled();
-    // db.select should NOT have been called (no callerIsAdmin invocation needed)
-    const { db } = await import("../../database/db/index.js");
-    expect(db.select).not.toHaveBeenCalled();
-  });
-
   it("A2: Non-admin POST with body.targetUserId → 403, SimpleDBOps.insert NOT called", async () => {
     const { db } = await import("../../database/db/index.js");
     const usersChain = {
@@ -1144,7 +1130,7 @@ describe("Admin cross-user extensions (A1-A6)", () => {
     await postHandler!(req, res);
 
     expect(res._status).toBe(403);
-    expect((res._body as { error: string }).error).toContain("Only admin users can set targetUserId");
+    expect((res._body as { error: string }).error).toBe("Only an admin can add a machine.");
     expect(SimpleDBOps.insert).not.toHaveBeenCalled();
   });
 
@@ -1527,5 +1513,129 @@ describe("Admin cross-user WRITE extensions (A7-A10) — quick 260910-67z", () =
       expect(call[2]).toBe(ADMIN_ID);
       expect(call[2]).not.toBe("other-user");
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// M1-M5: only an admin adds machines or changes where an entry points
+// ---------------------------------------------------------------------------
+
+describe("Only an admin adds machines or re-points entries (M1-M5)", () => {
+  async function asNonAdminOwningHost(stored: { ip: string; port: number }) {
+    const { db } = await import("../../database/db/index.js");
+    const usersChain = {
+      from: vi.fn().mockReturnThis(),
+      where: vi.fn(() => Promise.resolve([{ isAdmin: false }])),
+    };
+    const hostsChain = {
+      from: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      limit: vi.fn(() =>
+        Promise.resolve([
+          {
+            userId: NON_ADMIN_ID,
+            credentialId: null,
+            authType: "password",
+            runsFleetSubstrate: false,
+            sshPort: stored.port,
+            rdpPort: 3389,
+            vncPort: 5900,
+            telnetPort: 23,
+            ...stored,
+          },
+        ]),
+      ),
+    };
+    (db.select as ReturnType<typeof vi.fn>)
+      .mockReturnValueOnce(usersChain)
+      .mockReturnValue(hostsChain);
+  }
+
+  it("M1: non-admin POST → 403 'Only an admin can add a machine.', nothing inserted", async () => {
+    const { db } = await import("../../database/db/index.js");
+    (db.select as ReturnType<typeof vi.fn>).mockReturnValueOnce({
+      from: vi.fn().mockReturnThis(),
+      where: vi.fn(() => Promise.resolve([{ isAdmin: false }])),
+    });
+
+    const res = makeMockRes();
+    await postHandler!(
+      makePostReq({ ip: "1.1.1.1", port: 22, runsFleetSubstrate: false, credentialId: 42 }, NON_ADMIN_ID),
+      res,
+    );
+
+    expect(res._status).toBe(403);
+    expect(res._body).toEqual({ error: "Only an admin can add a machine." });
+    expect(SimpleDBOps.insert).not.toHaveBeenCalled();
+    expect(SimpleDBOps.insertNonSensitive).not.toHaveBeenCalled();
+  });
+
+  it("M2: admin POST → 200, inserted", async () => {
+    const res = makeMockRes();
+    await postHandler!(
+      makePostReq({ ip: "1.1.1.1", port: 22, runsFleetSubstrate: false, credentialId: 42 }, ADMIN_ID),
+      res,
+    );
+
+    expect(res._status).toBe(200);
+    expect(SimpleDBOps.insert).toHaveBeenCalled();
+  });
+
+  it("M3: non-admin PUT changing ip → 403, nothing updated", async () => {
+    await asNonAdminOwningHost({ ip: "10.0.0.5", port: 22 });
+
+    const res = makeMockRes();
+    await putHandler!(
+      makePutReq("1", { ip: "10.0.0.6", port: 22, runsFleetSubstrate: false }, NON_ADMIN_ID),
+      res,
+    );
+
+    expect(res._status).toBe(403);
+    expect(res._body).toEqual({ error: "Only an admin can change which machine an entry points to." });
+    expect(SimpleDBOps.update).not.toHaveBeenCalled();
+  });
+
+  it("M4: non-admin PUT changing port → 403, nothing updated", async () => {
+    await asNonAdminOwningHost({ ip: "10.0.0.5", port: 22 });
+
+    const res = makeMockRes();
+    await putHandler!(
+      makePutReq("1", { ip: "10.0.0.5", port: 2222, runsFleetSubstrate: false }, NON_ADMIN_ID),
+      res,
+    );
+
+    expect(res._status).toBe(403);
+    expect(SimpleDBOps.update).not.toHaveBeenCalled();
+  });
+
+  it("M5: non-admin PUT sending the stored ip back (other case/whitespace) with other edits → 200, per-protocol ports kept", async () => {
+    await asNonAdminOwningHost({ ip: "Box.Example", port: 22 });
+
+    const res = makeMockRes();
+    await putHandler!(
+      makePutReq(
+        "1",
+        {
+          ip: "  box.example ",
+          port: 22,
+          name: "renamed",
+          password: "new-pass",
+          authType: "password",
+          runsFleetSubstrate: false,
+          sshPort: 2200,
+          rdpPort: 4000,
+        },
+        NON_ADMIN_ID,
+      ),
+      res,
+    );
+
+    expect(res._status).toBe(200);
+    expect(SimpleDBOps.update).toHaveBeenCalled();
+    const written = (SimpleDBOps.update as ReturnType<typeof vi.fn>).mock.calls[0][3] as Record<string, unknown>;
+    expect(written.name).toBe("renamed");
+    expect(written.password).toBe("new-pass");
+    expect(written.sshPort).toBe(22);
+    expect(written.rdpPort).toBe(3389);
   });
 });

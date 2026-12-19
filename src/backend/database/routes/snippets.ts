@@ -1,3 +1,4 @@
+import { hostKeyVerifier } from "../../host-trust/verify.js";
 import type { AuthenticatedRequest } from "../../../types/index.js";
 import express from "express";
 import { db } from "../db/index.js";
@@ -819,6 +820,13 @@ router.post(
           host: host.ip,
           port: host.port,
           username: host.username,
+          hostVerifier: hostKeyVerifier({
+            hostId: Number(host.id),
+            ip: String(host.ip),
+            port: Number(host.port),
+            purpose: "snippet",
+            userId,
+          }),
           tryKeyboard: true,
           keepaliveInterval: 30000,
           keepaliveCountMax: 3,

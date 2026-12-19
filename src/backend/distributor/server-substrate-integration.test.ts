@@ -181,10 +181,14 @@ vi.mock("./local-fleet-install.js", () => ({
 // ---------------------------------------------------------------------------
 
 vi.mock("../database/db/index.js", () => {
+  // Awaited without .limit() it is host.ts's callerIsAdmin users lookup: the
+  // caller is an admin, since only admins add machines.
   const selectChain = {
     from: vi.fn(() => selectChain),
     where: vi.fn(() => selectChain),
     limit: vi.fn(() => Promise.resolve([])),
+    then: (onFulfilled: (rows: unknown[]) => unknown) =>
+      Promise.resolve([{ isAdmin: true }]).then(onFulfilled),
   };
   return {
     db: {

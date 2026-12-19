@@ -34,7 +34,7 @@ import { listAgentMachinesForAdmin } from "./admin.js";
 
 const SCHEMA = `
   CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL);
-  CREATE TABLE ssh_data (id INTEGER PRIMARY KEY, machine_id INTEGER, name TEXT, ip TEXT NOT NULL DEFAULT '',
+  CREATE TABLE ssh_data (id INTEGER PRIMARY KEY, machine_id INTEGER, key_machine_id INTEGER, name TEXT, ip TEXT NOT NULL DEFAULT '',
     port INTEGER NOT NULL DEFAULT 22, runs_fleet_substrate INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE relay_agent_machines (mxid TEXT PRIMARY KEY, machine_id TEXT NOT NULL, identity_name TEXT NOT NULL,
     source TEXT NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
@@ -72,8 +72,8 @@ beforeEach(async () => {
   drizzleDb = drizzle(sqlite);
   sqlite.exec(`
     INSERT INTO users VALUES ('u-ann', 'ann');
-    INSERT INTO ssh_data (id, machine_id, name) VALUES (10, 10, 't1000'), (11, 10, 'my t1000'), (20, NULL, 'cara-box'),
-      (30, 30, 'ceo-box'), (40, 40, 'printer');
+    INSERT INTO ssh_data (id, machine_id, key_machine_id, name) VALUES (10, 10, 10, 't1000'), (11, 10, 10, 'my t1000'),
+      (20, NULL, 20, 'cara-box'), (30, 30, 30, 'ceo-box'), (40, 40, 40, 'printer');
   `);
   switchedOff = new Set();
   await agent("@ace:s", "20");
@@ -229,17 +229,21 @@ describe("settling a flagged name", () => {
 });
 
 describe("the machines the pickers offer", () => {
-  it("lists one entry per box that runs agents, named after its first entry, marking Takoyaki's own", async () => {
+  it("lists one entry per machine key that runs agents, named after its first entry, marking Takoyaki's own", async () => {
     sqlite.exec(`
       DELETE FROM ssh_data;
-      INSERT INTO ssh_data (id, machine_id, name, ip, port, runs_fleet_substrate) VALUES
-        (10, 10, 't1000', '100.99.149.8', 22, 1),
-        (11, 10, 'my t1000', '100.99.149.8', 22, 1),
-        (20, NULL, 'cara-box', '10.0.0.20', 2222, 1),
-        (40, 40, 'printer', '10.0.0.40', 22, 0);
+      INSERT INTO ssh_data (id, machine_id, key_machine_id, name, ip, port, runs_fleet_substrate) VALUES
+        (10, 10, 10, 't1000', '100.99.149.8', 22, 1),
+        (11, 10, 10, 'my t1000', '100.99.149.8', 22, 1),
+        (20, NULL, 20, 'cara-box', '10.0.0.20', 2222, 1),
+        (21, 21, 21, 'cara-box via lan', '192.168.1.20', 22, 1),
+        (25, 25, 21, 'cara-box again', '10.0.0.21', 22, 1),
+        (30, 10, NULL, 'not seen yet', '100.99.149.8', 22, 1),
+        (40, 40, 40, 'printer', '10.0.0.40', 22, 0);
     `);
     expect(await listAgentMachinesForAdmin((id) => id === 11)).toEqual([
       { machineId: "20", name: "cara-box", address: "10.0.0.20:2222", local: false },
+      { machineId: "21", name: "cara-box via lan", address: "192.168.1.20", local: false },
       { machineId: "10", name: "t1000", address: "100.99.149.8", local: true },
     ]);
   });

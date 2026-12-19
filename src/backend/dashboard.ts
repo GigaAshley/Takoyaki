@@ -5,7 +5,6 @@ import { getDb, DatabaseSaveTrigger } from "./database/db/index.js";
 import {
   recentActivity,
   hosts,
-  hostAccess,
   dashboardPreferences,
 } from "./database/db/schema.js";
 import { eq, and, desc, sql, inArray } from "drizzle-orm";
@@ -232,18 +231,7 @@ app.post("/activity/log", async (req, res) => {
     );
 
     if (ownedHosts.length === 0) {
-      const sharedHosts = await getDb()
-        .select()
-        .from(hostAccess)
-        .where(
-          and(eq(hostAccess.hostId, hostId), eq(hostAccess.userId, userId)),
-        );
-
-      if (sharedHosts.length === 0) {
-        return res
-          .status(404)
-          .json({ error: "Host not found or access denied" });
-      }
+      return res.status(404).json({ error: "Host not found or access denied" });
     }
 
     const result = (await SimpleDBOps.insert(

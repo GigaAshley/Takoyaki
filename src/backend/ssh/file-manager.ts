@@ -1,3 +1,4 @@
+import { KEY_CHANGED_MESSAGE } from "../host-trust/verify.js";
 import express from "express";
 import { createCorsMiddleware } from "../utils/cors-config.js";
 import cookieParser from "cookie-parser";
@@ -1215,7 +1216,7 @@ app.post("/ssh/file_manager/ssh/connect", async (req, res) => {
         createConnectionLog(
           "error",
           errorStage,
-          `SSH host key has changed. For security, please open a Terminal connection to this host first to verify and accept the new key fingerprint.`,
+          KEY_CHANGED_MESSAGE,
           {
             errorCode: (err as unknown as Record<string, unknown>).code,
             errorLevel: (err as unknown as Record<string, unknown>).level,

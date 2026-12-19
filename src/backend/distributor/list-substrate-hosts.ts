@@ -44,6 +44,8 @@ export type SubstrateHostRecord = {
   name: string;
   /** Shared across every user's row for this box; written to ~/fleet/host/id. */
   machineId?: string;
+  /** The machine the entry reached, by its SSH key (host-trust/); null until it has connected. */
+  keyMachineId?: string | null;
   _connDetails: Record<string, unknown>;
 };
 
@@ -88,6 +90,7 @@ export async function listSubstrateHosts(
         id: hosts.id,
         name: hosts.name,
         machineId: hosts.machineId,
+        keyMachineId: hosts.keyMachineId,
         credentialId: hosts.credentialId,
         ip: hosts.ip,
         port: hosts.port,
@@ -169,6 +172,8 @@ export async function listSubstrateHosts(
         const username = row.cred_username || row.username;
 
         const _connDetails: Record<string, unknown> = {
+          // The entry behind the connection: its machine's key is checked.
+          id: Number(row.id),
           ip: row.ip,
           port: row.port,
           username,
@@ -183,6 +188,7 @@ export async function listSubstrateHosts(
           id: String(row.id),
           name: row.name ?? String(row.id),
           machineId: String(row.machineId ?? row.id),
+          keyMachineId: row.keyMachineId === null || row.keyMachineId === undefined ? null : String(row.keyMachineId),
           _connDetails,
         });
       } catch (err) {

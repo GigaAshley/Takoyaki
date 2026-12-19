@@ -26,6 +26,8 @@ vi.mock("../relay-sessions/registry-rooms.js", () => ({
   getHumansRegistryRoomId: vi.fn(async () => "!humans:s"),
 }));
 vi.mock("../instance-wide/production.js", () => ({ getMachines: vi.fn(async () => []), acquireMachineChannel: vi.fn() }));
+const probe = vi.hoisted(() => ({ probeEntryNow: vi.fn(async (_id: number) => undefined) }));
+vi.mock("../host-trust/probe.js", () => probe);
 
 import { gatherReachInputs, peopleWithMachineAccess } from "./inputs.js";
 import { placeExistingAgents, type PlacementDeps } from "./initial-placement.js";
@@ -35,7 +37,7 @@ import { computeReachList } from "./reach.js";
 
 const SCHEMA = `
   CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, mxid TEXT);
-  CREATE TABLE ssh_data (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, machine_id INTEGER);
+  CREATE TABLE ssh_data (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, machine_id INTEGER, key_machine_id INTEGER);
   CREATE TABLE host_access (id INTEGER PRIMARY KEY AUTOINCREMENT, host_id INTEGER NOT NULL, user_id TEXT,
     role_id INTEGER, expires_at TEXT);
   CREATE TABLE user_roles (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, role_id INTEGER NOT NULL);
@@ -52,38 +54,43 @@ beforeEach(() => {
   sqlite = new Database(":memory:");
   sqlite.exec(SCHEMA);
   drizzleDb = drizzle(sqlite);
-  // Machines: 10 is a box ann and ben both registered (rows 10 and 11), 20 is
-  // cara's (row 20), 30 is the CEO's (row 30).
+  // Machines, by key: 10 is a box ann and ben both have (rows 10 and 11), 20
+  // is cara's (row 20), 30 is the CEO's (row 30). Row 40 is dan's entry for
+  // the CEO's address that has never connected: tied to nothing.
+  probe.probeEntryNow.mockClear();
   sqlite.exec(`
     INSERT INTO users VALUES ('u-ann','ann','@ann_human:s'), ('u-ben','ben','@ben_human:s'),
       ('u-cara','cara','@cara_human:s'), ('u-ceo','ceo','@ceo_human:s'), ('u-dan','dan','@dan_human:s'),
       ('u-eve','eve','@eve_human:s'), ('u-nomxid','nomxid',NULL);
-    INSERT INTO ssh_data VALUES (10,'u-ann',10), (11,'u-ben',10), (20,'u-cara',NULL), (30,'u-ceo',30);
+    INSERT INTO ssh_data VALUES (10,'u-ann',10,10), (11,'u-ben',10,10), (20,'u-cara',NULL,20), (30,'u-ceo',30,30),
+      (40,'u-dan',30,NULL);
   `);
 });
 
 describe("peopleWithMachineAccess", () => {
-  it("counts every user who registered a machine, sharing one machine id across their rows", async () => {
+  it("counts every user with an entry tied to a machine by its key", async () => {
     const people = new Map((await peopleWithMachineAccess()).map((p) => [p.mxid, p.machineIds]));
     expect(people.get("@ann_human:s")).toEqual(["10"]);
     expect(people.get("@ben_human:s")).toEqual(["10"]);
-    // A row with no machine id is its own machine.
     expect(people.get("@cara_human:s")).toEqual(["20"]);
-    expect(people.get("@dan_human:s")).toEqual([]);
     expect(people.has("nomxid")).toBe(false);
   });
 
-  it("adds unexpired direct and group shares, ignoring expired ones", async () => {
+  it("an entry that never connected counts for nothing, whatever address it names", async () => {
+    const people = new Map((await peopleWithMachineAccess()).map((p) => [p.mxid, p.machineIds]));
+    expect(people.get("@dan_human:s")).toEqual([]);
+  });
+
+  it("host shares count for nothing", async () => {
     sqlite.exec(`
       INSERT INTO host_access (host_id, user_id, role_id, expires_at) VALUES
         (30, 'u-dan', NULL, NULL),
-        (20, 'u-dan', NULL, '2000-01-01T00:00:00.000Z'),
         (20, NULL, 7, '2999-01-01T00:00:00.000Z');
       INSERT INTO user_roles (user_id, role_id) VALUES ('u-eve', 7);
     `);
     const people = new Map((await peopleWithMachineAccess()).map((p) => [p.mxid, p.machineIds]));
-    expect(people.get("@dan_human:s")).toEqual(["30"]);
-    expect(people.get("@eve_human:s")).toEqual(["20"]);
+    expect(people.get("@dan_human:s")).toEqual([]);
+    expect(people.get("@eve_human:s")).toEqual([]);
   });
 });
 
@@ -93,6 +100,19 @@ describe("recording where agents live", () => {
     await recordAgentCreatedFor({ mxid: "@ace:s", hostId: 11, identityName: "ace" });
     expect(await recordedMachineOf("@ace:s")).toBe("10");
     expect(await listAgentConflicts()).toEqual([]);
+  });
+
+  it("an entry not yet tied is asked for its key at birth, and placed once it has shown it", async () => {
+    probe.probeEntryNow.mockImplementationOnce(async (id: number) => {
+      sqlite.prepare("UPDATE ssh_data SET key_machine_id = 30 WHERE id = ?").run(id);
+    });
+    await recordAgentCreatedFor({ mxid: "@dan-agent:s", hostId: 40, identityName: "dan-agent" });
+    expect(probe.probeEntryNow).toHaveBeenCalledWith(40);
+    expect(await recordedMachineOf("@dan-agent:s")).toBe("30");
+  });
+
+  it("an entry that can't show its key fails the birth rather than leave the agent unplaced", async () => {
+    await expect(recordAgentCreatedFor({ mxid: "@dan-agent:s", hostId: 40, identityName: "dan-agent" })).rejects.toThrow(/unplaced/);
   });
 
   it("an unknown host row fails the birth rather than leave the agent unplaced", async () => {

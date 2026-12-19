@@ -9,6 +9,7 @@ import { SystemCrypto } from "../../utils/system-crypto.js";
 import { DatabaseMigration } from "../../utils/database-migration.js";
 import { DatabaseSaveTrigger } from "../../utils/database-save-trigger.js";
 import { applyMachineIdSchema } from "./machine-id-migration.js";
+import { applyHostTrustSchema } from "../../host-trust/machines.js";
 import { ATTENTION_TABLES_SQL } from "../../attention/attention-schema.js";
 import { CHANGE_NOTICE_TABLES_SQL } from "../../fleet-change/change-notices-schema.js";
 import { countUncountedAccounts } from "../../whats-new/count-existing-accounts.js";
@@ -2212,6 +2213,15 @@ const migrateSchema = async () => {
     databaseLogger.warn("Failed to apply machine_id schema", {
       operation: "schema_migration",
       error: machineIdError,
+    });
+  }
+
+  try {
+    applyHostTrustSchema(sqlite);
+  } catch (hostTrustError) {
+    databaseLogger.warn("Failed to apply host trust schema", {
+      operation: "schema_migration",
+      error: hostTrustError,
     });
   }
 

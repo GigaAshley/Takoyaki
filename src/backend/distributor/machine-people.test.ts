@@ -4,9 +4,8 @@
  * The db is a queue-based select chain (same pattern as
  * host-user-counter.test.ts): each awaited query pops the next queued
  * result-set, in the order listMachinePeople issues them:
- *   1. hosts (seed row)  2. hosts (every row for the box)
- *   3. hostAccess        4. userRoles (only when a group share exists)
- *   5. users
+ *   1. hosts (seed row)  2. hosts (every row for the box)  3. users
+ * Host sharing (host_access) is switched off and never queried.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -35,8 +34,6 @@ function makeChain() {
 vi.mock("../database/db/index.js", () => ({ db: makeChain() }));
 vi.mock("../database/db/schema.js", () => ({
   hosts: {},
-  hostAccess: {},
-  userRoles: {},
   users: {},
 }));
 vi.mock("drizzle-orm", () => ({
@@ -134,59 +131,28 @@ describe("listMachinePeople", () => {
     expect(await listMachinePeople(99)).toBeNull();
   });
 
-  it("collects owners of every row for the box, direct shares and group members", async () => {
+  it("collects the owners of every row for the box, and nobody else", async () => {
     resultQueue.push(
       SEED,
-      [
-        { id: 1, userId: "u-owner" },
-        { id: 2, userId: "u-second-owner" },
-      ],
-      [
-        { userId: "u-direct", roleId: null, expiresAt: null },
-        { userId: null, roleId: 5, expiresAt: null },
-      ],
-      [{ userId: "u-group" }],
+      [{ userId: "u-owner" }, { userId: "u-second-owner" }],
       [
         { username: "owner", mxid: "@owner:x", timeZone: "America/Chicago" },
         { username: "second", mxid: "@second_human:x", timeZone: null },
-        { username: "direct", mxid: null },
-        { username: "group", mxid: "@group_human:x" },
       ],
     );
     const people = await listMachinePeople(1);
     expect(people).toEqual([
       { username: "owner", mxid: "@owner:x", timeZone: "America/Chicago", displayName: null },
       { username: "second", mxid: "@second_human:x", timeZone: null, displayName: null },
-      { username: "direct", mxid: null, timeZone: null, displayName: null },
-      { username: "group", mxid: "@group_human:x", timeZone: null, displayName: null },
     ]);
-  });
-
-  it("ignores expired shares and skips the group lookup when none remain", async () => {
-    const now = Date.parse("2026-10-29T00:00:00Z");
-    resultQueue.push(
-      SEED,
-      [{ id: 1, userId: "u-owner" }],
-      [
-        { userId: "u-expired", roleId: null, expiresAt: "2026-10-01T00:00:00Z" },
-        { userId: null, roleId: 9, expiresAt: "2026-10-01T00:00:00Z" },
-        { userId: "u-future", roleId: null, expiresAt: "2027-01-01T00:00:00Z" },
-      ],
-      // no userRoles query: the only group share expired
-      [
-        { username: "owner", mxid: "@owner:x" },
-        { username: "future", mxid: "@future_human:x" },
-      ],
-    );
-    const people = await listMachinePeople(1, now);
-    expect(people?.map((p) => p.username)).toEqual(["owner", "future"]);
+    // Three queries — no host_access or group lookup.
     expect(resultQueue.length).toBe(0);
   });
 });
 
 describe("machinePeopleFileFor", () => {
   it("returns the rendered file", async () => {
-    resultQueue.push(SEED, [{ id: 1, userId: "u1" }], [], [{ username: "amy", mxid: "@amy:x" }]);
+    resultQueue.push(SEED, [{ userId: "u1" }], [{ username: "amy", mxid: "@amy:x" }]);
     expect(await machinePeopleFileFor("1")).toBe(
       renderMachinePeopleFile([{ username: "amy", mxid: "@amy:x" }]),
     );

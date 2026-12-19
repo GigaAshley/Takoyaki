@@ -123,6 +123,9 @@ export type ConversationRow = {
   // and hasn't sent a live frame since. The row stays where it is, greyed;
   // opening it says the machine isn't reachable. Omitted otherwise.
   hostUnreachable?: true;
+  // Set too when the reason is that the machine's key changed and an admin
+  // hasn't accepted the new one.
+  hostKeyChanged?: true;
   // Plan 07-01 (TG-12, TG-13, TG-14): INTERNAL routing marker for detached-
   // row-click plumbing. `true` on synthetic fleet-derived rows that have no
   // corresponding entry in `openTabs`; `undefined` on openTabs-derived rows
@@ -472,6 +475,8 @@ type State = {
   // Machines the last sessions list couldn't reach, minus any that have sent a
   // live frame since (markHostReachable). Their rows are drawn greyed.
   unreachableHostIds: ReadonlySet<number>;
+  // Of those, the machines refused because their key changed.
+  keyChangedHostIds: ReadonlySet<number>;
   // Phase 25 (Plan 25-02): identityKey.toLowerCase() → Identity lookup for
   // role resolution at row-construction time. Fed by AppShell via
   // updateIdentitiesByKey on identity-store change — mirrors the hostsFlat
@@ -576,6 +581,7 @@ let state: State = {
   fleetSessions: [],
   fleetSessionsLoaded: false,
   unreachableHostIds: readUnreachableHostsCache(),
+  keyChangedHostIds: new Set<number>(),
   hostsFlat: new Map<number, Host>(),
   identitiesByKey: new Map<string, Identity>(),
   activeSet: hydrateActiveSetFromStorage(),
@@ -953,6 +959,8 @@ function decorateReachability(row: ConversationRow): void {
   const hostId = row.host ? parseInt(row.host.id, 10) : NaN;
   if (Number.isFinite(hostId) && state.unreachableHostIds.has(hostId)) row.hostUnreachable = true;
   else delete row.hostUnreachable;
+  if (row.hostUnreachable && state.keyChangedHostIds.has(hostId)) row.hostKeyChanged = true;
+  else delete row.hostKeyChanged;
 }
 
 function decorateAttention(row: ConversationRow): void {
@@ -1889,7 +1897,7 @@ function noteFleetRowTouch(hostId: number, sessionName: string, kind: "added" | 
  */
 export function reconcileFleetSessionsFromList(
   fresh: FleetSession[],
-  opts: { startedAt: number; unreachableHostIds?: readonly number[] },
+  opts: { startedAt: number; unreachableHostIds?: readonly number[]; keyChangedHostIds?: readonly number[] },
 ): void {
   const unreachable = new Set(opts.unreachableHostIds ?? []);
   const key = (s: FleetSession) => `${s.hostId}::${s.sessionName}`;
@@ -1922,7 +1930,7 @@ export function reconcileFleetSessionsFromList(
       unreachableHostIds: [...unreachable],
     });
   }
-  setUnreachableHostIds(unreachable);
+  setUnreachableHostIds(unreachable, new Set(opts.keyChangedHostIds ?? []));
   updateFleetSessions(out);
 }
 
@@ -1933,10 +1941,12 @@ function readUnreachableHostsCache(): Set<number> {
   return out;
 }
 
-function setUnreachableHostIds(next: ReadonlySet<number>): void {
+function setUnreachableHostIds(next: ReadonlySet<number>, keyChanged: ReadonlySet<number> = new Set()): void {
   const cur = state.unreachableHostIds;
-  if (cur.size === next.size && [...next].every((h) => cur.has(h))) return;
-  state = { ...state, unreachableHostIds: new Set(next) };
+  const curKey = state.keyChangedHostIds;
+  const same = (a: ReadonlySet<number>, b: ReadonlySet<number>) => a.size === b.size && [...b].every((h) => a.has(h));
+  if (same(cur, next) && same(curKey, keyChanged)) return;
+  state = { ...state, unreachableHostIds: new Set(next), keyChangedHostIds: new Set(keyChanged) };
   writeUserScopedCache(UNREACHABLE_HOSTS_CACHE_KEY, [...next]);
   notify();
 }

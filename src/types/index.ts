@@ -117,10 +117,6 @@ export interface Host {
 
   hasKey?: boolean;
   hasKeyPassword?: boolean;
-
-  isShared?: boolean;
-  permissionLevel?: "view";
-  sharedExpiresAt?: string;
 }
 
 export interface JumpHostData {
@@ -352,6 +348,8 @@ export interface TunnelConfig {
   endpointSSHPort: number;
   endpointUsername: string;
   endpointHost: string;
+  /** The host entry the endpoint was found as; its machine's key is checked. */
+  endpointHostId?: number | null;
   endpointPassword?: string;
   endpointAuthMethod: string;
   endpointSSHKey?: string;

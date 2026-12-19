@@ -1,3 +1,4 @@
+import { hostKeyVerifier } from "../host-trust/verify.js";
 import { Client, type ClientChannel } from "ssh2";
 import type { WebSocket } from "ws";
 import type { TunnelConfig } from "../../types/index.js";
@@ -75,6 +76,9 @@ async function resolveC2STunnelSource(
     sourceKeyType: resolvedHost.keyType,
     sourceCredentialId: resolvedHost.credentialId,
     sourceUserId: resolvedHost.userId,
+    endpointHostId:
+      tunnelConfig.endpointHostId ??
+      (!tunnelConfig.endpointIP || tunnelConfig.endpointIP === resolvedHost.ip ? resolvedHost.id : null),
     endpointIP: tunnelConfig.endpointIP || resolvedHost.ip,
     endpointSSHPort: tunnelConfig.endpointSSHPort || resolvedHost.port,
     endpointUsername: resolvedHost.username,
@@ -117,6 +121,13 @@ async function connectC2SSourceClient(
       tunnelConfig.sourceIP?.replace(/^\[|\]$/g, "") || tunnelConfig.sourceIP,
     port: tunnelConfig.sourceSSHPort,
     username: tunnelConfig.sourceUsername,
+    hostVerifier: hostKeyVerifier({
+      hostId: tunnelConfig.sourceHostId,
+      ip: String(tunnelConfig.sourceIP),
+      port: Number(tunnelConfig.sourceSSHPort),
+      purpose: "tunnel-source",
+      userId: tunnelConfig.sourceUserId ?? null,
+    }),
     tryKeyboard: true,
     keepaliveInterval: tunnelConfig.keepaliveInterval ?? 30000,
     keepaliveCountMax: tunnelConfig.keepaliveCountMax ?? 3,

@@ -1,8 +1,8 @@
 /**
  * agent-services/admin/grants.ts — which machines may use which service.
  *
- * A machine is a hosts.machine_id: every host row for the same box shares
- * it. A service is on for a machine only when a grant row exists, so a new
+ * A machine is named as in admin/machines.ts: every host entry tied to the
+ * same SSH key shares it (host-trust/ids.ts). A service is on for a machine only when a grant row exists, so a new
  * service and a new machine both start off everywhere.
  *
  * Grants are read on every request and every sweep, so they are cached in

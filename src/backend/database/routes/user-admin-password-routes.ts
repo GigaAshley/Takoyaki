@@ -170,10 +170,6 @@ export function registerUserAdminPasswordRoutes(
           fileManagerPins: countWhere("SELECT COUNT(*) AS c FROM file_manager_pinned WHERE user_id = ?", targetId),
           fileManagerRecents: countWhere("SELECT COUNT(*) AS c FROM file_manager_recent WHERE user_id = ?", targetId),
           fileManagerShortcuts: countWhere("SELECT COUNT(*) AS c FROM file_manager_shortcuts WHERE user_id = ?", targetId),
-          accessTheyGaveOthers: countWhere(
-            "SELECT COUNT(*) AS c FROM host_access WHERE host_id IN (SELECT id FROM ssh_data WHERE user_id = ?)",
-            targetId,
-          ),
         };
         authLogger.info("Admin password set held: data locked, wipe not allowed", {
           operation: "admin_set_password_needs_wipe",

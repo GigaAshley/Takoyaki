@@ -214,19 +214,6 @@ vi.mock("../../utils/auth-manager.js", () => ({
 }));
 
 // ---------------------------------------------------------------------------
-// Mock shared-credential-manager — no-ops for delete + update propagation
-// ---------------------------------------------------------------------------
-
-vi.mock("../../utils/shared-credential-manager.js", () => ({
-  SharedCredentialManager: {
-    getInstance: () => ({
-      deleteSharedCredentialsForOriginal: vi.fn().mockResolvedValue(undefined),
-      updateSharedCredentialsForOriginal: vi.fn().mockResolvedValue(undefined),
-    }),
-  },
-}));
-
-// ---------------------------------------------------------------------------
 // Mock logger
 // ---------------------------------------------------------------------------
 

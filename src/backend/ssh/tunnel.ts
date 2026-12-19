@@ -1,3 +1,4 @@
+import { HOST_KEY_ALGORITHMS, hostKeyVerifier } from "../host-trust/verify.js";
 import express, { type Response } from "express";
 import { createServer } from "http";
 import {
@@ -505,6 +506,13 @@ async function connectEndpointThroughSource(
   const endpointOptions: Record<string, unknown> = {
     sock: endpointSock,
     username: tunnelConfig.endpointUsername,
+    hostVerifier: hostKeyVerifier({
+      hostId: tunnelConfig.endpointHostId,
+      ip: String(tunnelConfig.endpointIP),
+      port: Number(tunnelConfig.endpointSSHPort),
+      purpose: "tunnel-endpoint",
+      userId: tunnelConfig.endpointUserId ?? null,
+    }),
     tryKeyboard: true,
     keepaliveInterval: tunnelConfig.keepaliveInterval ?? 30000,
     keepaliveCountMax: tunnelConfig.keepaliveCountMax ?? 3,
@@ -1228,6 +1236,13 @@ async function connectSSHTunnel(
       tunnelConfig.sourceIP?.replace(/^\[|\]$/g, "") || tunnelConfig.sourceIP,
     port: tunnelConfig.sourceSSHPort,
     username: tunnelConfig.sourceUsername,
+    hostVerifier: hostKeyVerifier({
+      hostId: tunnelConfig.sourceHostId,
+      ip: String(tunnelConfig.sourceIP),
+      port: Number(tunnelConfig.sourceSSHPort),
+      purpose: "tunnel-source",
+      userId: tunnelConfig.sourceUserId ?? null,
+    }),
     tryKeyboard: true,
     keepaliveInterval: tunnelConfig.keepaliveInterval ?? 30000,
     keepaliveCountMax: tunnelConfig.keepaliveCountMax ?? 3,
@@ -1485,12 +1500,20 @@ async function killRemoteTunnelByMarker(
         tunnelConfig.sourceIP?.replace(/^\[|\]$/g, "") || tunnelConfig.sourceIP,
       port: tunnelConfig.sourceSSHPort,
       username: tunnelConfig.sourceUsername,
+      hostVerifier: hostKeyVerifier({
+        hostId: tunnelConfig.sourceHostId,
+        ip: String(tunnelConfig.sourceIP),
+        port: Number(tunnelConfig.sourceSSHPort),
+        purpose: "tunnel-source",
+        userId: tunnelConfig.sourceUserId ?? null,
+      }),
       keepaliveInterval: tunnelConfig.keepaliveInterval ?? 60000,
       keepaliveCountMax: tunnelConfig.keepaliveCountMax ?? 5,
       readyTimeout: 60000,
       tcpKeepAlive: true,
       tcpKeepAliveInitialDelay: 30000,
       algorithms: {
+        serverHostKey: HOST_KEY_ALGORITHMS,
         kex: [
           "diffie-hellman-group14-sha256",
           "diffie-hellman-group14-sha1",
@@ -1866,10 +1889,6 @@ app.post(
           });
           return res.status(403).json({ error: "Access denied to this host" });
         }
-
-        if (accessInfo.isShared && !accessInfo.isOwner) {
-          tunnelConfig.requestingUserId = userId;
-        }
       }
 
       if (pendingTunnelOperations.has(tunnelName)) {
@@ -1929,6 +1948,7 @@ app.post(
               );
             }
 
+            tunnelConfig.endpointHostId = endpointHost.id;
             tunnelConfig.endpointIP = endpointHost.ip;
             tunnelConfig.endpointSSHPort = endpointHost.port;
             tunnelConfig.endpointUsername = endpointHost.username;
@@ -2290,6 +2310,7 @@ async function initializeAutoStartTunnels(): Promise<void> {
                 sourceKeyType: host.keyType,
                 sourceCredentialId: host.credentialId,
                 sourceUserId: host.userId,
+                endpointHostId: endpointHost.id,
                 endpointIP: endpointHost.ip,
                 endpointSSHPort: endpointHost.port,
                 endpointUsername: endpointHost.username,

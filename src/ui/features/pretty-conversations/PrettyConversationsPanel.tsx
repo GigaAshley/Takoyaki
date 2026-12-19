@@ -1595,10 +1595,12 @@ export function PrettyConversationsPanel({
         hostId: row.host?.id,
         alreadyOpen: !row.fleetOnly,
       });
-      toast(unreachableLine(row.host?.name, severalAgentHosts), {
-        description: severalAgentHosts
-          ? "This conversation will pick up again once it's back."
-          : "It will pick up again once its host is reachable.",
+      toast(unreachableLine(row.host?.name, severalAgentHosts, row.hostKeyChanged === true), {
+        description: row.hostKeyChanged
+          ? "It will pick up again once the new key is accepted."
+          : severalAgentHosts
+            ? "This conversation will pick up again once it's back."
+            : "It will pick up again once its host is reachable.",
       });
     }
     if (!(row.rdpHostRow && !row.rdpTabOpen)) addToActiveSet(row.id);

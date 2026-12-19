@@ -87,6 +87,7 @@ import identityBirthRoutes from "./routes/identity-birth.js";
 import identityBirthAttachmentRoutes, { BIRTH_ATTACHMENT_REQUEST_TIMEOUT_MS } from "./routes/identity-birth-attachment.js";
 import matrixAdminRoutes from "../matrix/matrix-admin-routes.js";
 import relayIsolationRoutes from "../relay-isolation/routes.js";
+import hostTrustRoutes from "../host-trust/routes.js";
 // /push-subscriptions router — Telegram notification setup.
 // Backing route file: ./routes/push-subscriptions.ts.
 import pushSubscriptionsRoutes from "./routes/push-subscriptions.js";
@@ -1456,6 +1457,9 @@ app.post(
       }
 
       const isOidcUser = !!userRecords[0].isOidc;
+      // Read from the DB, not the JWT. Only an admin may add machines, so a
+      // non-admin's import brings in everything except host entries.
+      const callerIsAdmin = !!userRecords[0].isAdmin;
 
       if (!DataCrypto.getUserDataKey(userId)) {
         if (isOidcUser) {
@@ -1539,7 +1543,13 @@ app.post(
           const importedHosts = importDb
             .prepare("SELECT * FROM ssh_data")
             .all();
-          for (const host of importedHosts) {
+          if (!callerIsAdmin && importedHosts.length > 0) {
+            result.summary.skippedItems += importedHosts.length;
+            result.summary.errors.push(
+              "Only an admin can add a machine. Host entries were not imported.",
+            );
+          }
+          for (const host of callerIsAdmin ? importedHosts : []) {
             try {
               const existing = await mainDb
                 .select()
@@ -2046,6 +2056,7 @@ app.use("/users", userRoutes);
 // bootstrap AND future rotation calls (returns rotation:true when overwriting).
 app.use("/matrix-admin", matrixAdminRoutes);
 app.use("/relay-isolation", relayIsolationRoutes);
+app.use("/host-trust", hostTrustRoutes);
 // /push-subscriptions — Telegram notification setup.
 app.use("/push-subscriptions", pushSubscriptionsRoutes);
 app.use("/host", hostRoutes);

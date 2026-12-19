@@ -1230,10 +1230,10 @@ export function AppShell({
       // Reconcile (not wholesale-replace) against frames that land while this
       // SSH-backed fetch is in flight, and keep rows for unreachable hosts.
       const startedAt = Date.now();
-      const { sessions, unreachableHostIds } = await getSessionListWithMeta();
+      const { sessions, unreachableHostIds, keyChangedHostIds } = await getSessionListWithMeta();
       if (opts.isColdStart && !mountedRef.current) return; // unmounted during cold-start fetch
       const fresh = Array.isArray(sessions) ? sessions : [];
-      reconcileFleetSessionsFromList(fresh, { startedAt, unreachableHostIds });
+      reconcileFleetSessionsFromList(fresh, { startedAt, unreachableHostIds, keyChangedHostIds });
       // Phase 44 Plan 04 — seed working-store from the fresh /sessions/list
       // snapshot. Max-wins reconciliation in the working-store handles
       // ordering vs. WS-live updates (which may arrive before or after this).

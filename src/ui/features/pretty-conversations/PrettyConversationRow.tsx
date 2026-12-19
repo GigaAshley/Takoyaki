@@ -206,9 +206,13 @@ function setRowTooltip(
   };
 }
 
+/** Said when Takoyaki refuses a machine whose SSH key changed (host-trust). */
+export const KEY_CHANGED_LINE = "This machine's key changed. An admin needs to accept the new one.";
+
 /** What a row says when its host can't be reached: the host by name only
- *  when the person has more than one. */
-export function unreachableLine(hostName: string | null | undefined, severalHosts: boolean): string {
+ *  when the person has more than one; why, when its key changed. */
+export function unreachableLine(hostName: string | null | undefined, severalHosts: boolean, keyChanged = false): string {
+  if (keyChanged) return KEY_CHANGED_LINE;
   return severalHosts && hostName ? `${hostName} isn't reachable right now` : "This conversation failed to load";
 }
 
@@ -808,7 +812,7 @@ function PrettyConversationRowImpl({
         onMouseEnter={setRowTooltip(
           identity?.displayName,
           identity?.task,
-          row.hostUnreachable === true ? unreachableLine(row.host?.name, severalHosts) : null,
+          row.hostUnreachable === true ? unreachableLine(row.host?.name, severalHosts, row.hostKeyChanged === true) : null,
         )}
         onDragStart={onRowDragStart}
         style={{ ...bodyStyle, ...touch.style }}

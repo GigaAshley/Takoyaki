@@ -1,3 +1,4 @@
+import { HOST_KEY_ALGORITHMS, HostKeyRefusedError, hostKeyVerifier, type VerifyOutcome } from "../host-trust/verify.js";
 import ssh2Pkg from "ssh2";
 import type { Client as SSHClient } from "ssh2";
 import { sshLogger } from "../utils/logger.js";
@@ -68,6 +69,8 @@ export class SshConfigError extends Error {
  */
 export function connectOneShot(
   host: {
+    /** The host entry being connected through; its machine's key is checked (host-trust/). */
+    id?: number | null;
     ip: string;
     port?: number | null;
     sshPort?: number | null;
@@ -101,6 +104,13 @@ export function connectOneShot(
 
     const conn = new Client();
     let settled = false;
+    const keyOutcome: VerifyOutcome = {};
+    if (host.id === undefined || host.id === null) {
+      sshLogger.warn(`[ssh-one-shot] no host entry behind connection peer=${peer}; key not checked`, {
+        operation: "ssh_one_shot_no_entry",
+        peer,
+      });
+    }
 
     /**
      * finishAsConfigError — sync exit path for credential/config errors
@@ -125,18 +135,21 @@ export function connectOneShot(
       reject(new SshConfigError(err.message));
     };
 
-    const finish = (err?: Error) => {
+    const finish = (errIn?: Error) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       const durationMs = Date.now() - tStart;
+      // A refused host key is reported as itself, not as ssh2's generic
+      // "Host denied", and isn't a sign the host is down.
+      const err = errIn && keyOutcome.refused ? keyOutcome.refused : errIn;
       if (err) {
         // Auth failures (bad password, wrong key, key passphrase mismatch)
         // are credential problems, not host-availability problems. Do NOT
         // trip the breaker — that would open it for every other caller of
         // this peer when the only fix is to update credentials.
         const isCredErr = isCredentialError(err);
-        if (!isCredErr) {
+        if (!isCredErr && !(err instanceof HostKeyRefusedError)) {
           recordFailure(peer);
         }
         sshLogger.warn(
@@ -200,9 +213,11 @@ export function connectOneShot(
       // waiting for eventual TCP timeout. Consumers already re-drive
       // via the pool's health check + connectOneShot fallback.
       keepaliveCountMax: 3,
-      // Server-side query; no UI to verify host keys here. Anyone able
-      // to spoof has already breached the tailnet.
-      hostVerifier: () => true,
+      hostVerifier: hostKeyVerifier(
+        { hostId: host.id, ip: host.ip, port: host.sshPort ?? host.port ?? 22, purpose: "one-shot" },
+        keyOutcome,
+      ),
+      algorithms: { serverHostKey: HOST_KEY_ALGORITHMS },
     };
 
     if (host.authType === "key" && host.key) {

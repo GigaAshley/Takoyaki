@@ -74,16 +74,21 @@ export interface RelayRoomFace {
 export async function getSessionListWithMeta(): Promise<{
   sessions: RemoteTmuxSession[];
   unreachableHostIds: number[];
+  /** Of those, the hosts refused because the machine's key changed. */
+  keyChangedHostIds: number[];
 }> {
   const response = await authApi.get("/sessions/list");
   const raw = (response.headers as Record<string, unknown> | undefined)?.[
     "x-skynet-unreachable-hosts"
   ];
-  const unreachableHostIds =
-    typeof raw === "string" && raw !== ""
-      ? raw.split(",").map((v) => parseInt(v, 10)).filter(Number.isFinite)
-      : [];
-  return { sessions: response.data, unreachableHostIds };
+  const ids = (v: unknown): number[] =>
+    typeof v === "string" && v !== "" ? v.split(",").map((x) => parseInt(x, 10)).filter(Number.isFinite) : [];
+  const headers = response.headers as Record<string, unknown> | undefined;
+  return {
+    sessions: response.data,
+    unreachableHostIds: ids(raw),
+    keyChangedHostIds: ids(headers?.["x-skynet-key-changed-hosts"]),
+  };
 }
 
 /**

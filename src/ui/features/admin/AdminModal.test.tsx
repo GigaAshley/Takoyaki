@@ -228,7 +228,7 @@ describe("AdminModal — window", () => {
     renderModal();
     await screen.findByTestId("admin-users-pane");
     const nav = screen.getAllByTestId(/^admin-tab-/).map((b) => b.textContent);
-    expect(nav).toEqual(["Users", "Hosts", "Relay", "Services", "Models", "Sign-in", "Instance file", "System"]);
+    expect(nav).toEqual(["Users", "Hosts", "Relay", "Machine keys", "Services", "Models", "Sign-in", "Instance file", "System"]);
     expect(screen.getByTestId("admin-section-hero").textContent).toContain("Users");
     expect(screen.queryByText("Close")).toBeNull();
     expect(screen.queryByText(/Machines/)).toBeNull();

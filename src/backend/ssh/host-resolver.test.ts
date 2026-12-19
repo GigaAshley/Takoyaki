@@ -22,7 +22,7 @@
  *   S1-S3: Non-substrate hosts — CSKEK branch not triggered (D-10)
  *   FC1-FC3: Fail-closed contract
  *   E1: Edge case — runsFleetSubstrate=true but no credentialId
- *   AZ1-AZ4: Authorization gate — non-owners need a host_access grant
+ *   AZ1-AZ4: Authorization gate — only the owner resolves (host sharing is off)
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -106,17 +106,6 @@ vi.mock("../database/db/index.js", () => ({
   })),
 }));
 
-const mockCanAccessHost = vi.fn(async () => ({
-  hasAccess: false,
-  isOwner: false,
-  isShared: false,
-}));
-
-vi.mock("../utils/permission-manager.js", () => ({
-  PermissionManager: {
-    getInstance: vi.fn(() => ({ canAccessHost: mockCanAccessHost })),
-  },
-}));
 
 vi.mock("../utils/simple-db-ops.js", () => ({
   SimpleDBOps: {
@@ -219,12 +208,6 @@ beforeEach(() => {
   );
   // Default: SimpleDBOps.select returns empty
   (SimpleDBOps.select as ReturnType<typeof vi.fn>).mockResolvedValue([]);
-  // Default: non-owner has no host_access grant
-  mockCanAccessHost.mockResolvedValue({
-    hasAccess: false,
-    isOwner: false,
-    isShared: false,
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -485,7 +468,6 @@ describe("Authorization gate (AZ1-AZ4)", () => {
     const result = await resolveHostById(1, "intruder");
 
     expect(result).toBeNull();
-    expect(mockCanAccessHost).toHaveBeenCalledWith("intruder", 1, "read");
     expect(FieldCrypto.decryptField).not.toHaveBeenCalled();
     expect(SystemCrypto.getInstance).not.toHaveBeenCalled();
   });
@@ -499,15 +481,18 @@ describe("Authorization gate (AZ1-AZ4)", () => {
     expect(result).toBeNull();
   });
 
-  it("AZ3: non-owner with a host_access grant → resolves", async () => {
-    const hostRow = makeHostRow({ id: 3, userId: "owner", credentialId: null });
+  it("AZ3: non-owner holding a stored share → still null (host sharing is switched off)", async () => {
+    const hostRow = makeHostRow({ id: 3, userId: "owner", credentialId: 10 });
     (SimpleDBOps.select as ReturnType<typeof vi.fn>).mockResolvedValue([hostRow]);
-    mockCanAccessHost.mockResolvedValue({ hasAccess: true, isOwner: false, isShared: true });
+    // Whatever a host_access / shared-credential lookup would return, the
+    // resolver never asks: the only query is the host row itself.
+    enqueueLimitResponse([{ id: 99, hostId: 3, userId: "guest", overrideCredentialId: 10 }]);
 
     const result = await resolveHostById(3, "guest");
 
-    expect(result).not.toBeNull();
-    expect(result!.id).toBe(3);
+    expect(result).toBeNull();
+    expect(mockDbSelectFn).toHaveBeenCalledTimes(1);
+    expect(FieldCrypto.decryptField).not.toHaveBeenCalled();
   });
 
   it("AZ4: owner → access check skipped", async () => {
@@ -517,6 +502,6 @@ describe("Authorization gate (AZ1-AZ4)", () => {
     const result = await resolveHostById(4, "user-1");
 
     expect(result).not.toBeNull();
-    expect(mockCanAccessHost).not.toHaveBeenCalled();
+    expect(result!.id).toBe(4);
   });
 });

@@ -7,7 +7,7 @@
  *
  * Shape: shape-relay-openings-admin (campaign relay-isolation).
  */
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { db } from "../database/db/index.js";
 import { hosts, users } from "../database/db/schema.js";
 import type { RelayIsolationStatus } from "./handoff.js";
@@ -78,13 +78,19 @@ async function usernames(ids: string[]): Promise<Map<string, string>> {
   return new Map(rows.map((r) => [r.id, r.username]));
 }
 
-/** Each machine that still has at least one host entry, with a name to show for it. */
+/**
+ * Each machine that still has at least one host entry tied to it by its key
+ * (host-trust/), named after its first entry.
+ */
 async function machinesWithHostRows(): Promise<Map<string, string>> {
-  const rows = await db.select({ id: hosts.id, machineId: hosts.machineId, name: hosts.name }).from(hosts);
+  const rows = await db
+    .select({ id: hosts.id, keyMachineId: hosts.keyMachineId, name: hosts.name })
+    .from(hosts)
+    .where(isNotNull(hosts.keyMachineId));
   const out = new Map<string, string>();
   for (const r of rows.sort((a, b) => a.id - b.id)) {
-    const machineId = String(r.machineId ?? r.id);
-    if (!out.has(machineId) || String(r.id) === machineId) out.set(machineId, r.name || `host ${r.id}`);
+    const machineId = String(r.keyMachineId);
+    if (!out.has(machineId)) out.set(machineId, r.name || `host ${r.id}`);
   }
   return out;
 }
@@ -94,23 +100,24 @@ function addressOf(ip: string, port: number): string {
 }
 
 /**
- * Machines that run agents, one per box, read straight from the host entries
- * (no credentials touched). Named after the box's first entry — the one whose
- * id is the machine id, else the lowest — the same row sync goes through.
+ * Machines that run agents, one per SSH key (host-trust/), read straight from
+ * the host entries (no credentials touched). An entry Takoyaki hasn't
+ * connected through yet belongs to no machine and isn't listed. Named after
+ * the machine's first entry.
  */
 export async function listAgentMachinesForAdmin(isLocal: (hostId: number) => boolean): Promise<AdminMachine[]> {
   const rows = await db
-    .select({ id: hosts.id, machineId: hosts.machineId, name: hosts.name, ip: hosts.ip, port: hosts.port })
+    .select({ id: hosts.id, keyMachineId: hosts.keyMachineId, name: hosts.name, ip: hosts.ip, port: hosts.port })
     .from(hosts)
-    .where(eq(hosts.runsFleetSubstrate, true));
+    .where(and(eq(hosts.runsFleetSubstrate, true), isNotNull(hosts.keyMachineId)));
   const byMachine = new Map<string, typeof rows>();
   for (const r of rows.sort((a, b) => a.id - b.id)) {
-    const machineId = String(r.machineId ?? r.id);
+    const machineId = String(r.keyMachineId);
     byMachine.set(machineId, [...(byMachine.get(machineId) ?? []), r]);
   }
   const out: AdminMachine[] = [];
   for (const [machineId, group] of byMachine) {
-    const first = group.find((r) => String(r.id) === machineId) ?? group[0];
+    const first = group[0];
     out.push({
       machineId,
       name: first.name || `host ${first.id}`,

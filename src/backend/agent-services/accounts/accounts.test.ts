@@ -85,7 +85,7 @@ const DDL = `
   CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL);
   CREATE TABLE ssh_data (
     id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, ip TEXT NOT NULL DEFAULT '', port INTEGER NOT NULL DEFAULT 22,
-    username TEXT NOT NULL DEFAULT '', machine_id INTEGER
+    username TEXT NOT NULL DEFAULT '', machine_id INTEGER, key_machine_id INTEGER
   );
   CREATE TABLE agent_service_keys (
     service TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL,
@@ -643,7 +643,9 @@ describe("cutting everyone off", () => {
 
 describe("Admin → Services status", () => {
   it("lists the people an agent could act for, with level and connection, never values", async () => {
-    sqlite.prepare("INSERT INTO ssh_data (id, user_id, machine_id) VALUES (1, 'u-bob', 5), (2, 'u-admin', 9)").run();
+    sqlite
+      .prepare("INSERT INTO ssh_data (id, user_id, machine_id, key_machine_id) VALUES (1, 'u-bob', 5, 5), (2, 'u-admin', 9, 9)")
+      .run();
     await setUpApp();
     await setLevelFor("u-alice", "read");
     await comeBack(zoho.approve(await connect()), "u-alice");

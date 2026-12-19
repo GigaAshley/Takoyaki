@@ -55,7 +55,7 @@ import { carriedSlot, describeError, fingerprint, reachesOutside, shownSend, typ
 export interface RequestHost {
   id: string;
   idNum: number;
-  /** The machine behind the host row (hosts.machine_id); grants are per machine. */
+  /** The machine behind the host row, named as in admin/machines.ts; grants are per machine. */
   machineId: string;
 }
 

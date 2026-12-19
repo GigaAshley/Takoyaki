@@ -12,7 +12,6 @@ type Row = { id: number; userId: string; machineId: number | null; credentialId:
 type Cond = { eq: [string, unknown] } | { and: Cond[] };
 
 let rows: Row[] = [];
-let grants = new Set<string>();
 
 const FIELD: Record<string, keyof Row> = {
   id: "id",
@@ -63,17 +62,6 @@ vi.mock("../utils/simple-db-ops.js", () => ({
   },
 }));
 
-vi.mock("../utils/permission-manager.js", () => ({
-  PermissionManager: {
-    getInstance: () => ({
-      canAccessHost: async (userId: string, hostId: number) => {
-        const owner = rows.find((r) => r.id === hostId)?.userId === userId;
-        return { hasAccess: owner || grants.has(`${userId}:${hostId}`) };
-      },
-    }),
-  },
-}));
-
 vi.mock("../utils/logger.js", () => ({
   logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -88,7 +76,6 @@ const row = (id: number, userId: string, machineId: number | null): Row => ({
 });
 
 beforeEach(() => {
-  grants = new Set();
   rows = [
     row(5, "alice", 5), // alice's entry, anchors machine 5
     row(9, "bob", 5), // bob's entry for the same box
@@ -112,14 +99,15 @@ describe("resolveHostByUniversalId", () => {
     expect((await resolveHostByUniversalId(5, "bob"))?.id).toBe(9);
   });
 
-  it("returns null when the caller has no row on that machine and no grant", async () => {
+  it("returns null when the caller has no row on that machine", async () => {
     expect(await resolveHostByUniversalId(5, "carol")).toBeNull();
     expect(await resolveHostByUniversalId(7, "alice")).toBeNull();
     expect(await resolveHostByUniversalId(999, "alice")).toBeNull();
   });
 
-  it("falls back to a host_access grant on the referenced row", async () => {
-    grants.add("carol:5");
-    expect((await resolveHostByUniversalId(5, "carol"))?.id).toBe(5);
+  it("a host_access share of the referenced row grants nothing (host sharing is switched off)", async () => {
+    // Nothing in the resolver reads host_access any more; carol, who holds no
+    // row on the machine, is turned away whatever shares were once stored.
+    expect(await resolveHostByUniversalId(5, "carol")).toBeNull();
   });
 });

@@ -1,3 +1,4 @@
+import { isKeyChangedError } from "../../host-trust/verify.js";
 import type { AuthenticatedRequest } from "../../../types/index.js";
 import express from "express";
 import type { Request, Response } from "express";
@@ -387,6 +388,8 @@ router.get("/list", authenticateJWT, async (req: Request, res: Response) => {
     // the client keeps the rows it already has for them instead of wiping
     // them on a wholesale replace.
     const unreachableHostIds: number[] = [];
+    // Of those, the ones refused because the machine's key changed (host-trust/).
+    const keyChangedHostIds: number[] = [];
     const results = await Promise.all(
       candidates.map(async (h): Promise<TmuxSessionRow[]> => {
         const hostId = h.id as number;
@@ -738,6 +741,7 @@ router.get("/list", authenticateJWT, async (req: Request, res: Response) => {
             error: e instanceof Error ? e.message : "unknown",
           });
           unreachableHostIds.push(hostId);
+          if (isKeyChangedError(e)) keyChangedHostIds.push(hostId);
           return [];
         }
       }),
@@ -806,6 +810,9 @@ router.get("/list", authenticateJWT, async (req: Request, res: Response) => {
     const flat = mergeRelayRoomsIntoFlat(harnessFlat, relayRows);
     if (unreachableHostIds.length > 0) {
       res.setHeader("X-Skynet-Unreachable-Hosts", unreachableHostIds.join(","));
+    }
+    if (keyChangedHostIds.length > 0) {
+      res.setHeader("X-Skynet-Key-Changed-Hosts", keyChangedHostIds.join(","));
     }
     return res.json(flat);
   } catch (e) {

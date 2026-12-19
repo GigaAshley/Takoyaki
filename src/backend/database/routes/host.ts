@@ -15,11 +15,10 @@ import {
   commandHistory,
   recentActivity,
   hostAccess,
-  userRoles,
   sessionRecordings,
   users,
 } from "../db/schema.js";
-import { eq, and, or, isNull, gte, sql, inArray, desc } from "drizzle-orm";
+import { eq, and, or, desc } from "drizzle-orm";
 import type { Request, Response } from "express";
 import axios from "axios";
 import multer from "multer";
@@ -95,6 +94,25 @@ async function callerIsAdmin(userId: string): Promise<boolean> {
   return !!(rows[0]?.isAdmin);
 }
 
+const ONLY_ADMIN_ADDS_MACHINES = "Only an admin can add a machine.";
+const ONLY_ADMIN_REPOINTS_ENTRIES =
+  "Only an admin can change which machine an entry points to.";
+
+const normalizeIp = (v: unknown) => String(v ?? "").trim().toLowerCase();
+
+/**
+ * Whether `sent` would move a stored entry to a different machine: a
+ * different ip (compared trimmed, case-insensitively) or port.
+ */
+function changesWhereEntryPoints(
+  stored: { ip: string; port: number },
+  sent: { ip: unknown; port: unknown },
+): "ip" | "port" | null {
+  if (normalizeIp(sent.ip) !== normalizeIp(stored.ip)) return "ip";
+  if (Number(sent.port) !== Number(stored.port)) return "port";
+  return null;
+}
+
 registerHostInternalRoutes(router);
 
 /**
@@ -119,7 +137,7 @@ registerHostInternalRoutes(router);
  *       400:
  *         description: Invalid SSH data or cross-user write with inline sensitive credentials.
  *       403:
- *         description: Non-admin attempted to set targetUserId.
+ *         description: Caller is not an admin (only admins add machines).
  *       500:
  *         description: Failed to save SSH data.
  */
@@ -133,6 +151,15 @@ router.post(
   async (req: Request, res: Response) => {
     const userId = (req as AuthenticatedRequest).userId;
     let hostData: Record<string, unknown>;
+
+    // Which machines exist is an admin decision: only an admin may add an entry.
+    if (!isNonEmptyString(userId) || !(await callerIsAdmin(userId))) {
+      sshLogger.warn("[host-db] host-create-rejected-not-admin", {
+        operation: "host_create_rejected_not_admin",
+        userId,
+      });
+      return res.status(403).json({ error: ONLY_ADMIN_ADDS_MACHINES });
+    }
 
     if (req.headers["content-type"]?.includes("multipart/form-data")) {
       if (req.body.data) {
@@ -551,7 +578,7 @@ router.post(
       const baseHost = transformHostResponse(createdHost);
 
       const resolvedHost =
-        (await resolveHostCredentials(baseHost, userId)) || baseHost;
+        (await resolveHostCredentials(baseHost)) || baseHost;
       databaseLogger.success("[host-db] create-host-ok", {
         operation: "host_create_success",
         userId,
@@ -1185,26 +1212,15 @@ router.put(
         "write",
       );
 
-      // Admin bypasses the "no access" gate entirely (they can update any host).
-      if (!accessInfo.hasAccess && !isAdminForUpdate) {
+      // Only the owner may update an entry; admin bypasses this gate entirely
+      // (they can update any host).
+      if (!accessInfo.isOwner && !isAdminForUpdate) {
         sshLogger.warn("[host-db] update-host-unauthorized", {
           operation: "host_update",
           hostId: parseInt(hostId),
           userId,
         });
         return res.status(403).json({ error: "Access denied" });
-      }
-
-      // Admin bypasses the "only owner can modify" gate.
-      if (!accessInfo.isOwner && !isAdminForUpdate) {
-        sshLogger.warn("[host-db] update-host-view-only-rejected", {
-          operation: "host_update",
-          hostId: parseInt(hostId),
-          userId,
-        });
-        return res.status(403).json({
-          error: "Only the host owner can modify host configuration",
-        });
       }
 
       // Phase 75-06 — load BEFORE-state along with ownership fields so we can
@@ -1216,6 +1232,12 @@ router.put(
           credentialId: hosts.credentialId,
           authType: hosts.authType,
           runsFleetSubstrate: hosts.runsFleetSubstrate,
+          ip: hosts.ip,
+          port: hosts.port,
+          sshPort: hosts.sshPort,
+          rdpPort: hosts.rdpPort,
+          vncPort: hosts.vncPort,
+          telnetPort: hosts.telnetPort,
         })
         .from(hosts)
         .where(eq(hosts.id, Number(hostId)))
@@ -1232,27 +1254,26 @@ router.put(
 
       const ownerId = hostRecord[0].userId;
 
-      // Admin bypasses the credential-change and authType-change owner restrictions.
-      if (
-        !accessInfo.isOwner &&
-        !isAdminForUpdate &&
-        sshDataObj.credentialId !== undefined &&
-        sshDataObj.credentialId !== hostRecord[0].credentialId
-      ) {
-        return res.status(403).json({
-          error: "Only the host owner can change the credential",
-        });
-      }
-
-      if (
-        !accessInfo.isOwner &&
-        !isAdminForUpdate &&
-        sshDataObj.authType !== undefined &&
-        sshDataObj.authType !== hostRecord[0].authType
-      ) {
-        return res.status(403).json({
-          error: "Only the host owner can change the authentication type",
-        });
+      // Where an entry points is an admin decision. A non-admin owner may
+      // send the stored address back unchanged, but not a different one.
+      if (!isAdminForUpdate) {
+        const stored = hostRecord[0];
+        const repointing = changesWhereEntryPoints(stored, { ip, port });
+        if (repointing) {
+          sshLogger.warn("[host-db] update-host-repoint-rejected-not-admin", {
+            operation: "host_update_repoint_rejected_not_admin",
+            hostId: parseInt(hostId),
+            userId,
+            field: repointing,
+          });
+          return res.status(403).json({ error: ONLY_ADMIN_REPOINTS_ENTRIES });
+        }
+        // The per-protocol ports also decide where a connection lands; a
+        // non-admin's update keeps the stored ones whatever was sent.
+        sshDataObj.sshPort = stored.sshPort;
+        sshDataObj.rdpPort = stored.rdpPort;
+        sshDataObj.vncPort = stored.vncPort;
+        sshDataObj.telnetPort = stored.telnetPort;
       }
 
       if (sshDataObj.credentialId !== undefined) {
@@ -1372,7 +1393,7 @@ router.put(
       const baseHost = transformHostResponse(updatedHost);
 
       const resolvedHost =
-        (await resolveHostCredentials(baseHost, userId)) || baseHost;
+        (await resolveHostCredentials(baseHost)) || baseHost;
       databaseLogger.success("[host-db] update-host-ok", {
         operation: "host_update_success",
         userId,
@@ -1483,8 +1504,8 @@ router.get(
       return res.status(400).json({ error: "Invalid userId" });
     }
     // Phase 102: opt-in `?ownedOnly=true` restricts results to hosts the
-    // requester owns (hosts.userId === userId), bypassing both admin
-    // cross-user visibility AND shared-credential access. Every UI surface
+    // requester owns (hosts.userId === userId), bypassing admin
+    // cross-user visibility. Every UI surface
     // that presents a picker or sidebar of hosts should pass this so on
     // multi-user instances (100+ users) the picker doesn't surface
     // every other user's hosts. Default (param omitted) preserves the
@@ -1493,13 +1514,6 @@ router.get(
     try {
       const isAdmin = await callerIsAdmin(userId);
       const treatAsAdmin = isAdmin && !ownedOnly;
-      const now = new Date().toISOString();
-
-      const userRoleIds = await db
-        .select({ roleId: userRoles.roleId })
-        .from(userRoles)
-        .where(eq(userRoles.userId, userId));
-      const roleIds = userRoleIds.map((r) => r.roleId);
 
       const rawData = await db
         .select({
@@ -1576,46 +1590,11 @@ router.get(
           runsFleetSubstrate: hosts.runsFleetSubstrate,
 
           ownerId: hosts.userId,
-          isShared: sql<boolean>`${hostAccess.id} IS NOT NULL AND ${hosts.userId} != ${userId}`,
-          permissionLevel: hostAccess.permissionLevel,
-          expiresAt: hostAccess.expiresAt,
         })
         .from(hosts)
-        .leftJoin(
-          hostAccess,
-          and(
-            eq(hostAccess.hostId, hosts.id),
-            or(
-              eq(hostAccess.userId, userId),
-              roleIds.length > 0
-                ? inArray(hostAccess.roleId, roleIds)
-                : sql`false`,
-            ),
-            or(isNull(hostAccess.expiresAt), gte(hostAccess.expiresAt, now)),
-          ),
-        )
-        .where(
-          ownedOnly
-            ? eq(hosts.userId, userId)
-            : treatAsAdmin
-              ? undefined
-              : or(
-                  eq(hosts.userId, userId),
-                  and(
-                    eq(hostAccess.userId, userId),
-                    or(isNull(hostAccess.expiresAt), gte(hostAccess.expiresAt, now)),
-                  ),
-                  roleIds.length > 0
-                    ? and(
-                        inArray(hostAccess.roleId, roleIds),
-                        or(
-                          isNull(hostAccess.expiresAt),
-                          gte(hostAccess.expiresAt, now),
-                        ),
-                      )
-                    : sql`false`,
-                ),
-        );
+        // Non-admins see only the entries they own; host sharing is switched
+        // off, so stored shares add nothing.
+        .where(treatAsAdmin ? undefined : eq(hosts.userId, userId));
 
       if (treatAsAdmin) {
         databaseLogger.info("[host-db] admin-cross-user-read-hosts", {
@@ -1630,16 +1609,13 @@ router.get(
       // will decrypt with admin's data key; sensitive fields on other users' rows
       // will fall through LazyFieldEncryption's empty-string fallback — that is
       // acceptable: admin's use case is linking rows to shared credentials, not
-      // viewing other users' inline passwords). Under ownedOnly the WHERE
-      // already restricts rawData to own rows, so this split degenerates to
-      // ownHosts=rawData, sharedHosts=[] naturally.
-      const ownHosts = treatAsAdmin ? rawData : rawData.filter((row) => row.userId === userId);
-      const sharedHosts = treatAsAdmin ? [] : rawData.filter((row) => row.userId !== userId);
+      // viewing other users' inline passwords). Everyone else's WHERE already
+      // restricts rawData to own rows.
 
       const decryptedOwnHosts: Record<string, unknown>[] = [];
       const userDataKey = DataCrypto.getUserDataKey(userId);
       if (userDataKey) {
-        for (const host of ownHosts) {
+        for (const host of rawData) {
           try {
             decryptedOwnHosts.push(
               DataCrypto.decryptRecord("ssh_data", host, userId, userDataKey),
@@ -1658,9 +1634,7 @@ router.get(
         }
       }
 
-      const sanitizedSharedHosts = sharedHosts;
-
-      const data = [...decryptedOwnHosts, ...sanitizedSharedHosts];
+      const data = decryptedOwnHosts;
 
       // A copy of a machine that runs the fleet substrate under another row
       // (another user's) can host agents too; the flag itself stays per-row.
@@ -1692,13 +1666,10 @@ router.get(
           const baseHost = {
             ...transformHostResponse(row),
             canHostAgents: agentCapableIds.has(row.id as number),
-            isShared: !!row.isShared,
-            permissionLevel: row.permissionLevel || undefined,
-            sharedExpiresAt: row.expiresAt || undefined,
           };
 
           const resolved =
-            (await resolveHostCredentials(baseHost, userId)) || baseHost;
+            (await resolveHostCredentials(baseHost)) || baseHost;
           return resolved;
         }),
       );
@@ -1792,7 +1763,7 @@ router.get(
 
       const host = data[0];
       const result = transformHostResponse(host);
-      const resolved = (await resolveHostCredentials(result, userId)) || result;
+      const resolved = (await resolveHostCredentials(result)) || result;
 
       res.json(stripSensitiveFields(resolved));
     } catch (err) {
@@ -1856,7 +1827,7 @@ router.get(
       }
 
       const host = data[0];
-      const resolved = (await resolveHostCredentials(host, userId)) || host;
+      const resolved = (await resolveHostCredentials(host)) || host;
       const value = resolved[field];
 
       if (!value) {
@@ -1944,7 +1915,7 @@ router.get(
 
       const host = hostResults[0];
 
-      const resolvedHost = (await resolveHostCredentials(host, userId)) || host;
+      const resolvedHost = (await resolveHostCredentials(host)) || host;
 
       const exportedConnectionType =
         (resolvedHost.connectionType as string) || "ssh";
@@ -2125,7 +2096,7 @@ router.get(
 
       for (const host of allHosts) {
         const resolvedHost =
-          (await resolveHostCredentials(host, userId)) || host;
+          (await resolveHostCredentials(host)) || host;
 
         const exportedConnectionType =
           (resolvedHost.connectionType as string) || "ssh";
@@ -2510,56 +2481,11 @@ registerHostCommandHistoryRoutes(router, authenticateJWT);
 
 async function resolveHostCredentials(
   host: Record<string, unknown>,
-  requestingUserId?: string,
 ): Promise<Record<string, unknown>> {
   try {
     if (host.credentialId && (host.userId || host.ownerId)) {
       const credentialId = host.credentialId as number;
       const ownerId = (host.ownerId || host.userId) as string;
-
-      if (requestingUserId && requestingUserId !== ownerId) {
-        try {
-          const { SharedCredentialManager } =
-            await import("../../utils/shared-credential-manager.js");
-          const sharedCredManager = SharedCredentialManager.getInstance();
-          const sharedCred = await sharedCredManager.getSharedCredentialForUser(
-            host.id as number,
-            requestingUserId,
-          );
-
-          if (sharedCred) {
-            const resolvedHost: Record<string, unknown> = {
-              ...host,
-              password: sharedCred.password,
-              key: sharedCred.key,
-              keyPassword: sharedCred.keyPassword,
-              keyType: sharedCred.keyType,
-            };
-
-            if (
-              !host.overrideCredentialUsername &&
-              isNonEmptyString(sharedCred.username)
-            ) {
-              resolvedHost.username = sharedCred.username;
-            }
-
-            return resolvedHost;
-          }
-        } catch (sharedCredError) {
-          sshLogger.warn(
-            "[host-db] resolve-shared-cred-fallback",
-            {
-              operation: "resolve_shared_credential_fallback",
-              hostId: host.id as number,
-              requestingUserId,
-              error:
-                sharedCredError instanceof Error
-                  ? sharedCredError.message
-                  : "Unknown error",
-            },
-          );
-        }
-      }
 
       const credentials = await SimpleDBOps.select(
         db

@@ -1,3 +1,4 @@
+import { KEY_CHANGED_MESSAGE, isHostKeyRejection } from "../host-trust/verify.js";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import ssh2Pkg, {
   type Client as SSHClientType,
@@ -2423,7 +2424,9 @@ wss.on("connection", async (ws: WebSocket, req) => {
       }
 
       let errorMessage = "SSH error: " + err.message;
-      if (err.message.includes("No matching key exchange algorithm")) {
+      if (isHostKeyRejection(err)) {
+        errorMessage = KEY_CHANGED_MESSAGE;
+      } else if (err.message.includes("No matching key exchange algorithm")) {
         errorMessage =
           "SSH error: No compatible key exchange algorithm found. This may be due to an older SSH server or network device.";
       } else if (err.message.includes("No matching cipher")) {

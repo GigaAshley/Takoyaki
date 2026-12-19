@@ -64,7 +64,7 @@ const DDL = `
   CREATE TABLE ssh_data (
     id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, name TEXT,
     ip TEXT NOT NULL DEFAULT '', port INTEGER NOT NULL DEFAULT 22, username TEXT NOT NULL DEFAULT '',
-    runs_fleet_substrate INTEGER NOT NULL DEFAULT 0, machine_id INTEGER
+    runs_fleet_substrate INTEGER NOT NULL DEFAULT 0, machine_id INTEGER, key_machine_id INTEGER
   );
   CREATE TABLE agent_service_user_secrets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

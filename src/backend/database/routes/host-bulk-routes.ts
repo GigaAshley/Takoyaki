@@ -4,12 +4,19 @@ import { and, eq, inArray } from "drizzle-orm";
 import { sshLogger } from "../../utils/logger.js";
 import { SimpleDBOps } from "../../utils/simple-db-ops.js";
 import { db, DatabaseSaveTrigger } from "../db/index.js";
-import { hosts, sshCredentials } from "../db/schema.js";
+import { hosts, sshCredentials, users } from "../db/schema.js";
 import {
   isNonEmptyString,
   isValidPort,
   normalizeImportedHost,
 } from "./host-normalizers.js";
+
+/** Read caller's isAdmin from DB (not JWT) — same pattern as host.ts. */
+async function callerIsAdmin(userId: string | undefined): Promise<boolean> {
+  if (!userId) return false;
+  const rows = await db.select().from(users).where(eq(users.id, userId));
+  return !!rows[0]?.isAdmin;
+}
 
 export function registerHostBulkRoutes(
   router: Router,
@@ -39,6 +46,8 @@ export function registerHostBulkRoutes(
    *         description: Import completed.
    *       400:
    *         description: Invalid request body.
+   *       403:
+   *         description: Caller is not an admin (only admins add machines).
    */
 
   /**
@@ -177,6 +186,14 @@ export function registerHostBulkRoutes(
     async (req: Request, res: Response) => {
       const userId = (req as AuthenticatedRequest).userId;
       const { hosts: hostsToImport, overwrite } = req.body;
+
+      // Importing adds machines (and, with overwrite, re-points existing
+      // entries) — admin only, like POST /db/host.
+      if (!(await callerIsAdmin(userId))) {
+        return res
+          .status(403)
+          .json({ error: "Only an admin can add a machine." });
+      }
 
       if (!Array.isArray(hostsToImport) || hostsToImport.length === 0) {
         return res

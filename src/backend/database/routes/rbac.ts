@@ -7,10 +7,8 @@ import {
   users,
   roles,
   userRoles,
-  sharedCredentials,
   snippets,
   snippetAccess,
-  sshCredentials,
 } from "../db/schema.js";
 import { eq, and, desc, sql, or, isNull, gte } from "drizzle-orm";
 import type { Response } from "express";
@@ -29,269 +27,26 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+const HOST_SHARING_OFF = "Host sharing is switched off.";
+
+/** Host sharing is switched off: nothing may create or change a share. */
+function refuseHostSharing(_req: express.Request, res: Response) {
+  return res.status(410).json({ error: HOST_SHARING_OFF });
+}
+
 /**
  * @openapi
  * /rbac/host/{id}/share:
  *   post:
- *     summary: Share a host
- *     description: Shares a host with a user or a role.
+ *     summary: Share a host (switched off)
+ *     description: Host sharing is switched off. Always refuses.
  *     tags:
  *       - RBAC
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema:
- *           type: integer
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               targetType:
- *                 type: string
- *                 enum: [user, role]
- *               targetUserId:
- *                 type: string
- *               targetRoleId:
- *                 type: integer
- *               durationHours:
- *                 type: number
- *               permissionLevel:
- *                 type: string
- *                 enum: [view]
  *     responses:
- *       200:
- *         description: Host shared successfully.
- *       400:
- *         description: Invalid request body.
- *       403:
- *         description: Not host owner.
- *       404:
- *         description: Target user or role not found.
- *       500:
- *         description: Failed to share host.
+ *       410:
+ *         description: Host sharing is switched off.
  */
-router.post(
-  "/host/:id/share",
-  authenticateJWT,
-  async (req: AuthenticatedRequest, res: Response) => {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const hostId = parseInt(id, 10);
-    const userId = req.userId!;
-
-    if (isNaN(hostId)) {
-      return res.status(400).json({ error: "Invalid host ID" });
-    }
-
-    try {
-      const {
-        targetType = "user",
-        targetUserId,
-        targetRoleId,
-        durationHours,
-        permissionLevel = "view",
-      } = req.body;
-
-      if (!["user", "role"].includes(targetType)) {
-        return res
-          .status(400)
-          .json({ error: "Invalid target type. Must be 'user' or 'role'" });
-      }
-
-      if (targetType === "user" && !isNonEmptyString(targetUserId)) {
-        return res
-          .status(400)
-          .json({ error: "Target user ID is required when sharing with user" });
-      }
-      if (targetType === "role" && !targetRoleId) {
-        return res
-          .status(400)
-          .json({ error: "Target role ID is required when sharing with role" });
-      }
-
-      const host = await db
-        .select()
-        .from(hosts)
-        .where(and(eq(hosts.id, hostId), eq(hosts.userId, userId)))
-        .limit(1);
-
-      if (host.length === 0) {
-        databaseLogger.warn("Permission denied", {
-          operation: "rbac_permission_denied",
-          userId,
-          resource: "host",
-          resourceId: hostId,
-          action: "share",
-        });
-        return res.status(403).json({ error: "Not host owner" });
-      }
-
-      if (!host[0].credentialId && host[0].authType !== "opkssh") {
-        return res.status(400).json({
-          error:
-            "Only hosts using credentials or OPKSSH can be shared. Please create a credential and assign it to this host before sharing.",
-          code: "CREDENTIAL_REQUIRED_FOR_SHARING",
-        });
-      }
-
-      if (targetType === "user") {
-        const targetUser = await db
-          .select({ id: users.id, username: users.username })
-          .from(users)
-          .where(eq(users.id, targetUserId))
-          .limit(1);
-
-        if (targetUser.length === 0) {
-          return res.status(404).json({ error: "Target user not found" });
-        }
-      } else {
-        const targetRole = await db
-          .select({ id: roles.id, name: roles.name })
-          .from(roles)
-          .where(eq(roles.id, targetRoleId))
-          .limit(1);
-
-        if (targetRole.length === 0) {
-          return res.status(404).json({ error: "Target role not found" });
-        }
-      }
-
-      let expiresAt: string | null = null;
-      if (
-        durationHours &&
-        typeof durationHours === "number" &&
-        durationHours > 0
-      ) {
-        const expiryDate = new Date();
-        expiryDate.setHours(expiryDate.getHours() + durationHours);
-        expiresAt = expiryDate.toISOString();
-      }
-
-      const validLevels = ["view"];
-      if (!validLevels.includes(permissionLevel)) {
-        return res.status(400).json({
-          error: "Invalid permission level. Only 'view' is supported.",
-          validLevels,
-        });
-      }
-
-      const whereConditions = [eq(hostAccess.hostId, hostId)];
-      if (targetType === "user") {
-        whereConditions.push(eq(hostAccess.userId, targetUserId));
-      } else {
-        whereConditions.push(eq(hostAccess.roleId, targetRoleId));
-      }
-
-      const existing = await db
-        .select()
-        .from(hostAccess)
-        .where(and(...whereConditions))
-        .limit(1);
-
-      if (existing.length > 0) {
-        await db
-          .update(hostAccess)
-          .set({
-            permissionLevel,
-            expiresAt,
-          })
-          .where(eq(hostAccess.id, existing[0].id));
-
-        await db
-          .delete(sharedCredentials)
-          .where(eq(sharedCredentials.hostAccessId, existing[0].id));
-
-        if (host[0].credentialId) {
-          const { SharedCredentialManager } =
-            await import("../../utils/shared-credential-manager.js");
-          const sharedCredManager = SharedCredentialManager.getInstance();
-          if (targetType === "user") {
-            await sharedCredManager.createSharedCredentialForUser(
-              existing[0].id,
-              host[0].credentialId,
-              targetUserId!,
-              userId,
-            );
-          } else {
-            await sharedCredManager.createSharedCredentialsForRole(
-              existing[0].id,
-              host[0].credentialId,
-              targetRoleId!,
-              userId,
-            );
-          }
-        }
-        databaseLogger.info("Permission granted", {
-          operation: "rbac_permission_grant",
-          adminId: userId,
-          hostId,
-          resource: "host",
-          action: "view",
-        });
-
-        return res.json({
-          success: true,
-          message: "Host access updated",
-          expiresAt,
-        });
-      }
-
-      const result = await db.insert(hostAccess).values({
-        hostId,
-        userId: targetType === "user" ? targetUserId : null,
-        roleId: targetType === "role" ? targetRoleId : null,
-        grantedBy: userId,
-        permissionLevel,
-        expiresAt,
-      });
-
-      const { SharedCredentialManager } =
-        await import("../../utils/shared-credential-manager.js");
-      const sharedCredManager = SharedCredentialManager.getInstance();
-
-      if (host[0].credentialId) {
-        if (targetType === "user") {
-          await sharedCredManager.createSharedCredentialForUser(
-            result.lastInsertRowid as number,
-            host[0].credentialId,
-            targetUserId!,
-            userId,
-          );
-        } else {
-          await sharedCredManager.createSharedCredentialsForRole(
-            result.lastInsertRowid as number,
-            host[0].credentialId,
-            targetRoleId!,
-            userId,
-          );
-        }
-      }
-      databaseLogger.success("Host shared successfully", {
-        operation: "rbac_host_share_success",
-        userId,
-        hostId,
-        targetUserId: targetType === "user" ? targetUserId : undefined,
-        permissionLevel,
-      });
-
-      res.json({
-        success: true,
-        message: `Host shared successfully with ${targetType}`,
-        expiresAt,
-      });
-    } catch (error) {
-      databaseLogger.error("Failed to share host", error, {
-        operation: "share_host",
-        hostId,
-        userId,
-      });
-      res.status(500).json({ error: "Failed to share host" });
-    }
-  },
-);
+router.post("/host/:id/share", authenticateJWT, refuseHostSharing);
 
 /**
  * @openapi
@@ -469,59 +224,16 @@ router.get(
  * /rbac/shared-hosts:
  *   get:
  *     summary: Get shared hosts
- *     description: Retrieves the list of hosts that have been shared with the authenticated user.
+ *     description: Host sharing is switched off, so this is always an empty list.
  *     tags:
  *       - RBAC
  *     responses:
  *       200:
- *         description: A list of shared hosts.
- *       500:
- *         description: Failed to get shared hosts.
+ *         description: An empty list.
  */
-router.get(
-  "/shared-hosts",
-  authenticateJWT,
-  async (req: AuthenticatedRequest, res: Response) => {
-    const userId = req.userId!;
-
-    try {
-      const now = new Date().toISOString();
-
-      const sharedHosts = await db
-        .select({
-          id: hosts.id,
-          name: hosts.name,
-          ip: hosts.ip,
-          port: hosts.port,
-          username: hosts.username,
-          folder: hosts.folder,
-          tags: hosts.tags,
-          permissionLevel: hostAccess.permissionLevel,
-          expiresAt: hostAccess.expiresAt,
-          grantedBy: hostAccess.grantedBy,
-          ownerUsername: users.username,
-        })
-        .from(hostAccess)
-        .innerJoin(hosts, eq(hostAccess.hostId, hosts.id))
-        .innerJoin(users, eq(hosts.userId, users.id))
-        .where(
-          and(
-            eq(hostAccess.userId, userId),
-            or(isNull(hostAccess.expiresAt), gte(hostAccess.expiresAt, now)),
-          ),
-        )
-        .orderBy(desc(hostAccess.createdAt));
-
-      res.json({ sharedHosts });
-    } catch (error) {
-      databaseLogger.error("Failed to get shared hosts", error, {
-        operation: "get_shared_hosts",
-        userId,
-      });
-      res.status(500).json({ error: "Failed to get shared hosts" });
-    }
-  },
-);
+router.get("/shared-hosts", authenticateJWT, (_req, res: Response) => {
+  res.json({ sharedHosts: [] });
+});
 
 /**
  * @openapi
@@ -939,40 +651,6 @@ router.post(
         roleId,
         grantedBy: currentUserId,
       });
-
-      const hostsSharedWithRole = await db
-        .select()
-        .from(hostAccess)
-        .innerJoin(hosts, eq(hostAccess.hostId, hosts.id))
-        .where(eq(hostAccess.roleId, roleId));
-
-      const { SharedCredentialManager } =
-        await import("../../utils/shared-credential-manager.js");
-      const sharedCredManager = SharedCredentialManager.getInstance();
-
-      for (const { host_access, ssh_data } of hostsSharedWithRole) {
-        if (ssh_data.credentialId) {
-          try {
-            await sharedCredManager.createSharedCredentialForUser(
-              host_access.id,
-              ssh_data.credentialId,
-              targetUserId,
-              ssh_data.userId,
-            );
-          } catch (error) {
-            databaseLogger.error(
-              "Failed to create shared credential for new role member",
-              error,
-              {
-                operation: "assign_role_create_credentials",
-                targetUserId,
-                roleId,
-                hostId: ssh_data.id,
-              },
-            );
-          }
-        }
-      }
 
       permissionManager.invalidateUserPermissionCache(targetUserId);
       databaseLogger.info("Role assigned to user", {
@@ -1525,58 +1203,6 @@ router.get(
   },
 );
 
-router.put(
-  "/host-access/:hostId/credential",
-  async (req: express.Request, res: express.Response) => {
-    try {
-      const userId = (req as AuthenticatedRequest).userId!;
-      const hostId = Number.parseInt(String(req.params.hostId), 10);
-      const { credentialId } = req.body;
-
-      if (!hostId || isNaN(hostId)) {
-        return res.status(400).json({ error: "Invalid host ID" });
-      }
-
-      const access = await db
-        .select()
-        .from(hostAccess)
-        .where(
-          and(eq(hostAccess.hostId, hostId), eq(hostAccess.userId, userId)),
-        )
-        .limit(1);
-
-      if (access.length === 0) {
-        return res.status(403).json({ error: "No access to this host" });
-      }
-
-      if (credentialId) {
-        const cred = await db
-          .select({ id: sshCredentials.id })
-          .from(sshCredentials)
-          .where(
-            and(
-              eq(sshCredentials.id, credentialId),
-              eq(sshCredentials.userId, userId),
-            ),
-          )
-          .limit(1);
-
-        if (cred.length === 0) {
-          return res.status(404).json({ error: "Credential not found" });
-        }
-      }
-
-      await db
-        .update(hostAccess)
-        .set({ overrideCredentialId: credentialId || null })
-        .where(eq(hostAccess.id, access[0].id));
-
-      res.json({ success: true });
-    } catch (error) {
-      databaseLogger.error("Failed to set override credential", error);
-      res.status(500).json({ error: "Failed to update credential" });
-    }
-  },
-);
+router.put("/host-access/:hostId/credential", refuseHostSharing);
 
 export default router;

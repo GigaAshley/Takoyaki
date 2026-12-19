@@ -1,13 +1,12 @@
 import type { Request, Response, NextFunction } from "express";
 import { db } from "../database/db/index.js";
 import {
-  hostAccess,
   roles,
   userRoles,
   hosts,
   users,
 } from "../database/db/schema.js";
-import { eq, and, or, isNull, gte, sql } from "drizzle-orm";
+import { eq, and, or } from "drizzle-orm";
 import { databaseLogger } from "./logger.js";
 
 interface AuthenticatedRequest extends Request {
@@ -18,9 +17,6 @@ interface AuthenticatedRequest extends Request {
 interface HostAccessInfo {
   hasAccess: boolean;
   isOwner: boolean;
-  isShared: boolean;
-  permissionLevel?: "view";
-  expiresAt?: string | null;
 }
 
 interface PermissionCheckResult {
@@ -40,18 +36,6 @@ class PermissionManager {
     this.permissionCache = new Map();
 
     setInterval(() => {
-      this.cleanupExpiredAccess().catch((error) => {
-        databaseLogger.error(
-          "Failed to run periodic host access cleanup",
-          error,
-          {
-            operation: "host_access_cleanup_periodic",
-          },
-        );
-      });
-    }, 60 * 1000);
-
-    setInterval(() => {
       this.clearPermissionCache();
     }, this.CACHE_TTL);
   }
@@ -61,24 +45,6 @@ class PermissionManager {
       this.instance = new PermissionManager();
     }
     return this.instance;
-  }
-
-  private async cleanupExpiredAccess(): Promise<void> {
-    try {
-      const now = new Date().toISOString();
-      await db
-        .delete(hostAccess)
-        .where(
-          and(
-            sql`${hostAccess.expiresAt} IS NOT NULL`,
-            sql`${hostAccess.expiresAt} <= ${now}`,
-          ),
-        );
-    } catch (error) {
-      databaseLogger.error("Failed to cleanup expired host access", error, {
-        operation: "host_access_cleanup_failed",
-      });
-    }
   }
 
   private clearPermissionCache(): void {
@@ -160,114 +126,23 @@ class PermissionManager {
   }
 
   /**
-   * `touch: false` answers without stamping a shared grant's last-accessed
-   * time — for checks that only decide what to offer, not real use.
+   * A person reaches a host entry only by owning it. Host sharing is switched
+   * off, so stored host_access rows grant nothing here.
    */
   async canAccessHost(
     userId: string,
     hostId: number,
     action: "read" | "write" | "execute" | "delete" | "share" = "read",
-    opts: { touch?: boolean } = {},
   ): Promise<HostAccessInfo> {
     try {
       const host = await db
-        .select()
+        .select({ id: hosts.id })
         .from(hosts)
         .where(and(eq(hosts.id, hostId), eq(hosts.userId, userId)))
         .limit(1);
 
-      if (host.length > 0) {
-        return {
-          hasAccess: true,
-          isOwner: true,
-          isShared: false,
-        };
-      }
-
-      const userRoleIds = await db
-        .select({ roleId: userRoles.roleId })
-        .from(userRoles)
-        .where(eq(userRoles.userId, userId));
-      const roleIds = userRoleIds.map((r) => r.roleId);
-
-      const now = new Date().toISOString();
-      const sharedAccess = await db
-        .select()
-        .from(hostAccess)
-        .where(
-          and(
-            eq(hostAccess.hostId, hostId),
-            or(
-              eq(hostAccess.userId, userId),
-              roleIds.length > 0
-                ? sql`${hostAccess.roleId} IN (${sql.join(
-                    roleIds.map((id) => sql`${id}`),
-                    sql`, `,
-                  )})`
-                : sql`false`,
-            ),
-            or(isNull(hostAccess.expiresAt), gte(hostAccess.expiresAt, now)),
-          ),
-        )
-        .limit(1);
-
-      if (sharedAccess.length > 0) {
-        const access = sharedAccess[0];
-
-        const hostOwnerCheck = await db
-          .select({ ownerId: hosts.userId })
-          .from(hosts)
-          .where(eq(hosts.id, hostId))
-          .limit(1);
-
-        if (hostOwnerCheck.length > 0 && hostOwnerCheck[0].ownerId === userId) {
-          return {
-            hasAccess: true,
-            isOwner: true,
-            isShared: false,
-          };
-        }
-
-        if (action === "write" || action === "delete") {
-          return {
-            hasAccess: false,
-            isOwner: false,
-            isShared: true,
-            permissionLevel: access.permissionLevel as "view",
-            expiresAt: access.expiresAt,
-          };
-        }
-
-        if (opts.touch !== false) {
-          try {
-            await db
-              .update(hostAccess)
-              .set({
-                lastAccessedAt: now,
-              })
-              .where(eq(hostAccess.id, access.id));
-          } catch (error) {
-            databaseLogger.warn("Failed to update host access timestamp", {
-              operation: "update_host_access_timestamp",
-              error,
-            });
-          }
-        }
-
-        return {
-          hasAccess: true,
-          isOwner: false,
-          isShared: true,
-          permissionLevel: access.permissionLevel as "view",
-          expiresAt: access.expiresAt,
-        };
-      }
-
-      return {
-        hasAccess: false,
-        isOwner: false,
-        isShared: false,
-      };
+      const isOwner = host.length > 0;
+      return { hasAccess: isOwner, isOwner };
     } catch (error) {
       databaseLogger.error("Failed to check host access", error, {
         operation: "can_access_host",
@@ -275,11 +150,7 @@ class PermissionManager {
         hostId,
         action,
       });
-      return {
-        hasAccess: false,
-        isOwner: false,
-        isShared: false,
-      };
+      return { hasAccess: false, isOwner: false };
     }
   }
 

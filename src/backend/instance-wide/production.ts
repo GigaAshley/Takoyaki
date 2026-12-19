@@ -18,14 +18,22 @@ export interface ProductionMachine extends SyncMachine {
   /** The substrate host row used to reach the machine. */
   record: SubstrateHostRecord;
   local: boolean;
+  /**
+   * The machine is known by its SSH key (host-trust/), so its id is its key
+   * machine's. Until then it goes by its old address-group id, which the key
+   * machine takes over where it can, so sync state carries across.
+   */
+  keyed: boolean;
 }
 
 type GetDb = () => ReturnType<typeof import("../database/db/index.js").getDb>;
 
 /**
- * Every fleet-substrate machine, one entry per physical box. A box several
- * users registered is reached through its primary row (id == machine id) when
- * that row is a substrate row, else the lowest-id substrate row. "Admin-owned"
+ * Every fleet-substrate machine, one entry per physical box: entries tied to
+ * one SSH key (host-trust/) are one machine; an entry not yet tied goes by its
+ * old address group. A box several users registered is reached through its
+ * primary row (id == machine id) when that row is a substrate row, else the
+ * lowest-id substrate row. "Admin-owned"
  * is judged on that same row — the account whose home folder is actually
  * synced — so an employee's box an admin also registered never counts as the
  * admin's.
@@ -37,6 +45,7 @@ export async function listMachines(getDb: GetDb): Promise<ProductionMachine[]> {
     .select({
       id: hosts.id,
       machineId: hosts.machineId,
+      keyMachineId: hosts.keyMachineId,
       isAdmin: users.isAdmin,
     })
     .from(hosts)
@@ -44,7 +53,7 @@ export async function listMachines(getDb: GetDb): Promise<ProductionMachine[]> {
 
   const byMachine = new Map<string, SubstrateHostRecord[]>();
   for (const rec of substrate) {
-    const mid = rec.machineId ?? rec.id;
+    const mid = rec.keyMachineId ?? rec.machineId ?? rec.id;
     const list = byMachine.get(mid) ?? [];
     list.push(rec);
     byMachine.set(mid, list);
@@ -54,7 +63,7 @@ export async function listMachines(getDb: GetDb): Promise<ProductionMachine[]> {
   for (const [machineId, recs] of byMachine) {
     recs.sort((a, b) => Number(a.id) - Number(b.id));
     const record = recs.find((r) => r.id === machineId) ?? recs[0];
-    const machineRows = rows.filter((r) => String(r.machineId ?? r.id) === machineId);
+    const machineRows = rows.filter((r) => String(r.keyMachineId ?? r.machineId ?? r.id) === machineId);
     const syncedRow = machineRows.find((r) => String(r.id) === record.id);
     const hostRowIds = machineRows.map((r) => String(r.id));
     out.push({
@@ -64,6 +73,7 @@ export async function listMachines(getDb: GetDb): Promise<ProductionMachine[]> {
       hostRowIds,
       record,
       local: hostRowIds.some((id) => isLocalHostId(Number(id))),
+      keyed: record.keyMachineId != null,
     });
   }
   return out.sort((a, b) => Number(a.machineId) - Number(b.machineId));

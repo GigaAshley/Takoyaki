@@ -36,7 +36,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Cpu, FileText, KeyRound, LogIn, Network, Server, SlidersHorizontal, Users } from "lucide-react";
+import { Cpu, FileText, Fingerprint, KeyRound, LogIn, Network, Server, SlidersHorizontal, Users } from "lucide-react";
 import {
   Modal,
   ModalBody,
@@ -59,13 +59,15 @@ import { AdminUserView } from "./AdminUserView";
 import { AdminServicesPane } from "./AdminServicesPane";
 import { AdminModelsPane } from "./AdminModelsPane";
 import { AdminRelayPane } from "./AdminRelayPane";
+import { AdminMachineKeysPane } from "./AdminMachineKeysPane";
 
-export type AdminTab = "users" | "hosts" | "relay" | "services" | "models" | "signin" | "instance-file" | "system";
+export type AdminTab = "users" | "hosts" | "relay" | "machine-keys" | "services" | "models" | "signin" | "instance-file" | "system";
 
 const SECTIONS: ReadonlyArray<ModalSidebarTabDef<AdminTab>> = [
   { value: "users", label: "Users", Icon: Users },
   { value: "hosts", label: "Hosts", Icon: Server },
   { value: "relay", label: "Relay", Icon: Network },
+  { value: "machine-keys", label: "Machine keys", Icon: Fingerprint },
   { value: "services", label: "Services", Icon: KeyRound },
   { value: "models", label: "Models", Icon: Cpu },
   { value: "signin", label: "Sign-in", Icon: LogIn },
@@ -78,6 +80,7 @@ const HERO_COPY: Record<AdminTab, string> = {
   users: "Everyone with an account on this instance. Open someone to change their access or sign them out.",
   hosts: "Every host this app connects to, how it's doing, and whether its agents are running.",
   relay: "Which machines' agents can reach each other on the relay. Every machine is walled off unless it's opened here.",
+  "machine-keys": "Each machine is known by its SSH key. If a key changes, Takoyaki stops connecting to that machine until you accept the new one here.",
   services: "What agents can ask the server to do for them, with keys only the server holds. Set each one up and choose which hosts may use it.",
   models: "Every outside AI model this app uses. Providers retire models; when one goes, pick its replacement here — it applies at once.",
   signin: "Who can make an account, and how long a sign-in lasts.",
@@ -311,6 +314,7 @@ export default function AdminModal({
               />
             )}
             {tab === "relay" && <AdminRelayPane />}
+            {tab === "machine-keys" && <AdminMachineKeysPane />}
             {tab === "services" && (
               <AdminServicesPane selected={selectedService} onSelect={setSelectedService} onOpenModel={openModel} />
             )}

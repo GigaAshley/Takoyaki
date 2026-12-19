@@ -1,3 +1,4 @@
+import { HOST_KEY_ALGORITHMS, hostKeyVerifier } from "../../host-trust/verify.js";
 import type {
   AuthenticatedRequest,
   CredentialBackend,
@@ -275,12 +276,19 @@ async function deploySSHKeyToHost(
         host: hostConfig.ip,
         port: hostConfig.port || 22,
         username: hostConfig.username,
+        hostVerifier: hostKeyVerifier({
+          hostId: typeof hostConfig.id === "number" ? hostConfig.id : null,
+          ip: String(hostConfig.ip),
+          port: Number(hostConfig.port || 22),
+          purpose: "credential-deploy",
+        }),
         readyTimeout: 60000,
         keepaliveInterval: 30000,
         keepaliveCountMax: 3,
         tcpKeepAlive: true,
         tcpKeepAliveInitialDelay: 30000,
         algorithms: {
+          serverHostKey: HOST_KEY_ALGORITHMS,
           kex: [
             "diffie-hellman-group14-sha256",
             "diffie-hellman-group14-sha1",
@@ -480,6 +488,7 @@ export function registerCredentialDeployRoutes(
         const hostData = targetHost[0];
 
         const hostConfig = {
+          id: hostData.id,
           ip: hostData.ip,
           port: hostData.port,
           username: hostData.username,

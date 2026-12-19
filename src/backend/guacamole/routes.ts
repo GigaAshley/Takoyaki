@@ -1,3 +1,4 @@
+import { HOST_KEY_ALGORITHMS, hostKeyVerifier } from "../host-trust/verify.js";
 import express from "express";
 import { GuacamoleTokenService } from "./token-service.js";
 import { guacLogger } from "../utils/logger.js";
@@ -356,6 +357,14 @@ router.post(
                 port: jumpHost.port || 22,
                 username: jumpHost.username,
                 readyTimeout: 30000,
+                hostVerifier: hostKeyVerifier({
+                  hostId: jumpHosts[0].hostId,
+                  ip: jumpHost.ip,
+                  port: jumpHost.port || 22,
+                  purpose: "desktop-jump-host",
+                  userId,
+                }),
+                algorithms: { serverHostKey: HOST_KEY_ALGORITHMS },
               };
               if (jumpHost.key) {
                 connectOpts.privateKey = jumpHost.key;

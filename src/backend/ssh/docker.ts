@@ -1,3 +1,4 @@
+import { KEY_CHANGED_MESSAGE, HOST_KEY_ALGORITHMS } from "../host-trust/verify.js";
 import express from "express";
 import { createCorsMiddleware } from "../utils/cors-config.js";
 import cookieParser from "cookie-parser";
@@ -141,7 +142,8 @@ async function resolveJumpHost(
 ): Promise<JumpHostConfig | null> {
   try {
     const hostResults = await SimpleDBOps.select(
-      getDb().select().from(hosts).where(eq(hosts.id, hostId)),
+      // A jump host must be the caller's own entry: anyone else's would lend its owner's login.
+      getDb().select().from(hosts).where(and(eq(hosts.id, hostId), eq(hosts.userId, userId))),
       "ssh_data",
       userId,
     );
@@ -154,34 +156,6 @@ async function resolveJumpHost(
     const ownerId = (host.userId || userId) as string;
 
     if (host.credentialId) {
-      if (userId !== ownerId) {
-        try {
-          const { SharedCredentialManager } =
-            await import("../utils/shared-credential-manager.js");
-          const sharedCredManager = SharedCredentialManager.getInstance();
-          const sharedCred = await sharedCredManager.getSharedCredentialForUser(
-            hostId,
-            userId,
-          );
-          if (sharedCred) {
-            return {
-              ...host,
-              password: sharedCred.password,
-              key: sharedCred.key,
-              keyPassword: sharedCred.keyPassword,
-              keyType: sharedCred.keyType,
-              authType: sharedCred.key
-                ? "key"
-                : sharedCred.password
-                  ? "password"
-                  : "none",
-            } as JumpHostConfig;
-          }
-        } catch {
-          // fall through to owner credential lookup
-        }
-      }
-
       const credentials = await SimpleDBOps.select(
         getDb()
           .select()
@@ -764,34 +738,7 @@ app.post("/docker/ssh/connect", async (req, res) => {
     }
 
     if (host.credentialId) {
-      const ownerId = host.userId;
-
-      if (userId !== ownerId) {
-        try {
-          const { SharedCredentialManager } =
-            await import("../utils/shared-credential-manager.js");
-          const sharedCredManager = SharedCredentialManager.getInstance();
-          const sharedCred = await sharedCredManager.getSharedCredentialForUser(
-            host.id,
-            userId,
-          );
-
-          if (sharedCred) {
-            resolvedCredentials = {
-              password: sharedCred.password,
-              sshKey: sharedCred.key,
-              keyPassword: sharedCred.keyPassword,
-              authType: sharedCred.authType,
-            };
-          }
-        } catch (error) {
-          sshLogger.error("Failed to resolve shared credential", error, {
-            operation: "docker_connect",
-            hostId,
-            userId,
-          });
-        }
-      } else {
+      if (userId === host.userId) {
         const credentials = await SimpleDBOps.select(
           getDb()
             .select()
@@ -846,6 +793,7 @@ app.post("/docker/ssh/connect", async (req, res) => {
         userId,
         false,
       ),
+      algorithms: { serverHostKey: HOST_KEY_ALGORITHMS },
     };
 
     if (resolvedCredentials.authType === "none") {
@@ -1130,7 +1078,7 @@ app.post("/docker/ssh/connect", async (req, res) => {
           createConnectionLog(
             "error",
             errorStage,
-            `SSH host key has changed. For security, please open a Terminal connection to this host first to verify and accept the new key fingerprint.`,
+            KEY_CHANGED_MESSAGE,
           ),
         );
       } else {

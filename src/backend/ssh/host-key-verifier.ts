@@ -1,7 +1,9 @@
 import type { WebSocket } from "ws";
-import { db } from "../database/db/index.js";
-import { hosts } from "../database/db/schema.js";
-import { eq } from "drizzle-orm";
+import { getSqlite } from "../database/db/index.js";
+import { acceptPendingKey, fingerprintOf, listMachines } from "../host-trust/machines.js";
+import { HostKeyRefusedError, judgeKey, keyFromBuffer } from "../host-trust/verify.js";
+import { callerIsAdmin } from "../instance-wide/admin.js";
+import { DatabaseSaveTrigger } from "../utils/database-save-trigger.js";
 import { sshLogger } from "../utils/logger.js";
 
 interface HostKeyVerificationData {
@@ -20,6 +22,13 @@ interface VerificationResponse {
   action: "accept" | "reject";
 }
 
+/**
+ * Host-key checks for connections made on a person's behalf (terminal, files,
+ * docker, stats, and the jump hosts on their way). The rule is host-trust's:
+ * the key the machine is known by goes through, anything else waits for an
+ * admin. An admin with a terminal open is asked there and can accept the new
+ * key on the spot; everyone else is refused with the reason.
+ */
 export class SSHHostKeyVerifier {
   static async createHostVerifier(
     hostId: number | null,
@@ -29,194 +38,50 @@ export class SSHHostKeyVerifier {
     userId: string,
     isJumpHost: boolean = false,
   ): Promise<(hostkey: Buffer, verify: (valid: boolean) => void) => void> {
+    const purpose = isJumpHost ? "jump-host" : "session";
     return (hostkey: Buffer, verify: (valid: boolean) => void): void => {
+      const verdict = judgeKey({ hostId, ip, port, purpose, userId }, hostkey);
+      if (verdict.ok) {
+        verify(true);
+        return;
+      }
+      const refused = verdict.refused;
+      if (!refused || !ws) {
+        verify(false);
+        return;
+      }
       (async () => {
         try {
-          const fingerprint = hostkey.toString("hex");
-          const keyType = this.getKeyType(hostkey);
-          const algorithm = "sha256";
-
-          if (!hostId) {
-            sshLogger.info(
-              "Host key verification skipped (no hostId - quick connect)",
-              {
-                operation: "host_key_skip",
-                ip,
-                port,
-                fingerprint,
-                keyType,
-                userId,
-              },
-            );
-            verify(true);
-            return;
-          }
-
-          const host = await db.query.hosts.findFirst({
-            where: eq(hosts.id, hostId),
-          });
-
-          if (!host) {
-            sshLogger.warn(
-              "Host not found in database during key verification",
-              {
-                operation: "host_key_no_host",
-                hostId,
-                ip,
-                port,
-                userId,
-              },
-            );
-            verify(true);
-            return;
-          }
-
-          if (!host.hostKeyFingerprint) {
-            // First connect to a host in Skynet's host table. Adding the host
-            // is the trust event -- admin explicitly declared IP + creds +
-            // hostname when the host record was created, so this connection
-            // silently stores whatever fingerprint the host presents.
-            // No user prompt: it would ask a question the user has no
-            // out-of-band fingerprint to compare against and would default to
-            // Accept anyway. The genuine security check is the
-            // fingerprint-CHANGE case below (promptUserForChangedKey), which
-            // fires when a stored key later differs on a subsequent connect.
-            await this.storeHostKey(hostId, fingerprint, keyType, algorithm);
-            sshLogger.info("Host key stored on first connect", {
-              operation: "host_key_stored",
-              hostId,
-              ip,
-              port,
-              fingerprint,
-              keyType,
-              userId,
-              isJumpHost,
-            });
-            verify(true);
-            return;
-          }
-
-          if (host.hostKeyFingerprint === fingerprint) {
-            await db
-              .update(hosts)
-              .set({
-                hostKeyLastVerified: new Date().toISOString(),
-              })
-              .where(eq(hosts.id, hostId));
-
-            sshLogger.info("Host key verified successfully", {
-              operation: "host_key_verified",
-              hostId,
-              ip,
-              port,
-              fingerprint,
-              keyType,
-              userId,
-            });
-
-            verify(true);
-            return;
-          }
-
-          sshLogger.error("Host key mismatch detected - SECURITY WARNING", {
-            operation: "host_key_mismatch",
-            hostId,
-            ip,
-            port,
-            oldFingerprint: host.hostKeyFingerprint,
-            newFingerprint: fingerprint,
-            oldKeyType: host.hostKeyType,
-            newKeyType: keyType,
-            userId,
-            changeCount: host.hostKeyChangedCount || 0,
-          });
-
-          if (isJumpHost) {
-            await this.updateHostKey(
-              hostId,
-              fingerprint,
-              keyType,
-              algorithm,
-              host.hostKeyChangedCount || 0,
-            );
-            sshLogger.warn("Jump host key changed - auto-accepted", {
-              operation: "host_key_updated",
-              hostId,
-              ip,
-              port,
-              fingerprint,
-              keyType,
-              userId,
-              isJumpHost: true,
-            });
-            verify(true);
-            return;
-          }
-
-          if (!ws) {
-            sshLogger.error(
-              "Host key changed - please connect via Terminal to verify the new key",
-              {
-                operation: "host_key_no_ws_reject",
-                hostId,
-                ip,
-                port,
-                userId,
-                message:
-                  "SSH host key has changed. For security, please open a Terminal connection to this host first to verify and accept the new key fingerprint.",
-              },
-            );
+          if (!(await callerIsAdmin(userId))) {
             verify(false);
             return;
           }
-
-          const accepted = await this.promptUserForChangedKey(
-            ws,
-            ip,
-            port,
-            host.name || undefined,
-            fingerprint,
-            host.hostKeyFingerprint,
-            keyType,
-            host.hostKeyType || "unknown",
-            algorithm,
-          );
-
+          const accepted = await this.askAdmin(ws, refused, ip, port, hostkey);
           if (accepted) {
-            await this.updateHostKey(
+            const result = acceptPendingKey(getSqlite(), refused.machineId);
+            DatabaseSaveTrigger.forceSave("host-trust-key-accepted").catch(() => undefined);
+            sshLogger.warn("host trust: admin accepted a machine's new key from a terminal", {
+              operation: "host_trust_key_accepted",
               hostId,
-              fingerprint,
-              keyType,
-              algorithm,
-              host.hostKeyChangedCount || 0,
-            );
-            sshLogger.warn("Changed host key accepted by user", {
-              operation: "host_key_updated",
-              hostId,
-              ip,
-              port,
-              oldFingerprint: host.hostKeyFingerprint,
-              newFingerprint: fingerprint,
-              userId,
-              changeCount: (host.hostKeyChangedCount || 0) + 1,
-            });
-          } else {
-            sshLogger.error("User rejected changed host key", {
-              operation: "host_key_change_rejected",
-              hostId,
-              ip,
-              port,
+              machineId: refused.machineId,
+              result,
               userId,
             });
+            // Accepting ties nothing to the wrong machine: check again.
+            verify(judgeKey({ hostId, ip, port, purpose, userId }, hostkey).ok);
+            return;
           }
-
-          verify(accepted);
-        } catch (error) {
-          sshLogger.error("Error in host key verification", error, {
-            operation: "host_key_error",
+          sshLogger.warn("host trust: admin rejected a machine's new key", {
+            operation: "host_trust_key_rejected",
             hostId,
-            ip,
-            port,
+            machineId: refused.machineId,
+            userId,
+          });
+          verify(false);
+        } catch (error) {
+          sshLogger.error("host trust: asking about a changed key failed", error, {
+            operation: "host_trust_ask_failed",
+            hostId,
             userId,
           });
           verify(false);
@@ -225,41 +90,26 @@ export class SSHHostKeyVerifier {
     };
   }
 
-  private static async storeHostKey(
-    hostId: number,
-    fingerprint: string,
-    keyType: string,
-    algorithm: string,
-  ): Promise<void> {
-    await db
-      .update(hosts)
-      .set({
-        hostKeyFingerprint: fingerprint,
-        hostKeyType: keyType,
-        hostKeyAlgorithm: algorithm,
-        hostKeyFirstSeen: new Date().toISOString(),
-        hostKeyLastVerified: new Date().toISOString(),
-      })
-      .where(eq(hosts.id, hostId));
-  }
-
-  private static async updateHostKey(
-    hostId: number,
-    fingerprint: string,
-    keyType: string,
-    algorithm: string,
-    currentChangeCount: number,
-  ): Promise<void> {
-    await db
-      .update(hosts)
-      .set({
-        hostKeyFingerprint: fingerprint,
-        hostKeyType: keyType,
-        hostKeyAlgorithm: algorithm,
-        hostKeyLastVerified: new Date().toISOString(),
-        hostKeyChangedCount: currentChangeCount + 1,
-      })
-      .where(eq(hosts.id, hostId));
+  private static askAdmin(
+    ws: WebSocket,
+    refused: HostKeyRefusedError,
+    ip: string,
+    port: number,
+    hostkey: Buffer,
+  ): Promise<boolean> {
+    const machine = listMachines(getSqlite()).find((m) => m.machineId === String(refused.machineId));
+    const presented = keyFromBuffer(hostkey);
+    return this.promptUserForChangedKey(
+      ws,
+      ip,
+      port,
+      machine?.entries[0]?.name,
+      fingerprintOf(presented.keyHex),
+      machine?.fingerprint ?? "unknown",
+      presented.keyType,
+      machine?.keyType ?? "unknown",
+      "sha256",
+    );
   }
 
   private static async promptUserForChangedKey(
@@ -324,32 +174,5 @@ export class SSHHostKeyVerifier {
         }),
       );
     });
-  }
-
-  private static getKeyType(key: Buffer): string {
-    try {
-      if (key.length < 4) {
-        return "unknown";
-      }
-
-      const typeLength = key.readUInt32BE(0);
-      if (typeLength > key.length - 4 || typeLength > 256) {
-        return "unknown";
-      }
-
-      const keyType = key.toString("utf8", 4, 4 + typeLength);
-
-      if (
-        (keyType && keyType.startsWith("ssh-")) ||
-        keyType.startsWith("ecdsa-")
-      ) {
-        return keyType;
-      }
-
-      return "unknown";
-    } catch (error) {
-      sshLogger.error("Error parsing SSH key type", error);
-      return "unknown";
-    }
   }
 }

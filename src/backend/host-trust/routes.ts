@@ -1,0 +1,110 @@
+/**
+ * Admin routes for host trust: machines as Takoyaki knows them by their SSH
+ * key, and the keys waiting for an admin.
+ *
+ *   GET  /host-trust/machines             — every machine, changed keys first
+ *   POST /host-trust/machines/:id/accept  — accept the key a machine now shows
+ *   POST /host-trust/machines/:id/keep    — keep the remembered key; the new one stays refused
+ *
+ * Mount point: app.use("/host-trust", hostTrustRoutes)
+ */
+import express from "express";
+import type { Request, Response } from "express";
+import { inArray } from "drizzle-orm";
+import { db, getSqlite } from "../database/db/index.js";
+import { users } from "../database/db/schema.js";
+import { requestReachHandoff } from "../relay-isolation/index.js";
+import { AuthManager } from "../utils/auth-manager.js";
+import { DatabaseSaveTrigger } from "../utils/database-save-trigger.js";
+import { authLogger } from "../utils/logger.js";
+import type { AuthenticatedRequest } from "../../types/index.js";
+import { acceptPendingKey, keepRememberedKey, listMachines, type MachineForAdmin } from "./machines.js";
+
+const router = express.Router();
+const requireAdmin = AuthManager.getInstance().createAdminMiddleware();
+
+export interface MachineView extends Omit<MachineForAdmin, "entries"> {
+  name: string;
+  entries: Array<{ id: number; name: string; address: string; owner: string }>;
+}
+
+export async function machinesForAdmin(): Promise<MachineView[]> {
+  const machines = listMachines(getSqlite());
+  const ownerIds = [...new Set(machines.flatMap((m) => m.entries.map((e) => e.userId)))];
+  const owners =
+    ownerIds.length === 0
+      ? new Map<string, string>()
+      : new Map(
+          (await db.select({ id: users.id, username: users.username }).from(users).where(inArray(users.id, ownerIds))).map(
+            (u) => [u.id, u.username],
+          ),
+        );
+  return machines
+    .map((m) => ({
+      ...m,
+      name: m.entries[0]?.name ?? `machine ${m.machineId}`,
+      entries: m.entries.map((e) => ({ id: e.id, name: e.name, address: e.address, owner: owners.get(e.userId) ?? e.userId })),
+    }))
+    .sort((a, b) => Number(!!b.pending) - Number(!!a.pending) || a.name.localeCompare(b.name));
+}
+
+router.get("/machines", requireAdmin, async (_req: Request, res: Response): Promise<void> => {
+  try {
+    res.json({ machines: await machinesForAdmin() });
+  } catch (err) {
+    authLogger.error("host trust: listing machines failed", err, { operation: "host_trust_list_failed" });
+    res.status(500).json({ error: "couldn't list machines" });
+  }
+});
+
+function machineIdParam(req: Request): number | null {
+  const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const id = Number(raw);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+router.post("/machines/:id/accept", requireAdmin, async (req: Request, res: Response): Promise<void> => {
+  const adminId = (req as AuthenticatedRequest).userId;
+  const id = machineIdParam(req);
+  if (id === null) {
+    res.status(400).json({ error: "bad machine id" });
+    return;
+  }
+  const result = acceptPendingKey(getSqlite(), id);
+  if (!result.accepted) {
+    res.status(404).json({ error: "This machine has no new key waiting." });
+    return;
+  }
+  DatabaseSaveTrigger.forceSave("host-trust-key-accepted").catch(() => undefined);
+  // Merged machines or newly tied entries change who reaches whom.
+  requestReachHandoff();
+  authLogger.warn("host trust: admin accepted a machine's new key", {
+    operation: "host_trust_key_accepted",
+    adminId,
+    machineId: id,
+    result,
+  });
+  res.json({ ok: true, machineId: String(result.machineId), mergedFrom: result.mergedFrom ? String(result.mergedFrom) : null });
+});
+
+router.post("/machines/:id/keep", requireAdmin, async (req: Request, res: Response): Promise<void> => {
+  const adminId = (req as AuthenticatedRequest).userId;
+  const id = machineIdParam(req);
+  if (id === null) {
+    res.status(400).json({ error: "bad machine id" });
+    return;
+  }
+  if (!keepRememberedKey(getSqlite(), id)) {
+    res.status(404).json({ error: "This machine has no new key waiting." });
+    return;
+  }
+  DatabaseSaveTrigger.forceSave("host-trust-key-kept").catch(() => undefined);
+  authLogger.warn("host trust: admin kept a machine's remembered key", {
+    operation: "host_trust_key_kept",
+    adminId,
+    machineId: id,
+  });
+  res.json({ ok: true });
+});
+
+export default router;
