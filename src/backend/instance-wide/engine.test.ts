@@ -673,10 +673,46 @@ describe("InstanceWideEngine — per-item machines", () => {
     expect(existsSync(path.join(homes.b, "fleet/roles/helper/helper.md"))).toBe(true);
   });
 
-  it("a machine with no shared roles gets no list", async () => {
+  it("a machine with no shared roles gets no roles list", async () => {
     await share();
     await engine.syncNow();
-    for (const m of ["a", "b", "c"]) expect(existsSync(path.join(homes[m], "fleet/host"))).toBe(false);
+    for (const m of ["a", "b", "c"]) expect(existsSync(path.join(homes[m], "fleet/host/instance-wide-roles"))).toBe(false);
+  });
+
+  it("each machine is told everything shared to it, where it sends back, and the limits", async () => {
+    const items = (m: string) => {
+      const p = path.join(homes[m], "fleet/host/instance-wide.json");
+      if (!existsSync(p)) return null;
+      const raw = readFileSync(p, "utf-8");
+      return raw === "" ? "" : JSON.parse(raw);
+    };
+    await fs.mkdir(path.join(homes.a, "fleet/roles/helper"), { recursive: true });
+    await fs.writeFile(path.join(homes.a, "fleet/roles/helper/helper.md"), "# helper\n");
+    await engine.promote("role", "helper", machines[0], { targets: ["1", "3"], writeBack: ["1"] });
+    await share();
+    await engine.syncNow();
+
+    const a = items("a");
+    expect(a.limits).toEqual({ files: 2000, bytes: 25 * 1024 * 1024 });
+    expect(a.items.map((i: { kind: string; name: string }) => `${i.kind}/${i.name}`)).toEqual(["role/helper", "skill/demo"]);
+    const aHelper = a.items[0];
+    expect(aHelper).toMatchObject({ folder: "fleet/roles/helper", sendsBack: true, sendBackHosts: ["alpha"] });
+    expect(aHelper.manifest).toBeUndefined();
+
+    // Gamma doesn't send either back: it gets the master's manifest to compare against.
+    const c = items("c");
+    const cDemo = c.items.find((i: { name: string }) => i.name === "demo");
+    expect(cDemo).toMatchObject({ folder: "fleet/skills/demo", sendsBack: false, sendBackHosts: ["alpha", "beta"] });
+    expect(Object.keys(cDemo.manifest).sort()).toEqual(["SKILL.md", "scripts/run.sh"]);
+    expect(cDemo.manifest["scripts/run.sh"]).toMatch(/^[0-9a-f]{64}$/);
+
+    // Beta only gets the skill.
+    expect(items("b").items.map((i: { name: string }) => i.name)).toEqual(["demo"]);
+
+    // Nothing left shared to a machine: the list empties.
+    await engine.setMachines("skill", "demo", { targets: ["1", "3"], writeBack: ["1"] });
+    await engine.syncNow();
+    expect(items("b")).toBe("");
   });
 
   it("it can only stay on a machine it goes to", async () => {

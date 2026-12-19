@@ -61,6 +61,34 @@ export function standinRelDir(name: string): string {
 export const SHARED_ROLES_LIST_DIR = "fleet/host";
 export const SHARED_ROLES_LIST_FILE = "instance-wide-roles";
 
+/**
+ * Everything shared to a machine, as JSON, next to the roles list and
+ * rewritten by the same sync pass (empty when nothing is shared). The
+ * machine's shared-folder check reads it after every agent action to tell an
+ * agent when it pushed a shared folder past the limits, or changed one where
+ * this machine doesn't send changes back. Shape:
+ * { limits: { files, bytes }, items: [{ kind, name, folder, sendsBack,
+ *   sendBackHosts, manifest? }] } — `folder` is relative to $HOME; `manifest`
+ * (path → sha256 of the master copy) only where this machine doesn't send
+ * changes back, so the check can tell an agent's edit from the sync's own.
+ */
+export const SHARED_ITEMS_FILE = "instance-wide.json";
+
+export interface SharedItemsListEntry {
+  kind: ItemKind;
+  name: string;
+  folder: string;
+  sendsBack: boolean;
+  /** Host names of the machines that do send this item's changes back. */
+  sendBackHosts: string[];
+  manifest?: Manifest;
+}
+
+export interface SharedItemsList {
+  limits: { files: number; bytes: number };
+  items: SharedItemsListEntry[];
+}
+
 /** Relative path inside an item: no leading slash, no `.`/`..`/empty segments. */
 export function isSafeRelPath(p: unknown): p is string {
   if (typeof p !== "string") return false;

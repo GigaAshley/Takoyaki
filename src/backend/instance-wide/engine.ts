@@ -35,6 +35,8 @@ import {
   CONFLICT_MARKER,
   SHARED_ROLES_LIST_DIR,
   SHARED_ROLES_LIST_FILE,
+  SHARED_ITEMS_FILE,
+  type SharedItemsList,
   hostRelDir,
   standinRelDir,
   isConflictCopy,
@@ -428,6 +430,7 @@ export class InstanceWideEngine {
       // Before anything that can fail the pass, so a stuck removal or probe
       // never leaves the machine with an old list.
       await this.writeSharedRolesList(channel, machine, items);
+      await this.writeSharedItemsList(channel, machine, state, items);
 
       const dirs = [
         ...items.map((i) => hostRelDir(i.kind, i.name)),
@@ -524,6 +527,62 @@ export class InstanceWideEngine {
       await this.store.saveState(state);
     }
     return masterChanged;
+  }
+
+  /**
+   * Tell the machine everything shared to it — where each item lives, whether
+   * this machine sends its changes back (and which machines do), the limits,
+   * and, where it doesn't send back, the master's manifest — for the
+   * machine's after-action shared-folder check. Written before the item syncs,
+   * so a file the sync then puts back always matches the manifest the check
+   * already has. Best-effort like the roles list: a failed write leaves the
+   * last one.
+   */
+  private async writeSharedItemsList(
+    ch: SshChannel,
+    machine: SyncMachine,
+    state: SyncState,
+    items: { kind: ItemKind; name: string }[],
+  ): Promise<void> {
+    const hostNameOf = (id: string) => state.machines[id]?.hostName;
+    let body = Buffer.alloc(0);
+    try {
+      if (items.length > 0) {
+        const list: SharedItemsList = { limits: { files: MAX_ITEM_FILES, bytes: MAX_ITEM_BYTES }, items: [] };
+        for (const i of [...items].sort((a, b) => itemKey(a.kind, a.name).localeCompare(itemKey(b.kind, b.name)))) {
+          const key = itemKey(i.kind, i.name);
+          const { writeBack } = machinesOf(state.items[key]);
+          const sendsBack = writeBack.includes(machine.machineId);
+          list.items.push({
+            kind: i.kind,
+            name: i.name,
+            folder: hostRelDir(i.kind, i.name),
+            sendsBack,
+            sendBackHosts: writeBack
+              .map(hostNameOf)
+              .filter((n): n is string => typeof n === "string" && n.length > 0)
+              .sort(),
+            ...(sendsBack ? {} : { manifest: await this.store.manifest(i.kind, i.name) }),
+          });
+        }
+        body = Buffer.from(JSON.stringify(list), "utf-8");
+      }
+      if (await hostOps.writeFileIfChanged(ch, SHARED_ROLES_LIST_DIR, SHARED_ITEMS_FILE, body, 0o644)) {
+        systemLogger.info("Instance-wide: shared items list updated", {
+          operation: "instance_wide_shared_items_list_written",
+          machineId: machine.machineId,
+          hostName: machine.hostName,
+          items: items.length,
+        });
+      }
+    } catch (err) {
+      systemLogger.warn("Instance-wide: shared items list not written", {
+        operation: "instance_wide_shared_items_list_failed",
+        machineId: machine.machineId,
+        hostName: machine.hostName,
+        error: err instanceof Error ? err.message : "unknown",
+      });
+    }
   }
 
   /**

@@ -705,6 +705,22 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     restartHook: null,
   },
 
+  // shared-folder-check: PreToolUse + PostToolUse + PostToolUseFailure hook
+  // with no matcher. Reads the shared-items list the instance-wide sync
+  // writes (~/fleet/host/instance-wide.json); when nothing is shared to the
+  // machine it stops at once. Otherwise tells the agent, in its next step,
+  // when its action pushed a shared role or skill over the limits or changed
+  // one where this machine doesn't send changes back. Wired via the
+  // run-bootstrap.ts settings.json patch. No restart hook — new bytes picked
+  // up on next hook fire.
+  {
+    slug: "shared-folder-check",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/scripts/shared-folder-check.py",
+    installPath: "~/.local/bin/shared-folder-check",
+    restartHook: null,
+  },
+
   // pending-context-drain: UserPromptSubmit + PostToolUse + SessionStart hook
   // that delivers the file-watch notices queued in
   // ~/fleet/identities/$FLEET_IDENTITY/pending-context/ as additionalContext

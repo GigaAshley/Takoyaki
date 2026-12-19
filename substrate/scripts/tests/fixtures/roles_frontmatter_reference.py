@@ -16,7 +16,7 @@ duplicates collapse keeping first occurrence. Returns [] when nothing valid.
 An unquoted YAML null (`roles: ~` / `null` / `Null` / `NULL`) and an empty
 quoted string (`roles: ""` / `''`) mean zero roles, same as `roles: []`.
 
-Copies live in: file-watch.py, fleet-status-sweep.py, ambient-monitor.py, person-files.py,
+Copies live in: file-watch.py, fleet-status-sweep.py, ambient-monitor.py, person-files.py, shared-folder-check.py,
 agent-supervisor.sh (embedded), and src/backend/database/routes/identity-unarchive.ts
 (embedded). The TS reader in identity-artifact-reader.ts implements the same
 contract. tests/roles-frontmatter-conformance.test.sh checks them all.

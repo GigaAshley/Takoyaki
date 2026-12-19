@@ -21,6 +21,7 @@
 #   agent-supervisor   agent-supervisor.sh _extract_frontmatter_roles (sourced
 #                      with AGENT_SUPERVISOR_LIB_ONLY=1; stdout JSON compared)
 #   fleet-change       fleet-change fm_roles (the front door: role archive, un-archive)
+#   shared-folder-check shared-folder-check.py parse_roles_frontmatter
 #
 # Every case is written byte-exact (CRLF preserved) to a temp file, since most
 # copies take a path. Prints PASS/FAIL per parser per case; exits 0 on
@@ -171,6 +172,11 @@ def _person_files():
     return lambda path: mod.parse_roles_frontmatter(open(path, encoding="utf-8", newline="").read())
 
 
+def _shared_folder_check():
+    mod = load_module("shared_folder_check", os.path.join(scripts, "shared-folder-check.py"))
+    return lambda path: mod.parse_roles_frontmatter(open(path, encoding="utf-8-sig").read())
+
+
 def _fleet_change():
     import importlib.machinery
     loader = importlib.machinery.SourceFileLoader("fleet_change", os.path.join(scripts, "fleet-change"))
@@ -195,9 +201,10 @@ register("id-load-context", _idload)
 register("person-files", _person_files)
 register("agent-supervisor", _supervisor)
 register("fleet-change", _fleet_change)
+register("shared-folder-check", _shared_folder_check)
 
 names = ["reference", "fleet-status-sweep", "ambient-monitor", "file-watch",
-         "id-load-context", "person-files", "agent-supervisor", "fleet-change"]
+         "id-load-context", "person-files", "agent-supervisor", "fleet-change", "shared-folder-check"]
 npass = nfail = 0
 failures = []
 for name in names:

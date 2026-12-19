@@ -753,6 +753,16 @@ describe("BR2 — bootstrap patches settings.json + runs gsd-context-monitor cle
     );
     expect(safetyGroup).toBeDefined();
     expect(safetyGroup?.matcher).toBeUndefined();
+    // shared-folder-check — around every tool call of every kind (any tool,
+    // subagents' included, can change a shared folder): no matcher on any of
+    // its three events.
+    for (const event of ["PreToolUse", "PostToolUse", "PostToolUseFailure"]) {
+      const group = (parsed.hooks[event] as Array<{ matcher?: string; hooks?: Array<{ command?: string }> }>).find((g) =>
+        (g.hooks ?? []).some((h) => h.command === "$HOME/.local/bin/shared-folder-check"),
+      );
+      expect(group, event).toBeDefined();
+      expect(group?.matcher, event).toBeUndefined();
+    }
     // Re-ground after compaction: id-load-context also answers the agent's
     // own id-skill invocation, and precompact-reground runs on every
     // compaction.

@@ -71,6 +71,11 @@
  *          delivers queued file-watch notices at the agent's next turn or
  *          tool call instead of waking it. See
  *          substrate/scripts/pending-context-drain.sh.
+ *        - hooks.PreToolUse, hooks.PostToolUse and hooks.PostToolUseFailure
+ *          each contain a "shared-folder-check" entry with NO matcher — tells
+ *          an agent in its next step when its action pushed a shared role or
+ *          skill past the limits, or changed one where this machine doesn't
+ *          send changes back. See substrate/scripts/shared-folder-check.py.
  *      Merges the flags in without clobbering any other keys (OAuth token,
  *      other hooks, statusLine, theme, etc.). Creates the file if absent.
  *      Idempotent — a jq predicate short-circuits when all are already
@@ -372,6 +377,9 @@ function logRolesKeyMigration(
  *     SessionStart (hands the agent the file-watch notices queued since its
  *     last turn or tool call instead of waking it for them; SessionStart
  *     discards the queue on a fresh session).
+ *   - shared-folder-check on PreToolUse, PostToolUse and PostToolUseFailure,
+ *     no matcher (every tool, subagents' included, can change a shared
+ *     folder; Pre notes the shared folders, Post* compares and tells).
  *   - machine-people on SessionStart (hands every session the people file
  *     written by Step 5c).
  *   - person-files on SessionStart (hands an agent the About you files of
@@ -465,6 +473,9 @@ export const SETTINGS_MERGE_JQ =
   `      | .SessionStart = ((.SessionStart // []) | if any(.[]?.hooks[]?.command // ""; test("pending-context-drain")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/pending-context-drain"}]}] end)` +
   `      | .PostToolUse = ((.PostToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("id-load-context")) then . else . + [{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/id-load-context"}]}] end)` +
   `      | .PostToolUse = ((.PostToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context")) then . else . + [{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/borrowable-roles-context"}]}] end)` +
+  `      | .PreToolUse = ((.PreToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("shared-folder-check")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/shared-folder-check"}]}] end)` +
+  `      | .PostToolUse = ((.PostToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("shared-folder-check")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/shared-folder-check"}]}] end)` +
+  `      | .PostToolUseFailure = ((.PostToolUseFailure // []) | if any(.[]?.hooks[]?.command // ""; test("shared-folder-check")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/shared-folder-check"}]}] end)` +
   `      | .PreCompact = ((.PreCompact // []) | if any(.[]?.hooks[]?.command // ""; test("precompact-reground")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/precompact-reground"}]}] end)` +
   `      | .SessionStart = ((.SessionStart // []) | if any(.[]?.hooks[]?.command // ""; test("machine-people")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/machine-people"}]}] end)` +
   `      | .SessionStart = ((.SessionStart // []) | if any(.[]?.hooks[]?.command // ""; test("person-files")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/person-files"}]}] end)` +
@@ -502,6 +513,9 @@ export const SETTINGS_CHECK_JQ =
   `  and ((.hooks.SessionStart // []) | any(.[]?.hooks[]?.command // ""; test("pending-context-drain")))` +
   `  and ((.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("id-load-context")))` +
   `  and ((.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context")))` +
+  `  and ((.hooks.PreToolUse // []) | any(.[]?.hooks[]?.command // ""; test("shared-folder-check")))` +
+  `  and ((.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("shared-folder-check")))` +
+  `  and ((.hooks.PostToolUseFailure // []) | any(.[]?.hooks[]?.command // ""; test("shared-folder-check")))` +
   `  and ((.hooks.PreCompact // []) | any(.[]?.hooks[]?.command // ""; test("precompact-reground")))` +
   `  and ((.hooks.SessionStart // []) | any(.[]?.hooks[]?.command // ""; test("machine-people")))` +
   `  and ((.hooks.SessionStart // []) | any(.[]?.hooks[]?.command // ""; test("person-files")))` +
