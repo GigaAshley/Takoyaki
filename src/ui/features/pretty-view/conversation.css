@@ -123,6 +123,9 @@ button.pv-float:focus-visible { outline: 2px solid var(--k-acc); outline-offset:
   color: var(--k-t2);
 }
 .pv-archived-strip-text[data-tone="danger"] { color: var(--k-danger-text); }
+/* A frozen relay room's line: on a narrow screen the text drops below the mark. */
+.pv-frozen-strip { flex-wrap: wrap; row-gap: 4px; padding-right: 16px; }
+.pv-frozen-strip .pv-archived-strip-text { flex-basis: 240px; }
 .pv-composebox:focus-within { border-color: rgba(255, 255, 255, 0.22); }
 .pv-compose-field { position: relative; }
 .pv-compose-text {
