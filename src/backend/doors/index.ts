@@ -20,7 +20,7 @@ import { getMatrixAdminCreds } from "../matrix/matrix-admin-creds-store.js";
 import { connectOneShot } from "../ssh/ssh-one-shot.js";
 import { systemLogger } from "../utils/logger.js";
 import { getDoorKey } from "./door-key.js";
-import { createDoorManager, DOOR_PORT, type DoorManager } from "./door-manager.js";
+import { createDoorManager, DOOR_PORT, type DoorManager, type DoorState } from "./door-manager.js";
 import { startDoorServer } from "./door-server.js";
 import { setUpMachine } from "./machine-setup.js";
 
@@ -62,4 +62,9 @@ export function doorsSoon(): void {
 
 export function doorStatus() {
   return manager?.status() ?? [];
+}
+
+/** A machine's door for the admin's Machine keys list (null: it gets none, or doors aren't running). */
+export function doorOf(machineId: string): DoorState | null {
+  return manager?.doorOf(machineId) ?? null;
 }

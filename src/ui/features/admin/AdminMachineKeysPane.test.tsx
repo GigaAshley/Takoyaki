@@ -51,6 +51,7 @@ function machine(over: Partial<MachineKeyView> & { machineId: string; name: stri
     entries: [{ id: Number(over.machineId), name: over.name, address: "10.0.0.1", owner: "ana" }],
     addresses: ["10.0.0.1"],
     cutOff: null,
+    door: null,
     pending: null,
     ...over,
   };
@@ -161,5 +162,25 @@ describe("AdminMachineKeysPane", () => {
     await waitFor(() => expect(server.cut).toEqual(["7"]));
     expect(await screen.findByTestId("machine-cut-off-7")).toBeTruthy();
     expect(screen.getByTestId("machine-reconnect-7")).toBeTruthy();
+  });
+
+  it("shows whether a machine's agents are connected, and nothing for a machine without agents", async () => {
+    server.machines = [
+      machine({ machineId: "1", name: "up", door: { state: "open", since: Date.parse("2026-12-19T12:00:00Z") } }),
+      machine({
+        machineId: "2",
+        name: "down",
+        door: { state: "closed", trouble: "connect ETIMEDOUT", troubleAt: 1, nextTryAt: Date.parse("2026-12-19T12:05:00Z") },
+      }),
+      machine({ machineId: "3", name: "no-agents" }),
+    ];
+    render(<AdminMachineKeysPane />);
+    expect((await screen.findByTestId("machine-door-1")).textContent).toContain("Agents connected");
+    const down = screen.getByTestId("machine-door-2");
+    expect(down.textContent).toContain("Agents not connected");
+    expect(down.textContent).toContain("can't reach this machine");
+    expect(down.textContent).toContain("trying again");
+    expect(down.getAttribute("title")).toBe("connect ETIMEDOUT");
+    expect(screen.queryByTestId("machine-door-3")).toBeNull();
   });
 });

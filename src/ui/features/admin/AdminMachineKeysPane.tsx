@@ -39,6 +39,28 @@ function entriesLine(m: MachineKeyView): string {
   return `${m.addresses.join(" · ")} · ${owners.length === 1 ? owners[0] : `${owners.length} people`}`;
 }
 
+/** Whether the machine's agents can reach the app right now (only machines that run agents get a door). */
+function DoorLine({ machine }: { machine: MachineKeyView }) {
+  const door = machine.door;
+  if (!door) return null;
+  const at = (ms: number) => formatAdminDate(new Date(ms).toISOString());
+  if (door.state === "open") {
+    return (
+      <span className="block mb-0.5" data-testid={`machine-door-${machine.machineId}`}>
+        <KitChip tone="ok">Agents connected</KitChip> since {at(door.since)}
+      </span>
+    );
+  }
+  return (
+    <span className="block mb-0.5" data-testid={`machine-door-${machine.machineId}`} title={door.trouble ?? undefined}>
+      <KitChip tone="danger">Agents not connected</KitChip>{" "}
+      {door.trouble ? "The app can't reach this machine" : "Connecting"}
+      {door.nextTryAt ? `; trying again ${at(door.nextTryAt)}` : ""}. Its agents can't use the relay or services until
+      then.
+    </span>
+  );
+}
+
 function ChangedRow({
   machine,
   others,
@@ -158,7 +180,9 @@ function MachineRow({
               <KitChip tone="danger">Cut off {formatAdminDate(cut.at)}</KitChip>
               {cut.by ? ` by ${cut.by}` : ""}. Its agents can't use the relay or services.
             </span>
-          ) : null}
+          ) : (
+            <DoorLine machine={machine} />
+          )}
           {machine.addresses.length > 1 ? (
             <span className="block mb-0.5" data-testid={`machine-key-two-addresses-${machine.machineId}`}>
               <KitChip tone="warn">Reached at {machine.addresses.length} addresses</KitChip>{" "}

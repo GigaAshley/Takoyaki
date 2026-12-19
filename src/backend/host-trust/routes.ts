@@ -19,7 +19,8 @@ import type { Request, Response } from "express";
 import { inArray } from "drizzle-orm";
 import { db, getSqlite } from "../database/db/index.js";
 import { users } from "../database/db/schema.js";
-import { closeDoorNow, doorsSoon } from "../doors/index.js";
+import { closeDoorNow, doorOf, doorsSoon } from "../doors/index.js";
+import type { DoorState } from "../doors/door-manager.js";
 import { requestReachHandoff } from "../relay-isolation/index.js";
 import { AuthManager } from "../utils/auth-manager.js";
 import { requireRecentAuth } from "../utils/recent-auth.js";
@@ -34,6 +35,8 @@ const requireAdmin = AuthManager.getInstance().createAdminMiddleware();
 export interface MachineView extends Omit<MachineForAdmin, "entries"> {
   name: string;
   entries: Array<{ id: number; name: string; address: string; owner: string }>;
+  /** Its agents' door to the app; null when it gets none (no agents, cut off, or a key waiting). */
+  door: DoorState | null;
 }
 
 export async function machinesForAdmin(): Promise<MachineView[]> {
@@ -51,6 +54,7 @@ export async function machinesForAdmin(): Promise<MachineView[]> {
     .map((m) => ({
       ...m,
       name: m.entries[0]?.name ?? `machine ${m.machineId}`,
+      door: doorOf(m.machineId),
       entries: m.entries.map((e) => ({ id: e.id, name: e.name, address: e.address, owner: owners.get(e.userId) ?? e.userId })),
     }))
     .sort((a, b) => Number(!!b.pending) - Number(!!a.pending) || a.name.localeCompare(b.name));

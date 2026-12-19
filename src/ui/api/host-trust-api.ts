@@ -23,6 +23,8 @@ export interface MachineKeyView {
   addresses: string[];
   /** Cut off by an admin: its agents reach neither the relay nor services. */
   cutOff: null | { at: string; by: string | null };
+  /** Its agents' door to the app (times in ms); null when it gets none: no agents, cut off, or a key waiting. */
+  door: null | { state: "open"; since: number } | { state: "closed"; trouble: string | null; troubleAt: number | null; nextTryAt: number | null };
   pending: null | {
     keyType: string;
     /** Sent back on accept or keep, so only the key the admin was shown is acted on. */

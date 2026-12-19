@@ -236,6 +236,7 @@ describe("doors", () => {
     await manager.soon();
     expect(forwardRequests).toEqual([]);
     expect(manager.status()).toEqual([]);
+    expect(manager.doorOf("1")).toBeNull();
   });
 
   it("a cut-off machine gets no door, and cutting one off closes its door", async () => {
@@ -245,6 +246,7 @@ describe("doors", () => {
     manager = makeManager();
     await manager.soon();
     expect(manager.status()).toEqual([]);
+    expect(manager.doorOf(String(e))).toBeNull();
     setCutOff(sqlite, e, false, null);
     await manager.soon();
     expect(manager.status()).toHaveLength(1);
@@ -317,9 +319,11 @@ describe("doors", () => {
     manager = makeManager();
     await manager.soon();
     expect(manager.status()).toEqual([]);
+    expect(manager.doorOf(String(e))).toMatchObject({ state: "closed", trouble: expect.any(String), nextTryAt: expect.any(Number) });
     refuseForwards = false;
     await manager.soon();
     expect(manager.status()).toHaveLength(1);
+    expect(manager.doorOf(String(e))).toMatchObject({ state: "open", since: expect.any(Number) });
     // The machine drops the connection.
     machineSide!.end();
     await vi.waitFor(() => expect(manager!.status()).toEqual([]));

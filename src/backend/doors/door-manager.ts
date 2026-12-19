@@ -65,12 +65,21 @@ export interface DoorStatus {
   openedAt: number;
 }
 
+/** A machine's door as admins see it; null for a machine that gets none (no agents, cut off, key waiting). */
+export type DoorState =
+  | { state: "open"; since: number }
+  | { state: "closed"; trouble: string | null; troubleAt: number | null; nextTryAt: number | null };
+
 export function createDoorManager(deps: DoorManagerDeps) {
   const doors = new Map<string, Door>();
   const opening = new Set<string>();
   /** Closed by an admin while a door for it was still opening: that door mustn't stay. */
   const closedWhileOpening = new Set<string>();
   const retry = new Map<string, { at: number; wait: number }>();
+  /** Machines that should have a door, as of the last pass. */
+  let wantedNow = new Set<string>();
+  /** Why a machine's door last failed to open, until it opens. */
+  const trouble = new Map<string, { at: number; error: string }>();
   let timer: NodeJS.Timeout | null = null;
   let passing: Promise<void> | null = null;
   let stopped = false;
@@ -144,6 +153,7 @@ export function createDoorManager(deps: DoorManagerDeps) {
         if (doors.get(machineId)?.client === c) {
           closeDoor(machineId, why);
           backOff(machineId);
+          trouble.set(machineId, { at: deps.now(), error: why });
         }
       };
       c.on("close", lost("connection closed"));
@@ -154,6 +164,7 @@ export function createDoorManager(deps: DoorManagerDeps) {
       if (!(await stillWanted(machineId))) throw new Error("cut off or waiting on a key while opening");
       doors.set(machineId, { machineId, entryId: host.id, client: c, openedAt: deps.now() });
       retry.delete(machineId);
+      trouble.delete(machineId);
       systemLogger.info("doors: door open", { operation: "door_opened", machineId, entryId: host.id, host: host.name });
       // Outside the pass: a slow machine mustn't hold up every other door.
       const setupHost = host;
@@ -174,7 +185,10 @@ export function createDoorManager(deps: DoorManagerDeps) {
         }
       }
       // Closed by an admin mid-opening: a Reconnect should open it at once, not after a back-off.
-      if (!closedWhileOpening.has(machineId)) backOff(machineId);
+      if (!closedWhileOpening.has(machineId)) {
+        backOff(machineId);
+        trouble.set(machineId, { at: deps.now(), error: err instanceof Error ? err.message : String(err) });
+      }
       systemLogger.warn("doors: couldn't open a door; trying again later", {
         operation: "door_open_failed",
         machineId,
@@ -195,6 +209,8 @@ export function createDoorManager(deps: DoorManagerDeps) {
       if (!m || cutOff.has(m) || waiting.has(m)) continue;
       wanted.set(m, [...(wanted.get(m) ?? []), h]);
     }
+    wantedNow = new Set(wanted.keys());
+    for (const machineId of [...trouble.keys()]) if (!wanted.has(machineId)) trouble.delete(machineId);
     for (const machineId of [...doors.keys()]) {
       if (!wanted.has(machineId)) {
         closeDoor(
@@ -244,6 +260,14 @@ export function createDoorManager(deps: DoorManagerDeps) {
       if (opening.has(machineId)) closedWhileOpening.add(machineId);
       closeDoor(machineId, why);
       retry.delete(machineId);
+    },
+    /** For the admin's Machine keys list. */
+    doorOf(machineId: string): DoorState | null {
+      const door = doors.get(machineId);
+      if (door) return { state: "open", since: door.openedAt };
+      if (!wantedNow.has(machineId)) return null;
+      const t = trouble.get(machineId);
+      return { state: "closed", trouble: t?.error ?? null, troubleAt: t?.at ?? null, nextTryAt: retry.get(machineId)?.at ?? null };
     },
     status(): DoorStatus[] {
       return [...doors.values()].map((d) => ({ machineId: d.machineId, entryId: d.entryId, openedAt: d.openedAt }));

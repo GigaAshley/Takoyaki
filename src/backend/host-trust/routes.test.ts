@@ -10,7 +10,7 @@ import type { AddressInfo } from "node:net";
 
 let isAdmin = true;
 const reach = vi.hoisted(() => ({ requestReachHandoff: vi.fn() }));
-const doors = vi.hoisted(() => ({ closeDoorNow: vi.fn(), doorsSoon: vi.fn() }));
+const doors = vi.hoisted(() => ({ closeDoorNow: vi.fn(), doorsSoon: vi.fn(), doorOf: vi.fn(() => null) }));
 vi.mock("../doors/index.js", () => doors);
 
 vi.mock("../utils/auth-manager.js", () => ({
