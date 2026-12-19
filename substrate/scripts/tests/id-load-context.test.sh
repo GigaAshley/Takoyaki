@@ -323,10 +323,13 @@ description: Never marked.' "plain body"
     | HOME="$SCRATCH/home" "$HOOK" --roles 1 | jq -r '.hookSpecificOutput | .hookEventName + "|" + .additionalContext')"
   assert_contains $t "$out" "PostToolUse|Roles on this machine you don't hold." || return
   assert_contains $t "$out" "(media)" || return
-  # An older wrapper's --borrowable is the first slot.
-  out="$(printf '%s' '{"prompt":"/id jarvis"}' | HOME="$SCRATCH/home" "$HOOK" --borrowable \
-    | jq -r '.hookSpecificOutput.additionalContext // empty')"
-  assert_contains $t "$out" "(media)" || return
+  # Only an older wrapper (which ignores its slot) sends --borrowable: silent,
+  # so the upgrade never hands an agent the first part once per slot.
+  out="$(printf '%s' '{"prompt":"/id jarvis"}' | HOME="$SCRATCH/home" "$HOOK" --borrowable)"
+  [ -z "$out" ] || { fail $t "spoke for an older wrapper"; return; }
+  # A stray undecodable byte in the identity file doesn't drop the list.
+  printf '\xff\n' >> "$F/identities/jarvis/jarvis.md"
+  assert_contains $t "$(run_roles "/id jarvis")" "(media)" || return
   # A list that fits one slot leaves the others silent.
   [ -z "$(run_roles "/id jarvis" 2)" ] || { fail $t "slot 2 spoke for a one-part list"; return; }
   [ -z "$(run_roles "/id jarvis" 4)" ] || { fail $t "slot 4 spoke for a one-part list"; return; }
@@ -392,8 +395,8 @@ test_roles_split_across_slots() {
     all="$all
 $out"
   done
-  assert_contains $t "$all" "(Part 1 of 2 — the other parts carry the rest of the list.)" || return
-  assert_contains $t "$all" "Roles on this machine you don't hold — part 2 of 2, continuing the list." || return
+  assert_contains $t "$all" "(Part 1 of 2 — the other parts carry the rest; the full set is the role files under ~/fleet/roles/.)" || return
+  assert_contains $t "$all" "Roles on this machine you don't hold — part 2 of 2, continuing the list (the full set is the role files under ~/fleet/roles/)." || return
   [ -z "$(run_roles "/id alpha" 3)" ] || { fail $t "slot 3 spoke for a two-part list"; return; }
   for i in $(seq 1 30); do
     assert_contains $t "$all" "- r$i — word" || return
@@ -413,24 +416,26 @@ $out"
   local file="$F/identities/alpha/roles-on-this-machine.md"
   [ "$(grep -c '^- ' "$file")" = 200 ] || { fail $t "file doesn't list every role"; return; }
   grep -q "^- role-with-a-rather-long-name-200 — word" "$file" || { fail $t "file lacks a description"; return; }
-  # The file can't be saved: every slot is filled, and the last says how many
-  # roles didn't fit and where they are — never a silent cut.
+  # The file can't be saved: the first slot shows what fits and says how many
+  # roles it couldn't show and where they are — never a silent cut.
   rm -f "$file"
   chmod 555 "$F/identities/alpha"
-  all=""
-  for k in 1 2 3 4; do
-    out="$(run_roles "/id alpha" $k)"
-    [ -n "$out" ] || { chmod 755 "$F/identities/alpha"; fail $t "slot $k silent when the file couldn't be saved"; return; }
-    [ "${#out}" -le 9500 ] || { chmod 755 "$F/identities/alpha"; fail $t "slot $k over its allowance: ${#out}"; return; }
-    all="$all
-$out"
-  done
+  out="$(run_roles "/id alpha" 1)"
+  local k2; k2="$(run_roles "/id alpha" 2)"
   chmod 755 "$F/identities/alpha"
+  [ -z "$k2" ] || { fail $t "slot 2 spoke beside the first slot's fallback"; return; }
+  [ "${#out}" -le 9500 ] || { fail $t "fallback over its allowance: ${#out}"; return; }
   local shown missing
-  shown="$(printf '%s\n' "$all" | grep -c '^- r\|^- role-with')"
+  shown="$(printf '%s\n' "$out" | grep -c '^- r\|^- role-with')"
   missing="$(printf '%s\n' "$out" | sed -n 's/^- … and \([0-9]*\) more roles not shown here — the full list couldn.t be saved; the rest are the role files under ~\/fleet\/roles\/$/\1/p')"
-  [ -n "$missing" ] || { fail $t "last slot doesn't say the list is incomplete: $(printf '%s' "$out" | tail -2)"; return; }
+  [ -n "$missing" ] || { fail $t "fallback doesn't say the list is incomplete: $(printf '%s' "$out" | tail -2)"; return; }
   [ $((shown + missing)) = 200 ] || { fail $t "shown $shown + missing $missing != 200"; return; }
+  # Back under four parts: the file left from the long list is removed.
+  run_roles "/id alpha" 1 >/dev/null
+  [ -f "$file" ] || { fail $t "file not saved again once writable"; return; }
+  rm -rf "$F"/roles/role-with-a-rather-long-name-*
+  run_roles "/id alpha" 1 >/dev/null
+  [ ! -e "$file" ] || { fail $t "stale full-list file left behind"; return; }
   pass
 }
 

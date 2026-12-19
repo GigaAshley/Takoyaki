@@ -663,6 +663,25 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     restartHook: null,
   },
 
+  // borrowable-roles-context: UserPromptSubmit + PostToolUse(Skill) hook on
+  // the same identity loads id-load-context answers, registered once per
+  // slot (four). Runs id-load-context in its --roles mode: lists every role
+  // on the host the agent doesn't hold — a long-term agent borrows them, any
+  // other takes them on (id skill § Taking on a role) — split so each slot's
+  // part gets its own 10K additionalContext allowance. The name is from when
+  // only roles marked borrowable were listed. Wired via the run-bootstrap.ts
+  // settings.json patch. No restart hook — new bytes picked up on next fire.
+  // Listed before id-load-context so a sweep installs this wrapper first: its
+  // guard keeps it silent until the new id-load-context lands, where an older
+  // wrapper would ignore its slot and answer every slot with the first part.
+  {
+    slug: "borrowable-roles-context",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/scripts/borrowable-roles-context.sh",
+    installPath: "~/.local/bin/borrowable-roles-context",
+    restartHook: null,
+  },
+
   // id-load-context: UserPromptSubmit hook that, on an `/id <name>` load
   // (and PostToolUse(Skill) hook for the agent invoking the id skill itself),
   // hands the agent its identity file, role files, role skills, the
@@ -676,22 +695,6 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/scripts/id-load-context.py",
     installPath: "~/.local/bin/id-load-context",
-    restartHook: null,
-  },
-
-  // borrowable-roles-context: UserPromptSubmit + PostToolUse(Skill) hook on
-  // the same identity loads id-load-context answers, registered once per
-  // slot (four). Runs id-load-context in its --roles mode: lists every role
-  // on the host the agent doesn't hold — a long-term agent borrows them, any
-  // other takes them on (id skill § Taking on a role) — split so each slot's
-  // part gets its own 10K additionalContext allowance. The name is from when
-  // only roles marked borrowable were listed. Wired via the run-bootstrap.ts
-  // settings.json patch. No restart hook — new bytes picked up on next fire.
-  {
-    slug: "borrowable-roles-context",
-    sourceKind: "bundled",
-    bundledPath: "/app/fleet-substrate/scripts/borrowable-roles-context.sh",
-    installPath: "~/.local/bin/borrowable-roles-context",
     restartHook: null,
   },
 

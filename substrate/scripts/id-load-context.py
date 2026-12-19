@@ -28,10 +28,10 @@ description and where to read it — worded for what the agent may do with them:
 a long-term agent borrows them (long-term instructions), any other agent takes
 them on (id skill § Taking on a role). The list is split into parts that each
 fit one hook's 10,000-character allowance, one part per slot, so it never takes
-room from the agent's own identity, roles or project and is never trimmed; a
-slot with no part stays silent, and a list too long for every slot goes whole
-into a file the first slot points the agent at. `--borrowable` is the first
-slot, for an older installed wrapper.
+room from the agent's own identity, roles or project and is never trimmed;
+a slot with no part stays silent, and a list too long for every slot goes whole
+into a file the first slot points the agent at. `--borrowable`, sent only by an
+older wrapper (which ignores its slot), stays silent until the new wrapper lands.
 
 Run with `--long-term` (installed as ~/.local/bin/long-term-context, also its
 own hook on the same two events), it hands a long-term agent — one whose
@@ -450,11 +450,11 @@ ROLES_LIST_FILE = "roles-on-this-machine.md"  # in the identity folder, when the
 def _write_atomic(path, text):
     tmp = "%s.%d.tmp" % (path, os.getpid())
     try:
-        with open(tmp, "w") as f:
+        with open(tmp, "w", encoding="utf-8") as f:
             f.write(text)
         os.replace(tmp, path)
         return True
-    except OSError:
+    except (OSError, ValueError):
         try:
             os.unlink(tmp)
         except OSError:
@@ -462,15 +462,23 @@ def _write_atomic(path, text):
         return False
 
 
-def build_roles(name):
-    """Every role on this machine the agent doesn't hold, each with its
-    description and role file, split into parts that each fit one hook's
-    allowance — one part per roles-list slot. Returns the parts, or None when
-    there's nothing to list. Never trimmed: a list too long for every slot goes
-    whole into a file in the identity folder and the one part points at it."""
+ROLE_LABEL_MAX = 200  # chars of a role's display name shown in the listing
+
+
+def build_roles(name, slot):
+    """This slot's part of the list of every role on this machine the agent
+    doesn't hold, each with its description and role file. The list is split
+    into parts that each fit one hook's allowance, one part per slot; a slot
+    with no part gets None. Never trimmed silently: a list too long for every
+    slot goes whole into a file in the identity folder that the first slot
+    points at (the other slots stay silent), and if that file can't be saved
+    the first slot says how many roles it couldn't show and where they are."""
     ident_path = os.path.join(FLEET, "identities", name, name + ".md")
-    ident_text = _read(ident_path)
-    if ident_text is None:
+    # A stray undecodable byte in the body must not drop the list.
+    try:
+        with open(ident_path, encoding="utf-8-sig", errors="replace") as f:
+            ident_text = f.read()
+    except OSError:
         return None
     held = set(parse_roles_frontmatter(ident_text))
     root = os.path.join(FLEET, "roles")
@@ -488,13 +496,18 @@ def build_roles(name):
         if text is None:
             continue
         label = _display_name(_frontmatter_lines(text[:65536]), slug)
+        if len(label) > ROLE_LABEL_MAX:
+            label = label[:ROLE_LABEL_MAX - 1].rstrip() + "…"
         head = slug if label == slug else "%s (%s)" % (label, slug)
         fm = _skill_frontmatter(text)
         desc = (fm[1] if fm else "") or "no description"
         if len(desc) > ROLE_SKILL_DESCRIPTION_MAX:
             desc = desc[:ROLE_SKILL_DESCRIPTION_MAX - 1].rstrip() + "…"
         lines.append("- %s — %s · %s" % (head, desc, _display(path)))
+    list_path = os.path.join(os.path.dirname(ident_path), ROLES_LIST_FILE)
     if not lines:
+        if slot == 1:
+            _remove_quietly(list_path)
         return None
     if is_long_term(ident_text):
         intro = ("Roles on this machine you don't hold. You're a long-term agent, so you borrow "
@@ -504,13 +517,15 @@ def build_roles(name):
         intro = ("Roles on this machine you don't hold. When what you're asked to do fits one of "
                  "these, take it on yourself, as the id skill's § Taking on a role says — you "
                  "don't need to ask first.")
+    where = "the full set is the role files under %s/" % _display(root)
 
     def header(k, n):
         if n == 1:
             return intro
         if k == 1:
-            return "%s (Part 1 of %d — the other parts carry the rest of the list.)" % (intro, n)
-        return "Roles on this machine you don't hold — part %d of %d, continuing the list." % (k, n)
+            return "%s (Part 1 of %d — the other parts carry the rest; %s.)" % (intro, n, where)
+        return ("Roles on this machine you don't hold — part %d of %d, continuing the list (%s)."
+                % (k, n, where))
 
     # Pack whole lines into parts; headers are sized for a two-digit part count.
     parts = [[]]
@@ -521,24 +536,33 @@ def build_roles(name):
         parts[-1].append(line)
     n = len(parts)
     if n <= ROLES_SLOTS:
-        return [header(k, n) + "\n" + "\n".join(part) for k, part in enumerate(parts, 1)]
-    list_path = os.path.join(os.path.dirname(ident_path), ROLES_LIST_FILE)
-    if not _write_atomic(list_path, "# %s\n\n%s\n" % (intro, "\n".join(lines))):
-        # The file couldn't be saved: fill every slot, and say plainly how many didn't fit.
-        kept = [list(part) for part in parts[:ROLES_SLOTS]]
-        while True:
-            missing = len(lines) - sum(len(part) for part in kept)
-            note = ("- … and %d more roles not shown here — the full list couldn't be saved; "
-                    "the rest are the role files under %s/" % (missing, _display(root)))
-            last = header(ROLES_SLOTS, ROLES_SLOTS) + "\n" + "\n".join(kept[-1] + [note])
-            if _length(last) <= CONTEXT_LIMIT or len(kept[-1]) <= 1:
-                break
-            kept[-1].pop()
-        texts = [header(k, ROLES_SLOTS) + "\n" + "\n".join(part) for k, part in enumerate(kept, 1)]
-        texts[-1] = last
-        return texts
-    return ["%s There are too many to list here (%d): Read %s now — it lists them all, "
-            "each with its description and role file." % (intro, len(lines), _display(list_path))]
+        if slot == 1:
+            _remove_quietly(list_path)  # left from when the list was longer
+        return header(slot, n) + "\n" + "\n".join(parts[slot - 1]) if slot <= n else None
+    if slot != 1:
+        return None
+    if _write_atomic(list_path, "# %s\n\n%s\n" % (intro, "\n".join(lines))):
+        return ("%s There are too many to list here (%d): Read %s now — it lists them all, "
+                "each with its description and role file." % (intro, len(lines), _display(list_path)))
+    # The file couldn't be saved: show what fits, and say plainly how many didn't.
+    kept = []
+    for line in lines:
+        missing = len(lines) - len(kept) - 1
+        note = ("- … and %d more roles not shown here — the full list couldn't be saved; "
+                "the rest are the role files under %s/" % (missing, _display(root)))
+        if kept and _length("\n".join([intro] + kept + [line, note])) > CONTEXT_LIMIT:
+            break
+        kept.append(line)
+    note = ("- … and %d more roles not shown here — the full list couldn't be saved; "
+            "the rest are the role files under %s/" % (len(lines) - len(kept), _display(root)))
+    return "\n".join([intro] + kept + [note])
+
+
+def _remove_quietly(path):
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
 
 
 def _listdir_visible(path, skip=()):
@@ -670,13 +694,12 @@ def main():
     if name in RESERVED or not NAME_RE.match(name):
         return
     flags = sys.argv[1:]
-    if "--roles" in flags or "--borrowable" in flags:
-        slot = 1
-        if "--roles" in flags:
-            i = flags.index("--roles") + 1
-            slot = int(flags[i]) if i < len(flags) and flags[i].isdigit() else 1
-        parts = build_roles(name)
-        context = parts[slot - 1] if parts and 1 <= slot <= len(parts) else None
+    if "--borrowable" in flags:
+        return  # only an older wrapper sends it; its new copy is on its way
+    elif "--roles" in flags:
+        i = flags.index("--roles") + 1
+        slot = int(flags[i]) if i < len(flags) and flags[i].isdigit() else 1
+        context = build_roles(name, slot) if 1 <= slot <= ROLES_SLOTS else None
     elif "--long-term" in flags:
         context = build_long_term(name)
     else:

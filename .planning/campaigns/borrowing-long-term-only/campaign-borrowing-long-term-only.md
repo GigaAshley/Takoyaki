@@ -20,7 +20,7 @@ The per-role Borrowable switch was a trial and it's being retired. Every role on
 
 ## Shapes
 
-- **[declared] shape-borrowing-long-term-only**: retire the switch, everyone gets the full roles list, long-term agents borrow and others take roles on without asking. Status: in_progress
+- **[declared] shape-borrowing-long-term-only**: retire the switch, everyone gets the full roles list, long-term agents borrow and others take roles on without asking. Status: closed
 
 ## Other work
 
