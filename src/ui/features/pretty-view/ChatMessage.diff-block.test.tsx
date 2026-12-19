@@ -56,14 +56,25 @@ describe("ChatMessage — diff code blocks", () => {
     expect(container.querySelector("pre")).not.toBeNull();
   });
 
-  it("folds a long diff and expands on click", () => {
-    const body = Array.from({ length: 30 }, (_, i) => `+line ${i}`).join("\n");
+  it("doesn't fold a diff of 50 lines", () => {
+    const body = Array.from({ length: 50 }, (_, i) => `+line ${i}`).join("\n");
+    renderBubble(fence("diff", body));
+    expect(screen.getByTestId("chat-diff").querySelectorAll("[data-diff-line]")).toHaveLength(50);
+    expect(screen.queryByTestId("chat-diff-toggle")).toBeNull();
+    expect(screen.queryByTestId("chat-diff-shown")).toBeNull();
+  });
+
+  it("folds a long diff, says how much is hidden, and expands on click", () => {
+    const body = Array.from({ length: 80 }, (_, i) => `+line ${i}`).join("\n");
     renderBubble(fence("diff", body));
     const block = screen.getByTestId("chat-diff");
-    expect(block.querySelectorAll("[data-diff-line]")).toHaveLength(12);
-    fireEvent.click(screen.getByTestId("chat-diff-toggle"));
     expect(block.querySelectorAll("[data-diff-line]")).toHaveLength(30);
-    expect(screen.getByTestId("chat-diff-toggle").textContent).toBe("Show less");
+    expect(screen.getByTestId("chat-diff-shown").textContent).toBe("30 of 80 lines");
+    expect(screen.getByTestId("chat-diff-toggle").textContent).toBe("▾ 50 more lines");
+    fireEvent.click(screen.getByTestId("chat-diff-toggle"));
+    expect(block.querySelectorAll("[data-diff-line]")).toHaveLength(80);
+    expect(screen.queryByTestId("chat-diff-shown")).toBeNull();
+    expect(screen.getByTestId("chat-diff-toggle").textContent).toBe("▴ Show less");
   });
 
   it("copies the original block text", async () => {

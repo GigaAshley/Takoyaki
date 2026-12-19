@@ -334,17 +334,18 @@ describe("ChatMessage speak button — in-bubble controls are not read aloud", (
     delete (HTMLElement.prototype as { innerText?: string }).innerText;
   });
 
-  it("quote, code and long-diff blocks speak their content but not Copy / Show all", async () => {
-    const diffLines = Array.from({ length: 20 }, (_, i) => `+added line ${i}`).join("\n");
+  it("quote, code and long-diff blocks speak their content but not Copy / the fold controls", async () => {
+    const diffLines = Array.from({ length: 60 }, (_, i) => `+added line ${i}`).join("\n");
     const content = [
       "Before the quote.",
       "> quoted words",
       "```\ncode words\n```",
-      "```diff\n@@ -0,0 +1,20 @@\n" + diffLines + "\n```",
+      "```diff\n@@ -0,0 +1,60 @@\n" + diffLines + "\n```",
     ].join("\n\n");
     render(<ChatMessage role="assistant" content={content} />);
     expect(screen.getAllByTestId("copyable-block-copy").length).toBeGreaterThanOrEqual(3);
-    expect(screen.getByTestId("chat-diff-toggle").textContent).toMatch(/Show all/);
+    expect(screen.getByTestId("chat-diff-toggle").textContent).toMatch(/more lines/);
+    expect(screen.getByTestId("chat-diff-shown").textContent).toMatch(/of 60 lines/);
 
     fireEvent.click(screen.getByLabelText(/speak message/i));
     await waitFor(() => expect(mockedPostSpeakStream).toHaveBeenCalled());
@@ -354,7 +355,7 @@ describe("ChatMessage speak button — in-bubble controls are not read aloud", (
     expect(spoken).toContain("code words");
     expect(spoken).toContain("added line 0");
     expect(spoken).not.toMatch(/\bCop(y|ied)\b/);
-    expect(spoken).not.toMatch(/Show all|Show less/);
+    expect(spoken).not.toMatch(/more lines|Show less|of 60 lines/);
     // Controls are restored after the read.
     for (const btn of screen.getAllByTestId("copyable-block-copy")) {
       expect(btn.style.display).toBe("");

@@ -11,13 +11,17 @@ import {
 /**
  * A ```diff / ```patch code block in a chat bubble, drawn with the .diff
  * file viewer's red/green rows (unified only — bubbles are narrow). A long
- * diff folds to its first FOLDED_LINES lines behind a "Show all" toggle.
+ * diff folds to its first FOLDED_LINES lines, fading out at the cut, with a
+ * "N more lines" button under it and "X of N lines" in the header.
  * Copy puts the original block text on the clipboard.
  */
 
 /** Diffs longer than this fold. */
-const FOLD_OVER_LINES = 16;
-const FOLDED_LINES = 12;
+const FOLD_OVER_LINES = 50;
+const FOLDED_LINES = 30;
+
+/** Fades the last rows of a folded diff so the cut reads as "continues". */
+const FOLD_FADE = "linear-gradient(to bottom, #000 calc(100% - 64px), transparent)";
 
 function lineCount(files: DiffFile[]): number {
   return files.reduce((n, f) => n + f.hunks.reduce((m, h) => m + h.lines.length, 0), 0);
@@ -82,7 +86,8 @@ export function ChatDiffBlock({ text, patch }: { text: string; patch: ParsedPatc
   const [expanded, setExpanded] = useState(false);
   const total = lineCount(patch.files);
   const foldable = total > FOLD_OVER_LINES;
-  const files = foldable && !expanded ? truncate(patch.files, FOLDED_LINES) : patch.files;
+  const folded = foldable && !expanded;
+  const files = folded ? truncate(patch.files, FOLDED_LINES) : patch.files;
   const numbers = patch.files.some((f) => f.hunks.some((h) => h.lines.some((l) => l.oldNo !== null || l.newNo !== null)));
   const named = patch.files.some((f) => f.oldPath !== null || f.newPath !== null);
 
@@ -95,11 +100,19 @@ export function ChatDiffBlock({ text, patch }: { text: string; patch: ParsedPatc
     >
       <div className="flex items-center gap-2 pl-2 pr-10 py-1 text-[11.5px] border-b border-white/[0.06] text-[#a89a80]">
         <span>{patch.files.length > 1 ? `${patch.files.length} files` : "diff"}</span>
-        <span className="ml-auto">
+        <span className="ml-auto flex items-center gap-2.5">
+          {folded ? (
+            <span data-testid="chat-diff-shown" data-speak-skip="">
+              {FOLDED_LINES} of {total} lines
+            </span>
+          ) : null}
           <Counts add={patch.additions} del={patch.deletions} />
         </span>
       </div>
-      <div className="overflow-x-auto">
+      <div
+        className="overflow-x-auto"
+        style={folded ? { maskImage: FOLD_FADE, WebkitMaskImage: FOLD_FADE } : undefined}
+      >
         <table className="w-full border-collapse font-[JetBrains_Mono_Variable,ui-monospace,monospace] text-[12px] leading-5">
           <tbody>
             {files.map((f, fi) => (
@@ -134,9 +147,9 @@ export function ChatDiffBlock({ text, patch }: { text: string; patch: ParsedPatc
           onClick={() => setExpanded((v) => !v)}
           data-testid="chat-diff-toggle"
           data-speak-skip=""
-          className="w-full px-2 py-1 text-[11.5px] text-left text-[#a89a80] hover:text-[#e8e4d8] border-t border-white/[0.06] hover:bg-white/[0.04]"
+          className="w-full px-2 py-1.5 text-[12px] font-medium text-center text-[#e8e4d8] border-t border-[hsla(var(--pv-id-hue,220),50%,60%,0.25)] bg-[hsla(var(--pv-id-hue,220),40%,45%,0.18)] hover:bg-[hsla(var(--pv-id-hue,220),45%,50%,0.3)]"
         >
-          {expanded ? "Show less" : `Show all ${total} lines`}
+          {expanded ? "▴ Show less" : `▾ ${total - FOLDED_LINES} more lines`}
         </button>
       ) : null}
     </CopyableBlock>
