@@ -1223,7 +1223,7 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
                 />
               }
               label="One long-term agent"
-              description="You keep coming back to this agent in one conversation, and it builds up what it knows. Starting fresh conversations suits lots of work in parallel better. You can change this any time."
+              description="One go-to agent, like a personal assistant, that you keep coming back to in one conversation. Starting fresh conversations suits lots of work in parallel better. You can change this any time."
             />
             <div data-testid="new-identity-roles">
               <RolePickList
