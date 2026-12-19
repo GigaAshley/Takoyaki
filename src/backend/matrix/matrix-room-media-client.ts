@@ -9,7 +9,7 @@
 import { Readable } from "node:stream";
 import { databaseLogger } from "../utils/logger.js";
 import { getMatrixAdminCreds } from "./matrix-admin-creds-store.js";
-import { ensureUserToken, evictUserToken } from "./matrix-admin-client.js";
+import { ensureUserToken, evictUserToken, refusalReason } from "./matrix-admin-client.js";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 /** Uploads and downloads move real bytes; give them longer. */
@@ -183,6 +183,10 @@ export async function sendRoomEventAsUser(
   );
   if (r.ok === false) return r;
   if (!r.response.ok) {
+    // Relay isolation: a post refused because the room is frozen says so.
+    if (r.response.status === 403 && (await refusalReason(r.response)) === "frozen") {
+      return { ok: false, status: 403, error: "frozen" };
+    }
     void r.response.body?.cancel().catch(() => {});
     return { ok: false, status: r.response.status, error: ERR_NON_2XX };
   }

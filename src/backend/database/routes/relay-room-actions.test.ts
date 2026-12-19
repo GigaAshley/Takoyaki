@@ -50,7 +50,7 @@ vi.mock("../../relay-sessions/relay-room-actions.js", () => ({
 }));
 
 vi.mock("../../relay-sessions/relay-room-faces.js", () => ({
-  getRoomMembersInJoinOrder: vi.fn().mockResolvedValue(["@me_human:hs", "@zed_human:hs", "@far:hs"]),
+  membersForReach: vi.fn().mockResolvedValue(["@me_human:hs", "@zed_human:hs", "@far:hs"]),
 }));
 vi.mock("../../relay-isolation/index.js", () => ({
   frozenRooms: {

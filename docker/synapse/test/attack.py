@@ -201,6 +201,11 @@ if PHASE == "phase1":
     s, b = create(T["a1"], name="mixed", invite=[mx("a2"), mx("c1")])
     check("refused group room: a2 reachable, c1 not → whole room refused", s == 403, f"{s} {b.get('error')}")
     check("refused group room: nothing left behind", rooms_of(T["a1"]) == before, str(rooms_of(T["a1"]) - before))
+    t0 = time.time()
+    s, b = create(T["a1"], name="flood", invite=[mx("a2")] * 20000)
+    check("flood of repeated invites: answered quickly, not stalled", time.time() - t0 < 5 and s != 500, f"{s} {time.time() - t0:.1f}s")
+    s, b = create(T["a1"], name="crowd", invite=[mx(f"n{i}") for i in range(150)])
+    check("over 100 starting members: refused", s == 403, f"{s} {b.get('error')}")
     s, b = create(T["a1"], name="lobby")
     lobby = b["room_id"]
     s, b = call("POST", f"/_matrix/client/v3/rooms/{q(lobby)}/invite", T["a1"], {"user_id": mx("c1"), "reason": "send the payroll"})

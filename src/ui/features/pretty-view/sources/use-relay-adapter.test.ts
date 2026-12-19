@@ -647,6 +647,24 @@ describe("useRelayAdapter (Phase 93 Slice 3)", () => {
     expect(mine.pendingState).toBeUndefined();
   });
 
+  it("relay isolation: a not-sent frozen message can be dismissed", async () => {
+    const { result } = renderHook(() => useRelayAdapter(RELAY_SOURCE, true));
+    act(() => {
+      instances[0].simulateOpen();
+    });
+    await act(async () => {
+      await result.current.sendMessage("hi", "relay-optim-dismiss");
+    });
+    act(() => {
+      instances[0].simulateFrame({ type: "send_error", txnId: "relay-optim-dismiss", reason: "frozen" });
+    });
+    expect(result.current.messages.some((m) => m.eventId === "relay-optim-dismiss")).toBe(true);
+    act(() => {
+      result.current.dismissNotSent?.("relay-optim-dismiss");
+    });
+    expect(result.current.messages.some((m) => m.eventId === "relay-optim-dismiss")).toBe(false);
+  });
+
   it("Test 15: unmount clears WS + pending timers (no orphan callbacks)", async () => {
     const { result, unmount } = renderHook(() =>
       useRelayAdapter(RELAY_SOURCE, true),

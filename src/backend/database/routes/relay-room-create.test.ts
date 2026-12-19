@@ -723,4 +723,23 @@ describe("POST /relay-room/create (Phase 91 Plan 03)", () => {
     });
     expect(await res.json()).toEqual({ ok: true, blockedBy: {} });
   });
+
+  it("create: an account the viewer can't reach is refused on that alone, saying nothing about how others relate", async () => {
+    const FAR1 = "@far-one:server";
+    const FAR2 = "@far-two:server";
+    __canReach = (a, b) => !(a === VIEWER_MXID && (b === FAR1 || b === FAR2));
+    __clashes = [{ a: FAR1, b: AGENT_MXID }]; // must not be consulted
+    const res = await fetch(`${baseUrl}/relay-room/create`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(makeBody({ humanMxids: [BOB_MXID], agentMxids: [FAR1, FAR2, AGENT_MXID] })),
+    });
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { clashes: Array<{ a: { mxid: string }; b: { mxid: string } }> };
+    expect(body.clashes.map((c) => [c.a.mxid, c.b.mxid])).toEqual([
+      [VIEWER_MXID, FAR1],
+      [VIEWER_MXID, FAR2],
+    ]);
+    expect(mockCreateRoomAsUser).not.toHaveBeenCalled();
+  });
 });

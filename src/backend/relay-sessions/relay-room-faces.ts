@@ -192,6 +192,8 @@ export const ROOM_MEMBERS_CACHE_TTL_MS = 30_000;
 
 interface MembersCacheEntry {
   members: string[];
+  /** Invited, not yet joined: the relay counts them as members when it freezes a room. */
+  invited?: string[];
   expiresAt: number;
 }
 const membersCache = new Map<string, MembersCacheEntry>();
@@ -249,7 +251,10 @@ function refreshRoomMembers(roomId: string, deps: MembersDeps): Promise<string[]
     const joinTs = await resolveJoinTimes(state.events, deps.fetchEvent);
     const adminMxid = await deps.getAdminMxid();
     const members = joinedMembersInJoinOrder(state.events, joinTs).filter((m) => m !== adminMxid);
-    membersCache.set(roomId, { members, expiresAt: Date.now() + ROOM_MEMBERS_CACHE_TTL_MS });
+    const invited = state.events
+      .filter((e) => e.type === "m.room.member" && typeof e.state_key === "string" && e.content?.membership === "invite")
+      .map((e) => e.state_key as string);
+    membersCache.set(roomId, { members, invited, expiresAt: Date.now() + ROOM_MEMBERS_CACHE_TTL_MS });
     return members;
   }).finally(() => membersInFlight.delete(roomId));
   membersInFlight.set(roomId, p);
@@ -279,6 +284,21 @@ export async function getRoomMembersInJoinOrder(
     return cached.members;
   }
   return refreshRoomMembers(roomId, deps);
+}
+
+/** Invited-not-joined members from the last read of the room (none if never read). */
+export function getRoomInvitedMembers(roomId: string): string[] {
+  return membersCache.get(roomId)?.invited ?? [];
+}
+
+/**
+ * Everyone the relay counts when it decides a room is frozen: joined members
+ * plus pending invites. `joined` overrides the cached joined list when the
+ * caller has a fresher one.
+ */
+export async function membersForReach(roomId: string, joined?: readonly string[]): Promise<string[]> {
+  const base = joined ?? (await getRoomMembersInJoinOrder(roomId)) ?? [];
+  return [...new Set([...base, ...getRoomInvitedMembers(roomId)])];
 }
 
 /** Longest the sidebar load waits on rooms it has never read before sending

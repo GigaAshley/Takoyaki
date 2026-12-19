@@ -237,7 +237,7 @@ router.post("/reach-check", authenticateJWT, async (req: Request, res: Response)
   const viewer = await lookupViewingUserMxid(userId);
   if (!viewer.ok) return res.status(400).json({ ok: false, error: "viewer_no_mxid" });
   const reachable = (m: string) => frozenRooms.canReach(viewer.mxid, m) === true;
-  const picked = [viewer.mxid, ...strings(body.picked).filter(reachable)];
+  const picked = [viewer.mxid, ...strings(body.picked).filter(reachable).slice(0, MAX_PARTICIPANTS)];
   const blockedBy: Record<string, string[]> = {};
   for (const c of strings(body.candidates)) {
     if (!reachable(c)) continue;
@@ -377,7 +377,15 @@ router.post("/create", authenticateJWT, async (req: Request, res: Response) => {
     // ─── Step 8b: Relay isolation — never create a room frozen from birth.
     // The picker greys out anyone who can't reach someone already picked;
     // this is the backstop.
-    const clashes = frozenRooms.clashesAmong([viewerMxid, ...humanMxids, ...agentMxids]);
+    // Anyone the viewer can't reach is refused on that alone, and pairs are
+    // only worked out among accounts the viewer can reach, so the answer never
+    // says how accounts out of the viewer's reach relate to each other.
+    const requested = [...humanMxids, ...agentMxids];
+    const outOfReach = requested.filter((m) => frozenRooms.canReach(viewerMxid, m) === false);
+    const clashes =
+      outOfReach.length > 0
+        ? outOfReach.map((m) => ({ a: viewerMxid, b: m }))
+        : frozenRooms.clashesAmong([viewerMxid, ...requested]);
     if (clashes !== null && clashes.length > 0) {
       databaseLogger.info("relay-room-create: refused, participants can't reach each other", {
         operation: "relay_room_create_unreachable",

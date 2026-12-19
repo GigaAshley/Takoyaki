@@ -22,7 +22,7 @@
  */
 
 import { databaseLogger } from "../utils/logger.js";
-import { getRoomMembersInJoinOrder, invalidateRoomMembers, joinedMembersInJoinOrder } from "./relay-room-faces.js";
+import { invalidateRoomMembers, joinedMembersInJoinOrder, membersForReach } from "./relay-room-faces.js";
 import { frozenRooms } from "../relay-isolation/index.js";
 import {
   claimRoomUnlocked,
@@ -172,8 +172,7 @@ const defaultDeps: RoomActionDeps = {
   claimRoom: (roomId) => claimRoomUnlocked(roomId),
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   isFrozen: async (roomId) => {
-    const members = await getRoomMembersInJoinOrder(roomId);
-    return frozenRooms.roomReach(roomId, members ?? []).frozen;
+    return frozenRooms.roomReach(roomId, await membersForReach(roomId)).frozen;
   },
 };
 
@@ -236,7 +235,11 @@ export async function renameRelayRoom(
     });
     return { ok: true, granted: false };
   }
-  if (first.error === "frozen") return { ok: false, reason: "frozen" };
+  if (first.error === "frozen") {
+    // The relay knew before Takoyaki's list did: the open room shows it too.
+    frozenRooms.noteRefused(roomId);
+    return { ok: false, reason: "frozen" };
+  }
   if (first.status !== 403) {
     databaseLogger.warn("relay room rename failed", {
       operation: "relay_room_rename_failed",

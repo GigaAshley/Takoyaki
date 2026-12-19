@@ -13,6 +13,8 @@ vi.mock("../matrix/matrix-room-media-client.js", async () => ({
 }));
 const caller = vi.hoisted(() => ({ resolveRoomCallerMxid: vi.fn() }));
 vi.mock("./relay-room-caller.js", () => caller);
+const isolation = vi.hoisted(() => ({ noteRefused: vi.fn() }));
+vi.mock("../relay-isolation/index.js", () => ({ frozenRooms: isolation }));
 vi.mock("../utils/logger.js", () => ({
   databaseLogger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -181,6 +183,12 @@ describe("sending a room file", () => {
       url: "mxc://hs/new",
       info: { mimetype: "image/png", size: 10 },
     });
+  });
+  it("relay isolation: a post the relay refuses as frozen answers 'frozen' and is remembered", async () => {
+    media.uploadMediaAsUser.mockResolvedValue({ ok: true, mxc: "mxc://hs/new" });
+    media.sendRoomEventAsUser.mockResolvedValue({ ok: false, status: 403, error: "frozen" });
+    expect(await sendRoomFile("u1", ROOM, file())).toMatchObject({ ok: false, errorClass: "frozen", status: 409 });
+    expect(isolation.noteRefused).toHaveBeenCalledWith(ROOM);
   });
   it("a file over the server's limit is refused before any upload", async () => {
     const r = await sendRoomFile("u1", ROOM, file(101));

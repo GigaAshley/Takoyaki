@@ -148,6 +148,7 @@ type AdapterState = {
   loadOlderError?: string | null;
   fetchOlder?: () => Promise<void>;
   reach?: RoomReach | null;
+  dismissNotSent?: (eventId: string) => void;
 };
 const adapterMock = vi.fn<() => AdapterState>();
 const sendMessageSpy = vi.fn(async (_b: string, _m: string) => true);
@@ -418,6 +419,23 @@ describe("PrettyView relay source (Phase 93 Slice 3 Task 3)", () => {
     expect(bubble.textContent).toContain("hello there");
     expect(bubble.textContent).toContain("Not sent: this room is frozen");
     expect(container.querySelector('[data-pv-bubble-failed="true"]')).toBeNull();
+  });
+
+  it("relay isolation: Dismiss on a not-sent frozen message asks the adapter to drop it", () => {
+    const dismissNotSent = vi.fn();
+    adapterMock.mockReturnValue(
+      defaultAdapterState({
+        isReady: true,
+        messages: [{ type: "message", role: "user", content: "hello", eventId: "m1", ts: 1, notSentFrozen: true }],
+        reach: { frozen: true, clashes: [] },
+        dismissNotSent,
+      }),
+    );
+    const { getByTestId } = render(
+      <PrettyView source={{ kind: "relay", roomId: "!room:x", roomTitle: null }} hostId={0} tmuxSession="" isVisible={true} onSend={() => true} />,
+    );
+    getByTestId("not-sent-frozen-dismiss").click();
+    expect(dismissNotSent).toHaveBeenCalledWith("m1");
   });
 
   it("relay isolation: the compose box comes back when the room isn't frozen", () => {

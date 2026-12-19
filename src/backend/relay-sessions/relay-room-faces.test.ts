@@ -8,9 +8,15 @@ vi.mock("../database/db/schema.js", () => ({ users: {} }));
 vi.mock("../matrix/matrix-room-actions-client.js", () => ({
   getRoomStateAdmin: vi.fn(),
   fetchEventAdmin: vi.fn(),
+  getInstanceAdminMxid: vi.fn(),
 }));
 
-import { loadRoomFacesForViewer } from "./relay-room-faces.js";
+import {
+  __resetRoomMembersCacheForTests,
+  getRoomMembersInJoinOrder,
+  membersForReach,
+  loadRoomFacesForViewer,
+} from "./relay-room-faces.js";
 
 const humans = async () => ({
   byMxid: new Map([
@@ -50,5 +56,26 @@ describe("loadRoomFacesForViewer", () => {
     expect(Date.now() - started).toBeLessThan(400);
     expect(out.has("!fast:hs")).toBe(true);
     expect(out.has("!slow:hs")).toBe(false);
+  });
+});
+
+describe("membersForReach (relay isolation)", () => {
+  it("counts pending invites as members, as the relay does", async () => {
+    __resetRoomMembersCacheForTests();
+    const ev = (who: string, membership: string, ts: number) => ({
+      type: "m.room.member",
+      state_key: who,
+      content: { membership },
+      origin_server_ts: ts,
+      event_id: `$${who}`,
+    });
+    const deps = {
+      getRoomState: async () => ({ ok: true as const, events: [ev("@a:hs", "join", 1), ev("@b:hs", "invite", 2), ev("@c:hs", "leave", 3)] }),
+      fetchEvent: async () => ({ ok: false as const, status: 404, error: "x" }),
+      getAdminMxid: async () => null,
+    };
+    expect(await getRoomMembersInJoinOrder("!r:hs", deps as never)).toEqual(["@a:hs"]);
+    expect(await membersForReach("!r:hs")).toEqual(["@a:hs", "@b:hs"]);
+    expect(await membersForReach("!r:hs", ["@a:hs", "@d:hs"])).toEqual(["@a:hs", "@d:hs", "@b:hs"]);
   });
 });

@@ -1128,7 +1128,7 @@ describe("reach frames (relay isolation — frozen rooms)", () => {
   });
 
   it("the reach tick sends only changes", async () => {
-    const sub = { lastMemberSet: new Set([OWNER_MXID, AGENT_MXID]), lastReachKey: null as string | null };
+    const sub = { lastMemberSet: new Set([OWNER_MXID, AGENT_MXID]), lastReachKey: null as string | null, lastReachFrozen: false };
     let next: ReachFrame = FROZEN;
     const roomReach = async () => next;
     expect(await runReachTick(ROOM_ID, sub, roomReach)).toEqual(FROZEN);
@@ -1172,5 +1172,29 @@ describe("reach frames (relay isolation — frozen rooms)", () => {
     expect(mine.clashes[0].a.you).toBe(true);
     expect(mine.clashes[0].b.you).toBe(false);
     expect(forViewer({ type: "error", message: "x" }, OWNER_MXID)).toEqual({ type: "error", message: "x" });
+  });
+
+  it("while frozen, members are re-read on the reach clock, so someone leaving clears the line within seconds", async () => {
+    __resetRoomSubscriptionsForTests();
+    let members = [OWNER_MXID, AGENT_MXID, "@far:server"];
+    const frames: ServerFrame[] = [];
+    const deps = {
+      ...makeConnectDeps({ fetchMembers: async () => ({ ok: true, memberMxids: [...members] }) }),
+      fetchLive: async () => ({ ok: true as const, events: [], nextSinceToken: null }),
+      roomReach: async (_r: string, m: readonly string[]): Promise<ReachFrame> =>
+        m.includes("@far:server") ? FROZEN : OPEN,
+    } as unknown as RoomTickDeps;
+    const dispose = subscribeRoom(ROOM_ID, (f) => frames.push(f), null, new Set(members), deps, {
+      membershipMs: 60_000,
+      liveEventMs: 60_000,
+      reachMs: 20,
+    });
+    await new Promise((r) => setTimeout(r, 80));
+    expect(frames.filter((f) => f.type === "reach").at(-1)).toEqual(FROZEN);
+    members = [OWNER_MXID, AGENT_MXID]; // far leaves
+    await new Promise((r) => setTimeout(r, 120));
+    dispose();
+    expect(frames.filter((f) => f.type === "reach").at(-1)).toEqual(OPEN);
+    expect(frames.some((f) => f.type === "participants")).toBe(true);
   });
 });

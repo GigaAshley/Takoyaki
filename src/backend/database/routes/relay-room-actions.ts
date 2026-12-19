@@ -22,7 +22,7 @@
  * "no such room" and "not yours" (no existence oracle).
  */
 
-import { getRoomMembersInJoinOrder } from "../../relay-sessions/relay-room-faces.js";
+import { membersForReach } from "../../relay-sessions/relay-room-faces.js";
 import { frozenRooms } from "../../relay-isolation/index.js";
 import { nameClashes } from "../../relay-isolation/frozen.js";
 import type { AuthenticatedRequest } from "../../../types/index.js";
@@ -127,8 +127,7 @@ router.post("/:roomId/rename", authenticateJWT, async (req: Request, res: Respon
       return;
     }
     if (result.ok === false && result.reason === "frozen") {
-      const members = await getRoomMembersInJoinOrder(caller.roomId);
-      const reach = frozenRooms.roomReach(caller.roomId, members ?? []);
+      const reach = frozenRooms.roomReach(caller.roomId, await membersForReach(caller.roomId));
       res.status(409).json({ error: "frozen", clashes: nameClashes(reach.clashes, caller.mxid, humans) });
       return;
     }

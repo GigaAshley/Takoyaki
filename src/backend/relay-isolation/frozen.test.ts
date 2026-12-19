@@ -120,6 +120,13 @@ describe("roomReach — whether a room is frozen", () => {
     expect(rooms.roomReach("!r:t", [a1, a2]).frozen).toBe(false);
   });
 
+  it("a refusal asks the relay to confirm the list again", () => {
+    let asked = 0;
+    const rooms = createFrozenRooms({ currentList: () => list(), status: () => null, now: () => 0, confirmAgain: () => asked++ });
+    rooms.noteRefused("!r:t");
+    expect(asked).toBe(1);
+  });
+
   it("a confirmation from before the refusal doesn't clear it", () => {
     const { rooms } = tracker(); // confirmedAt 1_000 < refusal at 5_000
     rooms.noteRefused("!r:t");

@@ -36,6 +36,8 @@ FROZEN = (
 )
 UNREACHABLE = "You can't reach that account under the current relay rules."
 DIRECTORY_POST = "Only Takoyaki can post in its directory rooms."
+# Takoyaki's own new-room flow caps a room at 32 people besides its creator.
+MAX_STARTING_MEMBERS = 100
 
 
 def _strings(value, what):
@@ -309,8 +311,12 @@ class TakoyakiReach:
     async def user_may_create_room(self, user_id, room_config):
         # A room whose starting invites can't all reach each other (and its
         # creator) is never made, rather than made with some invites refused.
-        invites = room_config.get("invite") or []
-        everyone = [user_id] + [i for i in invites if isinstance(i, str)]
+        invites = room_config.get("invite")
+        invites = invites if isinstance(invites, list) else []
+        everyone = list(dict.fromkeys([user_id] + [i for i in invites if isinstance(i, str)]))
+        # Every pair is checked, so an absurd list could stall the relay.
+        if len(everyone) > MAX_STARTING_MEMBERS:
+            return (Codes.FORBIDDEN, {"error": f"A new room can start with at most {MAX_STARTING_MEMBERS} people."})
         for i, a in enumerate(everyone):
             for b in everyone[i + 1:]:
                 if not self.can_reach(a, b):

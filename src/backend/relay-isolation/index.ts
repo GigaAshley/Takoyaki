@@ -39,6 +39,7 @@ export const frozenRooms = createFrozenRooms({
   currentList: () => handoff?.currentList() ?? null,
   status: () => relayIsolationStatus(),
   now: () => Date.now(),
+  confirmAgain: () => handoff?.confirmAgain(),
 });
 
 /** Ask for a reach-list pass now, after a change Takoyaki made itself. */

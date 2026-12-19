@@ -14,12 +14,35 @@
 import type { ReachList } from "./reach.js";
 import type { RelayIsolationStatus } from "./handoff.js";
 
+interface ListIndex {
+  exempt: Set<string>;
+  agents: Set<string>;
+  reach: Map<string, Set<string>>;
+}
+
+// One index per list, built on first use: lookups are then constant time.
+const indexes = new WeakMap<ReachList, ListIndex>();
+
+function indexOf(list: ReachList): ListIndex {
+  let index = indexes.get(list);
+  if (!index) {
+    index = {
+      exempt: new Set(list.exempt),
+      agents: new Set(list.agents),
+      reach: new Map(Object.entries(list.reach).map(([k, v]) => [k, new Set(v)])),
+    };
+    indexes.set(list, index);
+  }
+  return index;
+}
+
 /** Same answer the relay's add-on gives for a pair, from the same list. */
 export function canReach(list: ReachList, a: string, b: string): boolean {
   if (a === b) return true;
-  if (list.exempt.includes(a) || list.exempt.includes(b)) return true;
-  if (list.open_all && list.agents.includes(a) && list.agents.includes(b)) return true;
-  return list.reach[a]?.includes(b) ?? false;
+  const index = indexOf(list);
+  if (index.exempt.has(a) || index.exempt.has(b)) return true;
+  if (list.open_all && index.agents.has(a) && index.agents.has(b)) return true;
+  return index.reach.get(a)?.has(b) ?? false;
 }
 
 export interface Clash {
@@ -43,7 +66,12 @@ export interface FrozenDeps {
   currentList(): ReachList | null;
   status(): RelayIsolationStatus | null;
   now(): number;
+  /** The relay refused something as frozen: ask it to confirm the latest list again. */
+  confirmAgain?(): void;
 }
+
+/** Refusals older than this are forgotten even if the room is never looked at again. */
+const REFUSAL_MEMORY_MS = 10 * 60_000;
 
 export interface RoomReach {
   frozen: boolean;
@@ -63,7 +91,10 @@ export function createFrozenRooms(deps: FrozenDeps) {
   return {
     /** The relay refused a post in this room as frozen. */
     noteRefused(roomId: string): void {
-      refusedAt.set(roomId, deps.now());
+      const now = deps.now();
+      for (const [room, at] of refusedAt) if (now - at > REFUSAL_MEMORY_MS) refusedAt.delete(room);
+      refusedAt.set(roomId, now);
+      deps.confirmAgain?.();
     },
     roomReach(roomId: string, members: readonly string[]): RoomReach {
       const list = deps.currentList();

@@ -181,7 +181,8 @@ class FakeHS(BaseHTTPRequestHandler):
                 w.seq += 1
                 rid = f"!r{w.seq}:{HS}"
                 mem = {ME: "join"}
-                if any(inv in w.unreachable for inv in body.get("invite", [])):
+                # Like the relay: an account that doesn't exist is refused just like one out of reach.
+                if any(inv in w.unreachable or inv not in w.users for inv in body.get("invite", [])):
                     # The relay's add-on refuses the whole room before it is made.
                     return self._send(403, {"errcode": "M_FORBIDDEN", "takoyaki_reason": "unreachable",
                                             "error": "You can't reach that account under the current relay rules."})
@@ -405,7 +406,7 @@ def t_refuses_unknown_and_ambiguous(e):
     assert err and "several accounts" in err and ROBIN in err, err
     _, err = e.call("send", {"to": "nobody-at-all", "body": "x"})
     assert err and "no account matches" in err, err
-    assert e.world.create_calls == 0
+    assert e.world.rooms == {}
     _, err = e.call("send", {"to": "@not valid", "body": "x"})
     assert err and "valid Matrix ID" in err, err
 
@@ -481,36 +482,34 @@ def t_m_direct_read_failure_never_overwrites(e):
     assert not any("m.direct" in p for p in e.world.puts), e.world.puts
 
 
-def t_profile_error_is_not_does_not_exist(e):
-    e.world.fail[("GET", f"/profile/{BETA}")] = (500, "M_UNKNOWN")
-    _, err = e.call("send", {"to": BETA, "body": "x"})
-    assert err and "couldn't check" in err and "doesn't exist" not in err, err
-    assert e.world.create_calls == 0
-
-
 # --- relay isolation ---------------------------------------------------------
 
-def t_hidden_account_is_neither_confirmed_nor_denied(e):
-    e.world.hidden.add(BETA)
-    _, err = e.call("send", {"to": BETA, "body": "x"})
-    assert err and "doesn't exist, or it's on a machine you can't reach" in err, err
-    assert "admin can open a connection" in err and "homeserver said" not in err, err
-    assert e.world.create_calls == 0
-
-
-def t_unreachable_dm_says_why(e):
+def t_missing_and_unreachable_accounts_get_the_same_answer(e):
+    # BETA exists but is out of reach; ghost doesn't exist. The agent can't tell them apart.
     e.world.unreachable.add(BETA)
-    _, err = e.call("send", {"to": BETA, "body": "x"})
-    assert err and "You can't reach that account: it's on another machine" in err, err
-    assert "homeserver said" not in err, err
+    ghost = f"@ghost:{HS}"
+    _, err_beta = e.call("send", {"to": BETA, "body": "x"})
+    _, err_ghost = e.call("send", {"to": ghost, "body": "x"})
+    assert err_beta and "doesn't exist, or it's on a machine you can't reach" in err_beta, err_beta
+    assert "admin can open a connection" in err_beta and "homeserver said" not in err_beta, err_beta
+    assert err_beta.replace(BETA, "X") == err_ghost.replace(ghost, "X"), (err_beta, err_ghost)
+    assert "another machine" not in err_beta, err_beta
     assert e.world.rooms == {}, e.world.rooms
+
+
+def t_a_person_not_yet_sharing_a_room_can_be_messaged(e):
+    # Profiles of accounts you share no room with are hidden; that must not block a reachable DM.
+    e.world.hidden.add(ROBIN)
+    out, err = e.call("send", {"to": ROBIN, "body": "hi"})
+    assert err is None, err
+    assert out["new_room"] is True
 
 
 def t_unreachable_group_room_says_why(e):
     keep = e.world.add_room({ME: "join"}, name="team")
     e.world.unreachable.add(ROBIN)
     _, err = e.call("create_room", {"name": "team", "invite": [BETA, ROBIN]})
-    assert err and "You can't reach that account" in err, err
+    assert err and "No room was made: some of the people you invited don't exist, or can't reach you or each other" in err, err
     assert list(e.world.rooms) == [keep], e.world.rooms
 
 

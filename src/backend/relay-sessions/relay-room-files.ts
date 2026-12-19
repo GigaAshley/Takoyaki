@@ -30,6 +30,7 @@ import {
   type RoomMessageEvent,
 } from "../matrix/matrix-room-media-client.js";
 import { resolveRoomCallerMxid } from "./relay-room-caller.js";
+import { frozenRooms } from "../relay-isolation/index.js";
 
 /** Host segment of a room file's address. A leading dot is never a hostname. */
 export const RELAY_ROOM_FILE_HOST = ".relay-room";
@@ -43,6 +44,7 @@ const LIMIT_TTL_MS = 10 * 60_000;
 const limitCache = new Map<string, { value: number | null; at: number }>();
 
 export type RoomFileErrorClass =
+  | "frozen" // relay isolation: the relay refused the post because the room is frozen
   | "not_found" // no such room / not in it / no such event / file gone
   | "not_a_file" // the event isn't a file post
   | "room_file_encrypted" // encrypted attachment — can't be opened here
@@ -104,7 +106,8 @@ export function describeFilePost(event: RoomMessageEvent): RoomFilePost | null {
 
 function fail(errorClass: RoomFileErrorClass): RoomFileFailure {
   const status =
-    errorClass === "not_found" ? 404
+    errorClass === "frozen" ? 409
+      : errorClass === "not_found" ? 404
       : errorClass === "too_large" ? 413
         : errorClass === "host_unreachable" ? 502
           : 422;
@@ -299,6 +302,10 @@ export async function sendRoomFile(
       status: sent.status,
       error: sent.error,
     });
+    if (sent.error === "frozen") {
+      frozenRooms.noteRefused(roomId);
+      return fail("frozen");
+    }
     return fail(sent.status === 403 || sent.status === 404 ? "not_found" : "host_unreachable");
   }
   databaseLogger.info("relay room file sent", {

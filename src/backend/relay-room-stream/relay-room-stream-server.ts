@@ -94,6 +94,7 @@ import { extractSkewTag } from "../utils/skew-tag.js";
 import { getServerBuildId } from "../config/server-build-id.js";
 import { nameClashes, type NamedClash } from "../relay-isolation/frozen.js";
 import { frozenRooms } from "../relay-isolation/index.js";
+import { membersForReach } from "../relay-sessions/relay-room-faces.js";
 
 // ============================================================================
 // PORT + CONSTANTS
@@ -750,7 +751,16 @@ export async function handleSendMessage(
         userId: auth.userId,
         roomId,
       });
-      const reach = deps.frozenRefused ? await deps.frozenRefused(roomId) : null;
+      let reach: ReachFrame | null = null;
+      try {
+        reach = deps.frozenRefused ? await deps.frozenRefused(roomId) : null;
+      } catch (err) {
+        databaseLogger.warn("relay room frozen state after refusal unavailable", {
+          operation: "relay_room_send_frozen_reach_failed",
+          roomId,
+          error: err instanceof Error ? err.message : "unknown",
+        });
+      }
       return reach ? [{ type: "send_error", txnId, reason }, reach] : [{ type: "send_error", txnId, reason }];
     }
     return [{ type: "send_error", txnId, reason }];
@@ -829,6 +839,8 @@ interface RoomSubscription {
   reachTimer: NodeJS.Timeout | null;
   /** The last reach frame broadcast, to send only changes. */
   lastReachKey: string | null;
+  /** Whether that frame said frozen: members are then re-read on every reach check. */
+  lastReachFrozen: boolean;
 }
 
 const roomSubscriptions = new Map<string, RoomSubscription>();
@@ -976,13 +988,14 @@ export const REACH_CHECK_INTERVAL_MS = 3_000;
  */
 export async function runReachTick(
   roomId: string,
-  subscription: Pick<RoomSubscription, "lastMemberSet" | "lastReachKey">,
+  subscription: Pick<RoomSubscription, "lastMemberSet" | "lastReachKey" | "lastReachFrozen">,
   roomReach: (roomId: string, members: readonly string[]) => Promise<ReachFrame>,
 ): Promise<ReachFrame | null> {
   const frame = await roomReach(roomId, [...subscription.lastMemberSet]);
   const key = JSON.stringify(frame);
   if (key === subscription.lastReachKey) return null;
   subscription.lastReachKey = key;
+  subscription.lastReachFrozen = frame.frozen;
   return frame;
 }
 
@@ -1055,6 +1068,7 @@ export function subscribeRoom(
       liveEventTimer: null,
       reachTimer: null,
       lastReachKey: null,
+      lastReachFrozen: false,
     };
     roomSubscriptions.set(roomId, sub);
   } else if (sub.sinceToken === null && initialSinceToken !== null) {
@@ -1066,47 +1080,43 @@ export function subscribeRoom(
   subscription.subscribers.add(emit);
 
   // Boot the timers on the first subscriber (or after a full drop).
-  if (subscription.membershipTimer === null) {
-    subscription.membershipTimer = setInterval(() => {
-      void (async () => {
-        try {
-          const result = await runMembershipTick(
-            roomId,
-            subscription.lastMemberSet,
-            deps,
-          );
-          subscription.lastMemberSet = result.nextMemberSet;
-          if (result.frame !== null) {
-            for (const s of subscription.subscribers) {
-              try {
-                s(result.frame);
-              } catch (err) {
-                databaseLogger.warn(
-                  "relay_room_stream membership emit failed",
-                  {
-                    operation: "relay_room_stream_membership_emit_failed",
-                    roomId,
-                    error: err instanceof Error ? err.message : "unknown",
-                  },
-                );
-              }
-            }
+  // One membership read, broadcasting a participants frame on change. Runs on
+  // its own clock, and on the reach clock while the room is frozen (someone
+  // leaving can unfreeze it, and the line should go as soon as posts would).
+  const membershipTick = async (): Promise<void> => {
+    try {
+      const result = await runMembershipTick(roomId, subscription.lastMemberSet, deps);
+      subscription.lastMemberSet = result.nextMemberSet;
+      if (result.frame !== null) {
+        for (const s of subscription.subscribers) {
+          try {
+            s(result.frame);
+          } catch (err) {
+            databaseLogger.warn("relay_room_stream membership emit failed", {
+              operation: "relay_room_stream_membership_emit_failed",
+              roomId,
+              error: err instanceof Error ? err.message : "unknown",
+            });
           }
-        } catch (err) {
-          databaseLogger.warn("relay_room_stream membership tick failed", {
-            operation: "relay_room_stream_membership_tick_failed",
-            roomId,
-            error: err instanceof Error ? err.message : "unknown",
-          });
         }
-      })();
-    }, membershipMs);
+      }
+    } catch (err) {
+      databaseLogger.warn("relay_room_stream membership tick failed", {
+        operation: "relay_room_stream_membership_tick_failed",
+        roomId,
+        error: err instanceof Error ? err.message : "unknown",
+      });
+    }
+  };
+  if (subscription.membershipTimer === null) {
+    subscription.membershipTimer = setInterval(() => void membershipTick(), membershipMs);
   }
   if (subscription.reachTimer === null && deps.roomReach) {
     const roomReach = deps.roomReach;
     subscription.reachTimer = setInterval(() => {
       void (async () => {
         try {
+          if (subscription.lastReachFrozen) await membershipTick();
           const frame = await runReachTick(roomId, subscription, roomReach);
           if (frame === null) return;
           for (const s of subscription.subscribers) {
@@ -1234,7 +1244,8 @@ export function makeProductionDeps() {
     return { ok: true, memberMxids: result.memberMxids };
   };
   const roomReach = async (roomId: string, members: readonly string[]): Promise<ReachFrame> => {
-    const reach = frozenRooms.roomReach(roomId, members);
+    // Pending invites count, as on the relay (the joined list here is fresher).
+    const reach = frozenRooms.roomReach(roomId, await membersForReach(roomId, members));
     const humans = await lookupHumansFromUsersTable();
     return { type: "reach", frozen: reach.frozen, clashes: nameClashes(reach.clashes, null, humans) };
   };

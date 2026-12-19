@@ -4889,8 +4889,27 @@ export function PrettyView({
       ) : m.notSentFrozen ? (
         // Relay isolation: refused because the room is frozen — kept, dimmed, with the reason.
         <div className="pv-bubble-not-sent" data-testid="not-sent-frozen">
-          <ChatMessage role={m.role} content={m.content} ts={m.ts} eventId={m.eventId} hostName={hostName} />
-          <div className="pv-bubble-not-sent-note">Not sent: this room is frozen</div>
+          <ChatMessage
+            role={m.role}
+            content={m.content}
+            ts={m.ts}
+            eventId={m.eventId}
+            hostName={hostName}
+            attachments={m.pendingFile ? [m.pendingFile] : undefined}
+          />
+          <div className="pv-bubble-not-sent-note">
+            Not sent: this room is frozen
+            {chatSurfaceAdapter.dismissNotSent && (
+              <button
+                type="button"
+                className="pv-bubble-fail-dismiss"
+                data-testid="not-sent-frozen-dismiss"
+                onClick={() => chatSurfaceAdapter.dismissNotSent?.(m.eventId)}
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
         </div>
       ) : (
         <ChatMessage

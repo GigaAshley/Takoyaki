@@ -58,6 +58,18 @@ describe("reach list hand-off", () => {
     expect(h.handoff.status().inEffect).toBe(false);
   });
 
+  it("confirmAgain hands an unchanged list over again at once", async () => {
+    const h = harness();
+    await h.handoff.runOnce();
+    h.advance(5_000);
+    h.handoff.confirmAgain();
+    await h.handoff.runOnce();
+    expect(h.sent).toHaveLength(2);
+    h.advance(5_000);
+    await h.handoff.runOnce();
+    expect(h.sent).toHaveLength(2);
+  });
+
   it("doesn't resend an unchanged list until the full resend is due", async () => {
     const h = harness();
     await h.handoff.runOnce();

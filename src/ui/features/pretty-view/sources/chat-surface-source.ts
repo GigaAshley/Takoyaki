@@ -103,4 +103,6 @@ export interface ChatSurfaceAdapterState {
   fetchOlder?: () => Promise<void>;
   /** Relay rooms only: whether the room is frozen (relay isolation). */
   reach?: RoomReach | null;
+  /** Relay rooms only: drop a message the relay refused because the room was frozen. */
+  dismissNotSent?: (eventId: string) => void;
 }

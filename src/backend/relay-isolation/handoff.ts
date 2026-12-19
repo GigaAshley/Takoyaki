@@ -81,6 +81,8 @@ export function createHandoff(deps: HandoffDeps) {
   let changes = 0;
   let running: Promise<void> | null = null;
   let again = false;
+  // Set by confirmAgain: hand the list over even if the relay already has it.
+  let confirmNow = false;
   let timer: ReturnType<typeof setInterval> | null = null;
   let soon: ReturnType<typeof setTimeout> | null = null;
 
@@ -97,7 +99,11 @@ export function createHandoff(deps: HandoffDeps) {
     state.currentList = list;
     const now = deps.now();
     const due =
-      hash !== state.confirmedHash || state.confirmedAt === null || now - state.confirmedAt >= FULL_RESEND_MS;
+      confirmNow ||
+      hash !== state.confirmedHash ||
+      state.confirmedAt === null ||
+      now - state.confirmedAt >= FULL_RESEND_MS;
+    confirmNow = false;
     if (!due) return;
 
     const version = Math.max(now, state.lastVersion + 1);
@@ -183,6 +189,15 @@ export function createHandoff(deps: HandoffDeps) {
       requestSoon();
     },
     runOnce: run,
+    /**
+     * The relay just refused something as frozen: have it confirm the list
+     * again now, so a refusal made under older rules is outlived within
+     * moments rather than at the next full resend.
+     */
+    confirmAgain(): void {
+      confirmNow = true;
+      requestSoon();
+    },
     /** The latest list Takoyaki worked out, or null before the first pass. */
     currentList(): ReachList | null {
       return state.currentList;

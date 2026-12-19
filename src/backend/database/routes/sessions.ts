@@ -57,7 +57,7 @@ import { getIdentityLastSend } from "../../fleet-status/identity-send-log-store.
 // logs a warning and swallows on failure (best-effort merge — better to
 // return harness-only than 500 the entire endpoint).
 import { listActiveRelayRoomSessions } from "../../relay-sessions/relay-room-sessions-store.js";
-import { loadRoomFacesForViewer } from "../../relay-sessions/relay-room-faces.js";
+import { getRoomInvitedMembers, loadRoomFacesForViewer } from "../../relay-sessions/relay-room-faces.js";
 import { frozenRooms } from "../../relay-isolation/index.js";
 import { nameClashes } from "../../relay-isolation/frozen.js";
 import { lookupHumansFromUsersTable } from "../../relay-room-stream/participants-classifier.js";
@@ -94,7 +94,7 @@ function frozenField(
   names: FrozenNames,
 ): { roomFrozen?: { clashes: ReturnType<typeof nameClashes> } } {
   if (members === undefined || names === null) return {};
-  const reach = frozenRooms.roomReach(roomId, members);
+  const reach = frozenRooms.roomReach(roomId, [...members, ...getRoomInvitedMembers(roomId)]);
   return reach.frozen ? { roomFrozen: { clashes: nameClashes(reach.clashes, names.viewerMxid, names.humans) } } : {};
 }
 

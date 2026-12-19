@@ -30,6 +30,7 @@
  * import + a single call site + the kind marker on the interface change).
  */
 
+import type { NamedClash } from "../../relay-isolation/frozen.js";
 import type { RoomFace } from "../../relay-sessions/relay-room-faces.js";
 
 /**
@@ -57,8 +58,6 @@ export interface HarnessSessionRow {
  * discriminator. The handler maps each store row to this shape before
  * concatenating.
  */
-import type { NamedClash } from "../../relay-isolation/frozen.js";
-
 export interface RelayRoomSessionRow {
   kind: "relay-room";
   id: string;

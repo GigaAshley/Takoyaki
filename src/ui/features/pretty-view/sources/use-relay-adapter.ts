@@ -349,6 +349,13 @@ export function useRelayAdapter(
     });
   }, []);
 
+  // A message refused because the room was frozen stays until dismissed.
+  const dismissNotSent = useCallback((mqid: string) => {
+    const keep = (p: PendingSend) => !(p.mqid === mqid && p.frozen);
+    setPendingSends((prev) => prev.filter(keep));
+    setFileSends((prev) => prev.filter(keep));
+  }, []);
+
   // ── clearAllPendingSends (mirrors PrettyView L1331-1340) ─────────────────
   const clearAllPendingSends = useCallback(() => {
     for (const p of pendingSendsRef.current) {
@@ -455,9 +462,17 @@ export function useRelayAdapter(
         if (textEntry) doomed.add(textEntry.mqid);
         // eslint-disable-next-line no-console
         console.info({ operation: "relay_room_send_files_failed", roomId: room, failedAt: index, reason });
+        const frozen = reason === "frozen";
         setFileSends((prev) =>
-          prev.map((p) => (doomed.has(p.mqid) ? { ...p, state: "failed", timer: null } : p)),
+          prev.map((p) => (doomed.has(p.mqid) ? { ...p, state: "failed", timer: null, ...(frozen ? { frozen } : {}) } : p)),
         );
+        if (frozen) {
+          // Refused because the room is frozen: show the room's frozen line now.
+          setReachFor((prev) => ({
+            roomId: room,
+            reach: { frozen: true, clashes: prev?.roomId === room ? prev.reach.clashes : [] },
+          }));
+        }
       };
 
       // A batch carries on even if this pane moves to another room: its
@@ -1038,6 +1053,7 @@ export function useRelayAdapter(
     loadOlderError,
     fetchOlder,
     reach,
+    dismissNotSent,
   }), [
     messages,
     participants,
@@ -1051,6 +1067,7 @@ export function useRelayAdapter(
     loadOlderError,
     fetchOlder,
     reach,
+    dismissNotSent,
   ]);
 
   // No-op return when source is null (harness case caller via

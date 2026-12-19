@@ -2002,12 +2002,8 @@ function keepKnownRoomFaces(
     const prev = known.get(s.roomId);
     if (!prev) return s;
     carried++;
-    return {
-      ...s,
-      roomFaces: prev.roomFaces,
-      roomOthersCount: prev.roomOthersCount,
-      ...(prev.roomFrozen ? { roomFrozen: prev.roomFrozen } : {}),
-    };
+    // The frozen mark isn't carried: without members it can't be known, and a stale one misleads.
+    return { ...s, roomFaces: prev.roomFaces, roomOthersCount: prev.roomOthersCount };
   });
   if (carried > 0) {
     console.info("[conversation-store] room faces missing from list — kept known faces", {

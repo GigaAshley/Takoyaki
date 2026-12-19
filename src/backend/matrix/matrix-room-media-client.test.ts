@@ -3,7 +3,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 vi.mock("./matrix-admin-creds-store.js", () => ({
   getMatrixAdminCreds: vi.fn().mockResolvedValue({ homeserverBase: "http://hs", accessToken: "admin" }),
 }));
-const tokens = vi.hoisted(() => ({ ensureUserToken: vi.fn(), evictUserToken: vi.fn() }));
+const tokens = vi.hoisted(() => ({
+  ensureUserToken: vi.fn(),
+  evictUserToken: vi.fn(),
+  refusalReason: async (r: Response) => ((await r.json()) as { takoyaki_reason?: string }).takoyaki_reason ?? null,
+}));
 vi.mock("./matrix-admin-client.js", () => tokens);
 vi.mock("../utils/logger.js", () => ({
   databaseLogger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -64,6 +68,15 @@ describe("matrix room media client", () => {
     expect(fetchMock.mock.calls[1][0]).toBe(
       "http://hs/_matrix/client/v3/rooms/!r%3Ahs/send/m.room.message/t1",
     );
+  });
+
+  it("relay isolation: a file post refused because the room is frozen comes back as 'frozen'", async () => {
+    fetchMock.mockResolvedValueOnce(json({ errcode: "M_FORBIDDEN", takoyaki_reason: "frozen" }, 403));
+    expect(await sendRoomEventAsUser("@u:hs", "!r:hs", { msgtype: "m.file" }, "t2")).toEqual({
+      ok: false,
+      status: 403,
+      error: "frozen",
+    });
   });
 
   it("downloads through the authenticated endpoint, passing Range", async () => {

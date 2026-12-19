@@ -95,9 +95,13 @@ FROZEN_MSG = (
     "still works. It comes back by itself when an admin opens a connection between them, or when "
     "someone leaves and that removes the clash. " + ASK_FOR_OPENING
 )
-UNREACHABLE_MSG = (
-    "You can't reach that account: it's on another machine and no admin has opened a connection "
-    "to it. " + ASK_FOR_OPENING
+# The relay refuses an account that doesn't exist exactly as it refuses one out of
+# reach, and every refusal about a named account says both, so no reply ever tells
+# them apart.
+UNREACHABLE_MSG = "That account doesn't exist, or it's on a machine you can't reach. " + ASK_FOR_OPENING
+GROUP_UNREACHABLE_MSG = (
+    "No room was made: some of the people you invited don't exist, or can't reach you or each "
+    "other under the current relay rules. " + ASK_FOR_OPENING
 )
 
 
@@ -303,20 +307,6 @@ class Matrix:
         except ToolError:
             return 0
 
-    def profile_exists(self, mxid):
-        """True/False when the homeserver says; raises when it can't be checked.
-
-        False also covers an account the relay hides from this one (it answers
-        "not available" for those), deliberately not told apart."""
-        q = urllib.parse.quote(mxid, safe="")
-        try:
-            self.request("GET", f"/profile/{q}")
-            return True
-        except ToolError as e:
-            if e.not_found or e.status == 403:
-                return False
-            raise ToolError(f"couldn't check that {mxid} exists ({e}) — not sending")
-
     def display_name(self, mxid):
         q = urllib.parse.quote(mxid, safe="")
         try:
@@ -359,8 +349,8 @@ def resolve_recipient(mx, to):
     if to.startswith("@"):
         if not MXID_RE.match(to):
             raise ToolError(f"{to!r} isn't a valid Matrix ID")
-        if not mx.profile_exists(to):
-            raise ToolError(f"{hidden_msg(to)} Nothing was sent.")
+        # No existence check: the relay refuses an account that doesn't exist the
+        # same way as one out of reach (see find_or_create_dm).
         return to
     local = _local_identity_mxid(to.lower())
     if local:
@@ -433,11 +423,16 @@ def find_or_create_dm(mx, peer):
             _remember_direct(mx, direct, peer, best)
             return best, False
 
-        res = mx.request("POST", "/createRoom", {
-            "preset": "trusted_private_chat",
-            "is_direct": True,
-            "invite": [peer],
-        })
+        try:
+            res = mx.request("POST", "/createRoom", {
+                "preset": "trusted_private_chat",
+                "is_direct": True,
+                "invite": [peer],
+            })
+        except ToolError as e:
+            if e.reason == "unreachable":
+                raise ToolError(f"{hidden_msg(peer)} Nothing was sent.", status=e.status, reason=e.reason)
+            raise
         rid = res.get("room_id")
         if not rid:
             raise ToolError("createRoom returned no room_id")
@@ -840,7 +835,12 @@ def tool_create_room(mx, args):
     mxids = list(dict.fromkeys(resolve_recipient(mx, str(p)) for p in invite))
     # The relay refuses the whole room, making nothing, when anyone in it can't
     # reach the others; the refusal says so in plain words.
-    res = mx.request("POST", "/createRoom", {"preset": "private_chat", "name": name, "invite": mxids})
+    try:
+        res = mx.request("POST", "/createRoom", {"preset": "private_chat", "name": name, "invite": mxids})
+    except ToolError as e:
+        if e.reason == "unreachable":
+            raise ToolError(GROUP_UNREACHABLE_MSG, status=e.status, reason=e.reason)
+        raise
     rid = res.get("room_id")
     if not rid:
         raise ToolError("createRoom returned no room_id")
