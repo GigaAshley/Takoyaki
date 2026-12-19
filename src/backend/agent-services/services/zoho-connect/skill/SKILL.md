@@ -158,6 +158,7 @@ Failure: non-zero exit, `{reason, message?, ...}` on **stderr**.
 | rate_limited | Wait a minute and retry. |
 | zoho_refused | Retry once shortly; if it repeats, they reconnect in Preferences → Services. |
 | zoho_unavailable / account_unavailable | Zoho is down or not answering. Retry later. If you were posting, check whether it went up before posting again. |
+| `OUT_OF_RANGE` ("Oops, something went wrong here") on `write_comment`, `edit_post` or `edit_comment` | Some Connect networks refuse comments and edits from apps this way, on every post. Retrying won't help. Tell the person, and offer to make a new post or private post instead, or leave the comment for them to add. |
 | zoho_forbidden | Their Connect plan or admin doesn't allow it. Tell the user. |
 | ambiguous_user | Several people registered this machine; retry with `--as <username>`. |
 | not_configured / not_enabled | An admin hasn't set up Zoho or switched the service on for this machine (Admin → Services). |
