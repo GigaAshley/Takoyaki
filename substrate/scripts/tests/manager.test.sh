@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# shellcheck shell=bash
+#
+# Test driver for the manager skill's tools — substrate/scripts/fleet and
+# substrate/skills/manager/log-watch:
+#   - other machines come only from the owner's ~/fleet/machines.conf; no file = this
+#     machine only; a line naming this machine is skipped; the target defaults to root@
+#   - log-watch tells times in the time zone of the person the agent works for (the
+#     people file), falling back to the first person, then the machine's own zone
+#   - `fleet list` and `log-watch --once` work on a machine with no machine list
+#
+# Usage: bash substrate/scripts/tests/manager.test.sh   (from repo root)
+
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
+FLEET="$REPO_ROOT/substrate/scripts/fleet"
+LOGWATCH="$REPO_ROOT/substrate/skills/manager/log-watch"
+FA="$REPO_ROOT/substrate/scripts/fleet-activity"
+
+PASS=0
+FAIL=0
+FAILURES=()
+CURRENT_TEST=""
+
+fail() { FAILURES+=("${CURRENT_TEST:-unknown}: ${1:-unknown failure}"); FAIL=$((FAIL + 1)); }
+assert_eq() { [ "$1" = "$2" ] || fail "${3:-assert_eq}: expected='$1' got='$2'"; }
+
+run_test() {
+  local fn="$1" before=$FAIL
+  CURRENT_TEST="$fn"
+  "$fn"
+  if [ "$FAIL" -eq "$before" ]; then PASS=$((PASS + 1)); printf '  OK   %s\n' "$fn"; else printf '  FAIL %s\n' "$fn"; fi
+}
+
+# A fake machine: HOME with a host name, one agent, and fleet-activity installed.
+mk_home() {
+  local h; h=$(mktemp -d)
+  mkdir -p "$h/fleet/host" "$h/fleet/identities/boss/wakeups/log-watch/sensor" "$h/.local/bin"
+  echo "here" > "$h/fleet/host/name"
+  printf -- '---\nroles: []\nusers:\n  - bob\n---\n# boss\n' > "$h/fleet/identities/boss/boss.md"
+  cp "$FA" "$h/.local/bin/fleet-activity"
+  echo "$h"
+}
+
+# Run a python expression against one of the tools loaded as a module.
+py() {
+  local home="$1" tool="$2" expr="$3"
+  HOME="$home" python3 -I -c "
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader('t', sys.argv[1])
+spec = importlib.util.spec_from_loader('t', loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+print($expr)" "$tool"
+}
+
+test_no_machine_list_means_this_machine_only() {
+  local h; h=$(mk_home)
+  assert_eq "{}" "$(py "$h" "$FLEET" 'm.boxes()')" "fleet with no list"
+  assert_eq "False" "$(py "$h" "$FLEET" 'm.cross_host_enabled()')" "fleet cross-host off"
+  assert_eq "{}" "$(py "$h" "$LOGWATCH" 'm.boxes()')" "log-watch with no list"
+  rm -rf "$h"
+}
+
+test_machine_list_is_read_and_self_skipped() {
+  local h; h=$(mk_home)
+  printf '# my machines\nhere  ubuntu@10.0.0.1\nwork  ubuntu@10.0.0.2\nlab\n' > "$h/fleet/machines.conf"
+  local want="{'work': 'ubuntu@10.0.0.2', 'lab': 'root@lab'}"
+  assert_eq "$want" "$(py "$h" "$FLEET" 'm.boxes()')" "fleet reads the list"
+  assert_eq "$want" "$(py "$h" "$LOGWATCH" 'm.boxes()')" "log-watch reads the list"
+  rm -rf "$h"
+}
+
+test_old_role_list_is_not_read() {
+  local h; h=$(mk_home)
+  mkdir -p "$h/fleet/roles/manager"
+  echo "work ubuntu@10.0.0.2" > "$h/fleet/roles/manager/boxes.conf"
+  assert_eq "{}" "$(py "$h" "$FLEET" 'm.boxes()')" "fleet ignores the role's list"
+  rm -rf "$h"
+}
+
+test_zone_follows_the_agents_person() {
+  local h; h=$(mk_home)
+  printf 'People on this machine\n\n- amy · relay ID @amy:x · time zone Europe/London\n- bob · relay ID @bob:x · time zone Asia/Tokyo\n' > "$h/fleet/host/people.md"
+  assert_eq "Asia/Tokyo" "$(HOME="$h" python3 -I -c "
+import importlib.machinery, importlib.util, os, sys
+os.environ['SENSOR_TRIGGER_DIR'] = sys.argv[2]
+loader = importlib.machinery.SourceFileLoader('t', sys.argv[1])
+spec = importlib.util.spec_from_loader('t', loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+print(m.user_zone())" "$LOGWATCH" "$h/fleet/identities/boss/wakeups/log-watch")" "the agent's own person"
+  # an agent with no users: list gets the first person's zone
+  printf -- '---\nroles: []\n---\n' > "$h/fleet/identities/boss/boss.md"
+  assert_eq "Europe/London" "$(HOME="$h" python3 -I -c "
+import importlib.machinery, importlib.util, os, sys
+os.environ['SENSOR_TRIGGER_DIR'] = sys.argv[2]
+loader = importlib.machinery.SourceFileLoader('t', sys.argv[1])
+spec = importlib.util.spec_from_loader('t', loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+print(m.user_zone())" "$LOGWATCH" "$h/fleet/identities/boss/wakeups/log-watch")" "first person"
+  rm -f "$h/fleet/host/people.md"
+  assert_eq "None" "$(py "$h" "$LOGWATCH" 'm.user_zone()')" "no people file = machine's zone"
+  rm -rf "$h"
+}
+
+test_tools_run_with_no_machine_list() {
+  local h; h=$(mk_home)
+  local out rc
+  out=$(cd "$h" && HOME="$h" python3 "$FLEET" list --all 2>&1); rc=$?
+  assert_eq "0" "$rc" "fleet list exit ($out)"
+  case "$out" in *boss*) ;; *) fail "fleet list doesn't show the local agent: $out" ;; esac
+  out=$(cd "$h/fleet/identities/boss/wakeups/log-watch/sensor" && HOME="$h" SENSOR_DIR="$PWD" timeout 60 python3 "$LOGWATCH" --once 2>&1); rc=$?
+  assert_eq "0" "$rc" "log-watch --once exit ($out)"
+  rm -rf "$h"
+}
+
+echo "manager.test.sh"
+run_test test_no_machine_list_means_this_machine_only
+run_test test_machine_list_is_read_and_self_skipped
+run_test test_old_role_list_is_not_read
+run_test test_zone_follows_the_agents_person
+run_test test_tools_run_with_no_machine_list
+
+printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
+for f in "${FAILURES[@]+"${FAILURES[@]}"}"; do printf '  - %s\n' "$f"; done
+[ "$FAIL" -eq 0 ]

@@ -420,6 +420,42 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     standin: "desktop",
     restartHook: null,
   },
+  // manager: acting as the user's stand-in with other agents — reading them,
+  // passing the user's words on, following them. Agents-only (user-invocable:
+  // false). Ships its activity-log guide and the log-watch sensor program
+  // (a wake-up's sensor command points at it); the agent-reading tool is the
+  // `fleet` script below. Cross-machine reach comes only from the owner's own
+  // ~/fleet/machines.conf, which nothing here writes. No restart hook — the
+  // sensor runner relaunches log-watch on its own schedule.
+  {
+    slug: "manager-skill",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/skills/manager/SKILL.md",
+    installPath: "~/fleet/skills/manager/SKILL.md",
+    restartHook: null,
+  },
+  {
+    slug: "manager-activity-log",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/skills/manager/activity-log.md",
+    installPath: "~/fleet/skills/manager/activity-log.md",
+    restartHook: null,
+  },
+  {
+    slug: "manager-log-watch",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/skills/manager/log-watch",
+    installPath: "~/fleet/skills/manager/log-watch",
+    restartHook: null,
+  },
+  {
+    slug: "manager-skill-standin",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/skills/manager/SKILL.md",
+    installPath: "~/.claude/skills/manager/SKILL.md",
+    standin: "manager",
+    restartHook: null,
+  },
 
   // --- helper scripts (8 rows prior to Phase 95 addition, 9 total — all under ~/.local/bin/) ---
   // agent-supervisor is the sole entry with a restart hook: bytes must be
@@ -544,6 +580,17 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/scripts/fleet-activity",
     installPath: "~/.local/bin/fleet-activity",
+    restartHook: null,
+  },
+
+  // fleet: list, read and message agents on this machine and on the owner's
+  // other machines (~/fleet/machines.conf; none = this machine only). The
+  // manager skill's tool. On-demand, no restart hook.
+  {
+    slug: "fleet",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/scripts/fleet",
+    installPath: "~/.local/bin/fleet",
     restartHook: null,
   },
 

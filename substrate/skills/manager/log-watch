@@ -1,0 +1,569 @@
+#!/usr/bin/env python3
+"""log-watch — the manager skill's wake-on-activity sensor.
+
+Reads the activity log on this machine and on every machine in the owner's
+~/fleet/machines.conf (none = this machine only), and fires the wake-up it sits in
+whenever an agent it follows finishes a turn, is created, archived,
+un-archived or moved. Messages arriving at followed agents ride along with
+the next fire as context; on their own they don't fire.
+
+  log-watch            the sensor loop (the wake-up's sensor command)
+  log-watch --once     one scan, print what would fire, fire nothing
+  log-watch --once --agents   every followed agent with its project and where it stands
+
+Targets: sensor/targets.txt beside this sensor's sensor.json, one or more per
+line: `name`, `name@box`, `project:<slug>`, `project:<slug>@box`, `user:<name>`,
+`user:<name>@box` (every agent that person can see: its own users: list and
+every role's include them, or have none), or `*` for every agent on every box.
+A target starting with `-` is an exception (`-jarvis-2`, `-project:games`);
+exceptions always win. A bare target matches on any box. Blank or missing
+file = every agent. The file is re-read on every scan. Your own entries are
+always skipped.
+
+Each fire reports only new events. The first fire after a fresh start lists the
+followed agents already waiting on the user (their last turn ended and nobody
+has written to them since); `--once --agents` lists everyone on demand.
+
+It keeps its own place in each machine's log (the last entry number it saw)
+in sensor/log-watch-state.json, so it never moves anyone's read bookmark.
+The first look at a machine reads its whole log once, so agents that were
+already waiting are on the waiting list; older activity isn't reported.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+HOME = Path.home()
+SENSOR_DIR = Path(os.environ.get("SENSOR_DIR") or Path.cwd())
+STATE = SENSOR_DIR / "log-watch-state.json"
+TARGETS = SENSOR_DIR / "targets.txt"
+BOXES_CONF = HOME / "fleet" / "machines.conf"
+SSH_CTL = HOME / ".cache" / "fleet" / "ssh"
+TRIGGERS = {"reply", "created", "archived", "unarchived", "moved"}
+LOCAL_EVERY, REMOTE_EVERY = 3, 20
+
+
+def me():
+    # ~/fleet/identities/<me>/wakeups/<slug>
+    t = Path(os.environ.get("SENSOR_TRIGGER_DIR") or SENSOR_DIR.parent)
+    parts = t.resolve().parts
+    return parts[parts.index("identities") + 1] if "identities" in parts else ""
+
+
+def self_box():
+    try:
+        return (HOME / "fleet" / "host" / "name").read_text().strip()
+    except OSError:
+        return ""
+
+
+def user_zone():
+    """The time zone of the person this agent works for, from the machine's people
+    file (~/fleet/host/people.md, kept by the app): the first person on the agent's
+    own users: list, else the first person listed. None = the machine's own zone."""
+    zones = {}
+    try:
+        for line in (HOME / "fleet" / "host" / "people.md").read_text().splitlines():
+            if line.startswith("- ") and "time zone " in line:
+                zones.setdefault(line[2:].split(" ·")[0].strip(), line.rsplit("time zone ", 1)[1].strip())
+    except OSError:
+        pass
+    users, in_users = [], False
+    name = me()
+    try:
+        lines = (HOME / "fleet" / "identities" / name / (name + ".md")).read_text().splitlines() if name else []
+    except OSError:
+        lines = []
+    for l in lines[1:] if lines and lines[0].strip() == "---" else []:
+        if l.strip() == "---":
+            break
+        if in_users and l.strip().startswith("- "):
+            users.append(l.strip()[2:].strip().strip("'\""))
+            continue
+        in_users = False
+        k, _, v = l.partition(":")
+        if k.strip() == "users":
+            v = v.strip()
+            if v.startswith("["):
+                users = [x.strip().strip("'\"") for x in v.strip("[]").split(",") if x.strip()]
+            else:
+                in_users = not v
+    for z in [zones.get(u) for u in users] + list(zones.values()):
+        try:
+            return ZoneInfo(z) if z else None
+        except (KeyError, ValueError):
+            continue
+    return None
+
+
+ZONE = None
+
+
+def boxes():
+    out, here = {}, self_box()
+    try:
+        lines = BOXES_CONF.read_text().splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        f = line.split("#")[0].split()
+        if f and f[0] != here:
+            out[f[0]] = f[1] if len(f) > 1 else f"root@{f[0]}"
+    return out
+
+
+# Runs on each machine (locally, or over SSH): entries after <after>, plus each
+# agent's task line and project. <after> = -1 means "just tell me the newest seq".
+PROBE = r'''
+import json, subprocess, sys
+from pathlib import Path
+H = Path.home()
+after = int(sys.argv[1])
+log = H / "fleet" / "activity" / "log.jsonl"
+if not log.exists():
+    print(json.dumps({"last": 0, "entries": [], "agents": {}})); sys.exit()
+if after < 0:
+    last = 0
+    with open(log, "rb") as f:
+        f.seek(0, 2); f.seek(max(0, f.tell() - 65536))
+        for line in f.read().decode("utf-8", "replace").splitlines():
+            try: last = max(last, json.loads(line).get("seq", 0))
+            except ValueError: pass
+    print(json.dumps({"last": last, "entries": [], "agents": {}})); sys.exit()
+r = subprocess.run([str(H / ".local/bin/fleet-activity"), "read", "--from", str(after + 1)],
+                   capture_output=True, text=True, timeout=60)
+if r.returncode != 0:
+    sys.stderr.write(r.stderr); sys.exit(1)
+entries = []
+for line in r.stdout.splitlines():
+    try: entries.append(json.loads(line))
+    except ValueError: pass
+def front(md):
+    out = {}
+    try:
+        lines = md.read_text().splitlines()
+    except OSError:
+        return None
+    if not lines or lines[0].strip() != "---":
+        return out
+    lst = None  # the list key a block list (`- item` lines) belongs to
+    for l in lines[1:]:
+        if l.strip() == "---": break
+        if lst and l[:1] in (" ", "\t", "-") and l.strip().startswith("- "):
+            out[lst].append(l.strip()[2:].strip().strip('"').strip("'"))
+            continue
+        lst = None
+        k, _, v = l.partition(":")
+        if k.strip() in ("users", "roles"):
+            v = v.strip()
+            if v.startswith("["):
+                out[k.strip()] = [x.strip().strip('"').strip("'") for x in v.strip("[]").split(",") if x.strip()]
+            elif not v:
+                out[k.strip()], lst = [], k.strip()
+            continue
+        if k.strip() in ("task", "project", "parent"):
+            v = v.strip()
+            if len(v) > 1 and v[0] == v[-1] == "'":
+                v = v[1:-1].replace("''", "'")
+            elif len(v) > 1 and v[0] == v[-1] == '"':
+                v = v[1:-1]
+            out[k.strip()] = v
+    return out
+agents = {}
+for e in entries:
+    a = e.get("agent")
+    if a and a not in agents:
+        fm = front(H / "fleet/identities" / a / (a + ".md"))
+        if fm is None:
+            fm = front(H / "fleet/identities-archive" / a / (a + ".md")) or {}
+        # who can see it (the app's rule): its own users: list and every role's must
+        # include the person; a missing or empty list is open
+        gates = [fm.get("users") or None]
+        for role in fm.get("roles") or []:
+            rf = front(H / "fleet/roles" / role / (role + ".md")) or {}
+            gates.append(rf.get("users") or None)
+        agents[a] = {k: v for k, v in fm.items() if k in ("task", "project")}
+        agents[a]["gates"] = gates
+parents = {}
+for pm in (H / "fleet/projects").glob("*/project.md"):
+    fm = front(pm) or {}
+    parents[pm.parent.name] = fm.get("parent") or None
+print(json.dumps({"last": max([after] + [e.get("seq", 0) for e in entries]), "entries": entries, "agents": agents,
+                  "parents": parents}))
+'''
+
+
+def probe(box, target, after):
+    if box == "local":
+        cmd = [sys.executable, "-c", PROBE, str(after)]
+    else:
+        SSH_CTL.mkdir(parents=True, exist_ok=True, mode=0o700)
+        cmd = ["ssh", "-o", "ConnectTimeout=5", "-o", "BatchMode=yes", "-o", "ControlMaster=auto",
+               "-o", f"ControlPath={SSH_CTL}/%C", "-o", "ControlPersist=10m", target, "python3", "-", str(after)]
+    try:
+        r = subprocess.run(cmd, input=None if box == "local" else PROBE,
+                           capture_output=True, text=True, timeout=90)
+    except subprocess.TimeoutExpired:
+        return None
+    if r.returncode != 0:
+        return None
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return None
+
+
+def read_targets():
+    try:
+        words = TARGETS.read_text().split()
+    except OSError:
+        words = []
+    return [w for w in words if not w.startswith("#")]
+
+
+PARENTS = {}  # box -> {project slug: parent slug or None}, refreshed on every scan
+
+
+def chain(box, project):
+    """The project and every project it sits inside, on that machine."""
+    out, seen = [], set()
+    while project and project not in seen:
+        seen.add(project)
+        out.append(project)
+        project = PARENTS.get(box, {}).get(project)
+    return out
+
+
+def sees(user, gates):
+    """Can this person see the agent? Its own list and every role's must include them."""
+    return gates is not None and all(g is None or user in g for g in gates)
+
+
+def wanted(targets, agent, box, *projects, gates=None):
+    """Followed by name, by being in (or under, at any depth) a followed project, or by
+    being visible to a followed user. A move counts if either project is followed."""
+    inside = {p for pr in projects for p in chain(box, pr)}
+    plus = [t for t in targets if not t.startswith("-")]
+    minus = [t[1:] for t in targets if t.startswith("-")]
+    if minus and match(minus, agent, box, inside, gates):
+        return False  # an exception always wins
+    return not plus or "*" in plus or match(plus, agent, box, inside, gates)
+
+
+def match(targets, agent, box, inside, gates):
+    for t in targets:
+        name, _, tb = t.partition("@")
+        if tb and tb != box and not (box == "local" and tb == self_box()):
+            continue  # `name@<this machine>` counts as local
+        if name.startswith("project:"):
+            if name[len("project:"):] in inside:
+                return True
+        elif name.startswith("user:"):
+            if sees(name[len("user:"):], gates):
+                return True
+        elif name == agent:
+            return True
+    return False
+
+
+def boxes_to_scan(targets, remote):
+    targets = [t for t in targets if not t.startswith("-")]
+    if not targets or "*" in targets or any("@" not in t for t in targets):
+        return ["local"] + list(remote)
+    named = {t.partition("@")[2] for t in targets}
+    return [b for b in ["local"] + list(remote) if b in named or (b == "local" and self_box() in named)]
+
+
+def who(by):
+    if not isinstance(by, dict):
+        return "someone"
+    if "user" in by:
+        return f"the user ({by['user']})" if by["user"] else "a user"
+    if "scheduled" in by:
+        return f"scheduled conversation {by['scheduled']}" + (" (sensor)" if by.get("sensor") else "")
+    if "agent" in by:
+        return f"agent {by['agent']}"
+    return json.dumps(by)
+
+
+def sender(fr):
+    if not isinstance(fr, dict):
+        return "someone"
+    if fr.get("via") == "app":
+        return "typed in the app (the user, or a fleet tell)"
+    if fr.get("via") == "relay":
+        return f"{fr['user']} over relay" if fr.get("user") else f"agent {fr.get('agent')} over relay"
+    if fr.get("via") == "spawn":
+        return f"its first instructions (started by {fr.get('agent') or 'someone'})"
+    if "wakeup" in fr:
+        return f"its scheduled wake-up {fr['wakeup']}"
+    if "sensor" in fr:
+        return f"its sensor {fr['sensor']}"
+    if "scheduled" in fr:
+        return f"its first instructions (scheduled conversation {fr['scheduled']})"
+    if "background" in fr:
+        return f"its own background {fr['background']} finished or reported"
+    if "notice" in fr:
+        return f"a machine notice ({fr['notice']})"
+    return json.dumps(fr)
+
+
+def source(fr):
+    """written: someone wrote to the agent. own: its own wake-up, sensor or background
+    job. notice: the machine (compaction done, background-work check, load, ...)."""
+    if not isinstance(fr, dict):
+        return "written"
+    if "notice" in fr:
+        return "notice"
+    if any(k in fr for k in ("background", "wakeup", "sensor")):
+        return "own"
+    return "written"
+
+
+def describe(e, box, info):
+    k = e.get("kind")
+    at = clock(e.get("at", ""))
+    label = e.get("agent", "?") + ("" if box == "local" else f"@{box}")
+    task = e.get("task") or info.get("task") or ""
+    if k == "reply":
+        what = "finished a turn" + (" (it ended in an error)" if e.get("failed") else "")
+    elif k == "message":
+        what = "got a message: " + sender(e.get("from"))
+    elif k == "created":
+        what = f"was created by {who(e.get('by'))}" + (f" in project {e['project']}" if e.get("project") else "")
+    elif k == "archived":
+        by = e.get("by") or {}
+        extra = by.get("reason") or (f"with project {by['with_project']}" if by.get("with_project") else "") \
+            or (f"with role {by['with_role']}" if by.get("with_role") else "")
+        what = f"was archived by {who(by)}" + (f" ({extra})" if extra else "")
+    elif k == "unarchived":
+        what = f"was un-archived by {who(e.get('by'))}"
+    elif k == "moved":
+        what = f"moved from {e.get('was') or 'no project'} to {e.get('project') or 'no project'} by {who(e.get('by'))}"
+    else:
+        what = k or "?"
+    return f"[{at}] {label} {what}" + (f' — task: "{task}"' if task else "")
+
+
+def load_state():
+    try:
+        return json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(s):
+    tmp = STATE.with_name(STATE.name + f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(s, indent=1))
+    tmp.replace(STATE)
+
+
+def fetch(state, box, target):
+    st = state.setdefault("boxes", {}).setdefault(box, {})
+    # first look: read the whole log once, to learn who is already waiting
+    return probe(box, target, st.get("last", 0))
+
+
+def scan(state, box, r, self_name, targets):
+    st = state.setdefault("boxes", {}).setdefault(box, {})
+    if r is None:
+        return False
+    if r.get("parents") is not None:
+        PARENTS[box] = r["parents"]
+    first = "last" not in st
+    if first:
+        state["intro"] = True  # the next wake starts with who's already waiting
+    st.setdefault("last", 0)
+    for e in r["entries"]:
+        if e.get("seq", 0) <= st["last"]:
+            continue
+        a = e.get("agent")
+        if box == "local" and a == self_name:
+            continue
+        info = r["agents"].get(a) or {}
+        track(state, box, a, e, info)
+        if first:
+            continue  # history only feeds the waiting list; nothing older is reported
+        if e.get("kind") == "reply" and e.get("quiet"):
+            # a turn that ended in NO_REPLY: drop it, and the message lines that started it
+            key = a if box == "local" else f"{a}@{box}"
+            state["pending"] = [p for p in state.get("pending", []) if p[2:3] != [key]]
+            continue
+        project = e.get("project") if e.get("kind") in ("created", "moved", "archived", "unarchived") else info.get("project")
+        gates = info.get("gates") or (state.get("agents", {}).get(a if box == "local" else f"{a}@{box}") or {}).get("gates")
+        if not wanted(targets, a, box, project, e.get("was") if e.get("kind") == "moved" else None, gates=gates):
+            continue
+        state.setdefault("pending", []).append([e.get("at", ""), describe(e, box, info),
+                                                a if box == "local" else f"{a}@{box}"])
+        if e.get("kind") in TRIGGERS:
+            state["fire"] = True
+    st["last"] = max(st["last"], r["last"])
+    return True
+
+
+def track(state, box, agent, e, info):
+    """Remember, per agent, what the waiting list needs."""
+    ag = state.setdefault("agents", {})
+    key = agent if box == "local" else f"{agent}@{box}"
+    k = e.get("kind")
+    if k == "archived":
+        # kept as a marker: the archive's own last turn can log a reply just after it
+        ag[key] = {"agent": agent, "box": box, "archived": True}
+        return
+    t = ag.setdefault(key, {"agent": agent, "box": box})
+    if t.get("archived"):
+        if k not in ("unarchived", "created"):
+            return
+        t.pop("archived")
+    t["task"] = e.get("task") or info.get("task") or t.get("task", "")
+    t["project"] = e.get("project") if k in ("created", "moved", "unarchived") else info.get("project", t.get("project"))
+    if info.get("gates") is not None:
+        t["gates"] = info["gates"]
+    mark = [e.get("seq", 0), e.get("at", "")]
+    if k == "message":
+        src = source(e.get("from"))
+        t["message"] = mark
+        if src == "written":
+            t["written"] = mark  # someone wrote to it: whatever it was waiting on is answered
+            t.pop("failed", None)
+        t["in_turn"] = True
+        return
+    if k == "reply":
+        t["in_turn"] = False
+        if e.get("quiet"):
+            return  # ended in NO_REPLY: nothing for anyone
+        t["reply"] = mark
+        w = t.get("written")
+        if not t.get("wait") or (w and t["wait"][0] < w[0]):
+            t["wait"] = mark  # first turn end since anyone last wrote to it
+        if e.get("failed"):
+            t["failed"] = True
+
+
+def waiting(state, targets):
+    """Followed agents whose last turn ended with nobody writing to them since, longest first."""
+    out = []
+    for key, t in state.get("agents", {}).items():
+        wait, w = t.get("wait") or t.get("reply"), t.get("written")
+        if t.get("archived"):
+            continue
+        if wait and (not w or wait[0] > w[0]) and wanted(targets, t["agent"], t["box"], t.get("project"), gates=t.get("gates")):
+            out.append((when(wait[1]), key, t, wait))
+    lines_ = []
+    for _, key, t, wait in sorted(out, key=lambda x: x[0]):
+        notes = []
+        if t.get("reply") and t["reply"] != wait:
+            notes.append(f"last turn ended {clock(t['reply'][1])}")
+        if t.get("in_turn"):
+            notes.append("working on something of its own right now")
+        if t.get("failed"):
+            notes.append("a turn ended in an error")
+        lines_.append(f"- {key} since {clock(wait[1])}" + (f" ({'; '.join(notes)})" if notes else "")
+                      + (f' — task: "{t["task"]}"' if t.get("task") else ""))
+    return lines_
+
+
+def roster(state, targets):
+    """Every followed agent the logs know of (not archived), with where it stands."""
+    out = []
+    for key, t in sorted(state.get("agents", {}).items()):
+        if t.get("archived") or not wanted(targets, t["agent"], t["box"], t.get("project"), gates=t.get("gates")):
+            continue
+        wait, w = t.get("wait") or t.get("reply"), t.get("written")
+        if t.get("in_turn"):
+            st = "working"
+        elif wait and (not w or wait[0] > w[0]):
+            st = f"waiting on the user since {clock(wait[1])}"
+        else:
+            st = "idle"
+        out.append(f"- {key} [{t.get('project') or 'no project'}] {st}" + (f' — task: "{t["task"]}"' if t.get("task") else ""))
+    return out
+
+
+def clock(at):
+    try:
+        t = datetime.fromisoformat(at).astimezone(ZONE)
+    except (TypeError, ValueError):
+        return at
+    return t.strftime("%-I:%M %p" if t.date() == datetime.now(ZONE).date() else "%a %-I:%M %p")
+
+
+def when(at):
+    try:
+        return datetime.fromisoformat(at).timestamp()
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def lines(state):
+    # boxes write times with different offsets, so sort on the parsed time
+    return [p[1] for p in sorted(state.get("pending", []), key=lambda p: when(p[0]))]
+
+
+def report(state, targets, intro=False):
+    """New events only. Just once, when the sensor starts fresh, who's already waiting."""
+    parts = []
+    if intro:
+        w = waiting(state, targets)
+        parts.append("Sensor started. Already waiting on the user (finished a turn, nobody has written "
+                     "to them since), longest first:\n" + "\n".join(w) if w else
+                     "Sensor started. Nobody you follow is waiting on the user.")
+    if state.get("pending"):
+        parts.append(f"New activity for agents you follow (times {ZONE.key if ZONE else 'machine-local'}):\n" + "\n".join(lines(state)))
+    return "\n\n".join(parts)
+
+
+def flush(state, targets):
+    intro = bool(state.get("intro")) and all("last" in b for b in state.get("boxes", {}).values() if b)
+    if not state.get("fire") and not intro:
+        return
+    text = report(state, targets, intro)
+    r = subprocess.run(["sensor-fire"], input=text, capture_output=True, text=True, timeout=30)
+    if r.returncode != 0:
+        print(f"log-watch: sensor-fire failed: {r.stderr.strip()}", flush=True)
+        return
+    state["pending"], state["fire"] = [], False
+    if intro:
+        state.pop("intro", None)
+
+
+def main():
+    global ZONE
+    ZONE = user_zone()
+    once = "--once" in sys.argv
+    self_name = me()
+    remote = boxes()
+    due = {}
+    while True:
+        targets = read_targets()
+        state = load_state()
+        now = time.monotonic()
+        todo = [b for b in boxes_to_scan(targets, remote) if once or now >= due.get(b, 0)]
+        with ThreadPoolExecutor(max_workers=max(1, len(todo))) as ex:
+            got = dict(zip(todo, ex.map(lambda b: fetch(state, b, remote.get(b)), todo)))
+        for box in todo:
+            ok = scan(state, box, got[box], self_name, targets)
+            # an unreachable box is tried again in two minutes, not every scan
+            due[box] = now + (LOCAL_EVERY if box == "local" else REMOTE_EVERY if ok else 120)
+        if once:
+            if "--agents" in sys.argv:
+                print("\n".join(roster(state, targets)) or "no followed agents")
+            else:
+                print(("would fire:\n" if state.get("fire") or state.get("intro") else "nothing to fire\n")
+                      + report(state, targets, bool(state.get("intro"))))
+            save_state(state) if "--save" in sys.argv else None
+            return 0
+        flush(state, targets)
+        save_state(state)
+        time.sleep(1)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

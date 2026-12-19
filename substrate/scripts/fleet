@@ -1,0 +1,2105 @@
+#!/usr/bin/env python3
+"""fleet — proxy orchestration primitives.
+
+Lets an orchestrator agent see what another identity is doing (user+assistant
+turns from its live Claude Code session jsonl) and send messages into that
+identity's harness as if they came from the user — because they did; the
+orchestrator is just a proxy.
+
+Subcommands:
+  fleet list                     Identities on this box: live/idle/dormant, task, last activity.
+  fleet list --include-archived  Also show archived identities (hidden by default).
+  fleet news                     Which identities you've touched have new turns or pending deliveries.
+  fleet news --prune [--yes]     List orphan cursors (archived or missing); --yes commits deletion.
+  fleet peek <id> [-n N]         Last N (default 6) user+assistant turns from id's current session.
+  fleet tell <id> <msg>          Drop <msg> into id's inbox; delivered whether id is live or dormant.
+  fleet tell <id> <msg> --then <next>
+                                 Same, then surface <next> in the same call (round-robin relay).
+  fleet surface <id>             Header (name + task) + everything id said since the user's last
+                                 message if its turn ended (earlier blocks, then the final message),
+                                 else "not ready yet — still working". Advances cursor when surfaced.
+  fleet watch <id>               Follow id's session; print new user/assistant turns as they land.
+  fleet follow [targets...]      Long-running (--max-fires 1 = next message only): `sensor-fire` once per finished turn of each followed
+                                 agent, and once when a followed agent is archived (default: all, minus the sensor's own identity). Meant as
+                                 the command of an "always" sensor on an orchestrator's wake-up.
+
+Identity resolution is fuzzy: exact → first-segment-prefix → substring. Ambiguous = list candidates.
+Live identities match before archived ones; a resolve that hits an archived identity (with no
+live match anywhere) prints `was archived <when>` and exits — not a generic 'no match'.
+
+Cursors:
+  peek and tell each write a timestamp to ./.fleet-state/cursors/<id>.cursor in
+  the current working directory, marking "the user is caught up on <id> through
+  time T." `fleet news` consults these to tell the orchestrator what identities
+  have new activity. Cursors are per-cwd so each orchestrator identity gets its
+  own pocket.
+
+Message delivery (fleet tell):
+  Writes a message file into ~/fleet/identities/<id>/inbox/ following the
+  agent-supervisor's inbox dropper contract:
+    filename:  <YYYYMMDDTHHMMSSmmm>-<8 hex chars>.msg
+    write:     payload to <name>.tmp, then atomic mv to <name>
+  The supervisor + ambient-monitor's inbox-watcher handle delivery transparently
+  for both live and dormant identities — a dormant target is woken by the
+  supervisor (fourth wake kind) and the catch-up sweep drains the inbox on wake.
+  See the shape-agent-supervisor-inbox doc and ~/.local/bin/inbox-watcher for
+  the substrate specifics.
+
+Ships with the manager skill (~/fleet/skills/manager/SKILL.md), which says how
+an agent uses it on the user's behalf.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import secrets
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+HOME = Path.home()
+IDENTITIES_DIR = HOME / "fleet" / "identities"
+IDENTITIES_ARCHIVE_DIR = HOME / "fleet" / "identities-archive"
+PROJECTS_DIR = HOME / ".claude" / "projects"
+SHELL_NAMES = {"bash", "sh", "zsh", "dash", "fish"}
+TMUX_TIMEOUT = 10  # seconds for any single tmux call
+CURSOR_DIR = Path(".fleet-state") / "cursors"  # relative to CWD, per-orchestrator
+
+# Cross-host config: the machine owner's own list of their other machines. The
+# app never writes it. Absent file = this machine only (default, fastest).
+BOXES_CONF = Path.home() / "fleet" / "machines.conf"
+
+
+# ------------------------------------------------- cross-host box registry
+#
+# Dormant when BOXES_CONF is missing: cross_host_enabled() returns False and no
+# cross-host code runs. Local orchestrators pay nothing.
+#
+# When present, each non-comment line in machines.conf names one remote box:
+#     <fleet-name>[ <ssh-target>]
+# ssh-target defaults to `root@<fleet-name>`.
+
+_BOXES_CACHE: dict[str, str] | None = None
+
+
+def boxes() -> dict[str, str]:
+    """Return {box_name: ssh_target}. Memoized. Empty if machines.conf absent."""
+    global _BOXES_CACHE
+    if _BOXES_CACHE is not None:
+        return _BOXES_CACHE
+    out: dict[str, str] = {}
+    if BOXES_CONF.exists():
+        # A line naming this box itself is already covered by 'local' — skip it
+        # rather than SSHing to ourselves.
+        try:
+            self_name = (HOME / "fleet" / "host" / "name").read_text().strip()
+        except OSError:
+            self_name = ""
+        for raw in BOXES_CONF.read_text().splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split(None, 1)
+            name = parts[0]
+            if name == self_name:
+                continue
+            target = parts[1] if len(parts) > 1 else f"root@{name}"
+            out[name] = target
+    _BOXES_CACHE = out
+    return out
+
+
+def cross_host_enabled() -> bool:
+    return bool(boxes())
+
+
+# SSH connections are multiplexed and kept warm across invocations, so only the
+# first call to a box in a 10-minute window pays the handshake.
+SSH_CONTROL_DIR = HOME / ".cache" / "fleet" / "ssh"
+
+
+def ssh_cmd(target: str) -> list[str]:
+    SSH_CONTROL_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return ["ssh", "-o", "ConnectTimeout=3", "-o", "BatchMode=yes",
+            "-o", "ControlMaster=auto",
+            "-o", f"ControlPath={SSH_CONTROL_DIR}/%C",
+            "-o", "ControlPersist=10m",
+            target]
+
+
+# Negative cache for unreachable boxes: a box whose SSH connect failed is
+# skipped for DOWN_TTL seconds instead of re-paying the connect timeout on
+# every call. The marker's mtime is the failure time.
+DOWN_DIR = HOME / ".cache" / "fleet" / "down"
+DOWN_TTL = 120
+_CONNECT_FAIL_RE = re.compile(r"connect to host|timed out|No route to host|Connection refused|Could not resolve")
+
+
+def box_down_for(box: str) -> int | None:
+    """Seconds left on `box`'s down marker, or None if not marked down."""
+    try:
+        age = time.time() - (DOWN_DIR / box).stat().st_mtime
+    except OSError:
+        return None
+    return int(DOWN_TTL - age) if age < DOWN_TTL else None
+
+
+def mark_box(box: str, down: bool) -> None:
+    p = DOWN_DIR / box
+    try:
+        if down:
+            DOWN_DIR.mkdir(parents=True, exist_ok=True)
+            p.touch()
+        else:
+            p.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+# ------------------------------------------------- context-window usage
+#
+# Shared source: exec'd here AND prepended to the remote summary / follow
+# probes, so every box computes the number the same way. Matches the
+# context meter the user sees:
+# last assistant turn's input + cache tokens over the 1M window. No
+# autocompact-buffer adjustment: the fleet runs DISABLE_AUTO_COMPACT=1.
+
+_CTX_SRC = r"""
+def ctx_from_lines(lines):
+    import json as _j
+    for line in reversed(lines):
+        if '"usage"' not in line or '"assistant"' not in line:
+            continue
+        try:
+            d = _j.loads(line)
+        except ValueError:
+            continue
+        if d.get("type") != "assistant":
+            continue
+        u = (d.get("message") or {}).get("usage")
+        if not isinstance(u, dict):
+            continue
+        used = sum(int(u.get(k) or 0) for k in
+                   ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+        return max(0, min(100, round(used / 1_000_000 * 100)))
+    return None
+
+def ctx_pct(path):
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            for n in (10_000, 50_000, 200_000, 512_000):
+                f.seek(max(0, size - n))
+                lines = f.read().decode("utf-8", "replace").splitlines()
+                if size > n:
+                    lines = lines[1:]
+                pct = ctx_from_lines(lines)
+                if pct is not None or n >= size:
+                    return pct
+    except (OSError, TypeError):
+        pass
+    return None
+"""
+exec(_CTX_SRC)
+
+CTX_WARN_PCT = 80   # below this the context number stays out of headers
+CTX_LATE_PCT = 95   # agents save + restart themselves at ~90%; this means it didn't
+
+
+def ctx_note(pct: int | None) -> str:
+    """Header suffix for an agent's context fill — empty below CTX_WARN_PCT."""
+    if pct is None or pct < CTX_WARN_PCT:
+        return ""
+    if pct >= CTX_LATE_PCT:
+        return f" · context {pct}% — past its own restart point"
+    return f" · context {pct}%"
+
+
+# ------------------------------------------------- remote summary script
+#
+# Fetches a snapshot of every identity on the remote box in ONE SSH call.
+# Shared by `fleet list`, `fleet news`, and cross-host identity resolution.
+# Must be stdlib-only — no fleet install assumed on the remote.
+
+_REMOTE_SUMMARY_SCRIPT = r'''
+import json, os, re, subprocess
+from pathlib import Path
+from datetime import datetime, timezone
+
+HOME = Path.home()
+IDS = HOME / "fleet" / "identities"
+IDS_ARCHIVE = HOME / "fleet" / "identities-archive"
+PROJS = HOME / ".claude" / "projects"
+SHELL_NAMES = {"bash", "sh", "zsh", "dash", "fish"}
+INBOX_RE = re.compile(r"^20\d{6}T\d{9}-[0-9a-f]{8}\.msg$")
+
+panes = {}
+r = subprocess.run(
+    ["tmux", "list-panes", "-a", "-F",
+     "#{session_name}\t#{pane_current_command}\t#{pane_current_path}"],
+    capture_output=True, text=True)
+if r.returncode == 0:
+    for line in r.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 3:
+            panes.setdefault(parts[0], {"cmd": parts[1], "path": parts[2]})
+
+out = {}
+if IDS.is_dir():
+    for d in sorted(IDS.iterdir()):
+        if not d.is_dir() or d.name.startswith("."):
+            continue
+        name = d.name
+        pane = panes.get(name)
+        dormant = (d / ".dormant").exists()
+        if pane:
+            if pane["cmd"] in SHELL_NAMES:
+                state = "dormant" if dormant else "idle"
+            else:
+                state = "live"
+        else:
+            state = "none"
+        task = ""
+        try:
+            with open(d / f"{name}.md") as f:
+                in_fm = False
+                for line in f:
+                    if line.strip() == "---":
+                        in_fm = not in_fm
+                        if not in_fm:
+                            break
+                        continue
+                    if in_fm and line.lower().startswith("task:"):
+                        task = line.split(":", 1)[1].strip()
+                        break
+        except OSError:
+            pass
+        last_act = None
+        pdir_relpath = str(d / "workspace").replace("/", "-")
+        if pane:
+            pdir_relpath = pane["path"].replace("/", "-")
+        pdir = PROJS / pdir_relpath
+        latest_jsonl = None
+        if pdir.is_dir():
+            try:
+                files = sorted(pdir.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+                if files:
+                    last_act = datetime.fromtimestamp(files[0].stat().st_mtime, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+                    latest_jsonl = str(files[0])
+            except OSError:
+                pass
+        inbox = d / "inbox"
+        pending = 0
+        if inbox.is_dir():
+            try:
+                for p in inbox.iterdir():
+                    if INBOX_RE.match(p.name):
+                        pending += 1
+            except OSError:
+                pass
+        out[name] = {
+            "state": state,
+            "pane_cmd": pane["cmd"] if pane else None,
+            "pane_path": pane["path"] if pane else None,
+            "task": task,
+            "last_act": last_act,
+            "jsonl_path": latest_jsonl,
+            "pending": pending,
+            "dormant": dormant,
+            "ctx": ctx_pct(latest_jsonl) if latest_jsonl else None,
+        }
+if IDS_ARCHIVE.is_dir():
+    for d in sorted(IDS_ARCHIVE.iterdir()):
+        if not d.is_dir() or d.name.startswith("."):
+            continue
+        name = d.name
+        if name in out:
+            # Live folder with same name wins — archive copy would be stale.
+            continue
+        try:
+            archived_at = datetime.fromtimestamp(d.stat().st_mtime, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+        except OSError:
+            archived_at = None
+        out[name] = {
+            "state": "archived",
+            "pane_cmd": None,
+            "pane_path": None,
+            "task": "",
+            "last_act": None,
+            "jsonl_path": None,
+            "pending": 0,
+            "dormant": False,
+            "archived_at": archived_at,
+        }
+print(json.dumps(out))
+'''
+
+_SUMMARY_CACHE: dict[str, dict] | None = None
+
+
+def box_summary(box: str) -> dict:
+    """Return {name: {state, pane_cmd, pane_path, task, last_act, jsonl_path,
+    pending, dormant}} for identities on `box`. Memoized per invocation.
+
+    'local' runs the probe in-process via subprocess to python3 so remote and
+    local paths return identical shapes with no second code to maintain. The
+    ~50ms subprocess cost is paid only when a command needs the summary; the
+    original fast-path primitives (snapshot_panes etc.) still back the
+    simple-case code paths when cross_host_enabled() is False.
+    """
+    global _SUMMARY_CACHE
+    if _SUMMARY_CACHE is None:
+        _SUMMARY_CACHE = {}
+    if box in _SUMMARY_CACHE:
+        return _SUMMARY_CACHE[box]
+    try:
+        if box == "local":
+            r = subprocess.run(
+                ["python3", "-c", _CTX_SRC + _REMOTE_SUMMARY_SCRIPT],
+                capture_output=True, text=True, timeout=15)
+        else:
+            target = boxes().get(box)
+            if not target:
+                _SUMMARY_CACHE[box] = {"_error": f"unknown box: {box}"}
+                return _SUMMARY_CACHE[box]
+            left = box_down_for(box)
+            if left is not None:
+                _SUMMARY_CACHE[box] = {"_error": f"down (connect failed recently; retry in {left}s)"}
+                return _SUMMARY_CACHE[box]
+            cmd = ssh_cmd(target) + ["python3", "-"]
+            r = subprocess.run(cmd, input=_CTX_SRC + _REMOTE_SUMMARY_SCRIPT,
+                               capture_output=True, text=True, timeout=20)
+            if r.returncode == 255 and _CONNECT_FAIL_RE.search(r.stderr):
+                mark_box(box, down=True)
+            elif r.returncode == 0:
+                mark_box(box, down=False)
+        if r.returncode != 0:
+            data = {"_error": f"probe failed: {r.stderr.strip()[:200]}"}
+        else:
+            data = json.loads(r.stdout)
+    except (subprocess.TimeoutExpired, json.JSONDecodeError) as e:
+        data = {"_error": f"probe failed: {e}"}
+    _SUMMARY_CACHE[box] = data
+    return data
+
+
+def all_summaries() -> dict[str, dict]:
+    """{box: data} for 'local' + every remote box, in parallel."""
+    bs = ["local"] + list(boxes().keys())
+    out: dict[str, dict] = {}
+    if len(bs) == 1:
+        out["local"] = box_summary("local")
+        return out
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(len(bs), 8)) as ex:
+        futs = {ex.submit(box_summary, b): b for b in bs}
+        for fut in futs:
+            b = futs[fut]
+            try:
+                out[b] = fut.result()
+            except Exception as e:
+                out[b] = {"_error": str(e)}
+    return out
+
+
+def which_box(name: str) -> str | None:
+    """Which box an identity lives on, searching local first then remotes.
+    Returns 'local' / '<box>' / None if not found anywhere."""
+    # Fast path: local exists on disk → local, no remote probe needed.
+    if (IDENTITIES_DIR / name).is_dir():
+        return "local"
+    if not cross_host_enabled():
+        return None
+    for b, data in all_summaries().items():
+        if b == "local" or "_error" in data:
+            continue
+        if name in data:
+            return b
+    return None
+
+
+# ------------------------------------------------------------ cursor helpers
+
+def cursor_path(name: str, box: str = "local") -> Path:
+    # Local-only cursors keep the backward-compat filename shape (<name>.cursor);
+    # cross-host adds the box suffix so two identities named the same on
+    # different boxes don't share one cursor.
+    if box == "local":
+        return CURSOR_DIR / f"{name}.cursor"
+    return CURSOR_DIR / f"{name}@{box}.cursor"
+
+
+def read_cursor(name: str, box: str = "local") -> datetime | None:
+    p = cursor_path(name, box)
+    try:
+        s = p.read_text().strip()
+    except FileNotFoundError:
+        return None
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def write_cursor(name: str, when: datetime | None = None, box: str = "local") -> None:
+    """Write a cursor file in the current directory marking `name` as caught up
+    through `when` (default: now UTC)."""
+    if when is None:
+        when = datetime.now(timezone.utc)
+    CURSOR_DIR.mkdir(parents=True, exist_ok=True)
+    p = cursor_path(name, box)
+    # Atomic write to avoid torn reads from a concurrent news scan. Preserve
+    # microseconds so an exact-match cursor on the latest turn doesn't register
+    # that same turn as "newer" by its sub-second remainder.
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    iso = when.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    tmp = p.with_suffix(".cursor.tmp")
+    tmp.write_text(iso)
+    tmp.replace(p)
+
+
+def cursored_identities() -> list[tuple[str, str]]:
+    """Return (name, box) pairs. `<name>@<box>.cursor` → ("name", "box");
+    `<name>.cursor` → ("name", "local")."""
+    if not CURSOR_DIR.is_dir():
+        return []
+    out: list[tuple[str, str]] = []
+    for p in CURSOR_DIR.glob("*.cursor"):
+        stem = p.stem
+        if "@" in stem:
+            name, box = stem.rsplit("@", 1)
+            out.append((name, box))
+        else:
+            out.append((stem, "local"))
+    return sorted(out)
+
+
+# ---------------------------------------------------------------------- utils
+
+def _run(cmd: list[str], timeout: int = TMUX_TIMEOUT, check: bool = False) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=check)
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _ago(ts: datetime | None) -> str:
+    if ts is None:
+        return "—"
+    now = datetime.now(timezone.utc)
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    delta = now - ts
+    s = int(delta.total_seconds())
+    if s < 0:
+        return "now"
+    if s < 90:
+        return f"{s}s"
+    if s < 90 * 60:
+        return f"{s // 60}m"
+    if s < 48 * 3600:
+        return f"{s // 3600}h"
+    return f"{s // 86400}d"
+
+
+# -------------------------------------------------------- identity resolution
+
+def _all_identities() -> list[str]:
+    """Local identity folder names. Fast path for same-host-only orchestrators."""
+    if not IDENTITIES_DIR.is_dir():
+        return []
+    return sorted(p.name for p in IDENTITIES_DIR.iterdir() if p.is_dir() and not p.name.startswith("."))
+
+
+def _archived_identities() -> list[str]:
+    """Archived identity folder names. Fast in-process iterdir, same shape as
+    _all_identities. Used by resolve_identity + cmd_news for archive-aware
+    error messages and tombstone rows without paying the summary-subprocess
+    cost on hot paths."""
+    if not IDENTITIES_ARCHIVE_DIR.is_dir():
+        return []
+    return sorted(p.name for p in IDENTITIES_ARCHIVE_DIR.iterdir() if p.is_dir() and not p.name.startswith("."))
+
+
+def _archive_mtime(name: str) -> datetime | None:
+    p = IDENTITIES_ARCHIVE_DIR / name
+    try:
+        return datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc)
+    except OSError:
+        return None
+
+
+def _fuzzy_against(q: str, names: list[str]) -> list[str]:
+    """Fuzzy order: exact → first-segment-prefix → substring. Returns ALL matches
+    at the strongest hit level; empty if nothing matches."""
+    ql = q.lower()
+    exacts = [n for n in names if n.lower() == ql]
+    if exacts:
+        return exacts
+    prefs = [n for n in names if n.lower().split("-", 1)[0] == ql]
+    if prefs:
+        return prefs
+    subs = [n for n in names if ql in n.lower()]
+    return subs
+
+
+def _die_archived(name: str, box: str, archived_at: datetime | None, extra_count: int = 0) -> None:
+    """Print the archived-identity error and exit. Centralized so the exact
+    wording is consistent across every resolve branch."""
+    label = f"{name}@{box}" if box != "local" else name
+    when = _ago(archived_at) if archived_at else "?"
+    plural = f" ({extra_count + 1} archived matches)" if extra_count > 0 else ""
+    print(f"fleet: '{label}' was archived {when} ago{plural} — stop referencing, or ask the user to un-archive",
+          file=sys.stderr)
+    sys.exit(2)
+
+
+def _fuzzy_pairs(query: str, pool: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Fuzzy match (exact → prefix → sub) over a (name, box) pool. Returns ALL
+    matches at the strongest hit level; empty if nothing matches."""
+    ql = query.lower()
+    for level in ("exact", "prefix", "sub"):
+        results = []
+        for n, b in pool:
+            nl = n.lower()
+            if level == "exact" and nl == ql:
+                results.append((n, b))
+            elif level == "prefix" and nl.split("-", 1)[0] == ql:
+                results.append((n, b))
+            elif level == "sub" and ql in nl:
+                results.append((n, b))
+        if results:
+            return results
+    return []
+
+
+def resolve_identity(query: str) -> tuple[str, str]:
+    """Return (name, box) matching `query`, or die with a candidate list.
+
+    Matches against LIVE identities first; on no live match, re-tries against
+    the ARCHIVE and dies with a distinct 'was archived' error instead of a
+    generic 'no match'. Live-match precedence is preserved: a live hit always
+    wins, so the hot path has no regression even when the archive contains
+    identities whose names overlap with live ones on other boxes.
+
+    Local-only (no machines.conf) → fuzzy match against local identities (then
+    archive on no match), box='local'.
+
+    Cross-host (machines.conf present) → accepts:
+      - plain name → fuzzy across local + every remote box; archive from any
+        box is only consulted if no live hit exists anywhere.
+      - `name@box` → fuzzy restricted to that box (live first, then archive).
+
+    Fuzzy order: exact → first-segment-prefix → substring. Case-insensitive.
+    """
+    q = query.strip()
+    if not q:
+        print("fleet: identity name required", file=sys.stderr)
+        sys.exit(2)
+
+    # Local-only fast path.
+    if not cross_host_enabled():
+        matches = _fuzzy_against(q, _all_identities())
+        if len(matches) == 1:
+            return matches[0], "local"
+        if len(matches) > 1:
+            _die_ambiguous(query, [(m, "local") for m in matches])
+        # No live match — check archive.
+        arch = _fuzzy_against(q, _archived_identities())
+        if arch:
+            _die_archived(arch[0], "local", _archive_mtime(arch[0]), extra_count=len(arch) - 1)
+        print(f"fleet: no identity matches '{query}'", file=sys.stderr)
+        sys.exit(2)
+
+    # Cross-host, explicit @box form.
+    if "@" in q:
+        qname, qbox = q.rsplit("@", 1)
+        if qbox == "local":
+            live_pool = _all_identities()
+            arch_pool_names = _archived_identities()
+            box_name = "local"
+            box_data: dict = {}
+        else:
+            if qbox not in boxes():
+                print(f"fleet: unknown box '{qbox}' — add it to ~/fleet/machines.conf", file=sys.stderr)
+                sys.exit(2)
+            box_data = box_summary(qbox)
+            if "_error" in box_data:
+                print(f"fleet: box '{qbox}' unreachable: {box_data['_error']}", file=sys.stderr)
+                sys.exit(2)
+            live_pool = [n for n, ident in box_data.items() if ident.get("state") != "archived"]
+            arch_pool_names = [n for n, ident in box_data.items() if ident.get("state") == "archived"]
+            box_name = qbox
+        matches = _fuzzy_against(qname, live_pool)
+        if len(matches) == 1:
+            return matches[0], box_name
+        if len(matches) > 1:
+            _die_ambiguous(query, [(m, box_name) for m in matches])
+        arch_matches = _fuzzy_against(qname, arch_pool_names)
+        if arch_matches:
+            name = arch_matches[0]
+            if box_name == "local":
+                when_dt = _archive_mtime(name)
+            else:
+                archived_at = box_data.get(name, {}).get("archived_at")
+                when_dt = None
+                if archived_at:
+                    try:
+                        when_dt = datetime.fromisoformat(archived_at.replace("Z", "+00:00"))
+                    except ValueError:
+                        pass
+            _die_archived(name, box_name, when_dt, extra_count=len(arch_matches) - 1)
+        print(f"fleet: no identity matches '{query}'", file=sys.stderr)
+        sys.exit(2)
+
+    # No @ suffix — collapse local + all remotes. Live gets first pass; archive
+    # is consulted only if no live hit exists anywhere.
+    live_candidates: list[tuple[str, str]] = []
+    arch_candidates: list[tuple[str, str]] = []
+    # Local pool via fast iterdir (avoids a subprocess on the hot path).
+    for n in _all_identities():
+        live_candidates.append((n, "local"))
+    for n in _archived_identities():
+        arch_candidates.append((n, "local"))
+    # Remote pools via summary (archive already included per Edit B), probed
+    # in parallel so resolve costs one slowest-box round trip, not the sum.
+    for b, data in all_summaries().items():
+        if b == "local" or "_error" in data:
+            continue
+        for n, ident in data.items():
+            if ident.get("state") == "archived":
+                arch_candidates.append((n, b))
+            else:
+                live_candidates.append((n, b))
+
+    live_matches = _fuzzy_pairs(q, live_candidates)
+    if len(live_matches) == 1:
+        return live_matches[0]
+    if len(live_matches) > 1:
+        _die_ambiguous(query, live_matches)
+
+    arch_matches = _fuzzy_pairs(q, arch_candidates)
+    if arch_matches:
+        name_a, box_a = arch_matches[0]
+        if box_a == "local":
+            when_dt = _archive_mtime(name_a)
+        else:
+            archived_at = box_summary(box_a).get(name_a, {}).get("archived_at")
+            when_dt = None
+            if archived_at:
+                try:
+                    when_dt = datetime.fromisoformat(archived_at.replace("Z", "+00:00"))
+                except ValueError:
+                    pass
+        _die_archived(name_a, box_a, when_dt, extra_count=len(arch_matches) - 1)
+    print(f"fleet: no identity matches '{query}'", file=sys.stderr)
+    sys.exit(2)
+
+
+def _die_ambiguous(query: str, candidates: list[tuple[str, str]]) -> None:
+    """Candidates are (name, box) pairs. Suffix the box when non-local or when
+    we have cross-host enabled (so the ambiguity cue is visible)."""
+    print(f"fleet: '{query}' is ambiguous ({len(candidates)} matches):", file=sys.stderr)
+    for name, box in candidates:
+        suffix = f"@{box}" if box != "local" or cross_host_enabled() else ""
+        print(f"  {name}{suffix}", file=sys.stderr)
+    sys.exit(2)
+
+
+# ---------------------------------------------------------- transcript reader
+
+def project_dir_for(name: str) -> Path:
+    """Resolve the ~/.claude/projects/ directory for an identity.
+
+    If the identity has a live tmux session, trust its pane_current_path — that
+    IS the cwd the live claude was launched in, and some older identities use
+    non-conventional cwds (e.g. /home/ubuntu/carly). Otherwise fall back to the
+    modern convention: ~/fleet/identities/<name>/workspace.
+    """
+    path = pane_current_path(name)
+    if path:
+        sanitized = path.replace("/", "-")
+        return PROJECTS_DIR / sanitized
+    workspace = IDENTITIES_DIR / name / "workspace"
+    sanitized = str(workspace).replace("/", "-")
+    return PROJECTS_DIR / sanitized
+
+
+def latest_jsonl(name: str) -> Path | None:
+    pdir = project_dir_for(name)
+    if not pdir.is_dir():
+        return None
+    files = sorted(pdir.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+    return files[0] if files else None
+
+
+def _flatten_user_text(content) -> str:
+    """Extract display text from a user message's `content` field.
+
+    Content is either a raw string (CLI user turn) or an array of blocks.
+    tool_result blocks are IGNORED — those aren't user turns in any meaningful
+    sense; they're the harness's return channel for the previous tool_use and
+    noise for an orchestrator trying to see what the human said. The surrounding
+    read_turns() skips user records whose flattened text is empty.
+    """
+    import re
+    parts: list[str] = []
+    if isinstance(content, str):
+        parts.append(content)
+    elif isinstance(content, list):
+        for b in content:
+            if not isinstance(b, dict):
+                continue
+            t = b.get("type")
+            if t == "text":
+                parts.append(b.get("text", "") or "")
+            elif t == "image":
+                parts.append("[image]")
+            # tool_result: deliberately dropped
+    text = "\n".join(p for p in parts if p)
+    # Strip harness ceremony that isn't the real user prose. These wrap slash-command
+    # metadata, system reminders, hook injections, local-command stdout, and the
+    # ambient-monitor task-notification envelope.
+    for tag in ("system-reminder", "command-message", "command-name",
+                "command-args", "local-command-stdout", "local-command-stderr",
+                "task-notification"):
+        text = re.sub(rf"<{tag}>.*?</{tag}>\s*", "", text, flags=re.DOTALL)
+    # Collapse multiple blank lines.
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    return text
+
+
+def read_turns(jsonl: Path) -> list[dict]:
+    """Return a list of normalized turn dicts:
+      {role: 'user'|'assistant', text: str, tools: [names], ts: datetime|None}
+
+    Assistant records sharing a msg_id are merged into one logical turn — Claude
+    Code splits a single assistant response (text + tool_use + tool_use + ...)
+    across multiple records, and showing them separately in the transcript makes
+    one response look like three turns. Timestamp of the merged turn = earliest
+    record's timestamp.
+    """
+    turns: list[dict] = []
+    assistant_by_id: dict[str, dict] = {}
+    try:
+        with jsonl.open() as f:
+            for line in f:
+                try:
+                    d = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                t = d.get("type")
+                if t not in ("user", "assistant"):
+                    continue
+                ts_raw = d.get("timestamp")
+                ts = None
+                if ts_raw:
+                    try:
+                        ts = datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+                    except ValueError:
+                        pass
+                msg = d.get("message", {}) or {}
+                content = msg.get("content")
+                if t == "user":
+                    text = _flatten_user_text(content)
+                    if not text:
+                        continue
+                    turns.append({"role": "user", "text": text, "tools": [], "ts": ts})
+                else:
+                    msg_id = msg.get("id") or ""
+                    # Collect text + tool_use blocks for this assistant record.
+                    text_parts: list[str] = []
+                    tools: list[str] = []
+                    if isinstance(content, list):
+                        for b in content:
+                            if not isinstance(b, dict):
+                                continue
+                            bt = b.get("type")
+                            if bt == "text":
+                                tx = b.get("text", "") or ""
+                                if tx:
+                                    text_parts.append(tx)
+                            elif bt == "tool_use":
+                                tools.append(b.get("name", "?"))
+                            # thinking blocks skipped
+                    if not text_parts and not tools:
+                        continue
+                    if msg_id and msg_id in assistant_by_id:
+                        # Merge into existing logical turn.
+                        prior = assistant_by_id[msg_id]
+                        if text_parts:
+                            prior["text"] = (prior["text"] + "\n" + "\n".join(text_parts)).strip()
+                        prior["tools"].extend(tools)
+                    else:
+                        turn = {"role": "assistant",
+                                "text": "\n".join(text_parts).strip(),
+                                "tools": tools,
+                                "ts": ts,
+                                "_msg_id": msg_id}
+                        turns.append(turn)
+                        if msg_id:
+                            assistant_by_id[msg_id] = turn
+    except FileNotFoundError:
+        return []
+    return turns
+
+
+# -------------------------------------------------------------- tmux + inject
+
+_PANE_SNAPSHOT: dict[str, dict[str, str]] | None = None
+
+
+def snapshot_panes(force: bool = False) -> dict[str, dict[str, str]]:
+    """One tmux call captures {session: {cmd, path}} for every live session.
+    Cached for the life of the process; pass force=True to re-snapshot.
+    """
+    global _PANE_SNAPSHOT
+    if _PANE_SNAPSHOT is not None and not force:
+        return _PANE_SNAPSHOT
+    # Tab as separator — tmux passes it through unescaped (unlike \x1f which comes
+    # out literal `\037`), and tabs ~never appear in cwds or process-command names.
+    sep = "\t"
+    r = _run(["tmux", "list-panes", "-a", "-F",
+              f"#{{session_name}}{sep}#{{pane_current_command}}{sep}#{{pane_current_path}}"])
+    out: dict[str, dict[str, str]] = {}
+    if r.returncode == 0:
+        for line in (r.stdout or "").splitlines():
+            parts = line.split(sep)
+            if len(parts) >= 3:
+                sess, cmd, path = parts[0], parts[1], parts[2]
+                # Single-pane sessions by convention; first wins.
+                out.setdefault(sess, {"cmd": cmd, "path": path})
+    _PANE_SNAPSHOT = out
+    return out
+
+
+def tmux_session_exists(sess: str) -> bool:
+    return sess in snapshot_panes()
+
+
+def pane_current_command(sess: str) -> str | None:
+    e = snapshot_panes().get(sess)
+    return e["cmd"] if e else None
+
+
+def pane_current_path(sess: str) -> str | None:
+    e = snapshot_panes().get(sess)
+    return e["path"] if e else None
+
+
+def is_dormant(name: str) -> bool:
+    """True iff the agent-supervisor's .dormant sentinel is present."""
+    return (IDENTITIES_DIR / name / ".dormant").exists()
+
+
+def harness_state(name: str) -> dict:
+    """Return a quick state read for an identity (informational — not a gate
+    on delivery, since `tell` uses the inbox substrate which handles every
+    state transparently):
+
+      {state: 'live'|'dormant'|'idle'|'none',
+       tmux: bool, pane_cmd: str|None}
+
+    live    — tmux pane running claude (ready to receive injection directly)
+    dormant — tmux pane at a shell AND .dormant sentinel present (supervisor
+              will wake on inbox drop)
+    idle    — tmux pane at a shell with no .dormant (should not happen under
+              normal supervisor behavior; may indicate a crashed harness)
+    none    — no tmux session for this identity
+    """
+    panes = snapshot_panes()
+    if name not in panes:
+        return {"state": "none", "tmux": False, "pane_cmd": None}
+    pane = panes[name]["cmd"]
+    if pane in SHELL_NAMES:
+        if is_dormant(name):
+            return {"state": "dormant", "tmux": True, "pane_cmd": pane}
+        return {"state": "idle", "tmux": True, "pane_cmd": pane}
+    return {"state": "live", "tmux": True, "pane_cmd": pane}
+
+
+def _dropper_filename() -> str:
+    now = datetime.now(timezone.utc)
+    ts = now.strftime("%Y%m%dT%H%M%S") + f"{now.microsecond // 1000:03d}"
+    suffix = secrets.token_hex(4)
+    return f"{ts}-{suffix}.msg"
+
+
+def inbox_drop_local(name: str, message: str) -> tuple[bool, str]:
+    """Drop `message` into a local identity's inbox following the
+    agent-supervisor's dropper contract. The supervisor + ambient-monitor's
+    inbox-watcher deliver it as a user turn regardless of whether the target
+    is live, dormant, or mid-wake.
+
+    Contract:
+      filename:  <YYYYMMDDTHHMMSSmmm>-<8 hex>.msg
+      write:     bytes to <name>.tmp
+      finalize:  atomic rename to <name>
+    See ~/.local/bin/inbox-watcher for the receive side.
+
+    Returns (success, error_message).
+    """
+    inbox = IDENTITIES_DIR / name / "inbox"
+    try:
+        inbox.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        return False, f"cannot create inbox {inbox}: {e}"
+    final_name = _dropper_filename()
+    final = inbox / final_name
+    tmp = inbox / f"{final_name}.tmp"
+    try:
+        tmp.write_text(message, encoding="utf-8")
+    except OSError as e:
+        return False, f"cannot write {tmp}: {e}"
+    try:
+        tmp.replace(final)  # atomic
+    except OSError as e:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        return False, f"cannot finalize {final}: {e}"
+    return True, ""
+
+
+def inbox_drop_remote(box: str, name: str, message: str) -> tuple[bool, str]:
+    """Drop `message` into a remote identity's inbox via SSH. Same dropper
+    contract, one round-trip. Message content is piped as stdin so no shell
+    escaping concerns on the payload."""
+    target = boxes().get(box)
+    if not target:
+        return False, f"unknown box: {box}"
+    final_name = _dropper_filename()
+    inbox_path = f"$HOME/fleet/identities/{name}/inbox"
+    # name is a validated identity slug; final_name is our own generated
+    # timestamp-hex string. Both are safe to interpolate.
+    remote_script = (
+        f'set -e; '
+        f'mkdir -p "{inbox_path}"; '
+        f'cat > "{inbox_path}/{final_name}.tmp"; '
+        f'mv "{inbox_path}/{final_name}.tmp" "{inbox_path}/{final_name}"'
+    )
+    cmd = ssh_cmd(target) + ["bash -c " + shlex.quote(remote_script)]
+    try:
+        r = subprocess.run(cmd, input=message, capture_output=True, text=True, timeout=15)
+    except subprocess.TimeoutExpired:
+        return False, f"ssh to {target} timed out"
+    if r.returncode != 0:
+        return False, f"remote drop failed on {box}: {r.stderr.strip()[:200]}"
+    return True, ""
+
+
+def inbox_drop(name: str, message: str, box: str = "local") -> tuple[bool, str]:
+    if box == "local":
+        return inbox_drop_local(name, message)
+    return inbox_drop_remote(box, name, message)
+
+
+# Filename shape used by the inbox-watcher — mirrored here for pending-inbox
+# detection in `fleet news` (any valid-shape file still sitting in an inbox
+# means the receiver hasn't drained it yet).
+_INBOX_NAME_RE = re.compile(r"^20\d{6}T\d{9}-[0-9a-f]{8}\.msg$")
+
+
+def inbox_pending(name: str) -> list[Path]:
+    """Return any valid-shape .msg files still sitting in the LOCAL identity's
+    inbox. Non-empty = delivery hasn't drained yet. Remote pending counts come
+    from box_summary() instead."""
+    inbox = IDENTITIES_DIR / name / "inbox"
+    if not inbox.is_dir():
+        return []
+    out: list[Path] = []
+    try:
+        for p in inbox.iterdir():
+            if _INBOX_NAME_RE.match(p.name):
+                out.append(p)
+    except OSError:
+        pass
+    return out
+
+
+# Runs on the remote box: reduces a transcript jsonl to just the fields
+# read_turns_from_text() looks at, so tool results and other bulk never cross
+# the wire. Transcripts run to megabytes; the slimmed form is a few percent.
+_REMOTE_SLIM_SCRIPT = r'''
+import json, sys
+out = sys.stdout
+with open(sys.argv[1]) as f:
+    for line in f:
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        t = d.get("type")
+        if t not in ("user", "assistant"):
+            continue
+        msg = d.get("message") or {}
+        c = msg.get("content")
+        if isinstance(c, list):
+            keep = []
+            for b in c:
+                if not isinstance(b, dict):
+                    continue
+                bt = b.get("type")
+                if bt == "text":
+                    keep.append({"type": "text", "text": b.get("text", "")})
+                elif bt == "image" and t == "user":
+                    keep.append({"type": "image"})
+                elif bt == "tool_use" and t == "assistant":
+                    keep.append({"type": "tool_use", "name": b.get("name", "?")})
+            c = keep
+        rec = {"type": t, "timestamp": d.get("timestamp"),
+               "message": {"id": msg.get("id"), "content": c,
+                           "stop_reason": msg.get("stop_reason")}}
+        for k in ("isCompactSummary", "isMeta"):
+            if d.get(k):
+                rec[k] = True
+        out.write(json.dumps(rec) + "\n")
+'''
+
+
+def fetch_jsonl_remote(box: str, jsonl_path: str) -> str | None:
+    """Cat a jsonl file from a remote box. Returns the raw text, or None on error."""
+    target = boxes().get(box)
+    if not target:
+        return None
+    # ssh joins argv with spaces and the remote shell re-splits it, so the
+    # whole remote command must be ONE pre-quoted string.
+    cmd = ssh_cmd(target) + ["python3 - " + shlex.quote(jsonl_path)]
+    try:
+        r = subprocess.run(cmd, input=_REMOTE_SLIM_SCRIPT,
+                           capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        return None
+    if r.returncode != 0:
+        return None
+    return r.stdout
+
+
+def read_turns_from_text(jsonl_text: str) -> list[dict]:
+    """Variant of read_turns() that reads from a string instead of a Path.
+    Needed so cross-host peek can parse jsonl content fetched over SSH."""
+    import io
+    turns: list[dict] = []
+    assistant_by_id: dict[str, dict] = {}
+    for line in io.StringIO(jsonl_text):
+        try:
+            d = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        t = d.get("type")
+        if t not in ("user", "assistant"):
+            continue
+        ts_raw = d.get("timestamp")
+        ts = None
+        if ts_raw:
+            try:
+                ts = datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+            except ValueError:
+                pass
+        msg = d.get("message", {}) or {}
+        content = msg.get("content")
+        if t == "user":
+            text = _flatten_user_text(content)
+            if not text:
+                continue
+            turns.append({"role": "user", "text": text, "tools": [], "ts": ts})
+        else:
+            msg_id = msg.get("id") or ""
+            text_parts: list[str] = []
+            tools: list[str] = []
+            if isinstance(content, list):
+                for b in content:
+                    if not isinstance(b, dict):
+                        continue
+                    bt = b.get("type")
+                    if bt == "text":
+                        tx = b.get("text", "") or ""
+                        if tx:
+                            text_parts.append(tx)
+                    elif bt == "tool_use":
+                        tools.append(b.get("name", "?"))
+            if not text_parts and not tools:
+                continue
+            if msg_id and msg_id in assistant_by_id:
+                prior = assistant_by_id[msg_id]
+                if text_parts:
+                    prior["text"] = (prior["text"] + "\n" + "\n".join(text_parts)).strip()
+                prior["tools"].extend(tools)
+            else:
+                turn = {"role": "assistant",
+                        "text": "\n".join(text_parts).strip(),
+                        "tools": tools,
+                        "ts": ts,
+                        "_msg_id": msg_id}
+                turns.append(turn)
+                if msg_id:
+                    assistant_by_id[msg_id] = turn
+    return turns
+
+
+_LOCAL_CMD_MARKERS = ("<local-command-caveat>", "<command-name>", "<local-command-stdout>",
+                      "<local-command-stderr>")
+
+
+def _is_local_command(d: dict) -> bool:
+    """Slash commands run in the harness (/exit, /clear, ...) are logged as user
+    records but never ask the agent for a response."""
+    c = (d.get("message") or {}).get("content")
+    if isinstance(c, list):
+        c = " ".join(b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text")
+    return isinstance(c, str) and c.lstrip().startswith(_LOCAL_CMD_MARKERS)
+
+
+def turn_state(jsonl_text: str) -> str:
+    """'idle' if the session's last user/assistant record is an assistant
+    message that ended its turn; 'working' otherwise. Mid-turn assistant
+    records carry stop_reason 'tool_use' (even when they hold text), and a
+    trailing user record (prompt or tool_result) means a response is due.
+    Compaction summaries and meta records are skipped."""
+    last_type, last_stop = None, None
+    for line in jsonl_text.splitlines():
+        if '"type":"user"' not in line and '"type":"assistant"' not in line \
+                and '"type": "user"' not in line and '"type": "assistant"' not in line:
+            continue
+        try:
+            d = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        t = d.get("type")
+        if t not in ("user", "assistant"):
+            continue
+        # Harness bookkeeping logged as user records (compaction summaries,
+        # meta injections) doesn't ask for a response.
+        if d.get("isCompactSummary") or d.get("isMeta") or (t == "user" and _is_local_command(d)):
+            continue
+        last_type = t
+        last_stop = (d.get("message") or {}).get("stop_reason")
+    if last_type == "assistant" and last_stop not in (None, "tool_use"):
+        return "idle"
+    return "working"
+
+
+# ------------------------------------------------------------------ rendering
+
+def _wrap(text: str, width: int = 100, indent: str = "  ") -> str:
+    """Soft-wrap a block of text with a hanging indent, preserving existing newlines."""
+    out_lines: list[str] = []
+    for raw in text.splitlines() or [""]:
+        if len(raw) <= width:
+            out_lines.append(indent + raw)
+            continue
+        line = raw
+        while len(line) > width:
+            # Break at a word boundary near width.
+            br = line.rfind(" ", 0, width)
+            if br < width // 2:
+                br = width
+            out_lines.append(indent + line[:br])
+            line = line[br:].lstrip()
+        if line:
+            out_lines.append(indent + line)
+    return "\n".join(out_lines)
+
+
+def _task_of(name: str) -> str:
+    f = IDENTITIES_DIR / name / f"{name}.md"
+    try:
+        with f.open() as fh:
+            in_fm = False
+            for line in fh:
+                if line.strip() == "---":
+                    in_fm = not in_fm
+                    if not in_fm:
+                        break
+                    continue
+                if in_fm and line.lower().startswith("task:"):
+                    return line.split(":", 1)[1].strip()
+    except FileNotFoundError:
+        return ""
+    return ""
+
+
+def _mtime(p: Path | None) -> datetime | None:
+    if p is None:
+        return None
+    try:
+        return datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc)
+    except OSError:
+        return None
+
+
+# --------------------------------------------------------------- subcommands
+
+def cmd_list(args) -> int:
+    """List identities. Local-only orchestrators get the fast inline path;
+    cross-host orchestrators fan out summary probes across every box in
+    parallel. Archived identities are hidden by default; --include-archived
+    surfaces them (routed through the summary-based path for symmetry
+    across local + remote)."""
+    rows: list[tuple[str, str, str, str, str]] = []  # (name, box, state, task, last)
+    include_archived = getattr(args, "include_archived", False)
+
+    def _should_include(state: str) -> bool:
+        if state == "archived":
+            return include_archived
+        if state == "live":
+            return True
+        return args.all
+
+    if not cross_host_enabled() and not include_archived:
+        # Fast inline path (same-host, archive not requested).
+        for n in _all_identities():
+            state = harness_state(n)
+            if not _should_include(state["state"]):
+                continue
+            task = _task_of(n) or "—"
+            if len(task) > 60:
+                task = task[:57] + "..."
+            jl = latest_jsonl(n)
+            last = _ago(_mtime(jl))
+            rows.append((n, "local", state["state"], task + ctx_note(ctx_pct(jl) if jl else None), last))
+    else:
+        # Summary-based path (cross-host OR --include-archived).
+        for box, data in all_summaries().items():
+            if "_error" in data:
+                rows.append((f"({box} unreachable)", box, "error", data["_error"][:50], "—"))
+                continue
+            for name, ident in data.items():
+                s = ident.get("state", "none")
+                if not _should_include(s):
+                    continue
+                task = ident.get("task") or ("(archived)" if s == "archived" else "—")
+                if len(task) > 60:
+                    task = task[:57] + "..."
+                when_src = ident.get("archived_at") if s == "archived" else ident.get("last_act")
+                if when_src:
+                    try:
+                        dt = datetime.fromisoformat(when_src.replace("Z", "+00:00"))
+                        last = _ago(dt)
+                    except ValueError:
+                        last = "—"
+                else:
+                    last = "—"
+                rows.append((name, box, s, task + ctx_note(ident.get("ctx")), last))
+
+    if not rows:
+        if include_archived:
+            print("(no identities)")
+        else:
+            print("(no live identities — pass --all for idle + dormant, --include-archived for archived)")
+        return 0
+
+    # If every row is local AND no machines.conf, drop the BOX column for a cleaner
+    # same-host display. Otherwise show it.
+    show_box = cross_host_enabled() or any(r[1] != "local" for r in rows)
+    name_w = max(len(r[0]) for r in rows)
+    state_w = max(len(r[2]) for r in rows)
+    if show_box:
+        box_w = max(len(r[1]) for r in rows)
+        print(f"{'IDENTITY':<{name_w}}  {'BOX':<{box_w}}  {'STATE':<{state_w}}  {'LAST':>5}  TASK")
+        for n, box, s, task, last in rows:
+            print(f"{n:<{name_w}}  {box:<{box_w}}  {s:<{state_w}}  {last:>5}  {task}")
+    else:
+        print(f"{'IDENTITY':<{name_w}}  {'STATE':<{state_w}}  {'LAST':>5}  TASK")
+        for n, _box, s, task, last in rows:
+            print(f"{n:<{name_w}}  {s:<{state_w}}  {last:>5}  {task}")
+    return 0
+
+
+def _format_turn(turn: dict, show_tools: bool = True) -> list[str]:
+    """Render one normalized turn as a list of output lines."""
+    from collections import Counter
+    ts = turn["ts"].astimezone().strftime("%H:%M:%S") if turn["ts"] else "        "
+    role = "USER" if turn["role"] == "user" else "ASSISTANT"
+    out = [f"[{ts}] {role}:"]
+    if turn["text"]:
+        out.append(_wrap(turn["text"]))
+    if show_tools and turn["tools"]:
+        counts = Counter(turn["tools"])
+        summary = ", ".join(f"{k}×{v}" if v > 1 else k for k, v in counts.items())
+        out.append(f"  [tools: {summary}]")
+    return out
+
+
+def _load_session(name: str, box: str) -> dict | None:
+    """Gather an identity's harness state, task, and transcript text. Local
+    uses the fast inline primitives; remote uses the summary snapshot (one SSH
+    call, cached) plus one slimmed transcript fetch. None = box unreachable
+    (error already printed)."""
+    if box == "local":
+        jsonl = latest_jsonl(name)
+        state_val = harness_state(name)["state"]
+        pane_cmd = harness_state(name)["pane_cmd"]
+        task = _task_of(name) or "—"
+        jsonl_age = _ago(_mtime(jsonl)) if jsonl else "—"
+        jsonl_display_name = jsonl.name if jsonl else "—"
+        pending_count = len(inbox_pending(name))
+        jsonl_text = jsonl.read_text() if jsonl else None
+        ctx = ctx_pct(jsonl) if jsonl else None
+    else:
+        data = box_summary(box)
+        if "_error" in data:
+            print(f"fleet: box '{box}' unreachable: {data['_error']}", file=sys.stderr)
+            return None
+        ident = data.get(name, {})
+        state_val = ident.get("state", "none")
+        pane_cmd = ident.get("pane_cmd")
+        task = ident.get("task") or "—"
+        last_act_iso = ident.get("last_act")
+        if last_act_iso:
+            try:
+                jsonl_dt = datetime.fromisoformat(last_act_iso.replace("Z", "+00:00"))
+            except ValueError:
+                jsonl_dt = None
+        else:
+            jsonl_dt = None
+        jsonl_age = _ago(jsonl_dt) if jsonl_dt else "—"
+        jsonl_remote_path = ident.get("jsonl_path")
+        jsonl_display_name = jsonl_remote_path.rsplit("/", 1)[-1] if jsonl_remote_path else "—"
+        pending_count = ident.get("pending", 0)
+        jsonl_text = fetch_jsonl_remote(box, jsonl_remote_path) if jsonl_remote_path else None
+        ctx = ident.get("ctx")
+    return {"ctx": ctx, "state_val": state_val, "pane_cmd": pane_cmd, "task": task,
+            "jsonl_age": jsonl_age, "jsonl_display_name": jsonl_display_name,
+            "pending_count": pending_count, "jsonl_text": jsonl_text}
+
+
+def cmd_peek(args) -> int:
+    name, box = resolve_identity(args.identity)
+    label = f"{name}@{box}" if box != "local" else name
+    cursor = read_cursor(name, box=box)
+    sess = _load_session(name, box)
+    if sess is None:
+        return 1
+    state_val, pane_cmd, task = sess["state_val"], sess["pane_cmd"], sess["task"]
+    jsonl_age, jsonl_display_name = sess["jsonl_age"], sess["jsonl_display_name"]
+    pending_count, jsonl_text = sess["pending_count"], sess["jsonl_text"]
+
+    print(f"=== {label} ===")
+    print(f"  task:    {task}")
+    harness_desc = state_val
+    if pane_cmd:
+        harness_desc += f"  (pane: {pane_cmd})"
+    if pending_count:
+        harness_desc += f"  [{pending_count} msg pending in inbox]"
+    print(f"  harness: {harness_desc}")
+    print(f"  session: {jsonl_display_name}  (last activity: {jsonl_age} ago)")
+    if sess["ctx"] is not None:
+        note = ctx_note(sess["ctx"])
+        print(f"  context: {sess['ctx']}%{note.split('%', 1)[1] if note else ''}")
+
+    if not jsonl_text:
+        print()
+        print("(no session transcript on disk)")
+        if not args.no_mark:
+            write_cursor(name, box=box)
+        return 0
+
+    all_turns = read_turns_from_text(jsonl_text)
+    if not all_turns:
+        print()
+        print("(no user/assistant turns yet)")
+        if not args.no_mark:
+            write_cursor(name, box=box)
+        return 0
+
+    if args.tools:
+        visible = all_turns
+    else:
+        visible = [t for t in all_turns if t["text"]]
+
+    # Idle/mid-turn indicator.
+    last = all_turns[-1] if all_turns else None
+    if turn_state(jsonl_text) == "idle":
+        print(f"  state:   idle (turn ended)")
+    elif last and last["role"] == "assistant" and last["tools"]:
+        print(f"  state:   mid-turn (working, last tool: {last['tools'][-1]})")
+    else:
+        print(f"  state:   mid-turn (working)")
+
+    # Count new-since-cursor turns across the visible set.
+    new_turns: list[dict] = []
+    if cursor is not None:
+        new_turns = [t for t in visible if t["ts"] and t["ts"] > cursor]
+        if new_turns:
+            print(f"  new:     {len(new_turns)} turn(s) since last touch ({_ago(cursor)} ago)")
+        else:
+            print(f"  new:     none since last touch ({_ago(cursor)} ago)")
+    print()
+
+    n = args.n if args.n > 0 else len(visible)
+    # If there are more new turns than -n, bump n up so no new content is clipped.
+    if len(new_turns) > n:
+        n = len(new_turns)
+    tail = visible[-n:]
+    hidden_count = len(all_turns) - len(visible)
+    if hidden_count and not args.tools:
+        print(f"({hidden_count} tool-only turns hidden; pass --tools to show)")
+        print()
+
+    # Insert a NEW marker before the first turn newer than cursor, if any
+    # cursor exists AND there are both old and new turns in the tail.
+    first_new_idx: int | None = None
+    if cursor is not None and new_turns:
+        for i, t in enumerate(tail):
+            if t["ts"] and t["ts"] > cursor:
+                first_new_idx = i
+                break
+
+    for i, t in enumerate(tail):
+        if first_new_idx is not None and i == first_new_idx:
+            print(f"--- new since last touch ({len(tail) - i} turn(s)) ---")
+        for line in _format_turn(t, show_tools=True):
+            print(line)
+        if i < len(tail) - 1:
+            print()
+
+    if not args.no_mark:
+        # Advance cursor to the latest turn's timestamp (not "now") — anchoring to
+        # a real data point means subsequent peeks aren't skewed by clock drift.
+        latest_ts = max((t["ts"] for t in all_turns if t["ts"]), default=None)
+        write_cursor(name, latest_ts, box=box)
+    return 0
+
+
+def _news_prune(dry_run: bool = True) -> int:
+    """Drop cursors whose target is archived OR missing from both live and
+    archive. Dry-run by default; the caller gates --yes to commit.
+
+    Resolution is per cursor: local cursors consult _all_identities /
+    _archived_identities (in-process); remote cursors consult that box's
+    summary. On probe failure for a remote box, cursors on that box are
+    skipped (ambiguous — can't tell if archived or just unreachable)."""
+    if not CURSOR_DIR.is_dir():
+        print("(no cursors directory)")
+        return 0
+    to_prune: list[tuple[Path, str, str]] = []  # (cursor_path, label, reason)
+    for name, box in cursored_identities():
+        label = f"{name}@{box}" if box != "local" else name
+        cfp = cursor_path(name, box)
+        if box == "local":
+            if name in _all_identities():
+                continue  # still live
+            if name in _archived_identities():
+                mtime = _archive_mtime(name)
+                when = _ago(mtime) if mtime else "?"
+                to_prune.append((cfp, label, f"archived {when} ago"))
+                continue
+            to_prune.append((cfp, label, "missing (not in live or archive)"))
+        else:
+            data = box_summary(box)
+            if "_error" in data:
+                continue  # don't prune on probe failure
+            ident = data.get(name)
+            if ident is None:
+                to_prune.append((cfp, label, "missing (not in live or archive)"))
+                continue
+            if ident.get("state") == "archived":
+                archived_at = ident.get("archived_at")
+                when = "?"
+                if archived_at:
+                    try:
+                        when = _ago(datetime.fromisoformat(archived_at.replace("Z", "+00:00")))
+                    except ValueError:
+                        pass
+                to_prune.append((cfp, label, f"archived {when} ago"))
+    if not to_prune:
+        print("(no orphan cursors — all referenced identities are live)")
+        return 0
+    action = "would prune" if dry_run else "pruned"
+    for cfp, label, reason in to_prune:
+        if not dry_run:
+            try:
+                cfp.unlink()
+            except OSError as e:
+                print(f"fleet: failed to delete {cfp}: {e}", file=sys.stderr)
+                continue
+        print(f"{action}: {label} — {reason}")
+    if dry_run:
+        print(f"\n(dry run — pass --yes to delete {len(to_prune)} cursor(s))")
+    return 0
+
+
+def cmd_news(args) -> int:
+    """Summarize unseen activity across every identity we've touched (has a
+    cursor), plus any pending inbox deliveries that haven't drained yet.
+
+    Archived identities render as a tombstone row (`archived Nd ago` in the
+    SEEN column, 0 new, no queue) rather than falsely appearing as a quiet
+    live identity — this was the sneakiest failure mode before archive-
+    awareness.
+
+    Local-only orchestrators use the fast local primitives per cursor. Cross-
+    host orchestrators pay one SSH summary call per remote box up front
+    (parallel), then compute new-counts from the box summary + jsonl fetches
+    for cursored identities on remote boxes.
+    """
+    if getattr(args, "prune", False):
+        return _news_prune(dry_run=not getattr(args, "yes", False))
+
+    pairs: list[tuple[str, str]]  # (name, box)
+    if args.identities:
+        pairs = [resolve_identity(x) for x in args.identities]
+    else:
+        pairs = cursored_identities()
+    if not pairs:
+        print("(no cursored identities — peek or tell one to start a cursor)")
+        return 0
+
+    # Prefetch every remote transcript in parallel (summaries first, also in
+    # parallel), so news costs one slowest round trip rather than the sum.
+    remote_texts: dict[str, str | None] = {}
+    if any(box != "local" for _, box in pairs):
+        all_summaries()
+        paths = {(box, box_summary(box).get(name, {}).get("jsonl_path"))
+                 for name, box in pairs if box != "local"}
+        paths = {(b, p) for b, p in paths if p}
+        if paths:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=min(len(paths), 8)) as ex:
+                futs = {p: ex.submit(fetch_jsonl_remote, b, p) for b, p in paths}
+            remote_texts = {p: f.result() for p, f in futs.items()}
+
+    rows: list[tuple[str, int, str, str, int]] = []  # (label, new, last, seen, pending)
+    for name, box in pairs:
+        cursor = read_cursor(name, box=box)
+        label = f"{name}@{box}" if box != "local" else name
+        if box == "local":
+            if name in _archived_identities():
+                mtime = _archive_mtime(name)
+                when = _ago(mtime) if mtime else "?"
+                rows.append((label, 0, "—", f"archived {when} ago", 0))
+                continue
+            jsonl = latest_jsonl(name)
+            pending = len(inbox_pending(name))
+            if jsonl is None:
+                if name not in _all_identities():
+                    rows.append((label, 0, "—", "identity missing", pending))
+                    continue
+                rows.append((label, 0, "—", "no transcript", pending))
+                continue
+            turns = read_turns(jsonl)
+        else:
+            data = box_summary(box)
+            if "_error" in data:
+                rows.append((label, 0, "—", f"box error: {data['_error']}", 0))
+                continue
+            ident = data.get(name)
+            if not ident:
+                rows.append((label, 0, "—", "identity missing on box", 0))
+                continue
+            if ident.get("state") == "archived":
+                archived_at = ident.get("archived_at")
+                when = "?"
+                if archived_at:
+                    try:
+                        when = _ago(datetime.fromisoformat(archived_at.replace("Z", "+00:00")))
+                    except ValueError:
+                        pass
+                rows.append((label, 0, "—", f"archived {when} ago", 0))
+                continue
+            pending = ident.get("pending", 0)
+            jsonl_remote_path = ident.get("jsonl_path")
+            if not jsonl_remote_path:
+                rows.append((label, 0, "—", "no transcript", pending))
+                continue
+            jsonl_text = remote_texts.get(jsonl_remote_path)
+            if jsonl_text is None:
+                rows.append((label, 0, "—", "fetch failed", pending))
+                continue
+            turns = read_turns_from_text(jsonl_text)
+
+        if cursor is None:
+            new_count = len(turns)
+        else:
+            new_count = sum(1 for t in turns if t["ts"] and t["ts"] > cursor)
+        last_ts = max((t["ts"] for t in turns if t["ts"]), default=None)
+        rows.append((label, new_count, _ago(last_ts), _ago(cursor) if cursor else "—", pending))
+
+    rows.sort(key=lambda r: (-r[4], -r[1], r[0]))
+    name_w = max(len(r[0]) for r in rows)
+    print(f"{'IDENTITY':<{name_w}}  {'NEW':>4}  {'LAST ACT':>8}  {'SEEN':>8}  QUEUE")
+    for n, nc, last, seen, pending in rows:
+        new_marker = "●" if nc > 0 else " "
+        queue = f"⏳ {pending} pending" if pending else ""
+        print(f"{n:<{name_w}}  {new_marker}{nc:>3}  {last:>8}  {seen:>8}  {queue}")
+    return 0
+
+
+def surface(query: str) -> int:
+    """Print what an orchestrator reads out for one agent: a header with its
+    name and task line, then its final message if its turn has ended, or a
+    one-line 'still working' if not. Advances the cursor only when the final
+    message was actually surfaced."""
+    name, box = resolve_identity(query)
+    label = f"{name}@{box}" if box != "local" else name
+    sess = _load_session(name, box)
+    if sess is None:
+        return 1
+    print(f"=== {label} — task: {sess['task']}{ctx_note(sess['ctx'])} ===")
+    text = sess["jsonl_text"]
+    turns = read_turns_from_text(text) if text else []
+    if not turns:
+        print("(no messages yet)")
+        return 0
+    if turn_state(text) != "idle":
+        print("(not ready yet — still working)")
+        return 0
+    # Everything the agent said since the user's last message, not just the
+    # final block — text written before mid-turn tool calls is otherwise lost.
+    # Only the human's own messages start a new turn here; relay messages from
+    # other agents, ambient events and background-task notices arrive as
+    # <task-notification>s, and a loaded skill's text arrives as a user record.
+    def _is_human(t):
+        tx = (t["text"] or "").lstrip()
+        return t["role"] == "user" and not tx.startswith(
+            ("<pasted_content", "<task-notification", "Base directory for this skill:"))
+    last_user = max((i for i, t in enumerate(turns) if _is_human(t)), default=-1)
+    said = [t["text"] for t in turns[last_user + 1:] if t["role"] == "assistant" and t["text"]]
+    if not said:
+        print("(turn ended with no text)")
+    else:
+        if len(said) > 1:
+            print("--- earlier in this turn ---")
+            for tx in said[:-1]:
+                print(tx)
+                print()
+            print("--- final message ---")
+        print(said[-1])
+    write_cursor(name, box=box)
+    return 0
+
+
+def cmd_surface(args) -> int:
+    return surface(args.identity)
+
+
+def cmd_tell(args) -> int:
+    name, box = resolve_identity(args.identity)
+    # Join remaining args into one message (so `fleet tell wilma hey what's up`
+    # works without quoting, same as `echo`).
+    message = args.message if isinstance(args.message, str) else " ".join(args.message)
+    message = message.strip()
+    if not message:
+        print("fleet: empty message — nothing to send", file=sys.stderr)
+        return 2
+    ok, err = inbox_drop(name, message, box=box)
+    label = f"{name}@{box}" if box != "local" else name
+    if not ok:
+        print(f"fleet: inbox drop failed for '{label}': {err}", file=sys.stderr)
+        return 1
+    write_cursor(name, box=box)
+    # Hint at timing by looking at target state. Local uses the fast inline
+    # harness_state(); remote reads from the summary snapshot.
+    if box == "local":
+        state_val = harness_state(name)["state"]
+    else:
+        data = box_summary(box)
+        state_val = data.get(name, {}).get("state", "unknown") if "_error" not in data else "unknown"
+    hint = {
+        "live":    "will land within seconds",
+        "dormant": "target is dormant — supervisor will wake, delivery lands post-wake",
+        "idle":    "target pane at shell with no .dormant — may be stuck; delivery waits for wake",
+        "none":    "no tmux session — delivery waits for supervisor to bring the identity up",
+    }.get(state_val, "")
+    print(f"fleet: queued for {label} ({_now_iso()}) — {hint}")
+    if args.then:
+        print()
+        return surface(args.then)
+    return 0
+
+
+def cmd_watch(args) -> int:
+    name, box = resolve_identity(args.identity)
+    if box != "local":
+        # Watch over SSH is implementable (ssh+tail -f or repeated fetches)
+        # but adds reconnect/rotate complexity. Deferred to a later iteration;
+        # peek / news still work cross-host.
+        print(f"fleet: watch is same-host only in v1; use `fleet peek {name}@{box}` to re-check", file=sys.stderr)
+        return 1
+    jsonl = latest_jsonl(name)
+    if not jsonl:
+        print(f"fleet: no transcript for '{name}' yet", file=sys.stderr)
+        return 1
+    # Print the last ~2 turns as context, then tail.
+    turns = read_turns(jsonl)
+    for t in turns[-2:]:
+        ts = t["ts"].astimezone().strftime("%H:%M:%S") if t["ts"] else "        "
+        role = "USER" if t["role"] == "user" else "ASSISTANT"
+        print(f"[{ts}] {role}:")
+        if t["text"]:
+            print(_wrap(t["text"]))
+        if t["tools"]:
+            from collections import Counter
+            counts = Counter(t["tools"])
+            print(f"  [tools: {', '.join(f'{k}×{v}' if v>1 else k for k,v in counts.items())}]")
+        print()
+    print(f"--- watching {jsonl.name} (Ctrl-C to stop) ---")
+    seen = len(turns)
+    try:
+        while True:
+            time.sleep(1.5)
+            # Session file may rotate when the identity recycles; re-resolve.
+            cur = latest_jsonl(name)
+            if cur != jsonl:
+                print(f"--- session rotated to {cur.name if cur else '(none)'} ---")
+                jsonl = cur
+                seen = 0
+                if jsonl is None:
+                    continue
+            turns = read_turns(jsonl)
+            new = turns[seen:]
+            seen = len(turns)
+            for t in new:
+                ts = t["ts"].astimezone().strftime("%H:%M:%S") if t["ts"] else "        "
+                role = "USER" if t["role"] == "user" else "ASSISTANT"
+                print(f"[{ts}] {role}:")
+                if t["text"]:
+                    print(_wrap(t["text"]))
+                if t["tools"]:
+                    from collections import Counter
+                    counts = Counter(t["tools"])
+                    print(f"  [tools: {', '.join(f'{k}×{v}' if v>1 else k for k,v in counts.items())}]")
+                print()
+    except KeyboardInterrupt:
+        return 0
+
+
+# ---------------------------------------------------------------------- main
+
+
+# ------------------------------------------------------------------ follow
+#
+# `fleet follow` is the push side of orchestration: a long-running watcher,
+# meant to be the command of an "always" sensor on an orchestrator's wake-up.
+# Each time a followed agent ends a turn it calls `sensor-fire` once with that
+# agent's header and final message, so the orchestrator is woken with the
+# content in hand instead of polling.
+#
+# One probe (below) serves local and remote: exec'd in-process for this box,
+# shipped over the warm SSH master for remotes. It takes {name: last_mtime}
+# and returns full detail only for identities whose transcript changed.
+
+_FOLLOW_PROBE_SCRIPT = r"""
+import json, os, subprocess
+from pathlib import Path
+
+def probe(known):
+    home = Path.home()
+    ids = home / "fleet" / "identities"
+    projs = home / ".claude" / "projects"
+    panes = {}
+    try:
+        r = subprocess.run(["tmux", "list-panes", "-a", "-F",
+                            "#{session_name}\t#{pane_current_path}"],
+                           capture_output=True, text=True, timeout=10)
+        for line in r.stdout.splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 2:
+                panes.setdefault(parts[0], parts[1])
+    except Exception:
+        pass
+    out = {}
+    if not ids.is_dir():
+        return out
+    for d in ids.iterdir():
+        if not d.is_dir() or d.name.startswith("."):
+            continue
+        name = d.name
+        pdir = projs / panes.get(name, str(d / "workspace")).replace("/", "-")
+        try:
+            files = [(f.stat().st_mtime, f) for f in pdir.glob("*.jsonl")]
+        except OSError:
+            files = []
+        if not files:
+            continue
+        mtime, path = max(files)
+        if known.get(name) == mtime:
+            out[name] = {"mtime": mtime}
+            continue
+        out[name] = dict(_tail_state(path), mtime=mtime, task=_task(d / (name + ".md")))
+    # Previously-seen identities whose folder moved to the archive.
+    arch = home / "fleet" / "identities-archive"
+    gone = {n: _task(arch / n / (n + ".md")) for n in known
+            if n not in out and not (ids / n).is_dir() and (arch / n).is_dir()}
+    if gone:
+        out["_archived"] = gone
+    return out
+
+def _task(md):
+    try:
+        with open(md) as f:
+            in_fm = False
+            for line in f:
+                if line.strip() == "---":
+                    if in_fm:
+                        break
+                    in_fm = True
+                    continue
+                if in_fm and line.lower().startswith("task:"):
+                    return line.split(":", 1)[1].strip().strip('"')
+    except OSError:
+        pass
+    return ""
+
+def _tail_state(path, nbytes=1 << 20):
+    # Only the tail matters: whether the last turn ended, and its final text.
+    with open(path, "rb") as f:
+        f.seek(0, 2)
+        size = f.tell()
+        f.seek(max(0, size - nbytes))
+        lines = f.read().decode("utf-8", "replace").splitlines()
+    if size > nbytes:
+        lines = lines[1:]
+    last_type = last_stop = end_ts = None
+    final_id, final_parts = None, []
+    for line in lines:
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        t = d.get("type")
+        if t not in ("user", "assistant") or d.get("isCompactSummary") or d.get("isMeta"):
+            continue
+        msg = d.get("message") or {}
+        if t == "user":
+            c = msg.get("content")
+            if isinstance(c, list):
+                c = " ".join(b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text")
+            if isinstance(c, str) and c.lstrip().startswith(("<local-command-caveat>", "<command-name>",
+                                                              "<local-command-stdout>", "<local-command-stderr>")):
+                continue
+        last_type, last_stop = t, msg.get("stop_reason")
+        if t != "assistant":
+            continue
+        texts = [b.get("text", "") for b in (msg.get("content") or [])
+                 if isinstance(b, dict) and b.get("type") == "text" and b.get("text")]
+        if texts:
+            if msg.get("id") != final_id:
+                final_id, final_parts = msg.get("id"), []
+            final_parts.extend(texts)
+        if last_stop not in (None, "tool_use"):
+            end_ts = d.get("timestamp")
+    idle = last_type == "assistant" and last_stop not in (None, "tool_use")
+    return {"idle": idle, "end_ts": end_ts if idle else None,
+            "final": "\n".join(final_parts).strip(), "ctx": ctx_from_lines(lines)}
+"""
+
+
+def _follow_probe(box: str, known: dict) -> dict | None:
+    """Run the follow probe on `box`. None = box unreachable this round."""
+    if box == "local":
+        ns: dict = {}
+        exec(_CTX_SRC + _FOLLOW_PROBE_SCRIPT, ns)
+        return ns["probe"](known)
+    if box_down_for(box) is not None:
+        return None
+    script = _CTX_SRC + _FOLLOW_PROBE_SCRIPT + f"\nprint(json.dumps(probe(json.loads({json.dumps(json.dumps(known))}))))\n"
+    try:
+        r = subprocess.run(ssh_cmd(boxes()[box]) + ["python3", "-"], input=script,
+                           capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        return None
+    if r.returncode != 0:
+        if r.returncode == 255 and _CONNECT_FAIL_RE.search(r.stderr):
+            mark_box(box, down=True)
+        return None
+    mark_box(box, down=False)
+    try:
+        return json.loads(r.stdout)
+    except json.JSONDecodeError:
+        return None
+
+
+def _self_identity() -> str | None:
+    """The identity whose sensor runs us (from the trigger's path), if any."""
+    trig = os.environ.get("SENSOR_TRIGGER_DIR")
+    if not trig:
+        return None
+    parts = Path(trig).resolve().parts
+    try:
+        i = parts.index("identities")
+        return parts[i + 1]
+    except (ValueError, IndexError):
+        return None
+
+
+def cmd_follow(args) -> int:
+    targets: set[tuple[str, str]] = set()
+    for t in args.targets:
+        n, _, b = t.partition("@")
+        targets.add((n, b or "local"))
+    exclude = {(n, "local") for n in (args.exclude or [])}
+    me = _self_identity()
+    if me:
+        exclude.add((me, "local"))
+    box_list = ["local"]
+    if not args.local_only:
+        box_list += list(boxes().keys())
+    if targets:
+        box_list = [b for b in box_list if any(tb == b for _, tb in targets)]
+
+    state_path = Path(args.state or (Path(os.environ.get("SENSOR_DIR", ".fleet-state")) / "follow-state.json"))
+    try:
+        state = json.loads(state_path.read_text())
+    except (OSError, json.JSONDecodeError):
+        state = {}
+
+    def save() -> None:
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = state_path.with_name(f"{state_path.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp")
+        tmp.write_text(json.dumps(state))
+        tmp.replace(state_path)
+
+    fired = 0
+
+    def fire(text: str) -> None:
+        nonlocal fired
+        fired += 1
+        if args.dry_run:
+            print("--- fire ---\n" + text, flush=True)
+            return
+        subprocess.run(["sensor-fire"], input=text, text=True, timeout=30)
+
+    def spent() -> bool:
+        return bool(args.max_fires) and fired >= args.max_fires
+
+    def scan(box: str) -> None:
+        bstate = state.setdefault(box, {})
+        known = {n: v.get("mtime") for n, v in bstate.items()}
+        res = _follow_probe(box, known)
+        if res is None:
+            return
+        for name, task in res.pop("_archived", {}).items():
+            if spent():
+                break
+            if (name, box) in exclude or (targets and (name, box) not in targets):
+                bstate.pop(name, None)
+                continue
+            label = f"{name}@{box}" if box != "local" else name
+            fire(f"{label} was archived — task: {task or '—'}")
+            bstate.pop(name, None)
+        for name, info in res.items():
+            if spent():
+                break
+            if (name, box) in exclude or (targets and (name, box) not in targets):
+                continue
+            prev = bstate.get(name)
+            if "idle" not in info:  # unchanged since last look
+                continue
+            entry = {"mtime": info["mtime"], "end_ts": info.get("end_ts")}
+            new_end = info.get("end_ts")
+            if prev is not None and new_end and new_end != prev.get("end_ts"):
+                label = f"{name}@{box}" if box != "local" else name
+                fire(f"{label} finished a turn — task: {info.get('task') or '—'}{ctx_note(info.get('ctx'))}\n\n"
+                     f"{info.get('final') or '(turn ended with no text)'}")
+            elif prev is None and not args.fire_existing:
+                pass  # first sight anchors silently
+            elif prev is None and new_end:
+                label = f"{name}@{box}" if box != "local" else name
+                fire(f"{label} finished a turn — task: {info.get('task') or '—'}{ctx_note(info.get('ctx'))}\n\n"
+                     f"{info.get('final') or '(turn ended with no text)'}")
+            if new_end is None and prev is not None:
+                entry["end_ts"] = prev.get("end_ts")  # mid-turn: keep last fired turn
+            bstate[name] = entry
+        save()
+
+    from concurrent.futures import ThreadPoolExecutor
+    next_due = {b: 0.0 for b in box_list}
+    while True:
+        now = time.monotonic()
+        due = [b for b in box_list if now >= next_due[b]]
+        if due:
+            if args.max_fires:
+                for b in due:  # serial, so the fire cap can't be overshot
+                    if not spent():
+                        scan(b)
+            else:
+                with ThreadPoolExecutor(max_workers=len(due)) as ex:
+                    list(ex.map(scan, due))
+            for b in due:
+                next_due[b] = now + (args.local_interval if b == "local" else args.remote_interval)
+        if args.once:
+            return 0
+        if spent():
+            # Park instead of exiting so an "always" sensor isn't restarted
+            # into a second fire before its one-time wake-up retires.
+            while True:
+                time.sleep(3600)
+        time.sleep(0.5)
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(prog="fleet", description=__doc__.splitlines()[0])
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    p_list = sub.add_parser("list", help="live identities + task + last activity")
+    p_list.add_argument("--all", action="store_true", help="include dormant identities")
+    p_list.add_argument("--include-archived", action="store_true",
+                        help="also list archived identities (shown as state=archived)")
+    p_list.set_defaults(func=cmd_list)
+
+    p_peek = sub.add_parser("peek", help="last N turns from an identity's session")
+    p_peek.add_argument("identity")
+    p_peek.add_argument("-n", type=int, default=6, help="number of visible turns (default 6)")
+    p_peek.add_argument("--tools", action="store_true",
+                        help="include tool-only assistant turns (default: text turns only)")
+    p_peek.add_argument("--no-mark", action="store_true",
+                        help="don't advance the cursor (look without marking as seen)")
+    p_peek.set_defaults(func=cmd_peek)
+
+    p_news = sub.add_parser("news", help="unseen activity for identities you've touched")
+    p_news.add_argument("identities", nargs="*",
+                        help="specific identities to check (default: every cursored identity)")
+    p_news.add_argument("--prune", action="store_true",
+                        help="list orphan cursors (archived or missing) instead of news; dry-run by default")
+    p_news.add_argument("--yes", action="store_true",
+                        help="with --prune, actually delete the orphan cursors")
+    p_news.set_defaults(func=cmd_news)
+
+    p_tell = sub.add_parser("tell", help="inject a message as a user turn into identity")
+    p_tell.add_argument("identity")
+    p_tell.add_argument("message", nargs="+", help="message to inject (join with spaces)")
+    p_tell.add_argument("--then", metavar="NEXT",
+                        help="after queuing, surface NEXT (same output as `fleet surface NEXT`)")
+    p_tell.set_defaults(func=cmd_tell)
+
+    p_surface = sub.add_parser("surface", help="header + final message if idle, else 'still working'")
+    p_surface.add_argument("identity")
+    p_surface.set_defaults(func=cmd_surface)
+
+    p_follow = sub.add_parser("follow", help="sensor-fire once per finished turn (or archiving) of followed agents")
+    p_follow.add_argument("targets", nargs="*", help="name or name@box (exact); default: every agent on every box")
+    p_follow.add_argument("--exclude", action="append", help="local identity to skip (repeatable); the sensor's own identity is always skipped")
+    p_follow.add_argument("--local-only", action="store_true", help="don't watch remote boxes")
+    p_follow.add_argument("--local-interval", type=float, default=2.0)
+    p_follow.add_argument("--remote-interval", type=float, default=10.0)
+    p_follow.add_argument("--state", help="state file (default: $SENSOR_DIR/follow-state.json)")
+    p_follow.add_argument("--fire-existing", action="store_true", help="on first sight, fire for agents already idle")
+    p_follow.add_argument("--dry-run", action="store_true", help="print fires instead of calling sensor-fire")
+    p_follow.add_argument("--once", action="store_true", help="one scan, then exit")
+    p_follow.add_argument("--max-fires", type=int, default=0,
+                          help="stop after N fires (one-at-a-time feed); unfired turns stay pending for the next run")
+    p_follow.set_defaults(func=cmd_follow)
+
+    p_watch = sub.add_parser("watch", help="follow an identity's session in real time")
+    p_watch.add_argument("identity")
+    p_watch.set_defaults(func=cmd_watch)
+
+    args = p.parse_args()
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
