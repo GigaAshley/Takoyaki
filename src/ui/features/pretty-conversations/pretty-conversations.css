@@ -591,6 +591,12 @@
 .pv-row--dm .pv-body .pv-label {
   font-weight: 550;
 }
+/* The ∞ after a long-term agent's name. */
+.pv-body .pv-label .pv-long-term-mark {
+  margin-left: 4px;
+  font-weight: 600;
+  color: var(--k-acc-text);
+}
 /* "(Role)" after a name on rows without a task. */
 .pv-body .pv-label .pv-hostname-suffix {
   font-weight: 400;

@@ -1916,6 +1916,110 @@ describe("PrettyConversationRow: Phase 115 Plan 115-06 Archive menu item", () =>
   });
 });
 
+describe("PrettyConversationRow: long-term agents", () => {
+  const NOTE = "Long-term agent: turn off Long-term first";
+  function renderRow(onArchive?: () => void) {
+    return render(
+      <PrettyConversationRow
+        row={makeRow({ targetTmuxSession: "wren" })}
+        selected={false}
+        pinned={false}
+        variant="desktop"
+        onSelect={vi.fn()}
+        onTogglePin={vi.fn()}
+        onArchive={onArchive}
+      />,
+    );
+  }
+
+  it("shows the ∞ mark after the name (no task)", () => {
+    currentIdentity = { ...makeIdentity(210, "wren"), longTerm: true };
+    const { container, getAllByTestId } = renderRow();
+    expect(getAllByTestId("pv-long-term-mark")).toHaveLength(1);
+    const mark = getAllByTestId("pv-long-term-mark")[0];
+    expect(mark.textContent).toBe("∞");
+    expect(mark.getAttribute("aria-label")).toBe("Long-term agent");
+    expect(container.querySelector(".pv-label")!.contains(mark)).toBe(true);
+  });
+
+  it("shows the ∞ mark after the task (task line)", () => {
+    currentIdentity = { ...makeIdentity(210, "wren"), task: "Fix the sidebar", longTerm: true };
+    const { container, getAllByTestId } = renderRow();
+    expect(getAllByTestId("pv-long-term-mark")).toHaveLength(1);
+    const label = container.querySelector(".pv-label")!;
+    expect(label.textContent).toBe("Fix the sidebar∞");
+  });
+
+  it("no mark for an agent that isn't long-term (task or not)", () => {
+    currentIdentity = { ...makeIdentity(210, "wren"), longTerm: false };
+    const first = renderRow();
+    expect(first.queryByTestId("pv-long-term-mark")).toBeNull();
+    first.unmount();
+    currentIdentity = { ...makeIdentity(210, "wren"), task: "Fix the sidebar" };
+    expect(renderRow().queryByTestId("pv-long-term-mark")).toBeNull();
+  });
+
+  it("the kebab's Archive is greyed out with the note, and does nothing", async () => {
+    currentIdentity = { ...makeIdentity(210, "wren"), longTerm: true };
+    const onArchive = vi.fn();
+    const { container } = renderRow(onArchive);
+    const menu = await openRowKebab(container);
+    const item = within(menu).getByTestId("pv-row-kebab-item-archive");
+    expect(item.getAttribute("data-disabled")).not.toBeNull();
+    expect(item.getAttribute("aria-disabled")).toBe("true");
+    expect(item.getAttribute("data-danger")).toBeNull();
+    expect(item.textContent).toBe(`Archive${NOTE}`);
+    fireEvent.click(item);
+    expect(onArchive).not.toHaveBeenCalled();
+  });
+
+  it("an ordinary agent's Archive is unchanged", async () => {
+    currentIdentity = makeIdentity(210, "wren");
+    const onArchive = vi.fn();
+    const { container } = renderRow(onArchive);
+    const menu = await openRowKebab(container);
+    const item = within(menu).getByTestId("pv-row-kebab-item-archive");
+    expect(item.getAttribute("data-disabled")).toBeNull();
+    expect(item.getAttribute("data-danger")).toBe("true");
+    expect(item.textContent).toBe("Archive");
+    fireEvent.click(item);
+    expect(onArchive).toHaveBeenCalledTimes(1);
+  });
+
+  it("no Archive item at all without onArchive, long-term or not", async () => {
+    currentIdentity = { ...makeIdentity(210, "wren"), longTerm: true };
+    const { container } = renderRow();
+    const menu = await openRowKebab(container);
+    expect(within(menu).queryByTestId("pv-row-kebab-item-archive")).toBeNull();
+  });
+
+  it("dragging a long-term row offers the lane a locked Archive with the note", async () => {
+    const { getLaneDrag, __resetLaneDragForTests } = await import("@/shell/lane-drag");
+    __resetLaneDragForTests();
+    currentIdentity = { ...makeIdentity(210, "wren"), longTerm: true };
+    const onArchive = vi.fn();
+    const { container } = renderRow(onArchive);
+    const body = container.querySelector('[data-conversation-id="conv-1"] [role="button"]') as HTMLElement;
+    fireEvent.dragStart(body, { dataTransfer: { setData: vi.fn(), effectAllowed: "" } });
+    expect(getLaneDrag()?.archive).toBeNull();
+    expect(getLaneDrag()?.archiveLocked).toBe(NOTE);
+    __resetLaneDragForTests();
+  });
+
+  it("dragging an ordinary row offers its Archive, unlocked", async () => {
+    const { getLaneDrag, __resetLaneDragForTests } = await import("@/shell/lane-drag");
+    __resetLaneDragForTests();
+    currentIdentity = makeIdentity(210, "wren");
+    const onArchive = vi.fn();
+    const { container } = renderRow(onArchive);
+    const body = container.querySelector('[data-conversation-id="conv-1"] [role="button"]') as HTMLElement;
+    fireEvent.dragStart(body, { dataTransfer: { setData: vi.fn(), effectAllowed: "" } });
+    expect(getLaneDrag()?.archive).toBe(onArchive);
+    expect(getLaneDrag()?.archiveLocked).toBeUndefined();
+    __resetLaneDragForTests();
+  });
+});
+
 describe("PrettyConversationRow: Rename menu item", () => {
   function renderRow(row: ConversationRowShape) {
     return render(

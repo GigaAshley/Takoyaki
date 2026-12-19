@@ -39,6 +39,8 @@ export interface DropLaneActions {
   active: boolean;
   onClose: (() => void) | null;
   onArchive: (() => void) | null;
+  /** Archive is locked (a long-term agent): the zone shows greyed out with this note. */
+  archiveLocked: string | null;
 }
 
 export function dropLaneActions(args: {
@@ -49,18 +51,24 @@ export function dropLaneActions(args: {
   closeTabs: (tabIds: string[]) => void;
   /** The agent's archive for this badge; null when the badge isn't an agent's. */
   agentArchive: (badge: DraggedBadge) => (() => void) | null;
+  /** Why this badge's agent can't be archived (long-term), or null. */
+  agentArchiveLocked?: (badge: DraggedBadge) => string | null;
 }): DropLaneActions {
-  const { draggedBadge, laneDrag, tabs, closeTabs, agentArchive } = args;
+  const { draggedBadge, laneDrag, tabs, closeTabs, agentArchive, agentArchiveLocked } = args;
   // A badge whose tab is already gone (a cross-window move closed it before
   // its dragend could reach this window) hides the lane rather than leaving
   // it stuck over the content.
   if (draggedBadge !== null) {
-    if (!tabs.some((t) => t.id === draggedBadge.tabId)) return { active: false, onClose: null, onArchive: null };
+    if (!tabs.some((t) => t.id === draggedBadge.tabId)) {
+      return { active: false, onClose: null, onArchive: null, archiveLocked: null };
+    }
     const paneArchive = laneDrag?.source === "pane" ? laneDrag.archive : null;
+    const locked = agentArchiveLocked?.(draggedBadge) ?? null;
     return {
       active: true,
       onClose: () => closeTabs([draggedBadge.tabId]),
-      onArchive: agentArchive(draggedBadge) ?? paneArchive,
+      onArchive: locked !== null ? null : (agentArchive(draggedBadge) ?? paneArchive),
+      archiveLocked: locked,
     };
   }
   if (laneDrag !== null && laneDrag.source === "sidebar") {
@@ -75,7 +83,8 @@ export function dropLaneActions(args: {
       const ids = conversationTabIds(tabs, laneDrag.conversation);
       onClose = ids.length > 0 ? () => closeTabs(ids) : null;
     }
-    return { active: true, onClose, onArchive: laneDrag.archive };
+    const locked = laneDrag.archiveLocked ?? null;
+    return { active: true, onClose, onArchive: locked !== null ? null : laneDrag.archive, archiveLocked: locked };
   }
-  return { active: false, onClose: null, onArchive: null };
+  return { active: false, onClose: null, onArchive: null, archiveLocked: null };
 }

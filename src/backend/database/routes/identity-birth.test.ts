@@ -2074,6 +2074,18 @@ it("project slug in body → orchestrator receives opts.project", async () => {
   expect((capturedOpts as Record<string, unknown>).project).toBe("ops");
 });
 
+it("longTerm: true → the orchestrator is asked for a long-term agent; absent → not; a non-boolean is refused", async () => {
+  let capturedOpts: unknown;
+  mockBirthIdentity.mockImplementation(async (opts: unknown) => {
+    capturedOpts = opts;
+  });
+  expect((await httpPost(port, "/identities/birth", { ...VALID_BODY, longTerm: true })).status).toBe(200);
+  expect((capturedOpts as Record<string, unknown>).longTerm).toBe(true);
+  expect((await httpPost(port, "/identities/birth", { ...VALID_BODY })).status).toBe(200);
+  expect((capturedOpts as Record<string, unknown>).longTerm).toBe(false);
+  expect((await httpPost(port, "/identities/birth", { ...VALID_BODY, longTerm: "yes" })).status).toBe(400);
+});
+
 it("non-slug project value is dropped (opts.project undefined), birth still proceeds", async () => {
   let capturedOpts: unknown;
   mockBirthIdentity.mockImplementation(async (opts: unknown) => {

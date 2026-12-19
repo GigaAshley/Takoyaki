@@ -1554,6 +1554,29 @@ describe("PrettyConversationsPanel: archive-project cascade (117-09 Task 2)", ()
     expect(opts.destructive).toBe(true);
   });
 
+  it("A9 Test 1L (long-term lock): a long-term agent inside stops it before the confirm, naming the agent", async () => {
+    setSnapshot({ projectSections: [{ slug: "alpha", displayName: "Alpha", rows: [] }] });
+    mockProjects = [alpha];
+    mockContents = (slug) => {
+      const c = contentsOf(slug, ["wren", "lark", "crane"]);
+      c.agents = c.agents.map((a) => (a.name === "crane" ? a : { ...a, longTerm: true }));
+      return c;
+    };
+    confirmAnswer = true;
+
+    const { container } = renderPanel();
+    await openProjectKebabAndClickItem(container, "alpha", "Archive project");
+
+    await waitFor(() => expect(kitCalls("alert")).toHaveLength(1));
+    expect(kitCalls("alert")[0]).toEqual({
+      title: 'Can\'t archive "Alpha"',
+      body: "Wren and 1 other are long-term agents. Turn Long-term off, or move it out of the project first. Nothing was archived.",
+    });
+    await settle();
+    expect(kitCalls("confirm")).toHaveLength(0);
+    expect(archiveProjectSpy).not.toHaveBeenCalled();
+  });
+
   it("A9 Test 1a (machine decides): an agent the sidebar doesn't show is counted; the apps are named", async () => {
     setSnapshot({ projectSections: [{ slug: "alpha", displayName: "Alpha", rows: [] }] });
     mockProjects = [alpha];

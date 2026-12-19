@@ -274,6 +274,7 @@ vi.mock("../../claude-session/identity-artifact-reader.js", () => ({
     if (typeof src.voice === "string" && src.voice.length > 0) out.voice = src.voice;
     if (typeof src.avatar === "string" && src.avatar.length > 0) out.avatar = src.avatar;
     if (typeof src.coordinator === "boolean") out.coordinator = src.coordinator;
+    if (/^longTerm:\s*(true|True|TRUE)\s*(#.*)?$/m.test(match[1])) out.longTerm = true;
     return out;
   },
 }));
@@ -557,6 +558,28 @@ describe("PUT /identities/:identityKey — the change goes through the host's fr
     expect((await put({ hostId: 5, title: "T" })).status).toBe(200);
     expect(connectOneShotMock).not.toHaveBeenCalled();
     expect(submitFrontDoorMock.mock.calls[0]?.[0]).toBeNull();
+  });
+
+  it("longTerm: true turns it on, null turns it off; anything else is refused before the host is asked", async () => {
+    await put({ hostId: 7, longTerm: true });
+    expect(sentArgs()).toEqual({ name: "testkey", set: { longTerm: true }, unset: [] });
+    submitFrontDoorMock.mockClear();
+    await put({ hostId: 7, longTerm: null });
+    expect(sentArgs()).toEqual({ name: "testkey", set: {}, unset: ["longTerm"] });
+    submitFrontDoorMock.mockClear();
+    for (const bad of [false, "true", 1]) {
+      expect((await put({ hostId: 7, longTerm: bad })).status).toBe(400);
+    }
+    expect(submitFrontDoorMock).not.toHaveBeenCalled();
+  });
+
+  it("the answer says whether it's long-term now, read from the disk", async () => {
+    readIdentityFileMock.mockResolvedValue({
+      markdown: "---\nroles: box-maintainer\nlongTerm: true\n---\n\n# testkey\n",
+    });
+    expect((await put({ hostId: 7, longTerm: true })).body).toMatchObject({ longTerm: true });
+    readIdentityFileMock.mockResolvedValue({ markdown: "---\nroles: box-maintainer\n---\n\n# testkey\n" });
+    expect((await put({ hostId: 7, longTerm: null })).body).toMatchObject({ longTerm: false });
   });
 
   it("the answer echoes the disk after the change (coordinator included)", async () => {

@@ -8155,6 +8155,17 @@ describe("Phase 111 Plan 03 — appearance axis at both publish sources", () => 
       expect(published!.state.identityAppearance?.identityFileRead).toBe(false);
     });
 
+    it("turning Long-term on alone publishes a new frame carrying it, and off again carries false", async () => {
+      const { afterTick1, afterTick2 } = await runTwoTicks(
+        buildSweep({ identity_cosmetics: { displayName: "Pixel" } }),
+        buildSweep({ identity_cosmetics: { displayName: "Pixel", longTerm: true } }),
+      );
+      expect(afterTick1.find((s) => s.state.tmuxSession === "pixel")!.state.identityAppearance?.longTerm).toBe(false);
+      const tick2 = afterTick2.slice(afterTick1.length).find((s) => s.state.tmuxSession === "pixel");
+      expect(tick2).toBeDefined();
+      expect(tick2!.state.identityAppearance?.longTerm).toBe(true);
+    });
+
     // -------------------------------------------------------------------------
     // Case 2: Appearance-ONLY change publishes
     // (Without Task 2 fingerprint work this fails — the fingerprint doesn't

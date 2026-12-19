@@ -107,7 +107,8 @@ export async function renameProject(hostId: number, slug: string, displayName: s
 export interface ProjectArchiveContents {
   project: string;
   projects: Array<{ slug: string; displayName: string; parent: string | null }>;
-  agents: Array<{ name: string; displayName: string; task: string; project: string }>;
+  /** longTerm: a long-term agent, which locks the archive (absent from older machines). */
+  agents: Array<{ name: string; displayName: string; task: string; project: string; longTerm?: boolean }>;
   apps: Array<{ slug: string; title: string; project: string }>;
 }
 

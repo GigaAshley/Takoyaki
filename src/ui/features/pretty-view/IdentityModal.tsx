@@ -769,6 +769,39 @@ export function IdentityModal({
     }
   }
 
+  const [savingLongTerm, setSavingLongTerm] = useState(false);
+  /** The Long-term tag: asks first both ways, then turns the setting on or off. */
+  async function toggleLongTerm(): Promise<void> {
+    if (savingLongTerm) return;
+    const turnOn = identity.longTerm !== true;
+    const name = identity.displayName;
+    const ok = await kitConfirm(
+      turnOn
+        ? {
+            title: `Make ${name} long-term?`,
+            body: "It becomes one agent you keep coming back to and sets itself up for that. Archiving is locked while it's on. You can turn this off any time.",
+            confirmLabel: "Make long-term",
+          }
+        : {
+            title: `Turn off Long-term for ${name}?`,
+            body: "It undoes its long-term setup, including its monthly cleanup, and can be archived again. You can turn this back on any time.",
+            confirmLabel: "Turn off",
+          },
+    );
+    if (!ok) return;
+    setSavingLongTerm(true);
+    try {
+      const updated = await updateIdentity(identity.identityKey, { longTerm: turnOn ? true : null }, null, hostId);
+      applyIdentityChange(updated);
+      console.info({ operation: "identity_long_term_saved", hostId, identityKey: identity.identityKey, longTerm: turnOn });
+    } catch (err) {
+      console.warn({ operation: "identity_long_term_save_failed", hostId, identityKey: identity.identityKey, longTerm: turnOn, error: err instanceof Error ? err.message : String(err) });
+      toast.error(err instanceof Error ? `Couldn't change Long-term: ${err.message}` : "Couldn't change Long-term");
+    } finally {
+      setSavingLongTerm(false);
+    }
+  }
+
   async function saveVoice(nextVoice: string): Promise<void> {
     setVoiceDraft(nextVoice);
     try {
@@ -870,6 +903,8 @@ export function IdentityModal({
             />
           </button>
         )}
+        {(roleLinks.length > 0 || !isArchived) && (
+        <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1">
         {roleLinks.length > 0 && (
           <div className="min-w-0 flex flex-wrap items-baseline gap-x-1" data-testid="identity-modal-role-links">
             {roleLinks.map(({ roleName, label }, i) => (
@@ -897,6 +932,31 @@ export function IdentityModal({
               </span>
             ))}
           </div>
+        )}
+        {!isArchived && (
+          // Beside the roles, never among them: long-term is a setting, not a role.
+          <button
+            type="button"
+            onClick={() => void toggleLongTerm()}
+            disabled={savingLongTerm}
+            aria-pressed={identity.longTerm === true}
+            title={
+              identity.longTerm === true
+                ? "Long-term agent. Click to turn Long-term off."
+                : "Keep this as one long-term agent"
+            }
+            className={
+              identity.longTerm === true
+                ? "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[12.5px] font-semibold cursor-pointer border border-transparent bg-[var(--k-acc)] text-white disabled:opacity-60"
+                : "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[12.5px] font-semibold cursor-pointer border border-[var(--k-hair2)] bg-transparent text-[var(--k-t3)] hover:text-[var(--k-t2)] disabled:opacity-60"
+            }
+            data-testid="identity-modal-long-term"
+            data-long-term={identity.longTerm === true ? "true" : "false"}
+          >
+            {identity.longTerm === true ? "∞ Long-term" : "+ Make long-term"}
+          </button>
+        )}
+        </div>
         )}
         {lineage.length > 0 && (
           <div className="text-[12.5px] text-[var(--k-t3)] truncate" data-testid="identity-modal-project-line">

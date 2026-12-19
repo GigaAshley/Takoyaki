@@ -30,6 +30,7 @@ import {
 import { orderProjectsAsTree } from "@/state/project-tree";
 // Badge-menu Archive item — shared with the badge drop lane's archive zone.
 import { confirmAndArchiveIdentityPane } from "./archive-identity-pane";
+import { LONG_TERM_ARCHIVE_NOTE } from "@/lib/long-term";
 import { promptAndRenameIdentity } from "./rename-identity";
 // Badge-menu Move-to-project (2026-09-27): same wire the row menu uses via
 // PrettyConversationsPanel.handleRowMoveToProject.
@@ -394,17 +395,23 @@ export const IdentitySessionPane = forwardRef<IdentityPaneHandle, IdentitySessio
             : undefined) ?? identitiesByKey.get(identityKey);
         // Named by its task line, as in every sentence about an agent (lib/agent-label).
         const label = agentInSentence(resolved ? { ...resolved, identityKey } : null);
-        items.push({
-          label: "Archive",
-          danger: true,
-          onClick: () =>
-            confirmAndArchiveIdentityPane({
-              hostId: hostIdNum,
-              identityKey,
-              label,
-              closePane: () => onCloseTab?.(tabId),
-            }),
-        });
+        items.push(
+          // Locked while the agent is long-term: greyed out, with the note.
+          resolved?.longTerm === true
+            ? { label: "Archive", disabled: true, hint: LONG_TERM_ARCHIVE_NOTE, testId: "pv-pill-menu-item-archive" }
+            : {
+                label: "Archive",
+                danger: true,
+                testId: "pv-pill-menu-item-archive",
+                onClick: () =>
+                  confirmAndArchiveIdentityPane({
+                    hostId: hostIdNum,
+                    identityKey,
+                    label,
+                    closePane: () => onCloseTab?.(tabId),
+                  }),
+              },
+        );
       }
 
       return items;

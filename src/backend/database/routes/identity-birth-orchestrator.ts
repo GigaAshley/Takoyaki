@@ -330,6 +330,10 @@ export interface BirthOptions {
    * spawn-request worker from the request's `project` field.
    */
   project?: string;
+  /** Born long-term (the New conversation switch) → `longTerm: true`
+   *  frontmatter, so its first load already brings the long-term
+   *  instructions. Absent / false → omitted. */
+  longTerm?: boolean;
 }
 
 export interface BirthDeps {
@@ -653,7 +657,7 @@ export function buildIdentityFileBody(
   // branch below can push ["users", [creatorUsername]] via the same pattern.
   // stringifyColorHueForYaml (call site further down) only inspects the
   // colorHue key, so widening here is byte-shape neutral for pre-129 fields.
-  const pairs: Array<[string, string | number | string[]]> = [];
+  const pairs: Array<[string, string | number | boolean | string[]]> = [];
 
   // roles: is NOT pushed here — it is written as the first frontmatter line
   // after the dump (see below). It may be empty (a roleless identity).
@@ -692,6 +696,9 @@ export function buildIdentityFileBody(
   }
   if (typeof opts.project === "string" && opts.project.length > 0) {
     pairs.push(["project", opts.project]);
+  }
+  if (opts.longTerm === true) {
+    pairs.push(["longTerm", true]);
   }
   // Phase 129 D-4 auto-tag: users:[creator] on multi-user hosts. Route
   // handler (identity-birth.ts) sets opts.creatorUsername only when

@@ -28,8 +28,10 @@ export interface KitConfirmOptions {
    *  opens at once with `body`; until this settles the main button is greyed
    *  out (with a spinner after a short beat — READY_SPINNER_DELAY_MS — so a
    *  quick answer doesn't blink). A resolved `body` then replaces the body.
-   *  A rejection just turns the button on. Cancel always works. */
-  ready?: Promise<{ body?: React.ReactNode } | void>;
+   *  A rejection just turns the button on; `blocked` keeps it greyed out
+   *  (the check found it can't be done — the body says why). Cancel always
+   *  works. */
+  ready?: Promise<{ body?: React.ReactNode; blocked?: boolean } | void>;
 }
 
 /** How long a not-yet-ready confirm waits before showing its spinner. */
@@ -121,11 +123,17 @@ function push(req: Request): void {
       // is the one the person would have answered.
       const a = autoAnswer;
       const opts = req.opts;
+      let blocked = false;
       void opts.ready!.then(
-        (r) => ({ ...opts, ...(r && r.body !== undefined ? { body: r.body } : {}) }),
+        (r) => {
+          blocked = !!r && r.blocked === true;
+          return { ...opts, ...(r && r.body !== undefined ? { body: r.body } : {}) };
+        },
         () => opts,
       ).then((finalOpts) => {
         a.calls.push({ kind: "confirm", opts: finalOpts });
+        // A blocked confirm can only be cancelled.
+        if (blocked) return req.resolve(false);
         const ans = a.confirm ?? true;
         req.resolve(typeof ans === "function" ? ans(finalOpts) : ans);
       });
@@ -384,11 +392,11 @@ function DialogView({ req }: { req: Exclude<Request, { kind: "identity" }> }): R
     if (!readyPromise) return;
     let live = true;
     const t = setTimeout(() => live && setShowSpinner(true), READY_SPINNER_DELAY_MS);
-    const settleReady = (r: { body?: React.ReactNode } | void) => {
+    const settleReady = (r: { body?: React.ReactNode; blocked?: boolean } | void) => {
       if (!live) return;
       clearTimeout(t);
       if (r && r.body !== undefined) setReadyBody(r.body);
-      setNotReady(false);
+      setNotReady(!!r && r.blocked === true);
       setShowSpinner(false);
     };
     readyPromise.then(settleReady, () => settleReady());

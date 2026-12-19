@@ -2,7 +2,9 @@
 // confirm; it names the wake-ups that would stop.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { kitConfirmSpy, archiveIdentitySpy } = vi.hoisted(() => ({
+const { kitConfirmSpy, archiveIdentitySpy, identitiesSnapshot, toastSpy } = vi.hoisted(() => ({
+  identitiesSnapshot: { list: [] as Array<{ identityKey: string; hostId: number; longTerm?: boolean }> },
+  toastSpy: vi.fn(),
   kitConfirmSpy: vi.fn(
     async (_o: { title: string; body: string; ready?: Promise<{ body?: string }> }) => false,
   ),
@@ -15,7 +17,11 @@ vi.mock("@/shell/archive-wakeup-check", async (o) =>
 vi.mock("@/components/kit", () => ({ kitConfirm: kitConfirmSpy, kitAlert: vi.fn() }));
 vi.mock("@/api/identity-archive-api", () => ({ archiveIdentity: archiveIdentitySpy }));
 vi.mock("@/features/archived-view/archived-identity", () => ({ announceAgentArchived: vi.fn() }));
-vi.mock("@/state/identities-store", () => ({ applyIdentityChange: vi.fn() }));
+vi.mock("@/state/identities-store", () => ({
+  applyIdentityChange: vi.fn(),
+  getIdentitiesSnapshot: () => identitiesSnapshot.list,
+}));
+vi.mock("sonner", () => ({ toast: toastSpy }));
 vi.mock("@/state/conversation-store", () => ({
   markPendingArchive: vi.fn(),
   clearPendingArchive: vi.fn(),
@@ -78,5 +84,41 @@ describe("confirmAndArchiveIdentityPane — wake-ups", () => {
     await vi.waitFor(() => expect(archiveIdentitySpy).toHaveBeenCalledWith(3, "wren", expect.any(Function)));
     expect((await kitConfirmSpy.mock.calls[0][0].ready)?.body).toContain("Couldn't check this agent's scheduled wake-ups");
     expect(closePane).toHaveBeenCalled();
+  });
+});
+
+describe("confirmAndArchiveIdentityPane — long-term lock", () => {
+  beforeEach(() => {
+    resetWakeupCheckMock();
+    kitConfirmSpy.mockClear();
+    archiveIdentitySpy.mockClear();
+    toastSpy.mockClear();
+  });
+
+  it("a long-term agent: no confirm, no archive, the note instead", async () => {
+    identitiesSnapshot.list = [{ identityKey: "Wren", hostId: 3, longTerm: true }];
+    const closePane = vi.fn();
+    try {
+      confirmAndArchiveIdentityPane({ hostId: 3, identityKey: "wren", label: "Wren", closePane });
+      await vi.waitFor(() => expect(toastSpy).toHaveBeenCalledWith("Long-term agent: turn off Long-term first"));
+      await new Promise((r) => setTimeout(r, 0));
+      expect(kitConfirmSpy).not.toHaveBeenCalled();
+      expect(archiveIdentitySpy).not.toHaveBeenCalled();
+      expect(wakeupCheckMock.calls).toEqual([]);
+      expect(closePane).not.toHaveBeenCalled();
+    } finally {
+      identitiesSnapshot.list = [];
+    }
+  });
+
+  it("the same name long-term on another host doesn't lock this one", async () => {
+    identitiesSnapshot.list = [{ identityKey: "wren", hostId: 4, longTerm: true }];
+    try {
+      confirmAndArchiveIdentityPane({ hostId: 3, identityKey: "wren", label: "Wren", closePane: vi.fn() });
+      await vi.waitFor(() => expect(kitConfirmSpy).toHaveBeenCalledTimes(1));
+      expect(toastSpy).not.toHaveBeenCalled();
+    } finally {
+      identitiesSnapshot.list = [];
+    }
   });
 });

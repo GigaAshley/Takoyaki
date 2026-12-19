@@ -9,6 +9,7 @@ import { archiveRole, getRoleArchivePreflight, type RoleArchiveContents } from "
 import { MachineChangeError, reasonSentence } from "@/api/machine-changes-api";
 import { deleteRoleSkill } from "@/api/role-skills-api";
 import { checkActiveWakeupsForAgents, multiAgentWakeupWarning, type WakeupCheck } from "@/shell/archive-wakeup-check";
+import { longTermAgentsHoldingRole, longTermHeldSentence } from "@/lib/long-term";
 
 function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -21,6 +22,14 @@ function plural(n: number, word: string): string {
  *  comes back with the new list. */
 export async function confirmAndArchiveRole(args: { hostId: number; name: string; label: string }): Promise<boolean> {
   const { hostId, name, label } = args;
+  // A long-term agent holding it locks the archive: stop before the confirm
+  // and name it. (The machine refuses too, if this list is behind.)
+  const heldLongTerm = longTermAgentsHoldingRole(hostId, name);
+  if (heldLongTerm.length > 0) {
+    console.info({ operation: "role_archive_refused_long_term", hostId, roleName: name, agents: heldLongTerm });
+    void kitAlert({ title: `Can't archive ${label}`, body: longTermHeldSentence(heldLongTerm, "take this role off it") });
+    return false;
+  }
   type Agent = RoleArchiveContents["agents"][number];
   const agentLabel = (i: Agent) => agentTitle({ ...i, identityKey: i.name });
   const body = (agents: Agent[], wakeupWarning: string) =>
@@ -40,6 +49,13 @@ export async function confirmAndArchiveRole(args: { hostId: number; name: string
     let wakeupChecks: { check: WakeupCheck }[] = [];
     const ready = agentsNow.then(async (list) => {
       agents = list;
+      // The store was behind: it holds a long-term agent after all. Archive
+      // stays greyed out; only Cancel works.
+      const held = list.filter((a) => a.longTerm === true);
+      if (held.length > 0) {
+        console.info({ operation: "role_archive_refused_long_term", hostId, roleName: name, agents: held.map((a) => a.name) });
+        return { body: longTermHeldSentence(held.map((a) => a.displayName), "take this role off it", false), blocked: true };
+      }
       if (list.length === 0) return { body: body(list, "") };
       const results = await checkActiveWakeupsForAgents(
         list.map((i) => ({ hostId, identityKey: i.name, label: agentInSentence({ ...i, identityKey: i.name }) })),

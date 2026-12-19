@@ -1256,6 +1256,8 @@ function appearanceFingerprintSegment(a: IdentityAppearance | null): string {
     // Clearing an agent's own voice leaves the merged voice unchanged when
     // the role has one, so the own value needs its own segment.
     a.ownVoice ?? "",
+    // Turning Long-term on or off changes nothing else on the appearance.
+    a.longTerm === true ? "1" : "0",
   ].join("|");
 }
 

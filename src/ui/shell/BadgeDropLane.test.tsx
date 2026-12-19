@@ -218,6 +218,58 @@ describe("BadgeDropLane", () => {
     });
   });
 
+  describe("when Archive is locked (a long-term agent)", () => {
+    const NOTE = "Long-term agent: turn off Long-term first";
+    function renderLocked() {
+      const onClose = vi.fn();
+      const utils = render(<BadgeDropLane active={true} onClose={onClose} onArchive={null} archiveLocked={NOTE} />);
+      return { ...utils, onClose, lane: () => utils.getByTestId("badge-drop-lane") };
+    }
+
+    it("still shows the archive zone, greyed out, with the note", () => {
+      const { getByTestId } = renderLocked();
+      const zone = getByTestId("badge-drop-lane-archive");
+      expect(zone.getAttribute("data-disabled")).toBe("true");
+      expect(zone.getAttribute("aria-disabled")).toBe("true");
+      expect(zone.getAttribute("aria-label")).toBe(NOTE);
+      expect(zone.textContent).toContain("Archive");
+      expect(zone.textContent).toContain(NOTE);
+      expect(zone.getAttribute("style")).toContain("opacity: 0.3");
+    });
+
+    it("is not a drop target and never lights", () => {
+      const { lane } = renderLocked();
+      const dt = rowDt();
+      const over = dispatchNative(lane(), "dragover", dt, { y: ARCHIVE_Y });
+      expect(over.defaultPrevented).toBe(false);
+      expect(dt.dropEffect).toBe("none");
+      expect(lane().getAttribute("data-hover")).toBe("none");
+    });
+
+    it("a drop on it does nothing (not even Close)", () => {
+      vi.useFakeTimers();
+      const { lane, onClose } = renderLocked();
+      dispatchNative(lane(), "drop", badgeDt(), { y: ARCHIVE_Y });
+      act(() => {
+        vi.runAllTimers();
+      });
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("Close above it still closes", () => {
+      const { lane, onClose } = renderLocked();
+      dispatchNative(lane(), "drop", badgeDt(), { y: CLOSE_Y });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("unlocked Archive carries no disabled marks", () => {
+      const { getByTestId } = renderLane();
+      const zone = getByTestId("badge-drop-lane-archive");
+      expect(zone.getAttribute("data-disabled")).toBeNull();
+      expect(zone.getAttribute("aria-label")).toBe("Drop here to archive it");
+    });
+  });
+
   it("a dragleave still inside the rect (child crossing) keeps the hover", () => {
     const { lane } = renderLane();
     const dt = badgeDt();

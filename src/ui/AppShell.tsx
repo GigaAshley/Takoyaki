@@ -46,6 +46,7 @@ import { useDraggedBadge, archivableIdentity, type DraggedBadge } from "@/shell/
 import { useLaneDrag } from "@/shell/lane-drag";
 import { dropLaneActions } from "@/shell/drop-lane-actions";
 import { confirmAndArchiveIdentityPane } from "@/shell/archive-identity-pane";
+import { isLongTermAgent, LONG_TERM_ARCHIVE_NOTE } from "@/lib/long-term";
 import { useDragPreviewClaim } from "@/shell/drag-preview-session";
 import { renderTabContent } from "@/shell/tabUtils";
 import type {
@@ -5169,6 +5170,12 @@ export function AppShell({
                 closeTabs,
                 agentArchive: (badge) =>
                   archivableIdentity(badge) !== null ? () => archiveBadgePane(badge) : null,
+                agentArchiveLocked: (badge) => {
+                  const target = archivableIdentity(badge);
+                  return target !== null && isLongTermAgent(target.hostId, target.identityKey)
+                    ? LONG_TERM_ARCHIVE_NOTE
+                    : null;
+                },
               })}
             />
           )}

@@ -43,6 +43,9 @@ interface BadgeDropLaneProps {
   onClose: (() => void) | null;
   /** Its menu's Archive, confirm included; null = no Archive zone. */
   onArchive: (() => void) | null;
+  /** Archive is there but locked (a long-term agent): the zone shows greyed
+   *  out with this note, isn't a drop target, and a drop there does nothing. */
+  archiveLocked?: string | null;
 }
 
 /**
@@ -68,7 +71,7 @@ const CORAL_BORDER = "rgba(255, 184, 150, 0.60)";
 const RED_BG = "rgba(239, 68, 68, 0.25)";
 const RED_BORDER = "rgba(239, 68, 68, 0.75)";
 
-export default function BadgeDropLane({ active, onClose, onArchive }: BadgeDropLaneProps) {
+export default function BadgeDropLane({ active, onClose, onArchive, archiveLocked = null }: BadgeDropLaneProps) {
   const [outerEl, setOuterEl] = useState<HTMLDivElement | null>(null);
   const outerRef = useCallback((el: HTMLDivElement | null) => {
     setOuterEl(el);
@@ -81,14 +84,17 @@ export default function BadgeDropLane({ active, onClose, onArchive }: BadgeDropL
 
   const onCloseRef = useRef(onClose);
   const onArchiveRef = useRef(onArchive);
+  const archiveLockedRef = useRef(archiveLocked);
   onCloseRef.current = onClose;
   onArchiveRef.current = onArchive;
+  archiveLockedRef.current = archiveLocked;
 
   useEffect(() => {
     const el = outerEl;
     if (el === null) return;
 
-    const zoneOf = (e: DragEvent) => zoneAt(el.getBoundingClientRect(), e.clientY, onArchiveRef.current !== null);
+    const zoneOf = (e: DragEvent) =>
+      zoneAt(el.getBoundingClientRect(), e.clientY, onArchiveRef.current !== null || archiveLockedRef.current !== null);
     // A zone that can act: Archive is only laid out when it can; Close can't
     // when the thing isn't open here.
     const live = (zone: Zone) => (zone === "archive" ? onArchiveRef.current !== null : onCloseRef.current !== null);
@@ -159,12 +165,12 @@ export default function BadgeDropLane({ active, onClose, onArchive }: BadgeDropL
   if (!active) return null;
 
   const closeLive = onClose !== null;
-  const archiveZone = onArchive !== null;
+  const archiveZone = onArchive !== null || archiveLocked !== null;
 
   const zoneStyle = (zone: Zone, flex: number): CSSProperties => {
     const lit = hover === zone;
     const red = zone === "archive";
-    const disabled = zone === "close" && !closeLive;
+    const disabled = zone === "close" ? !closeLive : archiveLocked !== null;
     return {
       flex,
       display: "flex",
@@ -215,9 +221,18 @@ export default function BadgeDropLane({ active, onClose, onArchive }: BadgeDropL
         {!closeLive && <span style={{ fontSize: 11, fontWeight: 400 }}>Not open</span>}
       </div>
       {archiveZone && (
-        <div data-testid="badge-drop-lane-archive" style={zoneStyle("archive", 1)} aria-label="Drop here to archive it">
+        <div
+          data-testid="badge-drop-lane-archive"
+          data-disabled={archiveLocked !== null ? "true" : undefined}
+          style={zoneStyle("archive", 1)}
+          aria-label={archiveLocked ?? "Drop here to archive it"}
+          aria-disabled={archiveLocked !== null ? true : undefined}
+        >
           <Archive size={22} aria-hidden="true" />
           <span>Archive</span>
+          {archiveLocked !== null && (
+            <span style={{ fontSize: 11, fontWeight: 400, textAlign: "center", padding: "0 6px" }}>{archiveLocked}</span>
+          )}
         </div>
       )}
     </div>

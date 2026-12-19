@@ -116,6 +116,9 @@ type IdentityMetadata = {
    *  branch below). Absent = leave alone. Non-null string values via this
    *  field are ignored — avatar bytes arrive via req.file (multipart upload). */
   avatar?: string | null;
+  /** The long-term setting (the agent window's tag): true = turn on, null =
+   *  turn off, absent = leave alone. */
+  longTerm?: true | null;
   /** Phase 66 Plan 66-02: required for the PUT disk-write flip. The
    *  frontend threads this from IdentityModal's existing `hostId` prop
    *  (which flows through per Phase 22 SRIC). The backend uses it to
@@ -198,6 +201,8 @@ export function publicIdentity(
      *  otherwise emitted as null. Not inherited from role (per-identity, same
      *  write-once discipline as `task`). */
     project?: string;
+    /** The long-term setting (isLongTermFrontmatter); absent ⇒ off. */
+    longTerm?: boolean;
   } = {},
   role: string | null = null,
   /** Phase 85 Plan 85-01 Task 2: role's raw cosmetic frontmatter, merged
@@ -276,6 +281,8 @@ export function publicIdentity(
       typeof cosmetics.avatarEtag === "string" ? cosmetics.avatarEtag : "",
     // Phase 67 Plan 67-01: coordinator overlay. Absence = actor = false (safe-default).
     coordinator: resolved.coordinator,
+    // Long-term agent: the agent window's tag, the sidebar's ∞, the archive lock.
+    longTerm: resolved.longTerm,
     role: resolved.role,
     roles: resolved.roles,
     // Phase 85 Plan 85-01: roleDefaults echoes the role's raw cosmetic
@@ -691,6 +698,10 @@ router.put(
         .json({ error: "voice must be a supported voice ID" });
     }
 
+    if (meta.longTerm !== undefined && meta.longTerm !== true && meta.longTerm !== null) {
+      return res.status(400).json({ error: "longTerm must be true (turn on) or null (turn off)" });
+    }
+
     // Route via isLocalHostId (module-load parsed IDENTITIES_LOCAL_HOST_IDS
     // allowlist). LOCAL → conn=null, no SSH. REMOTE → resolveHostById +
     // connectOneShot; failure = 502.
@@ -746,6 +757,8 @@ router.put(
           if (meta.colorHue === null) unset.push("colorHue");
           else set.colorHue = meta.colorHue;
         }
+        if (meta.longTerm === true) set.longTerm = true;
+        else if (meta.longTerm === null) unset.push("longTerm");
         // Non-null values in meta.avatar are ignored — avatar bytes arrive via req.file.
         if (meta.avatar === null && !req.file) unset.push("avatar");
 

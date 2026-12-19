@@ -43,8 +43,10 @@ import {
   KitField,
   KitHostPicker,
   KitInput,
+  KitOption,
   KitSearch,
   KitSegmented,
+  KitSwitch,
 } from "@/components/kit";
 import { RolePickList, type RolePickGroup } from "@/sidebar/RolePickList";
 import { cachedHostRoles, rememberHostRoles } from "@/sidebar/host-roles-cache";
@@ -210,6 +212,8 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
   // "No roles" is picked; the two are mutually exclusive.
   const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
   const [noRoles, setNoRoles] = useState(false);
+  // One long-term agent: off every time the window opens, never remembered.
+  const [longTerm, setLongTerm] = useState(false);
   selectedRoleRef.current = selectedRoles[0] ?? "";
   const [hostRoles, setHostRoles] = useState<Record<string, HostRolesState>>({});
   const [rolesShown, setRolesShown] = useState(false);
@@ -753,6 +757,7 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
           task: TASK_PLACEHOLDER,
           poolPicked: isPoolPicked ? true : undefined,
           ...(project ? { project } : {}),
+          ...(longTerm ? { longTerm: true } : {}),
           ...(message !== "" ? { firstMessage: message } : {}),
         },
         signal,
@@ -770,7 +775,7 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
         // The newborn must be in the store before its conversation opens,
         // or it opens as a plain terminal.
         await refreshOneIdentity(bornName, hostIdNum);
-        console.info(`[new-conversation] started tabId=${tabId} name=${bornName} hostId=${hostIdNum}`);
+        console.info(`[new-conversation] started tabId=${tabId} name=${bornName} hostId=${hostIdNum} longTerm=${longTerm}`);
         // Its project was gone by the time it was filed: it's in Conversations instead.
         const notFiled = endedEvent.notFiled;
         const what: NewConversationStarted = {
@@ -1205,6 +1210,21 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
               </KitField>
             </div>
           ) : (
+            <>
+            <KitOption
+              data-testid="new-conversation-long-term"
+              disabled={birthing}
+              control={
+                <KitSwitch
+                  data-testid="new-conversation-long-term-switch"
+                  checked={longTerm}
+                  disabled={birthing}
+                  onCheckedChange={setLongTerm}
+                />
+              }
+              label="One long-term agent"
+              description="You keep coming back to this agent in one conversation, and it builds up what it knows. Starting fresh conversations suits lots of work in parallel better. You can change this any time."
+            />
             <div data-testid="new-identity-roles">
               <RolePickList
                 variant="pane"
@@ -1231,6 +1251,7 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
                 }}
               />
             </div>
+            </>
           )}
           </div>
         </div>

@@ -36,6 +36,9 @@ export type RawCosmetics = {
   task?: string;
   avatar?: string;
   coordinator?: boolean;
+  /** The identity's long-term setting (`longTerm: true`); per-identity, never
+   *  from the role. Present only when on. */
+  longTerm?: boolean;
   /**
    * Phase 117 Plan 117-07 (D-05 identity carrier): project slug from the
    * identity's frontmatter `project:` field. Per-identity, NOT inherited from
@@ -92,6 +95,9 @@ export type ResolvedIdentityAppearance = {
    */
   project: string | null;
   coordinator: boolean;
+  /** Long-term agent: the agent window's tag, the sidebar's ∞ and the archive
+   *  lock. Per-identity only — a role's frontmatter never makes it long-term. */
+  longTerm: boolean;
   /** The role whose look is inherited — null for a multi-role identity. */
   role: string | null;
   /** Every role the identity holds, in frontmatter order. */
@@ -254,6 +260,9 @@ export function resolveIdentityAppearance(args: {
   const coordinator =
     typeof cosmetics.coordinator === "boolean" ? cosmetics.coordinator : false;
 
+  // --- longTerm: identity only, safe-default false ---
+  const longTerm = cosmetics.longTerm === true;
+
   // --- roleDefaults: pass roleCosmetics through, MINUS the `users:` gate list ---
   // null  → no role resolvable (identity has no role: frontmatter, or role read failed)
   // {}    → role exists but has no cosmetics
@@ -293,6 +302,7 @@ export function resolveIdentityAppearance(args: {
     task,
     project,
     coordinator,
+    longTerm,
     role,
     roles,
     roleDefaults,

@@ -594,6 +594,60 @@ describe("NewConversationPane: Test V — Start for an agent calls openBirthStre
   });
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// The "One long-term agent" switch (shape-long-term-app)
+// ─────────────────────────────────────────────────────────────────────────────
+describe("NewConversationPane: long-term switch", () => {
+  const ltSwitch = () => screen.getByTestId("new-conversation-long-term-switch") as HTMLInputElement;
+
+  it("starts off", () => {
+    renderDefault();
+    expect(ltSwitch().checked).toBe(false);
+    expect(ltSwitch().getAttribute("role")).toBe("switch");
+    expect(screen.getByTestId("new-conversation-long-term").textContent).toContain("One long-term agent");
+  });
+
+  it("turned on: the birth request carries longTerm: true", async () => {
+    mockOpenBirthStream.mockReturnValueOnce(createMockStream([]));
+    renderDefault();
+    await fillIdentityForm();
+    fireEvent.click(ltSwitch());
+    expect(ltSwitch().checked).toBe(true);
+    fireEvent.click(startButton());
+    await waitFor(() => expect(mockOpenBirthStream).toHaveBeenCalledTimes(1));
+    const [payload] = mockOpenBirthStream.mock.calls[0] as [Record<string, unknown>];
+    expect(payload.longTerm).toBe(true);
+  });
+
+  it("left off: the birth request has no longTerm key", async () => {
+    mockOpenBirthStream.mockReturnValueOnce(createMockStream([]));
+    renderDefault();
+    await fillIdentityForm();
+    fireEvent.click(startButton());
+    await waitFor(() => expect(mockOpenBirthStream).toHaveBeenCalledTimes(1));
+    const [payload] = mockOpenBirthStream.mock.calls[0] as [Record<string, unknown>];
+    expect(payload).not.toHaveProperty("longTerm");
+  });
+
+  it("turned on then off again: no longTerm key", async () => {
+    mockOpenBirthStream.mockReturnValueOnce(createMockStream([]));
+    renderDefault();
+    await fillIdentityForm();
+    fireEvent.click(ltSwitch());
+    fireEvent.click(ltSwitch());
+    expect(ltSwitch().checked).toBe(false);
+    fireEvent.click(startButton());
+    await waitFor(() => expect(mockOpenBirthStream).toHaveBeenCalledTimes(1));
+    expect(mockOpenBirthStream.mock.calls[0][0]).not.toHaveProperty("longTerm");
+  });
+
+  it("isn't offered for a shell", () => {
+    renderDefault();
+    chooseShell();
+    expect(screen.queryByTestId("new-conversation-long-term-switch")).toBeNull();
+  });
+});
+
 // The dialog's Enter-in-the-name-field submit is now Enter in the compose box
 // (Enter in the pill's rename field just commits the name).
 describe("NewConversationPane: Enter", () => {

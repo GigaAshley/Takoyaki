@@ -336,6 +336,7 @@ import {
 import { KitScopeContext, type KitScopeValue } from "@/components/kit/scope";
 import { ComingBackRows } from "@/features/machine-changes/ComingBackRows";
 import { markArchivingHere } from "@/state/machine-changes-store";
+import { isLongTermAgent, longTermHeldSentence, showLongTermArchiveNote } from "@/lib/long-term";
 
 // Phase 122 Plan 04 (D-17 removal): the SEARCH_HIDDEN_SENTINEL_KEY constant
 // and its one-shot cold-load scroll-hide useEffect at ~L950 were retired
@@ -2050,6 +2051,11 @@ export function PrettyConversationsPanel({
   const handleArchive = async (row: ConversationRowShape) => {
     const target = archiveTarget(row);
     if (target === null) return;
+    // Locked while Long-term is on: the row greys Archive out; this catches the rest.
+    if (isLongTermAgent(target.hostIdNum, target.identityKey)) {
+      showLongTermArchiveNote(target.hostIdNum, target.identityKey);
+      return;
+    }
     // The confirm names the wake-ups that would stop once the check is back.
     await confirmThenArchive(row, target, () => checkActiveWakeups(target.hostIdNum, target.identityKey));
   };
@@ -2097,6 +2103,10 @@ export function PrettyConversationsPanel({
   const handleSwipeArchive = (row: ConversationRowShape) => {
     const target = archiveTarget(row);
     if (target === null) return;
+    if (isLongTermAgent(target.hostIdNum, target.identityKey)) {
+      showLongTermArchiveNote(target.hostIdNum, target.identityKey);
+      return;
+    }
     const { hostIdNum, identityKey, label } = target;
     const pendingKey = `${hostIdNum}::${identityKey}`;
     if (swipePendingRef.current.has(pendingKey)) return; // one Undo bar per agent
@@ -3183,6 +3193,21 @@ export function PrettyConversationsPanel({
       if (pre.contents === null) {
         console.error({ operation: "archive_project_preflight_no_contents", slug, hostId: projHostIdNum });
         void kitAlert({ title: `Couldn't check "${name}"`, body: "Nothing was archived." });
+        return;
+      }
+      // A long-term agent inside locks the archive: stop before the confirm and name it.
+      const heldLongTerm = pre.contents.agents.filter((a) => a.longTerm === true);
+      if (heldLongTerm.length > 0) {
+        console.info({
+          operation: "archive_project_refused_long_term",
+          slug,
+          hostId: projHostIdNum,
+          agents: heldLongTerm.map((a) => a.name),
+        });
+        void kitAlert({
+          title: `Can't archive "${name}"`,
+          body: longTermHeldSentence(heldLongTerm.map((a) => a.displayName), "move it out of the project"),
+        });
         return;
       }
       let contents: ProjectArchiveContents = pre.contents;

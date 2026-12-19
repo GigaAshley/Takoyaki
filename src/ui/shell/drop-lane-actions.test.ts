@@ -36,7 +36,7 @@ function run(over: Partial<Parameters<typeof dropLaneActions>[0]>) {
 
 describe("dropLaneActions", () => {
   it("no drag → no lane", () => {
-    expect(run({}).result).toEqual({ active: false, onClose: null, onArchive: null });
+    expect(run({}).result).toEqual({ active: false, onClose: null, onArchive: null, archiveLocked: null });
   });
 
   it("agent pane handle: Close closes its tab, Archive is the agent's", () => {
@@ -67,7 +67,7 @@ describe("dropLaneActions", () => {
   it("project (nothing to match): Close disabled, its menu's Archive passed through", () => {
     const archive = vi.fn();
     const { result } = run({ laneDrag: { source: "sidebar", close: null, archive } });
-    expect(result).toEqual({ active: true, onClose: null, onArchive: archive });
+    expect(result).toEqual({ active: true, onClose: null, onArchive: archive, archiveLocked: null });
   });
 
   it("sidebar conversation row open here: Close shuts its pane, Archive is its menu's", () => {
@@ -111,6 +111,52 @@ describe("dropLaneActions", () => {
 
   it("a pane-bar lane record without a badge (bar drag ended oddly) shows no lane", () => {
     expect(run({ laneDrag: { source: "pane", close: null, archive: vi.fn() } }).result.active).toBe(false);
+  });
+
+  describe("long-term lock", () => {
+    const NOTE = "Long-term agent: turn off Long-term first";
+
+    it("badge drag whose agent is locked: Archive is off and the note shows; Close still works", () => {
+      const agentArchiveLocked = vi.fn(() => NOTE);
+      const { result, closeTabs, agentArchiveFn } = run({ draggedBadge: agentBadge, agentArchiveLocked });
+      expect(agentArchiveLocked).toHaveBeenCalledWith(agentBadge);
+      expect(result.active).toBe(true);
+      expect(result.onArchive).toBeNull();
+      expect(result.archiveLocked).toBe(NOTE);
+      expect(agentArchiveFn).not.toHaveBeenCalled();
+      result.onClose!();
+      expect(closeTabs).toHaveBeenCalledExactlyOnceWith(["tab-agent"]);
+    });
+
+    it("a locked badge never falls back to the pane bar's Archive", () => {
+      const barArchive = vi.fn();
+      const { result } = run({
+        draggedBadge: agentBadge,
+        laneDrag: { source: "pane", close: null, archive: barArchive },
+        agentArchiveLocked: () => NOTE,
+      });
+      expect(result.onArchive).toBeNull();
+      expect(result.archiveLocked).toBe(NOTE);
+    });
+
+    it("badge drag whose agent is not locked is unchanged", () => {
+      const { result, agentArchiveFn } = run({ draggedBadge: agentBadge, agentArchiveLocked: () => null });
+      expect(result.onArchive).toBe(agentArchiveFn);
+      expect(result.archiveLocked).toBeNull();
+    });
+
+    it("sidebar drag with archiveLocked: Archive is off and the note shows", () => {
+      const archive = vi.fn();
+      const { result } = run({ laneDrag: { source: "sidebar", close: null, archive, archiveLocked: NOTE } });
+      expect(result).toEqual({ active: true, onClose: null, onArchive: null, archiveLocked: NOTE });
+    });
+
+    it("sidebar drag without archiveLocked is unchanged", () => {
+      const archive = vi.fn();
+      const { result } = run({ laneDrag: { source: "sidebar", close: null, archive } });
+      expect(result.onArchive).toBe(archive);
+      expect(result.archiveLocked).toBeNull();
+    });
   });
 });
 

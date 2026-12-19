@@ -106,6 +106,8 @@ export interface IdentityAppearance {
   ownVoice?: string | null;
   task: string | null;
   coordinator: boolean;
+  /** Long-term agent (optional — older publishers; read as false). */
+  longTerm?: boolean;
   role: string | null;
   /** Multi-role: every role the identity holds (optional — older publishers). */
   roles?: string[];

@@ -25,6 +25,7 @@ import {
   ROLE_NAME_PATTERN,
   type BirthOptions,
 } from "./identity-birth-orchestrator.js";
+import { isLongTermFrontmatter } from "../../claude-session/identity-artifact-reader.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -82,6 +83,17 @@ it("full cosmetics present → frontmatter emits roles/displayName/title/colorHu
 
   expect(body.startsWith("---\n")).toBe(true);
   expect(body).toMatch(/---\r?\n\r?\n#\s+testkey/i);
+});
+
+it("born long-term → `longTerm: true` line, read back as long-term; absent or false → no line", () => {
+  const on = buildIdentityFileBody(makeOpts({ name: "testkey", role: "box-maintainer", longTerm: true }), "Testkey", "");
+  expect(on).toMatch(/^longTerm: true$/m);
+  expect(isLongTermFrontmatter(on)).toBe(true);
+  for (const longTerm of [undefined, false]) {
+    const off = buildIdentityFileBody(makeOpts({ name: "testkey", role: "box-maintainer", longTerm }), "Testkey", "");
+    expect(off).not.toMatch(/longTerm/);
+    expect(isLongTermFrontmatter(off)).toBe(false);
+  }
 });
 
 it("absent-⇒-omit — empty title + null colorHue + null voice → those keys NOT present", () => {

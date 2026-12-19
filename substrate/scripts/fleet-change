@@ -62,12 +62,14 @@ Request kinds:
                     contents as result) when the machine's contents no longer
                     match what the user confirmed. Its agents are claimed; the people an
                     agent belongs to, other than "asker" (who archived it), get a notice.
+                    Refused (long_term) while it holds a long-term agent.
   agent-archive     {"name", "dormant"?: true, "idleFor"?: <s>, "by"?: "agent"|"scheduled"}
                     claims the agent (.archiving in its folder): from then on it's
                     gone from every list, never launched, and stopped; the
                     supervisor finishes the archive in the background.
                     "dormant" = the 180-day sleep sweep (its guards are checked,
                     and it must still have been idle for idleFor seconds).
+                    A long-term agent (longTerm: true) is refused (long_term).
   agent-unarchive   {"name"}  quick checks, then handed to the supervisor, which
                     brings the chat account and the folder back and finishes the
                     request. Waits for an archive of the same agent to finish.
@@ -77,6 +79,7 @@ Request kinds:
                     "expected" (a note left by an agent) it takes who holds it.
                     A role shared instance-wide to this machine is refused
                     (instance_wide): the app's sync would put it back.
+                    Refused (long_term) while a long-term agent holds it.
   role-unarchive    {"name"}
   app-archive       {"slug"}  a sidebar or project app (archive-app.sh); a project app's
                     project and who could see it are kept with it
@@ -342,6 +345,41 @@ def raw_task(path):
     return None
 
 
+LONG_TERM_RE = re.compile(r"^longTerm:\s*(true|True|TRUE)\s*(#.*)?$")
+
+
+def is_long_term(path):
+    """`longTerm: true` in an agent's frontmatter — read exactly as the load hook
+    (id-load-context.py) and the watcher (file-watch.py) read it: the first line is `---` and
+    the block ends at the next `---` line, which must be there."""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            lines = f.read(65536).split("\n")
+    except (OSError, UnicodeDecodeError):
+        return False
+    if lines[0].rstrip("\r") != "---":
+        return False
+    found = False
+    for line in lines[1:]:
+        line = line.rstrip("\r")
+        if line == "---":
+            return found
+        if LONG_TERM_RE.match(line):
+            found = True
+    return False
+
+
+def refuse_long_term_agents(agents, where, way_out):
+    """A project or role archive is refused, before anything is claimed, while it holds a
+    long-term agent: archiving is locked until the agent's Long-term setting is turned off."""
+    held = [a for a in agents if a.get("longTerm")]
+    if not held:
+        return
+    shown = held[0]["displayName"]
+    raise Refused("long_term", "%s is a long-term agent. Turn Long-term off, or %s first; nothing was archived"
+                  % (shown, way_out), {"longTerm": [a["name"] for a in held], "where": where})
+
+
 def frontmatter(path, cap=65536):
     """Top-level `key: value` pairs of a markdown file's leading --- block."""
     try:
@@ -429,6 +467,7 @@ def project_contents(slug):
                 "displayName": fm.get("displayName") or name,
                 "task": fm.get("task") or "",
                 "project": fm["project"],
+                "longTerm": is_long_term(os.path.join(IDENTITIES, name, name + ".md")),
             })
     apps = []
     for p in tree:
@@ -552,7 +591,8 @@ def live_agent(name):
 
 
 def agent_card(name, fm):
-    return {"name": name, "displayName": fm.get("displayName") or name, "task": fm.get("task") or ""}
+    return {"name": name, "displayName": fm.get("displayName") or name, "task": fm.get("task") or "",
+            "longTerm": is_long_term(os.path.join(IDENTITIES, name, name + ".md"))}
 
 
 # Who asked for the request being carried out right now ({"user": id} | {"agent": name}), so a
@@ -862,6 +902,7 @@ def do_project_archive(args, entry, save_plan):
                 raise Refused("contents_changed",
                               "what's in \"%s\" changed since you looked; check the list again" % project_label(slug),
                               current)
+            refuse_long_term_agents(current["agents"], "project", "move it out of the project")
             refuse_taken_agent_slots([a["name"] for a in current["agents"]])
             plan = {
                 "projects": [p["slug"] for p in current["projects"]],
@@ -1093,6 +1134,15 @@ def do_agent_archive(args, entry, save_plan):
         if os.path.isdir(os.path.join(IDENTITIES_ARCHIVE, name)):
             return {"name": name, "claimed": [], "alreadyArchived": True}
         raise Refused("not_found", "that agent couldn't be found")
+    if is_long_term(os.path.join(d, name + ".md")):
+        # Archiving is locked while Long-term is on, whoever asks. An agent asking for itself
+        # asks its user first; it never turns the setting off on its own to get past this.
+        shown = (frontmatter(os.path.join(d, name + ".md")) or {}).get("displayName") or name
+        reason = "%s is a long-term agent; turn Long-term off first" % shown
+        if args.get("by") in ("agent", "scheduled"):
+            reason += (". You can't archive yourself while you're long-term: ask your user whether to turn "
+                       "Long-term off, and only turn it off and archive after they say yes")
+        raise Refused("long_term", reason)
     by = "user"
     if args.get("dormant") is True:
         # The 180-day sleep sweep: its guards are checked again now, not when it looked —
@@ -1208,6 +1258,7 @@ def do_role_archive(args, entry, save_plan):
         if want != sorted(a["name"] for a in current["agents"]):
             raise Refused("contents_changed", "the agents holding this role changed since you looked; check the list again",
                           current)
+    refuse_long_term_agents(current["agents"], "role", "take this role off it")
     agents = [a["name"] for a in current["agents"]]
     refuse_taken_agent_slots(agents)
     for a in agents:

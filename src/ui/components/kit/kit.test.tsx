@@ -129,6 +129,19 @@ describe("kit dialogs (replace window.confirm / prompt / alert)", () => {
     await expect(r).resolves.toBe(true);
   });
 
+  it("confirm with `ready` that comes back blocked: the body says why, the main button stays greyed out, Cancel works", async () => {
+    let p!: Promise<boolean>;
+    act(() => {
+      p = kitConfirm({ title: "Archive it?", body: "Checking…", ready: Promise.resolve({ body: "It can't be archived.", blocked: true }) });
+    });
+    const btn = await screen.findByTestId("kit-dialog-confirm");
+    await waitFor(() => expect(screen.getByText("It can't be archived.")).toBeInTheDocument());
+    expect(btn).toBeDisabled();
+    fireEvent.submit(btn.closest("form")!);
+    fireEvent.click(screen.getByTestId("kit-dialog-cancel"));
+    await expect(p).resolves.toBe(false);
+  });
+
   it("auto-answer waits for `ready` and records the body that was answered", async () => {
     const dialogs = autoAnswerKitDialogs({ confirm: true });
     let release!: () => void;

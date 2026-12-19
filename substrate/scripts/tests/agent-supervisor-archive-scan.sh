@@ -183,17 +183,18 @@ teardown_scratch() {
 }
 
 # fixture_identity: create a fixture identity folder under <scratch>.
-# Usage: fixture_identity <scratch_dir> <name> [--pinned] [--no-dormancy] [--coordinator]
+# Usage: fixture_identity <scratch_dir> <name> [--pinned] [--no-dormancy] [--coordinator] [--long-term]
 #        [--cursor-age-days N] [--no-md]
 fixture_identity() {
   local scratch="$1" name="$2"
   shift 2
-  local pinned=false nodormancy=false coordinator=false cursor_age_days="" no_md=false
+  local pinned=false nodormancy=false coordinator=false longterm=false cursor_age_days="" no_md=false
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --pinned)          pinned=true ;;
       --no-dormancy)     nodormancy=true ;;
       --coordinator)     coordinator=true ;;
+      --long-term)       longterm=true ;;
       --cursor-age-days) cursor_age_days="$2"; shift ;;
       --no-md)           no_md=true ;;
     esac
@@ -204,6 +205,8 @@ fixture_identity() {
   if ! $no_md; then
     if $coordinator; then
       printf -- '---\nroles: test\ncoordinator: true\n---\nbody\n' > "$iddir/$name.md"
+    elif $longterm; then
+      printf -- '---\nroles: test\nlongTerm: true\n---\nbody\n' > "$iddir/$name.md"
     else
       printf -- '---\nroles: test\n---\nbody\n' > "$iddir/$name.md"
     fi
@@ -498,6 +501,28 @@ test_coordinator_negative_missing_file() {
   if [ "$rc" -eq 0 ]; then
     fail "is_coordinator negative: missing file — must return non-zero"
   fi
+}
+
+# is_long_term: the same reading as the load hook, the watcher and fleet-change.
+test_long_term_reading() {
+  local d; d=$(mktemp -d)
+  printf -- '---\nroles: test\nlongTerm: true\n---\nbody\n' > "$d/plain.md"
+  printf '\357\273\277---\r\nlongTerm: True  # on\r\n---\r\n' > "$d/bom-crlf.md"
+  printf -- '---\nlongTerm: false\n---\n' > "$d/off.md"
+  printf -- '---\n# longTerm: true\n---\n' > "$d/commented.md"
+  printf -- '---\nroles: test\n---\nlongTerm: true\n' > "$d/body.md"
+  printf -- '---\nlongTerm: true\n' > "$d/unclosed.md"
+  printf -- 'x\n---\nlongTerm: true\n---\n' > "$d/late.md"
+  local f rc
+  for f in plain bom-crlf; do
+    rc=0; ( _source_supervisor /tmp; is_long_term "$d/$f.md" ) || rc=$?
+    assert_eq "0" "$rc" "is_long_term: '$f' is long-term"
+  done
+  for f in off commented body unclosed late missing; do
+    rc=0; ( _source_supervisor /tmp; is_long_term "$d/$f.md" ) && rc=0 || rc=$?
+    [ "$rc" -ne 0 ] || fail "is_long_term: '$f' must NOT read as long-term"
+  done
+  rm -rf "$d"
 }
 
 # ============================================================
@@ -1175,6 +1200,8 @@ test_daily_path_preserves_all_guards() {
   fixture_identity "$scratch" gamma --cursor-age-days 200 --no-dormancy
   # delta: coordinator: true      — should be skipped
   fixture_identity "$scratch" delta --cursor-age-days 200 --coordinator
+  # epsilon: longTerm: true       — should be skipped
+  fixture_identity "$scratch" epsilon --cursor-age-days 200 --long-term
   # NO .archive-requested on any — the daily path is what's being tested here.
 
   local out
@@ -1188,6 +1215,11 @@ test_daily_path_preserves_all_guards() {
     "daily path guards: .no-dormancy identity 'gamma' must NOT be retired"
   assert_file "$scratch/delta" \
     "daily path guards: coordinator identity 'delta' must NOT be retired"
+  assert_file "$scratch/epsilon" \
+    "daily path guards: long-term identity 'epsilon' must NOT be retired"
+  if printf '%s' "$out" | grep -q "'epsilon' dormant"; then
+    fail "daily path guards: 'epsilon' (long-term) leaked into 'dormant' log line"
+  fi
   # None appear in the log as "dormant" (silent-skip discipline, D-15).
   if printf '%s' "$out" | grep -q "'beta' dormant"; then
     fail "daily path guards: 'beta' (pinned) leaked into 'dormant' log line"
@@ -2143,6 +2175,7 @@ run_test test_coordinator_negative_body
 run_test test_coordinator_negative_quoted
 run_test test_coordinator_negative_no_frontmatter
 run_test test_coordinator_negative_missing_file
+run_test test_long_term_reading
 
 # --- get_freshness_epoch (D-06/D-07) ---
 run_test test_freshness_cursor_present

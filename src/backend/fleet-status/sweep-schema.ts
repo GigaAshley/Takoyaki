@@ -83,6 +83,8 @@ export interface SweepRawCosmetics {
   task?: string;
   avatar?: string;
   coordinator?: boolean;
+  /** The long-term setting; identity side only, present only when on. */
+  longTerm?: boolean;
   /**
    * Phase 117 M6 follow-up: project slug from identity frontmatter (validated
    * by the sweep script against PROJECT_SLUG_RE = /^[a-z0-9-]{1,64}$/ before

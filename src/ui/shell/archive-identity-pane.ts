@@ -9,6 +9,7 @@
 
 import { announceAgentArchived } from "@/features/archived-view/archived-identity";
 import { applyIdentityChange } from "@/state/identities-store";
+import { isLongTermAgent, showLongTermArchiveNote } from "@/lib/long-term";
 import { markArchivingHere } from "@/state/machine-changes-store";
 import {
   markPendingArchive,
@@ -44,6 +45,11 @@ async function confirmThenArchive(args: {
   closePane: () => void;
 }): Promise<void> {
   const { hostId, identityKey, label, closePane } = args;
+  // Locked while Long-term is on (the menus grey it out; this catches the rest).
+  if (isLongTermAgent(hostId, identityKey)) {
+    showLongTermArchiveNote(hostId, identityKey);
+    return;
+  }
   if (!claimArchivePrompt(hostId, identityKey)) return;
   let ok: boolean;
   try {

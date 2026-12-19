@@ -4,7 +4,8 @@ import { inMachineOrder, sendMachineChange, type MachineChangeAnswer } from "@/a
 export type RoleArchiveContents = {
   role: string;
   displayName: string;
-  agents: { name: string; displayName: string; task: string }[];
+  /** longTerm: a long-term agent, which locks the archive (absent from older machines). */
+  agents: { name: string; displayName: string; task: string; longTerm?: boolean }[];
 };
 
 /**

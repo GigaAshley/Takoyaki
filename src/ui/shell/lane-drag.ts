@@ -37,6 +37,9 @@ export interface LaneDrag {
    * list, which can still hold a row whose pane was closed another way.
    */
   conversation?: ConversationMatch;
+  /** Archive is there but locked (a long-term agent): the zone shows greyed
+   *  out with this note, and a drop there does nothing. */
+  archiveLocked?: string;
   /** The menu's own Archive (its confirm included). null = no Archive zone. */
   archive: (() => void) | null;
 }

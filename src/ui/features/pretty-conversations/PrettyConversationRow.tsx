@@ -141,6 +141,7 @@ import { SeveralAgentHostsContext } from "@/lib/agent-hosts";
 // item-click leaks to the row's onClick (row body is a clickable surface for
 // session selection).
 import { isCoarsePointer, useRowTouchGestures } from "./row-touch-gestures";
+import { LONG_TERM_ARCHIVE_NOTE, showLongTermArchiveNote } from "@/lib/long-term";
 import {
   RowKebabMenu,
   useRowKebabContextMenu,
@@ -374,6 +375,8 @@ function PrettyConversationRowImpl({
   // (same shape AppShell uses at openTab hostId derivation). Consumed by
   // useTrappedWork and the rename gate below.
   const rowHostIdNum = row.host ? parseInt(row.host.id, 10) : NaN;
+  // Archive is locked while the agent is long-term (the menu, a drag, a swipe).
+  const longTermLocked = identity?.longTerm === true;
   // A change its machine hasn't finished (a move, pin or archive), or one of this
   // person's that didn't happen — machine-changes-store. Agent rows only.
   const machineMark = useMachineMark(
@@ -493,7 +496,9 @@ function PrettyConversationRowImpl({
           roomId: row.roomId ?? null,
           rdpHost: row.rdpHostRow === true,
         },
-        archive: onArchive ?? null,
+        // A long-term agent's Archive shows locked, with the note.
+        archive: longTermLocked ? null : (onArchive ?? null),
+        ...(longTermLocked && onArchive ? { archiveLocked: LONG_TERM_ARCHIVE_NOTE } : {}),
       });
     },
     [
@@ -506,6 +511,7 @@ function PrettyConversationRowImpl({
       row.roomTitle,
       identity?.identityKey,
       onArchive,
+      longTermLocked,
     ],
   );
 
@@ -716,12 +722,11 @@ function PrettyConversationRowImpl({
     // Archive — gated on `onArchive` being provided. The panel
     // provides it only for fleet-synthetic identity-backed rows.
     if (onArchive) {
-      items.push({
-        label: "Archive",
-        onClick: onArchive,
-        danger: true,
-        testId: "pv-row-kebab-item-archive",
-      });
+      items.push(
+        longTermLocked
+          ? { label: "Archive", disabled: true, hint: LONG_TERM_ARCHIVE_NOTE, testId: "pv-row-kebab-item-archive" }
+          : { label: "Archive", onClick: onArchive, danger: true, testId: "pv-row-kebab-item-archive" },
+      );
     }
     return items;
   })();
@@ -730,7 +735,14 @@ function PrettyConversationRowImpl({
   // carry no ⋮ on touch screens (CSS), so the hold is the way in.
   const touch = useRowTouchGestures({
     onHold: kebabContextMenu.openAt,
-    onSwipeArchive: onSwipeArchive,
+    // A long-term agent's row slides, then springs back with the note.
+    onSwipeArchive:
+      onSwipeArchive && longTermLocked
+        ? () => {
+            showLongTermArchiveNote(Number.isFinite(rowHostIdNum) ? rowHostIdNum : null, identity?.identityKey ?? null);
+            return Promise.resolve();
+          }
+        : onSwipeArchive,
   });
 
   return (
@@ -888,7 +900,10 @@ function PrettyConversationRowImpl({
         <div className="pv-body">
           {identity?.task ? (
             <>
-              <span className="pv-label">{identity.task}</span>
+              <span className="pv-label">
+                {identity.task}
+                {identity.longTerm === true && <LongTermMark />}
+              </span>
               {/* No roles: the host's name instead (only with more than one
                   host), as the no-task branch's suffix does; with neither,
                   no second line. */}
@@ -904,6 +919,7 @@ function PrettyConversationRowImpl({
             <>
               <span className="pv-label" onMouseEnter={setTitleIfOverflowing}>
                 {identity ? identity.displayName : isRdp ? rdpDisplayName(row.label) : row.label}
+                {identity?.longTerm === true && <LongTermMark />}
                 {(() => {
                   // inline-261001-conv-title-role-suffix: prefer role display
                   // name over host.name in the parens; host.name is the
@@ -1032,5 +1048,14 @@ export function PrettyConversationRow(props: PrettyConversationRowProps) {
       {...props}
       identity={resolveRowIdentity(props.row, byHostKey, byKey)}
     />
+  );
+}
+
+/** The ∞ after a long-term agent's name: small, in the accent colour. */
+function LongTermMark() {
+  return (
+    <span className="pv-long-term-mark" data-testid="pv-long-term-mark" role="img" aria-label="Long-term agent" title="Long-term agent">
+      ∞
+    </span>
   );
 }

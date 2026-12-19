@@ -721,6 +721,44 @@ test_group_archives_refused_when_an_agents_slot_is_taken() {
   rm -rf "$s"
 }
 
+test_long_term_agents_are_never_archived() {
+  local s; s=$(setup)
+  long_term() { sed -i '1a longTerm: true' "$1/fleet/identities/$2/$2.md"; }
+  role "$s" eng; project "$s" garden "Garden"
+  agent "$s" finch "" eng; long_term "$s" finch; sed -i '1a displayName: Finch' "$s/fleet/identities/finch/finch.md"
+  agent "$s" wren garden; long_term "$s" wren; touch -d '2025-01-01' "$s/fleet/identities/wren"
+  agent "$s" ann "" eng; agent "$s" bob garden
+  submit "$s" agent-archive '{"name":"finch"}' a1
+  submit "$s" agent-archive '{"name":"finch","by":"agent"}' a2
+  submit "$s" agent-archive '{"name":"wren","dormant":true,"idleFor":15552000}' a3
+  submit "$s" role-contents '{"name":"eng"}' c1
+  submit "$s" project-contents '{"slug":"garden"}' c2
+  submit "$s" role-archive '{"name":"eng","expected":{"agents":["ann","finch"]}}' r1
+  submit "$s" project-archive '{"slug":"garden","expected":{"projects":["garden"],"agents":["bob","wren"],"apps":[]}}' p1
+  serve_once "$s"
+  local a1 a2; a1=$(fc "$s" status a1); a2=$(fc "$s" status a2)
+  assert_eq long_term "$(field "$a1" code)" "the user's archive refused"
+  assert_eq "Finch is a long-term agent; turn Long-term off first" "$(field "$a1" reason)" "the user is told why"
+  assert_eq long_term "$(field "$a2" code)" "its own archive refused"
+  case "$(field "$a2" reason)" in *"ask your user whether to turn Long-term off"*) ;; *) fail "the agent is told to ask first";; esac
+  assert_eq long_term "$(field "$(fc "$s" status a3)" code)" "the sleep sweep refused"
+  assert_eq '{"ann": false, "finch": true}' "$(python3 -c 'import json,sys; print(json.dumps({a["name"]: a["longTerm"] for a in json.loads(sys.argv[1])["result"]["agents"]}, sort_keys=True))' "$(fc "$s" status c1)")" "role contents say who is long-term"
+  assert_eq '{"bob": false, "wren": true}' "$(python3 -c 'import json,sys; print(json.dumps({a["name"]: a["longTerm"] for a in json.loads(sys.argv[1])["result"]["agents"]}, sort_keys=True))' "$(fc "$s" status c2)")" "project contents say who is long-term"
+  local r1 p1; r1=$(fc "$s" status r1); p1=$(fc "$s" status p1)
+  assert_eq long_term "$(field "$r1" code)" "role archive refused"
+  assert_eq "Finch is a long-term agent. Turn Long-term off, or take this role off it first; nothing was archived" "$(field "$r1" reason)" "role refusal names the agent"
+  assert_eq long_term "$(field "$p1" code)" "project archive refused"
+  assert_eq "wren is a long-term agent. Turn Long-term off, or move it out of the project first; nothing was archived" "$(field "$p1" reason)" "project refusal names the agent"
+  for n in finch wren ann bob; do assert_absent "$s/fleet/identities/$n/.archiving" "$n not claimed"; done
+  assert_absent "$s/fleet/roles/eng/.archiving" "role not claimed"
+  assert_exists "$s/fleet/projects/garden/project.md" "project not archived"
+  # Turned off: it archives like any other agent.
+  sed -i '/^longTerm:/d' "$s/fleet/identities/finch/finch.md"
+  submit "$s" agent-archive '{"name":"finch"}' a4; serve_once "$s"
+  assert_eq done "$(field "$(fc "$s" status a4)" state)" "archived once Long-term is off"
+  rm -rf "$s"
+}
+
 test_sleep_sweep_refused_when_the_agent_woke() {
   local s; s=$(setup)
   agent "$s" wren ""; touch -d '2025-01-01' "$s/fleet/identities/wren"
@@ -1282,6 +1320,7 @@ run_test test_pin_then_move_lands_as_the_last_click_says
 run_test test_new_agent_into_a_gone_project_lands_in_conversations
 run_test test_agent_edit_changes_only_its_lines
 run_test test_agent_edit_long_term
+run_test test_long_term_agents_are_never_archived
 run_test test_agent_changes_refused_while_its_archive_is_claimed
 run_test test_agent_compact_is_accepted_at_its_turn
 run_test test_odd_usernames_and_names_stay_strings

@@ -403,6 +403,7 @@ router.post(
       task,
       poolPicked,
       project,
+      longTerm,
       firstMessage,
     } = bodyAny;
 
@@ -650,6 +651,12 @@ router.post(
       typeof project === "string" && /^[a-z0-9-]{1,64}$/.test(project.trim())
         ? project.trim()
         : undefined;
+
+    // Born long-term (the New conversation switch): only a literal true counts.
+    if (longTerm !== undefined && typeof longTerm !== "boolean") {
+      res.status(400).json({ error: "longTerm must be a boolean" });
+      return;
+    }
 
     // Optional first message — what the user typed in the new conversation's
     // compose box. Dropped into the newborn's inbox once it exists, so it
@@ -1103,6 +1110,7 @@ router.post(
           // (explicit opt-out preserved as boolean, distinct from undefined).
           poolPicked: parsedPoolPicked,
           project: parsedProject,
+          longTerm: longTerm === true,
           // Phase 106 review M1 fix: thread the client-disconnect signal into
           // the orchestrator so the wait-for-supervisor loop breaks early on
           // browser navigation / tab close instead of pinning an SSH conn.

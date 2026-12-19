@@ -926,6 +926,39 @@ title: Archivist
   assert_identity_field "$out" "sid" "identity_cosmetics.task" '"it'"'"'s: fine"'
 }
 
+# Case 22: the long-term setting — identity side only, present only when on,
+# read exactly as the agent's own machine reads it.
+test_case_22_long_term() {
+  make_identity "keeper" "---
+roles: traveler
+longTerm: true  # on
+---
+body
+"
+  make_identity "visitor" "---
+roles: traveler
+longTerm: false
+---
+body
+"
+  make_identity "drifter" "---
+roles: traveler
+---
+longTerm: true
+"
+  make_role "traveler" "---
+title: Traveler
+longTerm: true
+---
+"
+  local out
+  out=$(run_sweep)
+  assert_identity_field "$out" "keeper" "identity_cosmetics.longTerm" 'true'
+  assert_identity_no_field "$out" "visitor" "identity_cosmetics.longTerm"
+  assert_identity_no_field "$out" "drifter" "identity_cosmetics.longTerm"
+  assert_identity_no_field "$out" "keeper" "role_cosmetics.longTerm"
+}
+
 run_test test_case_01_full_inheritance
 run_test test_case_02_read_once_per_role
 run_test test_case_03_no_frontmatter
@@ -951,6 +984,7 @@ run_test test_case_19a_users_block_with_inline_comment
 run_test test_case_20_avatar_version
 run_test test_case_21_roles_key_drives_role
 run_test test_case_21b_task_quoted
+run_test test_case_22_long_term
 run_test test_global_stderr_stdout_separation
 
 printf '\n===============================\n'

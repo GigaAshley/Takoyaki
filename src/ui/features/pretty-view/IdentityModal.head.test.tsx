@@ -488,3 +488,64 @@ describe("IdentityModal head — memory", () => {
     expect(screen.queryByTestId("memory-gauge")).toBeNull();
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Long-term tag (shape-long-term-app)
+// ─────────────────────────────────────────────────────────────────────────────
+describe("IdentityModal head — long-term tag", () => {
+  afterEach(() => {
+    __resetKitDialogsForTests();
+  });
+
+  it("reads '+ Make long-term' when off and '∞ Long-term' when on", async () => {
+    renderModal();
+    const off = await screen.findByTestId("identity-modal-long-term");
+    expect(off.textContent).toBe("+ Make long-term");
+    expect(off.getAttribute("aria-pressed")).toBe("false");
+    cleanup();
+    renderModal({ longTerm: true });
+    const on = await screen.findByTestId("identity-modal-long-term");
+    expect(on.textContent).toBe("∞ Long-term");
+    expect(on.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("turning it on asks first, then saves longTerm: true", async () => {
+    const dialogs = autoAnswerKitDialogs({ confirm: true });
+    const { applyIdentityChange } = await import("@/state/identities-store");
+    renderModal();
+    fireEvent.click(await screen.findByTestId("identity-modal-long-term"));
+    await waitFor(() => expect(mockUpdateIdentity).toHaveBeenCalledTimes(1));
+    expect(dialogs.calls).toHaveLength(1);
+    expect(dialogs.calls[0].opts.title).toBe("Make Tabitha long-term?");
+    expect(mockUpdateIdentity).toHaveBeenCalledWith("tabitha", { longTerm: true }, null, 7);
+    await waitFor(() => expect(applyIdentityChange).toHaveBeenCalledWith(expect.objectContaining({ longTerm: true })));
+  });
+
+  it("turning it off asks first, then saves longTerm: null", async () => {
+    const dialogs = autoAnswerKitDialogs({ confirm: true });
+    renderModal({ longTerm: true });
+    fireEvent.click(await screen.findByTestId("identity-modal-long-term"));
+    await waitFor(() => expect(mockUpdateIdentity).toHaveBeenCalledTimes(1));
+    expect(dialogs.calls[0].opts.title).toBe("Turn off Long-term for Tabitha?");
+    expect(mockUpdateIdentity).toHaveBeenCalledWith("tabitha", { longTerm: null }, null, 7);
+  });
+
+  it("cancelling the ask changes nothing, either way", async () => {
+    const dialogs = autoAnswerKitDialogs({ confirm: false });
+    renderModal();
+    fireEvent.click(await screen.findByTestId("identity-modal-long-term"));
+    await waitFor(() => expect(dialogs.calls).toHaveLength(1));
+    cleanup();
+    renderModal({ longTerm: true });
+    fireEvent.click(await screen.findByTestId("identity-modal-long-term"));
+    await waitFor(() => expect(dialogs.calls).toHaveLength(2));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockUpdateIdentity).not.toHaveBeenCalled();
+  });
+
+  it("an archived agent has no long-term tag", async () => {
+    renderModal({ longTerm: true }, { archived: { archivedRoles: [] } });
+    await screen.findByTestId("identity-modal-voice-chip");
+    expect(screen.queryByTestId("identity-modal-long-term")).toBeNull();
+  });
+});

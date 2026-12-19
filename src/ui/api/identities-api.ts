@@ -31,6 +31,9 @@ export interface Identity {
    *  payloads/fixtures still type-check; `identityRoles()` falls back to
    *  `[role]` when absent. */
   roles?: string[];
+  /** Long-term agent (`longTerm: true`): the agent window's tag, the
+   *  sidebar's ∞ and the archive lock. Absent (older servers) = not long-term. */
+  longTerm?: boolean;
   avatarMime: string;
   /** Phase 68 Plan 04: hostId is now baked into avatarUrl by the backend
    *  (publicIdentity emits avatarUrl as `/identities/:key/avatar?hostId=N`).
@@ -104,6 +107,8 @@ export interface IdentityInput {
    *  present → set. Backend PUT /identities/:key overlays task through the
    *  same shape as title. */
   task?: string | null;
+  /** The long-term setting: true = turn on, null = turn off, absent = leave alone. */
+  longTerm?: true | null;
   /** The change's id at the machine's front door (set by updateIdentity). */
   requestId?: string;
 }
@@ -632,6 +637,8 @@ export interface BirthRequest {
   poolPicked?: boolean;
   /** Project slug → the identity is born with `project: <slug>` frontmatter. */
   project?: string;
+  /** The New conversation switch: born long-term (`longTerm: true`). */
+  longTerm?: boolean;
   /** What the user typed in the new conversation's compose box. Delivered to
    *  the newborn through its inbox once it exists, as the user's own message. */
   firstMessage?: string;

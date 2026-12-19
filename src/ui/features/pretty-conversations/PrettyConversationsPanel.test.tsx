@@ -185,6 +185,8 @@ vi.mock("@/state/identities-store", () => ({
   // renders anyway).
   applyIdentityChange: (...args: unknown[]) => applyIdentityChangeSpy(...args),
   refreshIdentities: (...args: unknown[]) => refreshIdentitiesSpy(...args),
+  // The long-term archive lock (lib/long-term) reads the store's snapshot.
+  getIdentitiesSnapshot: () => Array.from(mockIdentitiesByKey.values()),
 }));
 
 // Phase 104 Plan 03: patch #167 mock retired alongside its wire deletion.

@@ -361,6 +361,8 @@ export const IdentityAppearanceSchema = z.object({
   ownVoice: z.string().nullable().optional(),
   task: z.string().nullable(),
   coordinator: z.boolean(),
+  // Long-term agent. Optional: older publishers don't emit it (read as false).
+  longTerm: z.boolean().optional(),
   role: z.string().nullable(),
   // Multi-role: every role the identity holds. Optional for older publishers.
   roles: z.array(z.string()).optional(),

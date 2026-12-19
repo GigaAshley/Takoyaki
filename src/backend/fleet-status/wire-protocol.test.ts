@@ -661,6 +661,14 @@ describe("Phase 111 Plan 111-02 — identityAppearance on SessionStateSchema", (
     }
   });
 
+  it("identityAppearance carries longTerm through, and may omit it (older publishers)", () => {
+    for (const longTerm of [true, false]) {
+      const result = SessionStateSchema.safeParse({ ...validSessionState, identityAppearance: { ...validAppearance, longTerm } });
+      expect(result.success).toBe(true);
+      if (result.success) expect(result.data.identityAppearance?.longTerm).toBe(longTerm);
+    }
+  });
+
   it("Test P111-02 C: SessionStateSchema accepts identityAppearance: null (fail-closed / hold-last signal)", () => {
     const result = SessionStateSchema.safeParse({
       ...validSessionState,

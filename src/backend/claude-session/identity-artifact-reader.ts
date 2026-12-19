@@ -2860,6 +2860,27 @@ export function repairFrontmatterTaskLine(frontmatterRaw: string): string {
   return repaired;
 }
 
+/** `longTerm: true` as one frontmatter line (a YAML boolean true, an optional comment). */
+const LONG_TERM_LINE_RE = /^longTerm:\s*(true|True|TRUE)\s*(#.*)?$/;
+
+/**
+ * The identity's long-term setting — read exactly as the agent's own machine
+ * reads it (the load hook, the watcher, fleet-change and the sweep): the first
+ * line is `---`, and the block ends at the next `---` line, which must be
+ * there. Anything else is "not long-term".
+ */
+export function isLongTermFrontmatter(markdown: string): boolean {
+  const lines = markdown.replace(/^\uFEFF/, "").split("\n");
+  if (lines[0]?.replace(/\r$/, "") !== "---") return false;
+  let found = false;
+  for (const raw of lines.slice(1)) {
+    const line = raw.replace(/\r$/, "");
+    if (line === "---") return found;
+    if (LONG_TERM_LINE_RE.test(line)) found = true;
+  }
+  return false;
+}
+
 /**
  * Extract cosmetics scalars from an identity markdown file's YAML frontmatter.
  *
@@ -2915,6 +2936,8 @@ export function extractCosmeticsFromFrontmatter(markdown: string): {
    * isIdentityVisibleToUser (identity-visibility-gate.ts).
    */
   users?: string[];
+  /** The long-term setting (isLongTermFrontmatter); present only when on. */
+  longTerm?: boolean;
 } {
   const match = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (!match) return {};
@@ -2951,6 +2974,7 @@ export function extractCosmeticsFromFrontmatter(markdown: string): {
     task?: string;
     project?: string;
     users?: string[];
+    longTerm?: boolean;
   } = {};
   if (typeof src.displayName === "string" && src.displayName.length > 0) {
     out.displayName = src.displayName;
@@ -3020,6 +3044,7 @@ export function extractCosmeticsFromFrontmatter(markdown: string): {
       out.users = normalized;
     }
   }
+  if (isLongTermFrontmatter(markdown)) out.longTerm = true;
   return out;
 }
 

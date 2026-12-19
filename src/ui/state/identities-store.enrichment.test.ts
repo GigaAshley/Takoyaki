@@ -857,6 +857,30 @@ describe("mergeIdentityAppearance — D-09/D-10 contract", () => {
     expect(__getIdentitiesStoreSnapshotForTest().byHostKey.get("5::pixel")?.project).toBeNull();
   });
 
+  it("Case 4g: longTerm is written only from a tick that read the identity file", async () => {
+    await seedIdentities([makeIdentityFull("pixel", 5, { longTerm: true })]);
+    const lt = () => __getIdentitiesStoreSnapshotForTest().byHostKey.get("5::pixel")?.longTerm;
+    // An unreadable file reports false — must never flicker the lock off.
+    mergeIdentityAppearance(5, "pixel", { longTerm: false, identityFileRead: false });
+    expect(lt()).toBe(true);
+    mergeIdentityAppearance(5, "pixel", { longTerm: false });
+    expect(lt()).toBe(true);
+    // A read file saying false turns it off; a read file saying true turns it back on.
+    mergeIdentityAppearance(5, "pixel", { longTerm: false, identityFileRead: true });
+    expect(lt()).toBe(false);
+    mergeIdentityAppearance(5, "pixel", { longTerm: true, identityFileRead: false });
+    expect(lt()).toBe(false);
+    mergeIdentityAppearance(5, "pixel", { longTerm: true, identityFileRead: true });
+    expect(lt()).toBe(true);
+  });
+
+  it("Case 4h: an appended (unknown) identity carries longTerm", () => {
+    mergeIdentityAppearance(6, "tanya", { displayName: "Tanya", longTerm: true, identityFileRead: true });
+    expect(__getIdentitiesStoreSnapshotForTest().byHostKey.get("6::tanya")?.longTerm).toBe(true);
+    mergeIdentityAppearance(6, "wren", { displayName: "Wren" });
+    expect(__getIdentitiesStoreSnapshotForTest().byHostKey.get("6::wren")?.longTerm).toBe(false);
+  });
+
   it("Case 4f: the own voice follows the task rule — a null clears it only when the file was read", async () => {
     await seedIdentities([makeIdentityFull("pixel", 5, { voice: "Kore", ownVoice: "Kore" })]);
     mergeIdentityAppearance(5, "pixel", { voice: "Kore", ownVoice: null, identityFileRead: false });
@@ -1180,6 +1204,17 @@ describe("appearance cache (post-Phase-111 cold-paint fix)", () => {
     expect(pixel?.colorHue).toBe(120);
     expect(pixel?.title).toBe("Skynet");
     expect(tanya?.colorHue).toBe(324);
+  });
+
+  it("Cache 2b: the round-trip keeps longTerm (the archive lock holds from first paint)", async () => {
+    await seedIdentities([
+      makeIdentityFull("pixel", 5, { longTerm: true }),
+      makeIdentityFull("tanya", 6),
+    ]);
+    flushAppearanceCacheWrite();
+    const roundTrip = readAppearanceCache();
+    expect(roundTrip.find((i) => i.identityKey === "pixel")?.longTerm).toBe(true);
+    expect(roundTrip.find((i) => i.identityKey === "tanya")?.longTerm).toBe(false);
   });
 
   it("Cache 3: empty / missing / malformed cache is silent — reader returns []", () => {

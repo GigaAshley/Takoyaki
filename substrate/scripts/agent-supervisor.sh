@@ -892,6 +892,20 @@ is_coordinator() {
   awk '/^---$/{f++} f==1 && /^coordinator: true$/{found=1; exit} END{exit !found}' "$identity_file"
 }
 
+# is_long_term <identity_file> — 0 when its frontmatter says `longTerm: true`, read exactly as
+# the load hook, the watcher and fleet-change read it: the first line is `---` and the block
+# ends at the next `---` line, which must be there.
+is_long_term() {
+  local identity_file="$1"
+  [ -f "$identity_file" ] || return 1
+  awk -v bom="$(printf '\357\273\277')" '
+    { sub(/\r$/, "") }
+    NR == 1 { if (index($0, bom) == 1) $0 = substr($0, length(bom) + 1); if ($0 != "---") exit 1; next }
+    $0 == "---" { closed = 1; exit }
+    /^longTerm:[ \t]*(true|True|TRUE)[ \t]*(#.*)?$/ { found = 1 }
+    END { exit !(closed && found) }' "$identity_file"
+}
+
 # ---- archive scan (Phase 94) — freshness signal reader ----
 # get_freshness_epoch <name> <iddir>
 # Prints the epoch of the identity's last-active signal:
@@ -1840,6 +1854,8 @@ run_archive_scan() {
     # Guard D-05 (coordinator): is_coordinator returns 0 if the identity has `coordinator: true`
     # in frontmatter (strict awk detection from Wave 1 — Pitfall 6 lock). Skip silently.
     if is_coordinator "$d/$name.md"; then continue; fi
+    # Long-term agents are never archived while the setting is on: skip silently.
+    if is_long_term "$d/$name.md"; then continue; fi
 
     # Freshness D-06/D-07: get_freshness_epoch returns cursor mtime or folder mtime as fallback.
     local fresh; fresh=$(get_freshness_epoch "$name" "$d")

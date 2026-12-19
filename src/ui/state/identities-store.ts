@@ -935,6 +935,7 @@ export function mergeIdentityAppearance(
       | "ownVoice"
       | "task"
       | "coordinator"
+      | "longTerm"
       | "role"
       | "roles"
       | "roleDefaults"
@@ -1003,6 +1004,7 @@ export function mergeIdentityAppearance(
           : `/identities/${keyLc}/avatar?hostId=${hostId}`,
       avatarEtag: "",
       coordinator: appearance.coordinator === true,
+      longTerm: appearance.longTerm === true,
       task: typeof appearance.task === "string" ? appearance.task : null,
       // Phase 117 M6 fix (2026-09-18): `project` is now carried by
       // IdentityAppearanceSchema (nullable+optional). The source-B pulse
@@ -1090,6 +1092,14 @@ export function mergeIdentityAppearance(
   if (appearance.coordinator !== undefined && appearance.coordinator !== null) {
     if (next.coordinator !== appearance.coordinator) {
       next.coordinator = appearance.coordinator;
+      changed = true;
+    }
+  }
+  // longTerm only from a tick that read the file: an unreadable file reports
+  // false, and a long-term agent must never flicker unlocked.
+  if (appearance.longTerm !== undefined && appearance.identityFileRead === true) {
+    if ((next.longTerm === true) !== appearance.longTerm) {
+      next.longTerm = appearance.longTerm;
       changed = true;
     }
   }
@@ -1331,6 +1341,7 @@ export function readAppearanceCache(): Identity[] {
           // type's `project: string | null` invariant holds.
           project: typeof item.project === "string" ? item.project : null,
           pinned: item.pinned === true,
+          longTerm: item.longTerm === true,
           roleDefaults: item.roleDefaults ?? null,
         });
       }
@@ -1368,6 +1379,8 @@ export function writeAppearanceCache(list: Identity[]): void {
       // /identities completes.
       project: i.project,
       pinned: i.pinned === true,
+      // The archive lock holds from the first paint.
+      longTerm: i.longTerm === true,
       roleDefaults: i.roleDefaults ?? null,
     }));
     writeUserScopedCache(APPEARANCE_CACHE_KEY, canonical);

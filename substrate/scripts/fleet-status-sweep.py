@@ -1171,6 +1171,31 @@ def _avatar_version(name, home, own_avatar, role_avatars):
     return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
+_LONG_TERM_RE = re.compile(r"^longTerm:\s*(true|True|TRUE)\s*(#.*)?$")
+
+
+def _is_long_term(path):
+    """`longTerm: true` in the identity file's frontmatter — read exactly as the
+    load hook (id-load-context.py), the watcher (file-watch.py) and fleet-change
+    read it: the first line is `---` and the block ends at the next `---` line,
+    which must be there. Unreadable → False."""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            lines = f.read(65536).split("\n")
+    except (OSError, UnicodeDecodeError):
+        return False
+    if lines[0].rstrip("\r") != "---":
+        return False
+    found = False
+    for line in lines[1:]:
+        line = line.rstrip("\r")
+        if line == "---":
+            return found
+        if _LONG_TERM_RE.match(line):
+            found = True
+    return False
+
+
 def _desktop_running(name, home):
     """True while the identity's agent-desktop X server is alive.
 
@@ -1256,6 +1281,9 @@ def _build_identity_line(name, home, sentinels, jsonl_path, role_cosmetics_memo)
         )
         if identity_cosmetics is None:
             _log("identity_cosmetics_unreadable", identity=name[:40])
+        elif _is_long_term(identity_path):
+            # The long-term setting (absent ⇒ off): the app's tag, ∞ mark and archive lock.
+            identity_cosmetics["longTerm"] = True
         role_cosmetics = _read_role_cosmetics(role, home, role_cosmetics_memo)
         # Multi-role: `role`/`role_cosmetics` stay None (no inherited look),
         # but every role's cosmetics ride along for the visibility gate, which

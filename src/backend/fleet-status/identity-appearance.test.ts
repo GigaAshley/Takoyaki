@@ -292,6 +292,18 @@ describe("coordinator", () => {
   });
 });
 
+describe("longTerm", () => {
+  it("absent → false; the identity's own true → true", () => {
+    expect(resolveIdentityAppearance(makeArgs({ cosmetics: {} })).longTerm).toBe(false);
+    expect(resolveIdentityAppearance(makeArgs({ cosmetics: { longTerm: true } })).longTerm).toBe(true);
+  });
+
+  it("never inherited from the role; an unreadable file reads as not long-term", () => {
+    expect(resolveIdentityAppearance(makeArgs({ cosmetics: {}, roleCosmetics: { longTerm: true } })).longTerm).toBe(false);
+    expect(resolveIdentityAppearance(makeArgs({ cosmetics: null })).longTerm).toBe(false);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // 7. roleDefaults — three-valued semantics preserved verbatim
 // ---------------------------------------------------------------------------
