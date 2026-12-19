@@ -87,7 +87,7 @@ def log(msg):
 # never a server fault, and never whether a hidden account exists.
 ASK_FOR_OPENING = (
     "Don't try to get around this. If you need to reach them, tell the person you're working "
-    "for: an admin can open a connection."
+    "for: an archived agent can be un-archived, and an admin can open a connection."
 )
 FROZEN_MSG = (
     "That room is frozen: some of its members can't reach each other under the current relay "
@@ -103,15 +103,15 @@ DOOR_CLOSED_MSG = (
     "while the app restarts, while this machine's changed key waits for an admin, or if an admin cut "
     "this machine off. Messages wait for you; try again in a few minutes, and if it lasts, tell the user."
 )
-UNREACHABLE_MSG = "That account doesn't exist, or it's on a machine you can't reach. " + ASK_FOR_OPENING
+UNREACHABLE_MSG = "That account doesn't exist, is archived, or is on a machine you can't reach. " + ASK_FOR_OPENING
 GROUP_UNREACHABLE_MSG = (
-    "No room was made: some of the people you invited don't exist, or can't reach you or each "
-    "other under the current relay rules. " + ASK_FOR_OPENING
+    "No room was made: some of the people you invited don't exist, are archived, or can't reach "
+    "you or each other under the current relay rules. " + ASK_FOR_OPENING
 )
 
 
 def hidden_msg(mxid):
-    return f"{mxid} doesn't exist, or it's on a machine you can't reach. {ASK_FOR_OPENING}"
+    return f"{mxid} doesn't exist, is archived, or is on a machine you can't reach. {ASK_FOR_OPENING}"
 
 
 class ToolError(Exception):

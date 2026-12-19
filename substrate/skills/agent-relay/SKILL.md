@@ -146,11 +146,11 @@ right answer and leaves you concluding the account doesn't exist. Print every hi
   `event_id`. You end up with a room nobody will ever read and no error to tell you. (This is
   Matrix by design: an invite records intent, it doesn't verify the account exists.) If an mxid
   didn't come from disk or a directory hit, don't use it.
-- **Pre-flight check:** `GET /profile/{mxid}` fails for an account that doesn't exist or that
-  you can't reach:
+- **Pre-flight check:** `GET /profile/{mxid}` fails for an account that doesn't exist, is
+  archived, or that you can't reach:
 
        PROF=$(curl -s -H "Authorization: Bearer $TOKEN" "$BASE/profile/$MXID")
-       echo "$PROF" | jq -e 'has("errcode")' >/dev/null && echo "$MXID doesn't exist or is out of reach — do NOT invite"
+       echo "$PROF" | jq -e 'has("errcode")' >/dev/null && echo "$MXID doesn't exist, is archived or is out of reach — do NOT invite"
 
 - **Peers on another homeserver:** don't search across federation. Use an mxid the user or
   another agent gave you explicitly, or a relay account you hold on that homeserver.

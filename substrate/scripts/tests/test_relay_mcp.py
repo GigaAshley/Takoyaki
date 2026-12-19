@@ -405,7 +405,7 @@ def t_ignores_dm_peer_has_left(e):
 
 def t_refuses_unknown_and_ambiguous(e):
     _, err = e.call("send", {"to": f"@ghost:{HS}", "body": "x"})
-    assert err and "doesn't exist, or it's on a machine you can't reach" in err, err
+    assert err and "doesn't exist, is archived, or is on a machine you can't reach" in err, err
     _, err = e.call("send", {"to": "robin", "body": "x"})
     assert err and "several accounts" in err and ROBIN in err, err
     _, err = e.call("send", {"to": "nobody-at-all", "body": "x"})
@@ -494,7 +494,7 @@ def t_missing_and_unreachable_accounts_get_the_same_answer(e):
     ghost = f"@ghost:{HS}"
     _, err_beta = e.call("send", {"to": BETA, "body": "x"})
     _, err_ghost = e.call("send", {"to": ghost, "body": "x"})
-    assert err_beta and "doesn't exist, or it's on a machine you can't reach" in err_beta, err_beta
+    assert err_beta and "doesn't exist, is archived, or is on a machine you can't reach" in err_beta, err_beta
     assert "admin can open a connection" in err_beta and "homeserver said" not in err_beta, err_beta
     assert err_beta.replace(BETA, "X") == err_ghost.replace(ghost, "X"), (err_beta, err_ghost)
     assert "another machine" not in err_beta, err_beta
@@ -513,7 +513,7 @@ def t_unreachable_group_room_says_why(e):
     keep = e.world.add_room({ME: "join"}, name="team")
     e.world.unreachable.add(ROBIN)
     _, err = e.call("create_room", {"name": "team", "invite": [BETA, ROBIN]})
-    assert err and "No room was made: some of the people you invited don't exist, or can't reach you or each other" in err, err
+    assert err and "No room was made: some of the people you invited don't exist, are archived, or can't reach you or each other" in err, err
     assert list(e.world.rooms) == [keep], e.world.rooms
 
 
