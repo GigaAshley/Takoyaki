@@ -182,6 +182,7 @@ for want in "Unused desktop check ($AGENT) — delivered by agent-supervisor" \
   printf '%s' "$t" | grep -qF "$want" || { ok=0; printf '  missing: %s\n' "$want" >&2; }
 done
 [ "$(printf '%s' "$t" | grep -c '</task-notification>')" = 1 ] || ok=0
+printf '%s' "$t" | grep -qF "unless the user" && ok=0                # never brought to the user
 [ ! -s "$SYSTEMCTL_CALLS" ] || ok=0                              # nothing stopped
 [ -f "$DORMANCY_STATE_DIR/$AGENT.desktop-notice" ] || ok=0
 if [ "$ok" = 1 ]; then pass; else fail "notice wrong: $t"; fi
