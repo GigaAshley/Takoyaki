@@ -153,4 +153,13 @@ describe("AdminMachineKeysPane", () => {
     await waitFor(() => expect(server.cut).toEqual([]));
     await waitFor(() => expect(screen.queryByTestId("machine-cut-off-9")).toBeNull());
   });
+
+  it("a machine whose key changed can be cut off from its row too", async () => {
+    render(<AdminMachineKeysPane />);
+    autoAnswerKitDialogs({ confirm: true });
+    fireEvent.click(await screen.findByTestId("machine-cut-off-button-7"));
+    await waitFor(() => expect(server.cut).toEqual(["7"]));
+    expect(await screen.findByTestId("machine-cut-off-7")).toBeTruthy();
+    expect(screen.getByTestId("machine-reconnect-7")).toBeTruthy();
+  });
 });

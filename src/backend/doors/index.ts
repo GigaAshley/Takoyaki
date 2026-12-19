@@ -15,12 +15,12 @@
 import { getDb, getSqlite } from "../database/db/index.js";
 import { listSubstrateHosts } from "../distributor/list-substrate-hosts.js";
 import { agentServicesRouter } from "../agent-services/http/production.js";
-import { cutOffMachineIds, machineOfEntry } from "../host-trust/machines.js";
+import { cutOffMachineIds, machineOfEntry, machinesWithWaitingKey } from "../host-trust/machines.js";
 import { getMatrixAdminCreds } from "../matrix/matrix-admin-creds-store.js";
 import { connectOneShot } from "../ssh/ssh-one-shot.js";
 import { systemLogger } from "../utils/logger.js";
 import { getDoorKey } from "./door-key.js";
-import { createDoorManager, type DoorManager } from "./door-manager.js";
+import { createDoorManager, DOOR_PORT, type DoorManager } from "./door-manager.js";
 import { startDoorServer } from "./door-server.js";
 import { setUpMachine } from "./machine-setup.js";
 
@@ -33,11 +33,13 @@ export async function startDoors(): Promise<void> {
   const server = await startDoorServer({
     relayBase: async () => (await getMatrixAdminCreds())?.homeserverBase ?? null,
     doorKey: () => getDoorKey(),
+    doorPort: DOOR_PORT,
     servicesRouter: agentServicesRouter,
   });
   manager = createDoorManager({
     listHosts: () => listSubstrateHosts({ getDb }),
     cutOff: async () => cutOffMachineIds(getSqlite()),
+    waitingKey: async () => machinesWithWaitingKey(getSqlite()),
     machineOfEntry: async (entryId) => machineOfEntry(getSqlite(), entryId),
     connect: (details) => connectOneShot(details as Parameters<typeof connectOneShot>[0], CONNECT_TIMEOUT_MS),
     take: (stream, machineId) => server.take(stream, machineId),

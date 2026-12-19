@@ -1,4 +1,5 @@
 import express from "express";
+import { DOOR_KEY_SETTING } from "../doors/door-key.js";
 import http from "http";
 import bodyParser from "body-parser";
 import multer from "multer";
@@ -1347,6 +1348,8 @@ app.post("/database/export", authenticateJWT, requireRecentAuth, async (req, res
         VALUES (?, ?)
       `);
       for (const setting of settingsData) {
+        // The relay door key never leaves this computer (doors/door-key.ts).
+        if (setting.key === DOOR_KEY_SETTING) continue;
         insertSetting.run(setting.key, setting.value);
       }
     } finally {
@@ -1820,6 +1823,8 @@ app.post(
               .prepare("SELECT * FROM settings")
               .all();
             for (const setting of importedSettings) {
+              // Never replaced from a file: only this instance makes its door key.
+              if (setting.key === DOOR_KEY_SETTING) continue;
               try {
                 const existing = await mainDb
                   .select()

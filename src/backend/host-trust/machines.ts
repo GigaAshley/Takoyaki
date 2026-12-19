@@ -538,6 +538,12 @@ export function setCutOff(sqlite: Database, machineId: number, cutOff: boolean, 
   return result.changes > 0;
 }
 
+/** Machines with a changed key waiting for an admin. */
+export function machinesWithWaitingKey(sqlite: Database): Set<string> {
+  const rows = sqlite.prepare("SELECT id FROM host_machines WHERE pending_key_hex IS NOT NULL AND merged_into IS NULL").all() as Array<{ id: number }>;
+  return new Set(rows.map((r) => String(r.id)));
+}
+
 /** Machines an admin has cut off. */
 export function cutOffMachineIds(sqlite: Database): Set<string> {
   const rows = sqlite.prepare("SELECT id FROM host_machines WHERE cut_off_at IS NOT NULL").all() as Array<{ id: number }>;

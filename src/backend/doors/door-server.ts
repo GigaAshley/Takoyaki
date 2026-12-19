@@ -12,9 +12,14 @@
  *                      key and the machine (the relay's add-on checks them)
  *   /agent-services/…  the services entry point, as that machine's call
  *
- * Anything else is 404. Shape: shape-relay-account-machine-pinning.
+ * Anything else is 404. Only programs on the machine may use the door, not
+ * web pages: a request naming any other host (a page that rebound a name to
+ * the door), or carrying a browser's origin or fetch lines, is refused, and
+ * service calls must also carry the service command's own line, which a page
+ * can't send cross-site. Shape: shape-relay-account-machine-pinning.
  */
 import http from "node:http";
+import https from "node:https";
 import net from "node:net";
 import express from "express";
 import type { Router } from "express";
@@ -22,11 +27,15 @@ import { systemLogger } from "../utils/logger.js";
 
 export const DOOR_KEY_HEADER = "x-takoyaki-door-key";
 export const DOOR_MACHINE_HEADER = "x-takoyaki-machine";
+/** Sent by the service command on every call (substrate/scripts/fleet-service). */
+export const SERVICE_CALL_HEADER = "x-fleet-service";
 
 export interface DoorServerDeps {
   /** Where the relay is, from inside Takoyaki (e.g. http://matrix:8008). Null when not set up. */
   relayBase(): Promise<string | null>;
   doorKey(): Promise<string>;
+  /** The port doors listen on, on each machine (the Host every real request names). */
+  doorPort: number;
   /** The services entry point; reads the asking machine with `doorMachineOf(req)`. */
   servicesRouter: Router;
 }
@@ -40,16 +49,32 @@ export interface DoorServer {
 }
 
 /**
- * The machine each carried connection came through, by the port its
- * in-process client end uses. Set before any of the door's bytes are passed
+ * The machine each carried connection came through, by the address and port
+ * its in-process client end uses (the whole address, since every 127.x
+ * address is this computer). Set before any of the door's bytes are passed
  * on, so no request can arrive ahead of it.
  */
-const machineByClientPort = new Map<number, string>();
+const machineByClient = new Map<string, string>();
+
+function clientKey(address: string | undefined, port: number | undefined): string | null {
+  if (!address || port === undefined) return null;
+  return `${address.replace(/^::ffff:/, "")}|${port}`;
+}
 
 /** The machine whose door a request came through; null for anything else. */
 export function doorMachineOf(req: http.IncomingMessage): string | null {
-  const port = req.socket.remotePort;
-  return port === undefined ? null : (machineByClientPort.get(port) ?? null);
+  const key = clientKey(req.socket.remoteAddress, req.socket.remotePort);
+  return key === null ? null : (machineByClient.get(key) ?? null);
+}
+
+/** Why a request through a door is refused before it goes anywhere, or null. */
+export function refusalOf(headers: http.IncomingHttpHeaders, doorPort: number): string | null {
+  const host = String(headers.host ?? "").toLowerCase();
+  if (host !== `127.0.0.1:${doorPort}` && host !== `localhost:${doorPort}`) return "the door only answers its own address";
+  if (headers.origin !== undefined || headers["sec-fetch-site"] !== undefined || headers["sec-fetch-mode"] !== undefined) {
+    return "the door doesn't answer web pages";
+  }
+  return null;
 }
 
 /** Per connection, not passed on (transfer-encoding is handled per message). */
@@ -90,6 +115,18 @@ export async function startDoorServer(deps: DoorServerDeps): Promise<DoorServer>
   const app = express();
   app.disable("x-powered-by");
 
+  app.use((req, res, next) => {
+    const why = refusalOf(req.headers, deps.doorPort);
+    if (!why) return next();
+    systemLogger.warn("doors: refused a request through a door", {
+      operation: "door_request_refused",
+      machineId: doorMachineOf(req),
+      path: req.path,
+      reason: why,
+    });
+    res.status(403).json({ error: why });
+  });
+
   app.use(async (req, res, next) => {
     if (!req.path.startsWith("/_matrix/")) return next();
     const machineId = doorMachineOf(req);
@@ -104,11 +141,12 @@ export async function startDoorServer(deps: DoorServerDeps): Promise<DoorServer>
     }
     if (!base) return relayUnavailable(res, "it isn't set up on this instance");
     const target = new URL(base);
-    const upstream = http.request(
+    const secure = target.protocol === "https:";
+    const upstream = (secure ? https : http).request(
       {
         protocol: target.protocol,
         hostname: target.hostname,
-        port: target.port || 80,
+        port: target.port || (secure ? 443 : 80),
         method: req.method,
         path: req.originalUrl,
         headers: relayHeaders(req.headers, key, machineId, target.host),
@@ -127,6 +165,10 @@ export async function startDoorServer(deps: DoorServerDeps): Promise<DoorServer>
     req.pipe(upstream);
   });
 
+  app.use("/agent-services", (req, res, next) => {
+    if (req.headers[SERVICE_CALL_HEADER] === "1") return next();
+    res.status(403).json({ ok: false, error: { code: "unauthorized", message: "service calls come from the service command" } });
+  });
   app.use("/agent-services", deps.servicesRouter);
   app.use((_req, res) => res.status(404).json({ error: "not found" }));
 
@@ -149,10 +191,10 @@ export async function startDoorServer(deps: DoorServerDeps): Promise<DoorServer>
     take(stream, machineId) {
       const local = net.connect({ host: "127.0.0.1", port });
       let counted = false;
-      let clientPort: number | undefined;
+      let client: string | null = null;
       local.once("connect", () => {
-        clientPort = local.localPort!;
-        machineByClientPort.set(clientPort, machineId);
+        client = clientKey(local.localAddress, local.localPort);
+        if (client) machineByClient.set(client, machineId);
         counted = true;
         bump(machineId, 1);
         stream.pipe(local).pipe(stream);
@@ -162,9 +204,7 @@ export async function startDoorServer(deps: DoorServerDeps): Promise<DoorServer>
           counted = false;
           bump(machineId, -1);
         }
-        if (clientPort !== undefined && machineByClientPort.get(clientPort) === machineId) {
-          machineByClientPort.delete(clientPort);
-        }
+        if (client !== null && machineByClient.get(client) === machineId) machineByClient.delete(client);
         local.destroy();
         stream.destroy?.();
       };
@@ -180,8 +220,4 @@ export async function startDoorServer(deps: DoorServerDeps): Promise<DoorServer>
     },
     open: () => new Map(counts),
   };
-}
-
-export function logDoorServer(port: number): void {
-  systemLogger.info("doors: door server listening inside Takoyaki", { operation: "door_server_started", port });
 }

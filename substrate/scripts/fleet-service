@@ -206,7 +206,7 @@ call() {
   local limits=(--max-time $(( wait + 20 )))
   [ "$method" = POST ] && limits=(--max-time "$(( $(remaining) > 30 ? $(remaining) : 30 ))" --speed-limit 1024 --speed-time 60)
   curl_err=""
-  http=$(curl -sS -X "$method" \
+  http=$(curl -sS -X "$method" -H "X-Fleet-Service: 1" \
     --connect-timeout 10 "${limits[@]}" \
     -o "$work/body" -w '%{http_code}' "$@" "$job_url?wait=$wait" 2>"$work/curl.err")
   curl_rc=$?
@@ -274,7 +274,7 @@ if [ "$(jq -r '.ok' <<<"$response")" = "true" ]; then
     dest="$out_dir/$id-$i.$ext"
     got=0
     for attempt in 1 2 3; do
-      code=$(curl -sS --connect-timeout 10 --max-time 300 \
+      code=$(curl -sS -H "X-Fleet-Service: 1" --connect-timeout 10 --max-time 300 \
         -o "$dest.part" -w '%{http_code}' "$job_url/files/$i" 2>/dev/null)
       if [ "$code" = 200 ] && mv -f -- "$dest.part" "$dest"; then got=1; break; fi
       rm -f -- "$dest.part"
@@ -287,7 +287,7 @@ if [ "$(jq -r '.ok' <<<"$response")" = "true" ]; then
 fi
 
 # The answer is ours now: the backend can drop its copy.
-curl -sS -X DELETE --connect-timeout 5 --max-time 10 -o /dev/null "$job_url" 2>/dev/null || true
+curl -sS -X DELETE -H "X-Fleet-Service: 1" --connect-timeout 5 --max-time 10 -o /dev/null "$job_url" 2>/dev/null || true
 
 printf '%s\n' "$(jq -c . <<<"$response")"
 

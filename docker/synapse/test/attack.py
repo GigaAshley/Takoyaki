@@ -234,6 +234,10 @@ if PHASE == "phase1":
     check("door: a1's password works through M1's door", s == 200 and "access_token" in b, f"{s} {b.get('error')}")
     s, b = login("@a1:" + SERVER, via=(DOOR_KEY, "M2"))
     check("door: a full account id is checked too", s == 403, f"{s} {b}")
+    s, b = login("@A1:" + SERVER, via=(DOOR_KEY, "M2"))
+    check("door: a full account id in other letters is checked too", s == 403, f"{s} {b}")
+    s, b = login("A1", via=(DOOR_KEY, "M2"))
+    check("door: a name in other letters is checked too", s == 403, f"{s} {b}")
     s, b = login("p", via=None)
     check("door: a person's password works without a door", s == 200, f"{s} {b.get('error')}")
     s, b = call("PUT", f"/_matrix/client/v3/rooms/{q('!x:' + SERVER)}/send/m.room.message/{time.time_ns()}", T["c1"],
@@ -243,6 +247,12 @@ if PHASE == "phase1":
     check("hand-off: a malformed door key hash is refused", s == 400, f"{s} {b.get('error')}")
     s, b = hand_over(T["svc"], {**reach_list(directory_rooms=[agents_dir]), "machines": {mx("a1"): 1}})
     check("hand-off: a malformed machine record is refused", s == 400, f"{s} {b.get('error')}")
+    old_style = reach_list(directory_rooms=[agents_dir])
+    for k in ("people", "machines", "door_key_sha256"):
+        old_style.pop(k)
+    hand_over(T["svc"], old_style)
+    check("upgrade: a list from before doors still lets people in", call("GET", whoami, T["p"], via=None)[0] == 200)
+    check("upgrade: and still refuses agents", call("GET", whoami, T["a1"], via=None)[0] == 403)
     hand_over(T["svc"], reach_list(directory_rooms=[agents_dir]))
 
     # --- directory

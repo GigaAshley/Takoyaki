@@ -97,7 +97,9 @@ export async function setUpMachine(client: Client, host: DoorHost, relayServerNa
     semaphore: getHostSemaphore(host.id),
   });
   const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-  const out = await channel.exec(`python3 - ${quote(DOOR_ADDRESS)} ${quote(relayServerName)}`, Buffer.from(SETUP_SCRIPT));
+  const out = await channel.exec(`python3 - ${quote(DOOR_ADDRESS)} ${quote(relayServerName)}`, Buffer.from(SETUP_SCRIPT), {
+    acquireTimeoutMs: SETUP_TIMEOUT_MS,
+  });
   const line = String(out ?? "")
     .split("\n")
     .find((l) => l.startsWith(DONE_MARK));

@@ -157,7 +157,8 @@ def _login_user(request, server):
     user = ident.get("user") if isinstance(ident, dict) else body.get("user")
     if not isinstance(user, str) or not user:
         return None
-    return user if user.startswith("@") else f"@{user.lower()}:{server}"
+    # The relay matches sign-in names regardless of case; so does the check.
+    return user.lower() if user.startswith("@") else f"@{user.lower()}:{server}"
 
 
 def _guard_doors():
@@ -318,6 +319,10 @@ class TakoyakiReach:
         """Refuse a request for an account that didn't come through its own machine's
         door. People and relay admins aren't checked."""
         if mxid in self.people or mxid in self.exempt or not self._local(mxid):
+            return
+        if self.door_key_sha256 is None and mxid not in self.agents:
+            # A list from before doors (just after an upgrade) names no people yet;
+            # agents are still refused until Takoyaki hands over one with the key.
             return
         machine = self.machines.get(mxid)
         # A relay admin (Takoyaki's own, which hands over the list) skips the check,

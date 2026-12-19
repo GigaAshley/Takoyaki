@@ -5,7 +5,8 @@
  * Takoyaki makes it once, keeps it in its own (encrypted) database and adds it
  * to every request it passes from a door to the relay (relay-proxy.ts). The
  * relay holds only its hash, handed over with the reach list
- * (relay-isolation/reach.ts). It never goes to any machine.
+ * (relay-isolation/reach.ts). It never goes to any machine, and it is left
+ * out of data exports and imports.
  */
 import { createHash, randomBytes } from "crypto";
 import { eq } from "drizzle-orm";
@@ -14,7 +15,9 @@ import { settings } from "../database/db/schema.js";
 import { DatabaseSaveTrigger } from "../utils/database-save-trigger.js";
 import { systemLogger } from "../utils/logger.js";
 
-const SETTING_KEY = "relay_door_key";
+/** Left out of data exports and imports (database.ts). */
+export const DOOR_KEY_SETTING = "relay_door_key";
+const SETTING_KEY = DOOR_KEY_SETTING;
 
 let cached: string | null = null;
 let making: Promise<string> | null = null;

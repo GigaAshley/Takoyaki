@@ -20,7 +20,14 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import ssh2 from "ssh2";
 import { applyMachineIdSchema } from "../database/db/machine-id-migration.js";
-import { applyHostTrustSchema, checkEntryKey, cutOffMachineIds, machineOfEntry, setCutOff } from "../host-trust/machines.js";
+import {
+  applyHostTrustSchema,
+  checkEntryKey,
+  cutOffMachineIds,
+  machineOfEntry,
+  machinesWithWaitingKey,
+  setCutOff,
+} from "../host-trust/machines.js";
 import { testHostKey } from "../host-trust/test-host-key.js";
 import { connectOneShot } from "../ssh/ssh-one-shot.js";
 import { createDoorManager, DOOR_PORT, type DoorHost, type DoorManager } from "./door-manager.js";
@@ -102,6 +109,7 @@ function makeManager(): DoorManager {
   return createDoorManager({
     listHosts: async () => hostsNow(),
     cutOff: async () => cutOffMachineIds(sqlite),
+    waitingKey: async () => machinesWithWaitingKey(sqlite),
     machineOfEntry: async (id) => machineOfEntry(sqlite, id),
     connect: (d) => connectOneShot(d as Parameters<typeof connectOneShot>[0], 5_000),
     take: (stream, machineId) => server.take(stream, machineId),
@@ -148,6 +156,7 @@ beforeEach(async () => {
   server = await startDoorServer({
     relayBase: async () => `http://127.0.0.1:${relayPort}`,
     doorKey: async () => KEY,
+    doorPort: DOOR_PORT,
     servicesRouter: services,
   });
   sshPort = 0;
@@ -178,7 +187,7 @@ describe("doors", () => {
     expect(setups).toEqual([String(e)]);
 
     const answer = await throughDoor(
-      "POST /_matrix/client/v3/rooms/x/send HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Takoyaki-Machine: 999\r\nX-Takoyaki-Door-Key: forged\r\n" +
+      "POST /_matrix/client/v3/rooms/x/send HTTP/1.1\r\nHost: 127.0.0.1:38008\r\nX-Takoyaki-Machine: 999\r\nX-Takoyaki-Door-Key: forged\r\n" +
         "Content-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"hi\":true}",
     );
     expect(answer).toContain("200 OK");
@@ -194,10 +203,31 @@ describe("doors", () => {
     (await connectOneShot(hostsNow()[0]._connDetails as Parameters<typeof connectOneShot>[0], 5_000)).end();
     manager = makeManager();
     await manager.soon();
-    const who = await throughDoor("GET /agent-services/v1/who HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    const who = await throughDoor("GET /agent-services/v1/who HTTP/1.1\r\nHost: 127.0.0.1:38008\r\nX-Fleet-Service: 1\r\nConnection: close\r\n\r\n");
     expect(who).toContain(`{"machine":"${e}"}`);
-    const other = await throughDoor("GET /users/me HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    const other = await throughDoor("GET /users/me HTTP/1.1\r\nHost: 127.0.0.1:38008\r\nConnection: close\r\n\r\n");
     expect(other).toContain("404");
+  });
+
+  it("web pages can't use the door: another host name, a browser's lines, or a service call without the command's line", async () => {
+    entry();
+    (await connectOneShot(hostsNow()[0]._connDetails as Parameters<typeof connectOneShot>[0], 5_000)).end();
+    manager = makeManager();
+    await manager.soon();
+    const rebound = await throughDoor("GET /_matrix/client/v3/account/whoami HTTP/1.1\r\nHost: evil.example:38008\r\nConnection: close\r\n\r\n");
+    expect(rebound).toContain("403");
+    const page = await throughDoor(
+      "POST /agent-services/v1/jobs/x HTTP/1.1\r\nHost: 127.0.0.1:38008\r\nOrigin: https://evil.example\r\nX-Fleet-Service: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    );
+    expect(page).toContain("403");
+    const navigation = await throughDoor(
+      "GET /_matrix/client/v3/sync HTTP/1.1\r\nHost: localhost:38008\r\nSec-Fetch-Site: cross-site\r\nConnection: close\r\n\r\n",
+    );
+    expect(navigation).toContain("403");
+    const bare = await throughDoor("GET /agent-services/v1/who HTTP/1.1\r\nHost: 127.0.0.1:38008\r\nConnection: close\r\n\r\n");
+    expect(bare).toContain("403");
+    expect(bare).toContain("service command");
+    expect(relaySaw).toEqual([]);
   });
 
   it("an entry not yet tied to a machine gets no door", async () => {
@@ -246,6 +276,40 @@ describe("doors", () => {
     expect(checkEntryKey(sqlite, e, { keyType: "ssh-ed25519", keyHex: "00" }).verdict).toBe("changed");
   });
 
+  it("an open door closes when a changed key starts waiting for an admin", async () => {
+    const e = entry();
+    (await connectOneShot(hostsNow()[0]._connDetails as Parameters<typeof connectOneShot>[0], 5_000)).end();
+    manager = makeManager();
+    await manager.soon();
+    expect(manager.status()).toHaveLength(1);
+    // Another entry for the box sees a different key.
+    expect(checkEntryKey(sqlite, e, { keyType: "ssh-ed25519", keyHex: "00" }).verdict).toBe("changed");
+    await manager.soon();
+    expect(manager.status()).toEqual([]);
+  });
+
+  it("if one entry for a machine can't get in, the next one is tried", async () => {
+    const a = entry();
+    const b = entry("localhost");
+    (await connectOneShot(hostsNow()[0]._connDetails as Parameters<typeof connectOneShot>[0], 5_000)).end();
+    sqlite.prepare("UPDATE ssh_data SET key_machine_id = ? WHERE id = ?").run(a, b);
+    const base = makeManager();
+    manager = createDoorManager({
+      listHosts: async () =>
+        hostsNow().map((h) => (h.id === String(a) ? { ...h, _connDetails: { ...h._connDetails, password: "wrong" } } : h)),
+      cutOff: async () => new Set(),
+      waitingKey: async () => new Set(),
+      machineOfEntry: async (id) => machineOfEntry(sqlite, id),
+      connect: (d) => connectOneShot(d as Parameters<typeof connectOneShot>[0], 5_000),
+      take: (stream, machineId) => server.take(stream, machineId),
+      setUpMachine: async () => undefined,
+      now: () => Date.now(),
+    });
+    await base.stop();
+    await manager.soon();
+    expect(manager.status()).toEqual([expect.objectContaining({ machineId: String(a), entryId: String(b) })]);
+  });
+
   it("a refused door is tried again, and a dropped one comes back", async () => {
     const e = entry();
     (await connectOneShot(hostsNow()[0]._connDetails as Parameters<typeof connectOneShot>[0], 5_000)).end();
@@ -274,10 +338,10 @@ describe("doors under load", () => {
     const t0 = Date.now();
     const answers = await Promise.all([
       ...Array.from({ length: 50 }, (_, i) =>
-        throughDoor(`GET /_matrix/client/v3/sync?since=${i}&timeout=30000 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`),
+        throughDoor(`GET /_matrix/client/v3/sync?since=${i}&timeout=30000 HTTP/1.1\r\nHost: 127.0.0.1:38008\r\nConnection: close\r\n\r\n`),
       ),
       throughDoor(
-        `POST /_matrix/media/v3/upload HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: ${big.length}\r\nConnection: close\r\n\r\n${big}`,
+        `POST /_matrix/media/v3/upload HTTP/1.1\r\nHost: 127.0.0.1:38008\r\nContent-Type: application/octet-stream\r\nContent-Length: ${big.length}\r\nConnection: close\r\n\r\n${big}`,
       ),
     ]);
     // Held side by side, not one after another (each wait takes a second at the relay).

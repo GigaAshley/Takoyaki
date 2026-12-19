@@ -12,7 +12,8 @@
  *
  * No door, no relay and no services for that machine's agents: a machine
  * that's unreachable, waiting on a changed key, or cut off by an admin
- * simply has none. Doors come back on their own once it's sorted.
+ * simply has none (an open door closes when either of the last two happens).
+ * If one of a machine's entries can't get in, the next one is tried. Doors come back on their own once it's sorted.
  *
  * After a door opens, the machine is told its door address and its agents'
  * relay settings are pointed at it (machine-setup.ts).
@@ -38,6 +39,8 @@ export interface DoorManagerDeps {
   listHosts(): Promise<DoorHost[]>;
   /** Machines an admin has cut off. */
   cutOff(): Promise<ReadonlySet<string>>;
+  /** Machines with a changed key waiting for an admin: no door until it's settled. */
+  waitingKey(): Promise<ReadonlySet<string>>;
   /** The machine an entry is tied to now (it may have changed while connecting). */
   machineOfEntry(entryId: number): Promise<string | null>;
   /** A key-checked connection to the entry; rejects on a refused key. */
@@ -65,6 +68,8 @@ export interface DoorStatus {
 export function createDoorManager(deps: DoorManagerDeps) {
   const doors = new Map<string, Door>();
   const opening = new Set<string>();
+  /** Closed by an admin while a door for it was still opening: that door mustn't stay. */
+  const closedWhileOpening = new Set<string>();
   const retry = new Map<string, { at: number; wait: number }>();
   let timer: NodeJS.Timeout | null = null;
   let passing: Promise<void> | null = null;
@@ -88,11 +93,38 @@ export function createDoorManager(deps: DoorManagerDeps) {
     retry.set(machineId, { at: deps.now() + wait, wait });
   }
 
-  async function open(machineId: string, host: DoorHost): Promise<void> {
+  /** Connect through the first of the machine's entries that lets Takoyaki in. */
+  async function connectAny(machineId: string, hosts: DoorHost[]): Promise<{ client: Client; host: DoorHost }> {
+    let last: unknown = null;
+    for (const host of hosts) {
+      try {
+        return { client: await deps.connect(host._connDetails), host };
+      } catch (err) {
+        last = err;
+        systemLogger.info("doors: couldn't connect through one of a machine's entries; trying the next", {
+          operation: "door_entry_connect_failed",
+          machineId,
+          entryId: host.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    throw last instanceof Error ? last : new Error("no entry to connect through");
+  }
+
+  /** Still wanted: not cut off or waiting on a key since this opening began. */
+  async function stillWanted(machineId: string): Promise<boolean> {
+    const [cutOff, waiting] = await Promise.all([deps.cutOff(), deps.waitingKey()]);
+    return !cutOff.has(machineId) && !waiting.has(machineId) && !closedWhileOpening.has(machineId);
+  }
+
+  async function open(machineId: string, hosts: DoorHost[]): Promise<void> {
     opening.add(machineId);
+    closedWhileOpening.delete(machineId);
     let client: Client | null = null;
+    let host = hosts[0];
     try {
-      client = await deps.connect(host._connDetails);
+      ({ client, host } = await connectAny(machineId, hosts));
       // The key check may have tied the entry to another machine (a re-installed box).
       const now = await deps.machineOfEntry(Number(host.id));
       if (now !== machineId) throw new Error(`entry now belongs to machine ${now ?? "none"}`);
@@ -118,19 +150,21 @@ export function createDoorManager(deps: DoorManagerDeps) {
       c.on("end", lost("connection ended"));
       c.on("error", lost("connection error"));
       if (stopped) throw new Error("stopping");
+      // An admin may have cut it off (or a key change arrived) while it was opening.
+      if (!(await stillWanted(machineId))) throw new Error("cut off or waiting on a key while opening");
       doors.set(machineId, { machineId, entryId: host.id, client: c, openedAt: deps.now() });
       retry.delete(machineId);
       systemLogger.info("doors: door open", { operation: "door_opened", machineId, entryId: host.id, host: host.name });
-      try {
-        await deps.setUpMachine(c, host);
-      } catch (err) {
+      // Outside the pass: a slow machine mustn't hold up every other door.
+      const setupHost = host;
+      void deps.setUpMachine(c, setupHost).catch((err) => {
         systemLogger.warn("doors: couldn't point the machine at its door; will try again when it reopens", {
           operation: "door_setup_failed",
           machineId,
-          entryId: host.id,
+          entryId: setupHost.id,
           error: err instanceof Error ? err.message : String(err),
         });
-      }
+      });
     } catch (err) {
       if (client && doors.get(machineId)?.client !== client) {
         try {
@@ -139,7 +173,8 @@ export function createDoorManager(deps: DoorManagerDeps) {
           // ignore
         }
       }
-      backOff(machineId);
+      // Closed by an admin mid-opening: a Reconnect should open it at once, not after a back-off.
+      if (!closedWhileOpening.has(machineId)) backOff(machineId);
       systemLogger.warn("doors: couldn't open a door; trying again later", {
         operation: "door_open_failed",
         machineId,
@@ -153,23 +188,28 @@ export function createDoorManager(deps: DoorManagerDeps) {
   }
 
   async function pass(): Promise<void> {
-    const [hosts, cutOff] = await Promise.all([deps.listHosts(), deps.cutOff()]);
-    const wanted = new Map<string, DoorHost>();
+    const [hosts, cutOff, waiting] = await Promise.all([deps.listHosts(), deps.cutOff(), deps.waitingKey()]);
+    const wanted = new Map<string, DoorHost[]>();
     for (const h of [...hosts].sort((a, b) => Number(a.id) - Number(b.id))) {
       const m = h.keyMachineId;
-      if (!m || cutOff.has(m) || wanted.has(m)) continue;
-      wanted.set(m, h);
+      if (!m || cutOff.has(m) || waiting.has(m)) continue;
+      wanted.set(m, [...(wanted.get(m) ?? []), h]);
     }
     for (const machineId of [...doors.keys()]) {
-      if (!wanted.has(machineId)) closeDoor(machineId, cutOff.has(machineId) ? "cut off" : "no longer runs agents");
+      if (!wanted.has(machineId)) {
+        closeDoor(
+          machineId,
+          cutOff.has(machineId) ? "cut off" : waiting.has(machineId) ? "key changed, waiting for an admin" : "no longer runs agents",
+        );
+      }
     }
     const now = deps.now();
     const opens: Promise<void>[] = [];
-    for (const [machineId, host] of wanted) {
+    for (const [machineId, entries] of wanted) {
       if (doors.has(machineId) || opening.has(machineId)) continue;
       const r = retry.get(machineId);
       if (r && r.at > now) continue;
-      opens.push(open(machineId, host));
+      opens.push(open(machineId, entries));
     }
     await Promise.all(opens);
   }
@@ -201,6 +241,7 @@ export function createDoorManager(deps: DoorManagerDeps) {
     },
     /** Close one machine's door now and let the next pass decide (cut off). */
     close(machineId: string, why: string): void {
+      if (opening.has(machineId)) closedWhileOpening.add(machineId);
       closeDoor(machineId, why);
       retry.delete(machineId);
     },

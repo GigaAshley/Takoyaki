@@ -45,12 +45,16 @@ function ChangedRow({
   busy,
   onAccept,
   onKeep,
+  onCutOff,
+  onReconnect,
 }: {
   machine: MachineKeyView;
   others: MachineKeyView[];
   busy: string | null;
   onAccept: () => void;
   onKeep: () => void;
+  onCutOff: () => void;
+  onReconnect: () => void;
 }) {
   const p = machine.pending!;
   const sawIt = machine.entries.filter((e) => p.entryIds.includes(e.id));
@@ -71,6 +75,12 @@ function ChangedRow({
           {sawIt.length > 0 ? (
             <span className="block">Seen through: {sawIt.map((e) => `${e.name} (${e.owner})`).join(", ")}</span>
           ) : null}
+          {machine.cutOff ? (
+            <span className="block" data-testid={`machine-cut-off-${machine.machineId}`}>
+              <KitChip tone="danger">Cut off {formatAdminDate(machine.cutOff.at)}</KitChip>
+              {machine.cutOff.by ? ` by ${machine.cutOff.by}` : ""}.
+            </span>
+          ) : null}
           {p.mergesWith ? (
             <span className="block" data-testid={`machine-key-merges-${machine.machineId}`}>
               <KitChip tone="warn">Same key as {mergesWith?.name ?? "another machine"}</KitChip> Accepting makes them one
@@ -81,6 +91,27 @@ function ChangedRow({
       }
       control={
         <div className="flex flex-wrap gap-2 justify-end">
+          {machine.cutOff ? (
+            <KitButton
+              size="sm"
+              variant="secondary"
+              busy={busy === `reconnect-${machine.machineId}`}
+              onClick={onReconnect}
+              data-testid={`machine-reconnect-${machine.machineId}`}
+            >
+              Reconnect
+            </KitButton>
+          ) : (
+            <KitButton
+              size="sm"
+              variant="danger-quiet"
+              busy={busy === `cut-off-${machine.machineId}`}
+              onClick={onCutOff}
+              data-testid={`machine-cut-off-button-${machine.machineId}`}
+            >
+              Cut off
+            </KitButton>
+          )}
           <KitButton
             size="sm"
             variant="danger-quiet"
@@ -275,6 +306,8 @@ export function AdminMachineKeysPane() {
               busy={busy}
               onAccept={() => void accept(m)}
               onKeep={() => void keep(m)}
+              onCutOff={() => void cutOff(m)}
+              onReconnect={() => void reconnect(m)}
             />
           ))}
         </KitSettingsGroup>
