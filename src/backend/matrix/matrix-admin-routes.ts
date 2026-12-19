@@ -46,7 +46,7 @@ router.post(
     // point it at.
     if (homeserverBase !== undefined && homeserverBase !== RELAY_BASE) {
       res.status(400).json({
-        error: `Takoyaki only uses its own relay (${RELAY_BASE}); homeserverBase can't point elsewhere`,
+        error: `The app only uses its own relay (${RELAY_BASE}); homeserverBase can't point elsewhere`,
       });
       return;
     }

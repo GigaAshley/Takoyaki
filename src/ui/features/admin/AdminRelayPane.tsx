@@ -75,7 +75,7 @@ function StatusLine({ overview }: { overview: RelayOverview }) {
     return (
       <KitBanner tone="warn" data-testid="relay-status">
         Not yet in effect — {since ? `the latest rules haven't reached the relay since ${clock(since)}` : "the latest rules haven't reached the relay yet"}{" "}
-        ({s.lastError}). The relay keeps using the last rules it confirmed, and Takoyaki keeps trying.
+        ({s.lastError}). The relay keeps using the last rules it confirmed, and the app keeps trying.
       </KitBanner>
     );
   }
@@ -404,10 +404,10 @@ export function AdminRelayPane() {
         onAdd={(o) => act("add", () => addRelayOpening(o), "Couldn't add the opening.")}
       />
 
-      <KitSettingsGroup title="Takoyaki's own machine" data-testid="relay-own-machine">
+      <KitSettingsGroup title="The app's own machine" data-testid="relay-own-machine">
         <KitSettingsRow
-          label={overview.takoyakiMachine ? overview.takoyakiMachine.name : "The machine running Takoyaki"}
-          description="Agents on the machine that runs Takoyaki and its relay are outside isolation: that machine holds the relay's admin login. Treat it as admin territory."
+          label={overview.takoyakiMachine ? overview.takoyakiMachine.name : "The machine running the app"}
+          description="Agents on the machine that runs the app and its relay are outside isolation: that machine holds the relay's admin login. Treat it as admin territory."
         />
       </KitSettingsGroup>
     </div>
