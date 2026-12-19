@@ -16,6 +16,9 @@
 #   T-L6 — flipped back before the agent saw the notice: the notice is
 #          withdrawn, nothing new is queued
 #   T-L7 — other identity-file edits say nothing about long-term
+#   T-L8 — an identity the watcher ran for before the upgrade (a baseline but no
+#          recorded setting) that is now long-term is told; a short-term one isn't
+#   T-L9 — a half-written identity file (no closing fence) is not read as "off"
 #
 # Exits 0 on all-pass; 1 on any failure.
 #
@@ -252,6 +255,44 @@ test_T_L7_other_edits_quiet() {
   if out_has 'long-term:'; then fail "long-term notice on an unrelated edit; $(logs)"; return; fi
 }
 
+test_T_L8_upgraded_identity() {
+  seed_fixture "longTerm: true"
+  mkdir -p "$STATE"
+  cp "$IDENT_MD" "$STATE/last-snapshot.identity"
+  launch_watcher
+  wait_for 50 out_has "$ON" || { fail "upgraded long-term identity not told; $(logs)"; return; }
+  kill "$WATCHER_PID"; wait "$WATCHER_PID" 2>/dev/null
+  seed_fixture ""
+  mkdir -p "$STATE"
+  cp "$IDENT_MD" "$STATE/last-snapshot.identity"
+  launch_watcher
+  wait_armed
+  sleep 1
+  if out_has 'long-term'; then fail "short-term upgraded identity told; $(logs)"; return; fi
+  [ "$(cat "$STATE/last-long-term" 2>/dev/null)" = "0" ] || fail "setting not recorded"
+}
+
+test_T_L9_half_written_not_off() {
+  seed_fixture "longTerm: true"
+  mkdir -p "$STATE"
+  printf '1' > "$STATE/last-long-term"
+  HOME="$HOME_DIR" python3 - "$PY_SCRIPT" "$IDENT_DIR" <<'PY' || fail "half-written check failed"
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("fw", sys.argv[1])
+fw = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fw)
+ident = sys.argv[2]
+md = os.path.join(ident, "ledger.md")
+fw._queue_dir = os.path.join(ident, "pending-context")
+for partial in ("", "---\nroles: rolex\n", "---\nroles: rolex\nlongTerm: tr"):
+    with open(md, "w") as f:
+        f.write(partial)
+    assert fw._read_long_term(md) is None, repr(partial)
+    fw._long_term_check(md, os.path.join(ident, "file-watch"))
+assert not os.path.isdir(fw._queue_dir) or not os.listdir(fw._queue_dir), os.listdir(fw._queue_dir)
+PY
+}
+
 run_test test_T_L1_cold_start_silent
 run_test test_T_L2_turned_on
 run_test test_T_L3_turned_off
@@ -259,6 +300,8 @@ run_test test_T_L4_self_edit_still_notifies
 run_test test_T_L5_changed_while_down
 run_test test_T_L6_flip_back_withdraws
 run_test test_T_L7_other_edits_quiet
+run_test test_T_L8_upgraded_identity
+run_test test_T_L9_half_written_not_off
 
 printf '\n===============================\n'
 printf 'PASS: %d  FAIL: %d\n' "$PASS" "$FAIL"

@@ -49,8 +49,8 @@ the chain and emits one `project-chain` notice instead of a raw diff.
 Long-term setting: `longTerm: true` in the identity file's frontmatter makes
 the agent long-term. A change to it is told once (event tag `long-term`),
 whoever made it, the agent included, and even when it changed while the
-watcher was down (`last-long-term`, kept with the baselines; the very first
-run records it silently). It never re-execs:
+watcher was down (`last-long-term`, kept with the baselines; only an identity
+the watcher has never run for records it silently). It never re-execs:
   - `📝 [long-term: <name>] you are now a long-term agent — Read <instructions> § Being long-term …`
   - `📝 [long-term: <name>] you are no longer a long-term agent — Read <instructions> § Leaving …`
 A flip back while the first notice is still waiting withdraws it.
@@ -876,21 +876,25 @@ _LONG_TERM_STATE = "last-long-term"
 
 def _read_long_term(identity_file_path):
     """True/False for the identity's `longTerm:` setting (same reading as
-    id-load-context.py's is_long_term), or None when the file can't be read."""
+    id-load-context.py's is_long_term), or None when it can't be told: the
+    file can't be read, or has no whole frontmatter block (an identity file
+    always has one, so that's a save caught half-way)."""
     try:
         with open(identity_file_path, encoding="utf-8-sig") as f:
             text = f.read(65536)
     except (OSError, UnicodeDecodeError):
         return None
     lines = text.split("\n")
-    if not lines or lines[0].strip() != "---":
-        return False
+    if lines[0].rstrip("\r") != "---":
+        return None
+    found = False
     for line in lines[1:]:
-        if line.strip() == "---":
-            break
-        if LONG_TERM_RE.match(line.rstrip("\r")):
-            return True
-    return False
+        line = line.rstrip("\r")
+        if line == "---":
+            return found
+        if LONG_TERM_RE.match(line):
+            found = True
+    return None
 
 
 def _long_term_check(identity_file_path, baseline_dir):
@@ -901,14 +905,18 @@ def _long_term_check(identity_file_path, baseline_dir):
     if current is None:
         return
     state_path = os.path.join(baseline_dir, _LONG_TERM_STATE)
+    recorded = os.path.exists(state_path)
     try:
         with open(state_path) as f:
             prior = f.read().strip() == "1"
     except OSError:
-        prior = None
-    if prior is not current:
+        # Never recorded. An identity this watcher has run for before (it has
+        # an identity baseline) was short-term until now; only a brand-new one
+        # is recorded silently — its load just handed it the instructions.
+        prior = False if os.path.exists(os.path.join(baseline_dir, "last-snapshot.identity")) else None
+    if prior is not current or not recorded:
         name = os.path.splitext(os.path.basename(identity_file_path))[0]
-        if prior is not None and not _drop_pending(["📝 [long-term: %s]" % name]):
+        if prior is not None and prior is not current and not _drop_pending(["📝 [long-term: %s]" % name]):
             if current:
                 _out("📝 [long-term: %s] you are now a long-term agent — Read %s § Being long-term "
                      "now and follow it (it loads with you from now on, after every compaction too)"
@@ -916,7 +924,11 @@ def _long_term_check(identity_file_path, baseline_dir):
             else:
                 _out("📝 [long-term: %s] you are no longer a long-term agent — Read %s § Leaving "
                      "and do it now" % (name, LONG_TERM_INSTRUCTIONS))
-        _atomic_write_baseline(baseline_dir, state_path, b"1" if current else b"0")
+        try:
+            _atomic_write_baseline(baseline_dir, state_path, b"1" if current else b"0")
+        except OSError as e:
+            print("⚠️ [file-watch] couldn't record the long-term setting: %s" % e,
+                  file=sys.stderr, flush=True)
 
 
 def _restart_if_scope_changed(identity_file_path, watched_project, watched_roles, baseline_dir):

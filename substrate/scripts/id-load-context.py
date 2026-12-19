@@ -398,10 +398,20 @@ LONG_TERM_SECTION = "## Being long-term"
 
 def is_long_term(identity_text):
     """`longTerm: true` in the identity file's frontmatter — a YAML boolean
-    true, read the way the app reads it. Same reading as file-watch.py's."""
-    if not identity_text.lstrip("\ufeff").startswith("---"):
+    true, read the way the app reads it. Same reading as file-watch.py's
+    _read_long_term: the first line is exactly `---` and the block ends at the
+    next `---` line, which must be there."""
+    lines = identity_text.lstrip("\ufeff").split("\n")
+    if lines[0].rstrip("\r") != "---":
         return False
-    return any(LONG_TERM_RE.match(line.rstrip("\r")) for line in _frontmatter_lines(identity_text))
+    found = False
+    for line in lines[1:]:
+        line = line.rstrip("\r")
+        if line == "---":
+            return found
+        if LONG_TERM_RE.match(line):
+            found = True
+    return False
 
 
 def _long_term_section(text):

@@ -506,6 +506,13 @@ test_long_term_wrapper() {
   cp "$HOOK" "$bin/id-load-context"
   out="$(run_wrapper)"
   assert_contains $t "$out" "## Being long-term" || return
+  # The re-load after a compaction (the agent invoking the id skill) passes the pre-check.
+  out="$(printf '%s' '{"hook_event_name":"PostToolUse","tool_name":"Skill","tool_input":{"skill":"id","args":"ledger"}}' \
+    | HOME="$SCRATCH/home" "$bin/long-term-context" | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null)"
+  assert_contains $t "$out" "## Being long-term" || return
+  # Any other prompt stops at the pre-check.
+  [ -z "$(printf '%s' '{"prompt":"hello"}' | HOME="$SCRATCH/home" "$bin/long-term-context")" ] \
+    || { fail $t "spoke on a plain prompt"; return; }
   assert_not_contains $t "$out" "Gathered by the id-load hook" || return
   pass
 }

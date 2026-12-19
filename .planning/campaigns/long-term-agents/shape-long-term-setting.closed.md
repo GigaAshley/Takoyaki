@@ -95,3 +95,49 @@ Each agent gets a yes/no setting: long-term or not. When it's on, the agent is g
 - Implementer: hyperion-box-maintainer-6, in the Takoyaki repo, as shape 1 of the long-term-agents campaign. This piece ends at committed, not pushed, not deployed.
 - The instructions text is agent-facing guidance shipped by the app. Show Ashley the full text before committing.
 - Bear in mind the 4 GB minimum host: loading the instructions must stay cheap.
+
+---
+
+## Close-Out
+
+**Closed:** 2026-12-19
+**Overall verdict:** closed-hit
+
+### Shape features (conformance)
+
+- **What this is** — present · A yes/no setting per agent, shipped instructions, loading at first load and after compaction, and a change notice. The app's visible controls are left for the second piece.
+- **Shape: the setting** — present · Kept in the agent's own file and off unless set. The same setting whether the app or the agent changes it.
+- **Shape: an agent never changes it on its own initiative** — partial · Turning it off is covered. Guidance for turning it on at the user's request goes in the line for the rules every agent reads (Ashley, 2026-12-19).
+- **Shape: instructions ship with the app, the same everywhere, not user-editable** — present · One file, distributed to every machine.
+- **Shape: Being long-term loads at first load and after every compaction, in its own space, never for short-term agents** — present · A separate hook with its own allowance.
+- **Shape: Being long-term content** — present · Every bullet is in the text.
+- **Shape: Joining as checks for agents born long-term and switched over** — drifted · Runs once, marked by a "Long-term since" line. Ashley approved this in the text review; the ongoing rules still keep the task line and cleanup in place.
+- **Shape: Leaving steps** — present · Plus removing the "Long-term since" line, which Ashley approved in the text.
+- **Shape: Telling a running agent** — present · A queued notice at the next turn, whoever made the change, including changes made while the watcher was down.
+- **Philosophy** — present · The behaviour lives in instructions. Nothing steers agents toward splitting work or managing others.
+- **Prior context** — present · Follows the borrowable-roles pattern and the role-change notice pattern. The rules every agent reads are untouched.
+- **Scope edges** — present · No app controls, no edit to the agent rules, no what's-new note.
+- **Handoff notes** — present · Ashley saw and approved the full instructions text before the commit.
+- **What would make it wrong: acts short-term after a compaction** — present
+- **What would make it wrong: a short-term agent sees the instructions** — present
+- **What would make it wrong: the instructions crowd out the agent's own context** — present
+- **What would make it wrong: switched while running and never told** — present
+- **What would make it wrong: changes its own setting without being asked** — partial · Turning on is deferred to the agent-rules line, as above.
+- **What would make it wrong: the cleanup says "nothing to clean up"** — present
+- **What would make it wrong: machines differ, or users can edit the instructions** — present
+- **What would make it wrong: nudges splitting work or managing other agents** — present
+
+### Additions (in the result, not in the shape)
+
+- Joining runs once, marked by a "Long-term since" date line that leaving removes. Endorsed as drift (approved in the text, 2026-12-19).
+- A cleanup the user switched off stays off. Endorsed as drift (approved in the text).
+- A setting flipped back before the agent saw the notice withdraws the notice. Endorsed as drift (approved in the text).
+- A fallback if the instructions file is missing: the agent warns the user and keeps two basic rules. Endorsed as drift (Ashley: keep it).
+
+### Follow-ups
+
+- How an ordinary agent turns itself long-term, and only when asked: goes into the line about long-term agents in the rules every agent reads, asked separately. Deferred.
+
+### Notes
+
+The notice points at the relevant section of the instructions rather than quoting the leaving steps in full.

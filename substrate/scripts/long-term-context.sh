@@ -17,7 +17,13 @@
 
 HOOK="$HOME/.local/bin/id-load-context"
 [ -x "$HOOK" ] || exit 0
+# Nearly every prompt isn't an identity load: skip starting Python for those.
+PAYLOAD="$(cat)"
+case "$PAYLOAD" in
+  *'"/id'*|*'"Skill"'*) ;;
+  *) exit 0 ;;
+esac
 # An older installed copy ignores the flag and would hand the agent its whole
 # load context a second time — stay silent until the new copy lands.
 grep -q -- "--long-term" "$HOOK" 2>/dev/null || exit 0
-exec "$HOOK" --long-term
+printf '%s' "$PAYLOAD" | "$HOOK" --long-term
