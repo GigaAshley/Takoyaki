@@ -464,15 +464,11 @@ export interface BirthDeps {
    */
   matrixServerName: string | null;
   /**
-   * 2026-09-11: URL to write into per-identity relay.json's `base` field.
-   * Distinct from matrixHomeserver because relay.json is consumed by recv.sh
-   * on the identity's HOST — which may require a different URL than
-   * Skynet-in-container uses to reach synapse (e.g. hosts unable to reach a
-   * docker-internal alias like `http://synapse:8008`). Sourced in
-   * identity-birth.ts from `creds.hostSideBase ?? creds.homeserverBase` — a
-   * falsy hostSideBase preserves the pre-2026-09-11 single-URL behavior.
-   * NEVER a hardcoded fallback per D-OQ7 (island-model per 75-CONTEXT.md
-   * § Philosophy).
+   * URL to write into per-identity relay.json's `base` field: the machine's
+   * door address, DOOR_ADDRESS (doors/door-manager.ts). Distinct from
+   * matrixHomeserver because relay.json is consumed by recv.sh on the
+   * identity's HOST, which reaches the relay through its local door rather
+   * than the address Skynet-in-container uses to reach synapse.
    */
   relayJsonHomeserverBase: string;
   /**
@@ -1294,13 +1290,12 @@ export async function runRelayMintAndWrite(
       mxid,
       password: agentPassword,
       accessToken: mintedAccessToken,
-      // 2026-09-11: relay.json's `base` field consumes the host-reachable
-      // URL — NOT deps.matrixHomeserver, which may be a container-internal
-      // alias like `http://synapse:8008`. Sourced from
-      // creds.hostSideBase ?? creds.homeserverBase in identity-birth.ts.
-      // Step 6's mxid derivation (extractServerName(deps.matrixHomeserver))
-      // is intentionally unchanged — that path needs the URL Skynet uses
-      // to reach synapse from inside its container.
+      // relay.json's `base` field is the machine's door address
+      // (DOOR_ADDRESS) — NOT deps.matrixHomeserver, which is the
+      // container-internal relay address. Step 6's mxid derivation
+      // (extractServerName(deps.matrixHomeserver)) is intentionally
+      // unchanged — that path needs the URL Skynet uses to reach synapse
+      // from inside its container.
       homeserverBase: deps.relayJsonHomeserverBase,
     });
   });

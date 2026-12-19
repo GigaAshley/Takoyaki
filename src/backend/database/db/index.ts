@@ -2107,18 +2107,10 @@ const migrateSchema = async () => {
     }
   }
 
-  try {
-    sqlite.prepare("SELECT host_side_base FROM matrix_admin_creds LIMIT 1").get();
-  } catch {
-    try {
-      sqlite.exec("ALTER TABLE matrix_admin_creds ADD COLUMN host_side_base TEXT");
-    } catch (alterError) {
-      databaseLogger.warn("Failed to add host_side_base column", {
-        operation: "schema_migration",
-        error: alterError,
-      });
-    }
-  }
+  // Agents reach the relay through their machine's door, so the relay address
+  // they were once given is no longer stored. The SQLite version check for
+  // DROP COLUMN already ran at the top of migrateSchema.
+  dropColumnIfExists(sqlite, "matrix_admin_creds", "host_side_base");
 
   try {
     sqlite.prepare("SELECT sudo_password FROM ssh_data LIMIT 1").get();

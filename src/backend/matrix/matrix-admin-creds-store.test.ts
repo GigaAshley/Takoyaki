@@ -61,8 +61,7 @@ vi.mock("../utils/database-save-trigger.js", () => ({
 // The migration SQL for matrix_admin_creds — mirrors the exact shape added
 // to db/index.ts in Task 1, plus the nullable server_name column added
 // alongside the setMatrixAdminServerName + PATCH /matrix-admin/creds/server-name
-// change, plus the 2026-09-11 nullable host_side_base column added alongside
-// setMatrixAdminHostSideBase + PATCH /matrix-admin/creds/host-side-base.
+// change.
 const MATRIX_ADMIN_CREDS_CREATE_SQL = `
   CREATE TABLE IF NOT EXISTS matrix_admin_creds (
     id INTEGER PRIMARY KEY,
@@ -71,7 +70,6 @@ const MATRIX_ADMIN_CREDS_CREATE_SQL = `
     access_token TEXT NOT NULL,
     password TEXT NOT NULL,
     server_name TEXT,
-    host_side_base TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
@@ -102,16 +100,11 @@ describe("matrix-admin-creds-store", () => {
     expect(readBack).not.toBeNull();
     // The relay address is always Takoyaki's own relay, whatever was stored.
     // serverName falls back to the admin account's domain until an operator
-    // overrides it via PATCH /matrix-admin/creds/server-name. hostSideBase
-    // (2026-09-11) is nullable, seeded later via PATCH
-    // /matrix-admin/creds/host-side-base.
-    // An address stored the old way (before it was fixed) becomes the
-    // address machines use to reach the relay.
+    // overrides it via PATCH /matrix-admin/creds/server-name.
     expect(readBack).toEqual({
       ...creds,
       homeserverBase: "http://matrix:8008",
       serverName: "boreal.example-tailnet.ts.net",
-      hostSideBase: "http://100.70.0.4:8008",
     });
   });
 
@@ -233,7 +226,6 @@ describe("matrix-admin-creds-store", () => {
       accessToken: "syt_new_token",
       password: "new-password",
       serverName: "example.com",
-      hostSideBase: "http://new-base:8008",
     });
   });
 
@@ -259,7 +251,6 @@ describe("matrix-admin-creds-store", () => {
       accessToken: "syt_original_token",
       password: "original-password",
       serverName: "boreal.example-tailnet.ts.net",
-      hostSideBase: "http://100.70.0.4:8008",
     });
   });
 
@@ -321,95 +312,5 @@ describe("matrix-admin-creds-store", () => {
     expect(readBack?.accessToken).toBe("syt_rotated_token");
     expect(readBack?.password).toBe("rotated-password");
     expect(readBack?.serverName).toBe("boreal.example-tailnet.ts.net");
-  });
-
-  it("Test 9: setMatrixAdminHostSideBase round-trips through getMatrixAdminCreds; other fields unchanged", async () => {
-    const { setMatrixAdminCreds, setMatrixAdminServerName, setMatrixAdminHostSideBase, getMatrixAdminCreds } = await import(
-      "./matrix-admin-creds-store.js"
-    );
-
-    await setMatrixAdminCreds({
-      homeserverBase: "http://synapse:8008",
-      userId: "@skynet-admin:boreal.example-tailnet.ts.net",
-      accessToken: "syt_original_token",
-      password: "original-password",
-    });
-    // Seed serverName first so we can prove the hostSideBase setter does NOT
-    // clobber it — sibling independence invariant.
-    await setMatrixAdminServerName("boreal.example-tailnet.ts.net");
-
-    const applied = await setMatrixAdminHostSideBase("http://100.70.0.1:8008");
-    expect(applied).toBe(true);
-
-    const readBack = await getMatrixAdminCreds();
-    expect(readBack).toEqual({
-      homeserverBase: "http://matrix:8008",
-      userId: "@skynet-admin:boreal.example-tailnet.ts.net",
-      accessToken: "syt_original_token",
-      password: "original-password",
-      serverName: "boreal.example-tailnet.ts.net",
-      hostSideBase: "http://100.70.0.1:8008",
-    });
-  });
-
-  it("Test 10: setMatrixAdminHostSideBase with null clears the override", async () => {
-    const { setMatrixAdminCreds, setMatrixAdminHostSideBase, getMatrixAdminCreds } = await import(
-      "./matrix-admin-creds-store.js"
-    );
-
-    await setMatrixAdminCreds({
-      homeserverBase: "http://synapse:8008",
-      userId: "@skynet-admin:example.com",
-      accessToken: "syt_x",
-      password: "p",
-    });
-    await setMatrixAdminHostSideBase("http://100.70.0.1:8008");
-    expect((await getMatrixAdminCreds())?.hostSideBase).toBe(
-      "http://100.70.0.1:8008",
-    );
-
-    const cleared = await setMatrixAdminHostSideBase(null);
-    expect(cleared).toBe(true);
-    // Cleared: falls back to the address stored the old way.
-    expect((await getMatrixAdminCreds())?.hostSideBase).toBe("http://synapse:8008");
-
-    // A row stored with Takoyaki's own relay address has no machine address.
-    await setMatrixAdminCreds({
-      homeserverBase: "http://matrix:8008",
-      userId: "@skynet-admin:example.com",
-      accessToken: "syt_x",
-      password: "p",
-    });
-    expect((await getMatrixAdminCreds())?.hostSideBase).toBeNull();
-  });
-
-  it("Test 11: setMatrixAdminHostSideBase returns false when no singleton row exists", async () => {
-    const { setMatrixAdminHostSideBase, getMatrixAdminCreds } = await import(
-      "./matrix-admin-creds-store.js"
-    );
-
-    // No setMatrixAdminCreds() call — the row doesn't exist yet.
-    const applied = await setMatrixAdminHostSideBase("http://100.70.0.1:8008");
-    expect(applied).toBe(false);
-    expect(await getMatrixAdminCreds()).toBeNull();
-  });
-
-  it("Test 12: setMatrixAdminServerName does NOT clobber a previously-set hostSideBase (siblings independent)", async () => {
-    const { setMatrixAdminCreds, setMatrixAdminServerName, setMatrixAdminHostSideBase, getMatrixAdminCreds } = await import(
-      "./matrix-admin-creds-store.js"
-    );
-
-    await setMatrixAdminCreds({
-      homeserverBase: "http://synapse:8008",
-      userId: "@skynet-admin:example.com",
-      accessToken: "syt_x",
-      password: "p",
-    });
-    await setMatrixAdminHostSideBase("http://100.70.0.1:8008");
-    await setMatrixAdminServerName("boreal.example-tailnet.ts.net");
-
-    const readBack = await getMatrixAdminCreds();
-    expect(readBack?.serverName).toBe("boreal.example-tailnet.ts.net");
-    expect(readBack?.hostSideBase).toBe("http://100.70.0.1:8008");
   });
 });

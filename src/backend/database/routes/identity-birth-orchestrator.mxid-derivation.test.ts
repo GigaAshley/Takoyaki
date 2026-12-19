@@ -106,9 +106,8 @@ function makeDeps(overrides: Partial<BirthDeps> = {}): BirthDeps {
     }),
     matrixHomeserver: "http://mock.homeserver.local:8008",
     matrixServerName: null,
-    // 2026-09-11: fallback branch — relay.json base equals homeserverBase
-    // when hostSideBase column is null (single-URL fleets).
-    relayJsonHomeserverBase: "http://mock.homeserver.local:8008",
+    // relay.json's base is the machine's door address (DOOR_ADDRESS).
+    relayJsonHomeserverBase: "http://127.0.0.1:38008",
     matrixCreateOrUpdateUser: vi.fn().mockResolvedValue({
       ok: true,
       mxid: "@testkey:mock.homeserver.local",
@@ -124,7 +123,7 @@ function makeDeps(overrides: Partial<BirthDeps> = {}): BirthDeps {
     matrixCountUsersMatching: vi.fn().mockResolvedValue({ ok: true, total: 0 }),
     buildRelayJsonBody: vi.fn().mockReturnValue(
       JSON.stringify({
-        base: "http://mock.homeserver.local:8008/_matrix/client/v3",
+        base: "http://127.0.0.1:38008/_matrix/client/v3",
         user_id: "@testkey:mock.homeserver.local",
         password: "mock-agent-password",
         token: "syt_mock_access_token_test",

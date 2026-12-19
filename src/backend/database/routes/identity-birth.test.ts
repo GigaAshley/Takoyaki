@@ -153,11 +153,6 @@ vi.mock("../../utils/logger.js", () => ({
 // when matrix admin foundation isn't ingested. Tests here focus on SSE +
 // orchestrator-invocation behavior, not the fail-early path, so mock the store
 // to return non-null creds so the gate passes and the handler proceeds.
-// 2026-09-11: mock includes the widened MatrixAdminCreds shape (serverName +
-// hostSideBase columns). Default returns both nulls — Test 5 asserts the
-// fallback branch (deps.relayJsonHomeserverBase === creds.homeserverBase).
-// Tests 5a/5b below override the mock per-case to exercise the override
-// branch (hostSideBase set → deps.relayJsonHomeserverBase === hostSideBase).
 // Wrapped in vi.hoisted() because vi.mock() factories are hoisted above
 // module-scope declarations by vitest.
 const { getMatrixAdminCredsMock } = vi.hoisted(() => ({
@@ -167,7 +162,6 @@ const { getMatrixAdminCredsMock } = vi.hoisted(() => ({
     password: "mock-admin-password",
     accessToken: "syt_mock_admin_token_test",
     serverName: null,
-    hostSideBase: null,
   }),
 }));
 
@@ -957,41 +951,6 @@ it("Test 5: orchestrator called with body opts + userId + all required dep keys"
   // Agents reach the relay only through their machine's door (doors/).
   expect(d.relayJsonHomeserverBase).toBe("http://127.0.0.1:38008");
   expect(d.matrixHomeserver).toBe("http://mock.homeserver.local:8008");
-});
-
-// ---------------------------------------------------------------------------
-// relay.json's base is the machine's door whatever address the relay was
-// once given for machines; matrixHomeserver (Step 6's admin-API URL) stays
-// the container-internal one.
-// ---------------------------------------------------------------------------
-
-it("Test 5a: relay.json base is the door even when an old machine-facing relay address is set", async () => {
-  getMatrixAdminCredsMock.mockResolvedValueOnce({
-    homeserverBase: "http://synapse:8008",
-    userId: "@mock-admin:boreal.example-tailnet.ts.net",
-    password: "p",
-    accessToken: "t",
-    serverName: "boreal.example-tailnet.ts.net",
-    hostSideBase: "http://100.70.0.1:8008",
-  });
-
-  let capturedDeps: unknown;
-  mockBirthIdentity.mockImplementation(
-    async (
-      _opts: unknown,
-      _emit: unknown,
-      deps: unknown,
-    ) => {
-      capturedDeps = deps;
-    },
-  );
-
-  await httpPost(port, "/identities/birth", VALID_BODY);
-
-  const d = capturedDeps as Record<string, unknown>;
-  expect(d.relayJsonHomeserverBase).toBe("http://127.0.0.1:38008");
-  expect(d.matrixHomeserver).toBe("http://synapse:8008");
-  expect(d.matrixServerName).toBe("boreal.example-tailnet.ts.net");
 });
 
 // ---------------------------------------------------------------------------
