@@ -293,6 +293,42 @@ test_every_turn_ends_in_a_reply() {
   assert_eq 4 "$(entries "$s" | grep -c reply)" "one reply per turn"
 }
 
+# transcript <file> <entry-json>...: a transcript, one JSON line per argument.
+transcript() { local f="$1"; shift; printf '%s\n' "$@" > "$f"; }
+said() {  # said <message-id> <block-type> [text]: one assistant transcript line
+  python3 -c 'import json,sys; b={"type": sys.argv[2]}; b.update({"text": sys.argv[3]} if sys.argv[2] == "text" else {"thinking": ""} if sys.argv[2] == "thinking" else {"id": "t1", "name": "Bash", "input": {}}); print(json.dumps({"type": "assistant", "message": {"id": sys.argv[1], "role": "assistant", "content": [b]}}))' "$@"
+}
+
+test_a_turn_ending_in_no_reply_is_quiet() {
+  local s; s=$(setup)
+  local cd=$'<task-notification>\n<summary>Compaction done (finch) — delivered by agent-supervisor</summary>\n<event>done</event>\n</task-notification>'
+  turn() { hook "$s" finch UserPromptSubmit "$cd"; hook "$s" finch Stop "" "$1"; }
+  quiet() { entries "$s" 'str(e.get("quiet"))' | tail -1; }
+  turn '{"last_assistant_message": "NO_REPLY"}'; assert_eq True "$(quiet)" "exactly NO_REPLY"
+  turn '{"last_assistant_message": "  NO_REPLY\n"}'; assert_eq True "$(quiet)" "whitespace around it"
+  turn '{"last_assistant_message": "NO_REPLY — the build is green"}'; assert_eq None "$(quiet)" "more than NO_REPLY"
+  turn '{"last_assistant_message": "no_reply"}'; assert_eq None "$(quiet)" "a different word"
+  turn '{"last_assistant_message": "Done: the deploy is live."}'; assert_eq None "$(quiet)" "a real reply"
+  turn '{}'; assert_eq None "$(quiet)" "nothing to go on"
+  assert_eq "" "$(entries "$s" 'e.get("last_assistant_message", "")' | grep .)" "no message text is stored"
+  # Without the payload's field, the transcript's last assistant message decides.
+  local t="$s/t.jsonl" tp
+  tp=$(python3 -c 'import json,sys; print(json.dumps({"transcript_path": sys.argv[1]}))' "$t")
+  transcript "$t" '{"type":"user","message":{"role":"user","content":"wake"}}' "$(said m1 thinking)" "$(said m1 text NO_REPLY)" \
+    '{"type":"system","subtype":"stop_hook_summary"}'
+  turn "$tp"; assert_eq True "$(quiet)" "from the transcript"
+  transcript "$t" '{"type":"user","message":{"role":"user","content":"wake"}}' "$(said m1 text 'Found two problems:')" "$(said m1 text ' NO_REPLY')"
+  turn "$tp"; assert_eq None "$(quiet)" "the whole message counts, not its last piece"
+  transcript "$t" "$(said m0 text NO_REPLY)" '{"type":"user","message":{"role":"user","content":"hi"}}' "$(said m2 thinking)"
+  turn "$tp"; assert_eq None "$(quiet)" "an earlier turn's NO_REPLY doesn't count"
+  transcript "$t" "$(said m0 text NO_REPLY)" "$(said m3 tool_use)"
+  turn "$tp"; assert_eq None "$(quiet)" "a turn cut off at a tool call"
+  turn '{"transcript_path": "/nonexistent/t.jsonl"}'; assert_eq None "$(quiet)" "a missing transcript"
+  # A failed turn stays failed, never quiet.
+  hook "$s" finch UserPromptSubmit "$cd"; hook "$s" finch StopFailure "" '{"last_assistant_message": "NO_REPLY"}'
+  assert_eq "None True" "$(entries "$s" 'str(e.get("quiet"))+" "+str(e.get("failed"))' | tail -1)" "failed"
+}
+
 test_hook_several_envelopes_and_typed_text_in_one_prompt() {
   local s; s=$(setup)
   hook "$s" finch UserPromptSubmit "$(relay_event @riley:example.net '!r1:example.net')$(relay_event @kestrel:example.net '!r2:example.net')"$'\nalso typed this'

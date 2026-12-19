@@ -15,7 +15,8 @@ the kind, the agent's folder name, and the details for that kind:
   unarchived  an agent came back       task, project, where, by
   moved       an agent changed project project, was, by
   message     something started a turn in an agent's conversation   from
-  reply       the agent finished that turn ("failed": true if it ended in an error)
+  reply       the agent finished that turn ("failed": true if it ended in an error,
+              "quiet": true if it ended in NO_REPLY — nothing for the user)
 
 "by" is who caused it: {"user": <username or null>}, {"agent": <name>}, or
 {"scheduled": <slug>[, "sensor": true]}; an archive may add "reason" ("nothing to report",
@@ -666,6 +667,56 @@ def first_load_source(prompt, me):
     return {"agent": by.get("agent"), "via": "spawn"}
 
 
+QUIET_REPLY = "NO_REPLY"
+TRANSCRIPT_TAIL_BYTES = 1 << 20
+
+
+def transcript_last_text(path):
+    """The text of the turn's last assistant message, read from the end of its transcript,
+    or None when the turn's last message had no text. One message can be written as several
+    lines (thinking, then text), all under the same message id."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - TRANSCRIPT_TAIL_BYTES))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None
+    msg_id, parts = None, []
+    for line in reversed(lines):
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(e, dict) or e.get("isSidechain") or e.get("type") not in ("user", "assistant"):
+            continue
+        if e["type"] == "user":
+            break  # back into the turn's prompt or a tool's result: the final message is above
+        message = e.get("message") if isinstance(e.get("message"), dict) else {}
+        content = message.get("content") if isinstance(message.get("content"), list) else []
+        texts = [b.get("text") for b in content
+                 if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)]
+        if msg_id is None:
+            if not texts:
+                if any(isinstance(b, dict) and b.get("type") == "tool_use" for b in content):
+                    break
+                continue
+            msg_id = message.get("id") or object()
+        elif message.get("id") != msg_id:
+            break
+        parts[:0] = texts
+    return "".join(parts) if msg_id is not None else None
+
+
+def ended_quietly(payload):
+    """Whether the turn's final message was exactly NO_REPLY (whitespace around it allowed)."""
+    text = payload.get("last_assistant_message")
+    if not isinstance(text, str):
+        path = payload.get("transcript_path")
+        text = transcript_last_text(path) if isinstance(path, str) else None
+    return isinstance(text, str) and text.strip() == QUIET_REPLY
+
+
 def cmd_hook():
     me = os.environ.get("FLEET_IDENTITY") or ""
     if not NAME_RE.fullmatch(me):
@@ -697,7 +748,7 @@ def cmd_hook():
         if payload.get("stop_hook_active"):
             return 0  # the same turn, carried on by another Stop hook
         if os.path.exists(turn_flag(me)):
-            record("reply", me, {})
+            record("reply", me, {"quiet": True} if ended_quietly(payload) else {})
             try:
                 os.unlink(turn_flag(me))
             except FileNotFoundError:
