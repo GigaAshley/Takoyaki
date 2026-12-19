@@ -595,6 +595,7 @@ describe("zoho-crm: regions, refusals, and the log", () => {
 function holdingGate() {
   const seen: OutsideSend[] = [];
   const gate: OutsideSendGate = {
+    active: async () => true,
     async check(s) {
       seen.push(s);
       return s.recipients.some((r) => r.outside) ? (fail("awaiting_approval", "held") as ServiceResult<never>) : null;
@@ -610,8 +611,9 @@ describe("zoho-crm: emails to outsiders wait for approval", () => {
       outside: g.gate,
       routes: {
         "GET /crm/v8/settings/email_templates/5001": () => ({
-          json: { email_templates: [{ id: "5001", name: "Welcome", subject: "Hi ${Leads.First Name}", content: "<p>Dear ${Leads.First Name},</p>" }] },
+          json: { email_templates: [{ id: "5001", name: "Welcome", subject: "Hi ${Leads.First Name}", content: "<p>Dear ${Leads.First Name}, ${Leads.Description} from ${Users.Full Name}</p>" }] },
         }),
+        "GET /crm/v8/Leads/1001": () => ({ json: { data: [{ id: "1001", First_Name: "Ann", Description: "the secret plans", Email: "ann@client.example" }] } }),
       },
     });
     const r = await t.call(
@@ -632,6 +634,8 @@ describe("zoho-crm: emails to outsiders wait for approval", () => {
       expect.arrayContaining([
         { label: "Template", text: "Welcome (5001)" },
         { label: "Template subject", text: "Hi ${Leads.First Name}" },
+        // The blanks' values come from the record, which the agent can edit: shown.
+        { label: "Blanks filled from the record", text: "First Name: Ann\nDescription: the secret plans\nUsers.Full Name: filled by CRM" },
       ]),
     );
     // Held sends don't count against the hourly cap.

@@ -205,6 +205,35 @@ function setParts(input: Record<string, unknown>): Array<{ label: string; text: 
   }));
 }
 
+/** What an event says, as Zoho sends it to its attendees. */
+function eventParts(e: Raw): Array<{ label: string; text: string }> {
+  const dt = (e.dateandtime ?? {}) as Raw;
+  const description = str(e.richtext_description) ?? str(e.description);
+  return [
+    { label: "Event", text: str(e.title) ?? "(no title)" },
+    ...(str(dt.start) ? [{ label: "When", text: `${str(dt.start)} – ${str(dt.end) ?? ""}${str(dt.timezone) ? ` (${str(dt.timezone)})` : ""}` }] : []),
+    ...(str(e.rrule) ? [{ label: "Repeats", text: str(e.rrule)! }] : []),
+    ...(str(e.location) ? [{ label: "Location", text: str(e.location)! }] : []),
+    ...(description ? [{ label: "Description", text: description }] : []),
+    ...(str(e.url) ? [{ label: "Link", text: str(e.url)! }] : []),
+    ...(str(e.conference) && str(e.conference) !== "none" ? [{ label: "Meeting", text: str(e.conference)! }] : []),
+  ];
+}
+
+/** The event as Zoho will hold it after a change: what's sent replaces what's there, one description only. */
+function afterChange(current: Raw, sent: Raw): Raw {
+  const after: Raw = { ...current, ...sent };
+  if ("description" in sent && !("richtext_description" in sent)) delete after.richtext_description;
+  if ("richtext_description" in sent && !("description" in sent)) delete after.description;
+  return after;
+}
+
+/** Files already on an event, by name: they go to every attendee too. */
+function existingFiles(e: Raw): Array<{ label: string; text: string }> {
+  const names = [...arr(e.attachments), ...arr(e.attach)].map((a) => str(a.fileName) ?? str(a.name) ?? str(a.fileId)).filter((n): n is string => !!n);
+  return names.length ? [{ label: "Files already on it", text: names.join("\n") }] : [];
+}
+
 /**
  * Zoho emails everyone on an event when it's created, changed, moved or
  * deleted: the person approves it first when anyone on it is outside the
@@ -536,7 +565,10 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
       const held = await approveEventMail(
         m,
         "Calendar invitation",
-        (input.attendees ?? []).map((a) => ({ kind: a.optional ? "Optional attendee" : "Attendee", address: plainAddress(a.address) })),
+        [
+          ...(input.attendees ?? []).map((a) => ({ kind: a.optional ? "Optional attendee" : "Attendee", address: plainAddress(a.address) })),
+          ...(input.groups ?? []).map((g) => ({ kind: "Group", address: `group ${g}` })),
+        ],
         setParts(input),
         input.file ? input.file.name : null,
       );
@@ -626,25 +658,6 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
         if (r !== null && typeof r === "object") return r.error;
         rule = r as string | null;
       }
-      const staying = known === null
-        ? [{ kind: "Attendee", address: null }]
-        : known.filter((a): a is string => a !== null && !removing.has(a.toLowerCase())).map((a) => ({ kind: "Attendee", address: a }));
-      const held = await approveEventMail(
-        m,
-        "Event change",
-        [
-          ...staying,
-          ...adding.map((a) => ({ kind: "Added", address: a.address })),
-          ...[...removing].map((a) => ({ kind: "Removed", address: a })),
-        ],
-        [
-          { label: "Event", text: str(current.title) ?? input.event },
-          ...(scope !== "all" ? [{ label: "Changes", text: scope === "this" ? `this occurrence (${input.occurrence})` : `this occurrence (${input.occurrence}) and the ones after it` }] : []),
-          ...setParts(input),
-        ],
-        input.file ? input.file.name : null,
-      );
-      if (held) return held;
       let fileId: string | null = null;
       const eventdata: Raw = {
         title: str(current.title) ?? "",
@@ -671,6 +684,27 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
       };
       const tooBig = urlTooLong(eventdata);
       if (tooBig) return tooBig;
+      const staying = known === null
+        ? [{ kind: "Attendee", address: null }]
+        : known.filter((a): a is string => a !== null && !removing.has(a.toLowerCase())).map((a) => ({ kind: "Attendee", address: a }));
+      const held = await approveEventMail(
+        m,
+        "Event change",
+        [
+          ...staying,
+          ...adding.map((a) => ({ kind: "Added", address: a.address })),
+          ...[...removing].map((a) => ({ kind: "Removed", address: a })),
+          ...groups.map((g) => ({ kind: "Group", address: `group ${g}` })),
+        ],
+        [
+          ...(scope !== "all" ? [{ label: "Changes", text: scope === "this" ? `this occurrence (${input.occurrence})` : `this occurrence (${input.occurrence}) and the ones after it` }] : []),
+          // Zoho sends attendees the whole event as it will be: all of it is shown.
+          ...eventParts(afterChange(current, eventdata)),
+          ...existingFiles(current),
+        ],
+        input.file ? input.file.name : null,
+      );
+      if (held) return held;
       if (input.file) {
         const f = await uploadFile(m);
         if (typeof f !== "string") return f;
@@ -708,10 +742,7 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
         m,
         "Event move",
         known === null ? [{ kind: "Attendee", address: null }] : known.filter((a) => a !== null).map((a) => ({ kind: "Attendee", address: a })),
-        [
-          { label: "Event", text: str(current.title) ?? input.event },
-          { label: "To calendar", text: input.to_calendar },
-        ],
+        [...eventParts(current), ...existingFiles(current), { label: "To calendar", text: input.to_calendar }],
       );
       if (held) return held;
       await m.api.call({
@@ -744,7 +775,7 @@ export async function workAction(m: CalCtx, input: ZohoCalendarInput): Promise<O
         "Event cancellation",
         known === null ? [{ kind: "Attendee", address: null }] : known.filter((a) => a !== null).map((a) => ({ kind: "Attendee", address: a })),
         [
-          { label: "Event", text: str(current.title) ?? input.event },
+          ...eventParts(current),
           ...(scope !== "all" ? [{ label: "Cancels", text: scope === "this" ? `this occurrence (${input.occurrence})` : `this occurrence (${input.occurrence}) and the ones after it` }] : []),
         ],
       );

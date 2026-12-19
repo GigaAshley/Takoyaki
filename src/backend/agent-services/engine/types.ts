@@ -255,6 +255,11 @@ export interface ServiceContext {
 /** See ServiceContext.outside. */
 export interface OutsideSendGate {
   check(send: OutsideSend): Promise<ServiceResult<never> | null>;
+  /**
+   * Whether sends are being held or approved right now. A service may skip
+   * extra lookups that only feed the card when it's false.
+   */
+  active(): Promise<boolean>;
 }
 
 export type ServiceResult<R = unknown> =

@@ -38,7 +38,10 @@ export function refreshHeldSends(): void {
         for (const l of listeners) l();
       }
     } catch (err) {
-      console.warn({ operation: "held_sends_refresh_failed", error: err instanceof Error ? err.message : String(err) });
+      console.warn({
+        operation: "held_sends_refresh_failed",
+        error: err instanceof Error ? err.message : String(err),
+      });
     } finally {
       inFlight = null;
       if (again) {
@@ -55,10 +58,19 @@ export function useAllHeldSends(): readonly HeldSend[] {
 }
 
 /** One conversation's sends (on this person's host row), oldest first. */
-export function useHeldSends(hostId: number | null | undefined, identity: string | null | undefined): readonly HeldSend[] {
+export function useHeldSends(
+  hostId: number | null | undefined,
+  identity: string | null | undefined,
+): readonly HeldSend[] {
   const all = useAllHeldSends();
   return useMemo(
-    () => (hostId == null || !identity ? [] : all.filter((s) => s.hostId === hostId && s.conversation === identity.toLowerCase())),
+    () =>
+      hostId == null || !identity
+        ? []
+        : all.filter(
+            (s) =>
+              s.hostId === hostId && s.conversation === identity.toLowerCase(),
+          ),
     [all, hostId, identity],
   );
 }

@@ -40,7 +40,7 @@ export interface CrmCtx {
   sentFiles: { bytes: Buffer; name: string; slot: string }[];
   /** The person's own domain and the ones an admin listed: inside the organisation. */
   insideDomains: readonly string[];
-  /** Emails that reach outside the organisation (ServiceContext.outside); absent in some tests. */
+  /** Emails that reach outside the organisation (ServiceContext.outside). */
   outside?: OutsideSendGate;
   now: () => number;
   /** Adds an output file; returns its place in the answer's files. */
@@ -542,15 +542,37 @@ async function emailTemplates(m: CrmCtx, input: In<"email_templates">): Promise<
  * The template the agent picked, as the card shows it: its name, and its own
  * subject and text with the blanks as written (CRM fills them in when it sends).
  */
-async function templateParts(m: CrmCtx, id: string): Promise<Array<{ label: string; text: string }>> {
+async function templateParts(m: CrmCtx, id: string, module: string, recordId: string): Promise<Array<{ label: string; text: string }>> {
   const r = await m.api.call({ method: "GET", path: `/settings/email_templates/${id}` });
   const t = list(r.email_templates)[0] ?? {};
   const content = str(t.content);
+  const subject = str(t.subject);
   return [
     { label: "Template", text: `${str(t.name) ?? "(unnamed)"} (${id})` },
-    ...(str(t.subject) ? [{ label: "Template subject", text: str(t.subject)! }] : []),
+    ...(subject ? [{ label: "Template subject", text: subject }] : []),
     ...(content ? [{ label: "Template text", text: htmlToText(content) }] : []),
+    ...(await blankValues(m, `${subject ?? ""}\n${content ?? ""}`, module, recordId)),
   ];
+}
+
+/**
+ * The values the template's blanks take from the record, which the agent may
+ * have written: shown, and part of what must still match at the press.
+ * Blanks from elsewhere (the person, the organisation) are CRM's own.
+ */
+async function blankValues(m: CrmCtx, text: string, module: string, recordId: string): Promise<Array<{ label: string; text: string }>> {
+  const refs = [...new Set([...text.matchAll(/\$\{!?([A-Za-z0-9_]+)\.([^}]+)\}/g)].map((x) => `${x[1]}.${x[2]}`))];
+  if (refs.length === 0) return [];
+  const rec = list((await m.api.call({ method: "GET", path: `/${module}/${recordId}` })).data)[0] ?? {};
+  const lines = refs.map((ref) => {
+    const [mod, field] = [ref.slice(0, ref.indexOf(".")), ref.slice(ref.indexOf(".") + 1)];
+    if (mod.toLowerCase() !== module.toLowerCase()) return `${ref}: filled by CRM`;
+    const key = [field, field.replace(/ /g, "_")].find((k) => k in rec);
+    const v = key === undefined ? undefined : rec[key];
+    const shown = v === undefined || v === null ? "(empty)" : typeof v === "object" ? (str((v as Json).name) ?? JSON.stringify(v)) : String(v);
+    return `${field}: ${shown}`;
+  });
+  return [{ label: "Blanks filled from the record", text: lines.join("\n") }];
 }
 
 /** The record's own address: its Email field, else its secondary one. */
@@ -590,7 +612,7 @@ async function sendEmail(m: CrmCtx, input: In<"send_email">): Promise<Outcome> {
       ],
       parts: [
         { label: "From the record", text: `${input.module} ${input.id}` },
-        ...(input.template ? await templateParts(m, input.template) : []),
+        ...(input.template && (await m.outside.active()) ? await templateParts(m, input.template, input.module, input.id) : []),
         ...(input.subject ? [{ label: "Subject", text: input.subject }] : []),
         ...(input.content ? [{ label: "Text", text: input.format === "html" ? htmlToText(input.content) : input.content }] : []),
         ...(input.content && input.format === "html" ? [{ label: "Written as HTML", text: input.content }] : []),

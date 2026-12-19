@@ -487,6 +487,7 @@ describe("zoho-calendar: splitting a counted series", () => {
 function holdingGate() {
   const seen: OutsideSend[] = [];
   const gate: OutsideSendGate = {
+    active: async () => true,
     async check(s) {
       seen.push(s);
       return s.recipients.some((r) => r.outside) ? (fail("awaiting_approval", "held") as ServiceResult<never>) : null;
@@ -533,6 +534,16 @@ describe("zoho-calendar: changes that email outsiders wait for approval", () => 
     expect(writes(t.z.calls)).toEqual([]);
     expect(g.seen.map((s) => s.what)).toEqual(["Event change", "Event move", "Event cancellation"]);
     expect(g.seen[0]!.recipients).toContainEqual({ kind: "Attendee", address: "sam@client.example", outside: true });
+  });
+
+  it("a change shows the whole event as attendees will get it, not just what changed", async () => {
+    const g = holdingGate();
+    const t = setup({ level: "work_anywhere", outside: g.gate });
+    await t.call({ action: "update_event", calendar: CAL, event: EV, title: "Planning v2", add_attendees: [{ address: "jo@client.example" }] });
+    const parts = Object.fromEntries(g.seen[0]!.parts.map((p) => [p.label, p.text]));
+    expect(parts).toMatchObject({ Event: "Planning v2", Description: "Agenda: budget", Location: "Room 4" });
+    expect(g.seen[0]!.recipients).toContainEqual({ kind: "Added", address: "jo@client.example", outside: true });
+    expect(writes(t.z.calls)).toEqual([]);
   });
 
   it("an event with only people inside goes straight through", async () => {

@@ -689,6 +689,7 @@ describe("zoho-mail: Zoho blocking the account's sending", () => {
 function holdingGate() {
   const seen: OutsideSend[] = [];
   const gate: OutsideSendGate = {
+    active: async () => true,
     async check(s) {
       seen.push(s);
       return s.recipients.some((r) => r.outside) ? (fail("awaiting_approval", "held") as ServiceResult<never>) : null;
@@ -712,9 +713,11 @@ describe("zoho-mail: sends outside the organisation wait for approval", () => {
       { kind: "To", address: "sam@client.example", outside: true },
       { kind: "Cc", address: "ops@client.example", outside: true },
     ]);
-    expect(s.parts.map((p) => p.label)).toEqual(["Subject", "Replying to", "Text"]);
+    expect(s.parts.map((p) => p.label)).toEqual(["Subject", "Replying to", "Text", "Quoted message"]);
     expect(s.parts[1]!.text).toMatch(/^Sam <sam@client\.example> · Invoice · /);
     expect(s.parts[2]!.text).toBe("Paid today");
+    // Zoho quotes the earlier message under the reply: it's on the card in full.
+    expect(s.parts[3]!.text).toContain("See the invoice");
   });
 
   it("blind copies count, and a forward lists what it passes on with the agent's own files", async () => {
@@ -731,8 +734,13 @@ describe("zoho-mail: sends outside the organisation wait for approval", () => {
       { kind: "Bcc", address: "x@evil.example", outside: true },
     ]);
     expect(s.parts.find((p) => p.label === "Forwarding")).toBeDefined();
+    // The forwarded message goes in full, whoever wrote it: its text, and its files to open.
+    expect(s.parts.find((p) => p.label === "Forwarded message")!.text).toContain("Hello Pat");
     expect(s.files).toEqual([{ slot: "file1", name: "notes.docx" }]);
-    expect(s.otherFiles).toEqual([{ name: "invoice.pdf" }, { name: "logo.png" }]);
+    expect(s.carriedFiles?.map((f) => [f.name, f.bytes.toString()])).toEqual([
+      ["invoice.pdf", "PDF!!"],
+      ["logo.png", "PNG"],
+    ]);
     expect(mailWrites(t.z.calls)).toEqual([]);
   });
 

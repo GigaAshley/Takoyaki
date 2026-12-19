@@ -22,30 +22,54 @@ const systemKey = crypto.randomBytes(32);
 
 vi.mock("../../database/db/index.js", () => ({ getDb: () => drizzleInstance }));
 vi.mock("../../utils/system-crypto.js", () => ({
-  SystemCrypto: { getInstance: () => ({ getEncryptionKey: async () => systemKey }) },
+  SystemCrypto: {
+    getInstance: () => ({ getEncryptionKey: async () => systemKey }),
+  },
 }));
 vi.mock("../../utils/database-save-trigger.js", () => ({
-  DatabaseSaveTrigger: { triggerSave: vi.fn(async () => {}), forceSave: vi.fn(async () => {}) },
+  DatabaseSaveTrigger: {
+    triggerSave: vi.fn(async () => {}),
+    forceSave: vi.fn(async () => {}),
+  },
 }));
 vi.mock("../../utils/logger.js", () => {
   const stub = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
-  return { databaseLogger: stub, systemLogger: stub, authLogger: stub, sshLogger: stub };
+  return {
+    databaseLogger: stub,
+    systemLogger: stub,
+    authLogger: stub,
+    sshLogger: stub,
+  };
 });
 // Sign-in: the test names the caller in a header.
 vi.mock("../../utils/auth-manager.js", () => ({
   AuthManager: {
     getInstance: () => ({
-      createAuthMiddleware: () => (req: { headers: Record<string, string>; userId?: string }, _res: unknown, next: () => void) => {
-        req.userId = req.headers["x-user"];
-        next();
-      },
+      createAuthMiddleware:
+        () =>
+        (
+          req: { headers: Record<string, string>; userId?: string },
+          _res: unknown,
+          next: () => void,
+        ) => {
+          req.userId = req.headers["x-user"];
+          next();
+        },
     }),
   },
 }));
 let recentlyConfirmed = true;
 vi.mock("../../utils/recent-auth.js", () => ({
-  requireRecentAuth: (_req: unknown, res: { status(n: number): { json(b: unknown): void } }, next: () => void) =>
-    recentlyConfirmed ? next() : res.status(403).json({ code: "REAUTH_REQUIRED" }),
+  requireBrowserSession: (_req: unknown, _res: unknown, next: () => void) =>
+    next(),
+  requireRecentAuth: (
+    _req: unknown,
+    res: { status(n: number): { json(b: unknown): void } },
+    next: () => void,
+  ) =>
+    recentlyConfirmed
+      ? next()
+      : res.status(403).json({ code: "REAUTH_REQUIRED" }),
 }));
 // The agent's inbox: what each conversation was told.
 const inbox: Array<{ hostId: number; name: string; body: string }> = [];
@@ -54,16 +78,31 @@ vi.mock("../../claude-session/per-identity-file.js", () => {
   class IdentityGoneError extends Error {}
   return {
     IdentityGoneError,
-    dropIdentityInboxMessage: async (name: string, body: string, opts: { hostId: number }) => {
+    dropIdentityInboxMessage: async (
+      name: string,
+      body: string,
+      opts: { hostId: number },
+    ) => {
       if (inboxGone) throw new IdentityGoneError(name);
       inbox.push({ hostId: opts.hostId, name, body });
       return "x.msg";
     },
   };
 });
-vi.mock("../../sharing/host-conn.js", () => ({ withHost: async (_h: number, _u: string, fn: (c: null) => unknown) => fn(null) }));
+// Which conversations still have a folder on the machine.
+const goneConversations = new Set<string>();
+vi.mock("../../claude-session/identity-artifact-reader.js", () => ({
+  readIdentityFile: async (_conn: unknown, name: string) => ({ markdown: goneConversations.has(name) ? "" : "---\nroles: []\n---\n" }),
+}));
+vi.mock("../../sharing/host-conn.js", () => ({
+  withHost: async (_h: number, _u: string, fn: (c: null) => unknown) =>
+    fn(null),
+}));
 
-import { createAgentServiceEngine, type RequestHost } from "../engine/engine.js";
+import {
+  createAgentServiceEngine,
+  type RequestHost,
+} from "../engine/engine.js";
 import { defineService, ok, type ServiceDefinition } from "../engine/types.js";
 import type { IncomingRequest } from "../engine/protocol.js";
 import {
@@ -74,11 +113,12 @@ import {
   setHolding,
   setOutsideSendsRuntime,
   settleInterrupted,
+  sweepGoneConversations,
   sweepUntold,
   withdraw,
 } from "./held.js";
 import { createOutsideSendsRouter } from "./routes.js";
-import { readHeldFileAt } from "./files.js";
+import { heldDispatch, readHeldFileAt } from "./files.js";
 import * as store from "./store.js";
 
 const DDL = `
@@ -108,9 +148,16 @@ const DDL = `
 // ── a stand-in mail service ──────────────────────────────────────────────
 
 const INSIDE = "inside.org";
-const sent: Array<{ to: string[]; bcc: string[]; text: string; files: string[] }> = [];
+const sent: Array<{
+  to: string[];
+  bcc: string[];
+  text: string;
+  files: string[];
+}> = [];
 /** Recipients a reply picks up by itself: can change between the hold and the press. */
 let thread: string[] = [];
+/** A carried file's bytes at the provider now, when they've changed since the hold. */
+let carriedNow: string | null = null;
 
 const mail = defineService({
   name: "fake-mail",
@@ -121,7 +168,13 @@ const mail = defineService({
     bcc: z.array(z.string()).optional(),
     text: z.string(),
     reply: z.boolean().optional(),
-    files: z.array(z.strictObject({ slot: z.string(), name: z.string() })).optional(),
+    /** A forwarded message's own file, as the provider holds it. */
+    carry: z.string().optional(),
+    /** A broken description: shows only when it's held. */
+    broken: z.boolean().optional(),
+    files: z
+      .array(z.strictObject({ slot: z.string(), name: z.string() }))
+      .optional(),
   }),
   attachments: { file1: { extensions: ["*"], maxBytes: 1024 * 1024 } },
   userSecrets: { TOKEN: { label: "token" } },
@@ -131,14 +184,23 @@ const mail = defineService({
     const bcc = input.bcc ?? [];
     const outside = (a: string) => !a.endsWith(`@${INSIDE}`);
     const held = await ctx.outside.check({
-      what: input.reply ? "Reply" : "Email",
+      what: input.broken ? "" : input.reply ? "Reply" : "Email",
+      ...(input.carry !== undefined ? { carriedFiles: [{ name: "orig.txt", ext: "txt", bytes: Buffer.from(carriedNow ?? input.carry) }] } : {}),
       from: "me@inside.org",
-      recipients: [...to.map((a) => ({ kind: "To", address: a, outside: outside(a) })), ...bcc.map((a) => ({ kind: "Bcc", address: a, outside: outside(a) }))],
+      recipients: [
+        ...to.map((a) => ({ kind: "To", address: a, outside: outside(a) })),
+        ...bcc.map((a) => ({ kind: "Bcc", address: a, outside: outside(a) })),
+      ],
       parts: [{ label: "Text", text: input.text }],
       files: input.files ?? [],
     });
     if (held) return held;
-    sent.push({ to, bcc, text: input.text, files: (input.files ?? []).map((f) => f.name) });
+    sent.push({
+      to,
+      bcc,
+      text: input.text,
+      files: (input.files ?? []).map((f) => f.name),
+    });
     return ok({ sent: true, to });
   },
 });
@@ -165,26 +227,44 @@ function makeEngine(services: ServiceDefinition[] = [mail]) {
     getKey: async () => null,
     getSettings: async () => ({}),
     resolveActingUser: async (_h, asUser) =>
-      asUser === "bob" ? { ok: true, user: { id: BOB, username: "bob" } } : { ok: true, user: { id: ALICE, username: "alice" } },
+      asUser === "bob"
+        ? { ok: true, user: { id: BOB, username: "bob" } }
+        : { ok: true, user: { id: ALICE, username: "alice" } },
     loadUserSecret: async () => "token",
     outsideSends: outsideSendsDeps,
   });
 }
 let engine = makeEngine();
 
-function req(input: unknown, opts: { conversation?: string; asUser?: string; attachments?: IncomingRequest["attachments"] } = {}): IncomingRequest {
+function req(
+  input: unknown,
+  opts: {
+    conversation?: string;
+    asUser?: string;
+    attachments?: IncomingRequest["attachments"];
+  } = {},
+): IncomingRequest {
   return {
     id: crypto.randomUUID(),
     service: "fake-mail",
     input,
     ...(opts.asUser ? { asUser: opts.asUser } : {}),
-    ...(opts.conversation !== undefined ? { conversation: opts.conversation } : { conversation: "scout" }),
+    ...(opts.conversation !== undefined
+      ? { conversation: opts.conversation }
+      : { conversation: "scout" }),
     attachments: opts.attachments ?? {},
   };
 }
 
-async function call(method: string, url: string, user = ALICE): Promise<{ status: number; body: any }> {
-  const r = await fetch(`${base}${url}`, { method, headers: { "x-user": user } });
+async function call(
+  method: string,
+  url: string,
+  user = ALICE,
+): Promise<{ status: number; body: any }> {
+  const r = await fetch(`${base}${url}`, {
+    method,
+    headers: { "x-user": user },
+  });
   return { status: r.status, body: await r.json().catch(() => null) };
 }
 
@@ -192,9 +272,15 @@ beforeEach(async () => {
   sqlite = new Database(":memory:");
   sqlite.exec(DDL);
   drizzleInstance = drizzle(sqlite);
-  sqlite.prepare("INSERT INTO users (id, username) VALUES (?, ?), (?, ?)").run(ALICE, "alice", BOB, "bob");
+  sqlite
+    .prepare("INSERT INTO users (id, username) VALUES (?, ?), (?, ?)")
+    .run(ALICE, "alice", BOB, "bob");
   // Alice and Bob each added the same machine (machine 100): host rows 1 and 2.
-  sqlite.prepare("INSERT INTO ssh_data (id, user_id, ip, username, runs_fleet_substrate, machine_id) VALUES (1, ?, '10.0.0.1', 'ubuntu', 1, 100), (2, ?, '10.0.0.1', 'ubuntu', 1, 100)").run(ALICE, BOB);
+  sqlite
+    .prepare(
+      "INSERT INTO ssh_data (id, user_id, ip, username, runs_fleet_substrate, machine_id) VALUES (1, ?, '10.0.0.1', 'ubuntu', 1, 100), (2, ?, '10.0.0.1', 'ubuntu', 1, 100)",
+    )
+    .run(ALICE, BOB);
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "held-sends-"));
   process.env.DATA_DIR = dataDir;
   sent.length = 0;
@@ -202,11 +288,16 @@ beforeEach(async () => {
   inbox.length = 0;
   inboxGone = false;
   thread = [];
+  carriedNow = null;
+  goneConversations.clear();
   notified = [];
   canSee = true;
   recentlyConfirmed = true;
   engine = makeEngine();
-  setOutsideSendsRuntime({ engine, hostForMachine: async (m) => (m === "100" ? HOST : null) });
+  setOutsideSendsRuntime({
+    engine,
+    hostForMachine: async (m) => (m === "100" ? HOST : null),
+  });
   setHeldSendsNotifier((u) => notified.push(u));
   setConversationGate(async () => canSee);
   const app = express();
@@ -221,13 +312,25 @@ afterEach(() => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-const errorOf = (a: { body: { ok: boolean; error?: { code: string; approval?: string } } }) => a.body.error;
+const errorOf = (a: {
+  body: { ok: boolean; error?: { code: string; approval?: string } };
+}) => a.body.error;
 
 describe("with the switch off", () => {
   it("sends outside the organisation at once, as before", async () => {
-    const a = await engine.submit(HOST, req({ to: ["jo@client.com"], text: "hi" }));
+    const a = await engine.submit(
+      HOST,
+      req({ to: ["jo@client.com"], text: "hi" }),
+    );
     expect(a.body.ok).toBe(true);
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe("with the switch off, nothing is described", () => {
+  it("a send that couldn't even be described still goes as before", async () => {
+    const a = await engine.submit(HOST, req({ to: ["jo@client.com"], text: "hi", broken: true }));
+    expect(a.body.ok).toBe(true);
   });
 });
 
@@ -237,7 +340,10 @@ describe("with the switch on", () => {
   });
 
   it("sends inside the organisation at once", async () => {
-    const a = await engine.submit(HOST, req({ to: ["sam@inside.org"], text: "hi" }));
+    const a = await engine.submit(
+      HOST,
+      req({ to: ["sam@inside.org"], text: "hi" }),
+    );
     expect(a.body.ok).toBe(true);
     expect(sent).toHaveLength(1);
   });
@@ -246,8 +352,15 @@ describe("with the switch on", () => {
     const a = await engine.submit(
       HOST,
       req(
-        { to: ["sam@inside.org"], bcc: ["leak@evil.com"], text: "the numbers", files: [{ slot: "file1", name: "q3.pdf" }] },
-        { attachments: { file1: { ext: "pdf", bytes: Buffer.from("PDFDATA") } } },
+        {
+          to: ["sam@inside.org"],
+          bcc: ["leak@evil.com"],
+          text: "the numbers",
+          files: [{ slot: "file1", name: "q3.pdf" }],
+        },
+        {
+          attachments: { file1: { ext: "pdf", bytes: Buffer.from("PDFDATA") } },
+        },
       ),
     );
     expect(errorOf(a)?.code).toBe("awaiting_approval");
@@ -266,20 +379,33 @@ describe("with the switch on", () => {
       { kind: "Bcc", address: "leak@evil.com", outside: true },
     ]);
     expect(card.shown.parts).toEqual([{ label: "Text", text: "the numbers" }]);
-    expect(card.shown.files).toMatchObject([{ slot: "file1", name: "q3.pdf", ext: "pdf", size: 7 }]);
+    expect(card.shown.files).toMatchObject([
+      { slot: "file1", name: "q3.pdf", ext: "pdf", size: 7 },
+    ]);
     // Its file opens for Alice only, with the real bytes.
     const f = await readHeldFileAt(ALICE, `/${id}/file1/q3.pdf`);
     expect(f.ok && f.bytes.toString()).toBe("PDFDATA");
     expect((await readHeldFileAt(BOB, `/${id}/file1/q3.pdf`)).ok).toBe(false);
     // Nothing on disk in the clear.
-    const stored = fs.readFileSync(path.join(dataDir, "held-sends", id, "file1"));
+    const stored = fs.readFileSync(
+      path.join(dataDir, "held-sends", id, "file1"),
+    );
     expect(stored.includes(Buffer.from("PDFDATA"))).toBe(false);
 
     const press = await call("POST", `/users/outside-sends/${id}/send`);
     expect(press.status).toBe(200);
     expect(press.body.state).toBe("sent");
-    expect(press.body.summary).toMatch(/^You sent: Email to sam@inside.org, leak@evil.com/);
-    expect(sent).toEqual([{ to: ["sam@inside.org"], bcc: ["leak@evil.com"], text: "the numbers", files: ["q3.pdf"] }]);
+    expect(press.body.summary).toMatch(
+      /^You sent: Email to sam@inside.org, leak@evil.com/,
+    );
+    expect(sent).toEqual([
+      {
+        to: ["sam@inside.org"],
+        bcc: ["leak@evil.com"],
+        text: "the numbers",
+        files: ["q3.pdf"],
+      },
+    ]);
     // Usage counts the hold, then the approved send apart from ordinary ones.
     expect(usage).toEqual([
       { ok: false, code: "awaiting_approval" },
@@ -293,18 +419,24 @@ describe("with the switch on", () => {
     expect(inbox[0]!.body).toContain("alice pressed Send and it was sent");
 
     // The conversation keeps the line; the card, request and files are gone.
-    const after = (await call("GET", "/users/outside-sends")).body.sends.find((s: { id: string }) => s.id === id);
+    const after = (await call("GET", "/users/outside-sends")).body.sends.find(
+      (s: { id: string }) => s.id === id,
+    );
     expect(after.state).toBe("sent");
     expect(after.shown).toBeNull();
     expect(fs.existsSync(path.join(dataDir, "held-sends", id))).toBe(false);
 
     // A second press does nothing.
-    expect((await call("POST", `/users/outside-sends/${id}/send`)).status).toBe(409);
+    expect((await call("POST", `/users/outside-sends/${id}/send`)).status).toBe(
+      409,
+    );
     expect(sent).toHaveLength(1);
   });
 
   it("Don't send ends it: nothing goes out, the agent is told", async () => {
-    const id = errorOf(await engine.submit(HOST, req({ to: ["jo@client.com"], text: "hi" })))!.approval!;
+    const id = errorOf(
+      await engine.submit(HOST, req({ to: ["jo@client.com"], text: "hi" })),
+    )!.approval!;
     const press = await call("POST", `/users/outside-sends/${id}/discard`);
     expect(press.body).toMatchObject({ state: "not_sent" });
     expect(press.body.summary).toMatch(/^You didn't send: /);
@@ -315,7 +447,9 @@ describe("with the switch on", () => {
 
   it("sends nothing when what it would send changed after the card was shown", async () => {
     thread = ["jo@client.com"];
-    const id = errorOf(await engine.submit(HOST, req({ to: [], text: "re: hi", reply: true })))!.approval!;
+    const id = errorOf(
+      await engine.submit(HOST, req({ to: [], text: "re: hi", reply: true })),
+    )!.approval!;
     // Someone joined the thread meanwhile: the reply would now reach them too.
     thread = ["jo@client.com", "new@other.com"];
     const press = await call("POST", `/users/outside-sends/${id}/send`);
@@ -327,53 +461,99 @@ describe("with the switch on", () => {
   });
 
   it("only the person it acts for can press it, and only after confirming it's them", async () => {
-    const id = errorOf(await engine.submit(HOST, req({ to: ["jo@client.com"], text: "hi" })))!.approval!;
-    expect((await call("POST", `/users/outside-sends/${id}/send`, BOB)).status).toBe(404);
-    expect((await call("GET", "/users/outside-sends", BOB)).body.sends).toEqual([]);
+    const id = errorOf(
+      await engine.submit(HOST, req({ to: ["jo@client.com"], text: "hi" })),
+    )!.approval!;
+    expect(
+      (await call("POST", `/users/outside-sends/${id}/send`, BOB)).status,
+    ).toBe(404);
+    expect((await call("GET", "/users/outside-sends", BOB)).body.sends).toEqual(
+      [],
+    );
     recentlyConfirmed = false;
-    expect((await call("POST", `/users/outside-sends/${id}/send`)).status).toBe(403);
+    expect((await call("POST", `/users/outside-sends/${id}/send`)).status).toBe(
+      403,
+    );
     expect(sent).toHaveLength(0);
   });
 
   it("goes to the person whose account sends it", async () => {
-    const id = errorOf(await engine.submit(HOST, req({ to: ["jo@client.com"], text: "hi" }, { asUser: "bob" })))!.approval!;
+    const id = errorOf(
+      await engine.submit(
+        HOST,
+        req({ to: ["jo@client.com"], text: "hi" }, { asUser: "bob" }),
+      ),
+    )!.approval!;
     const bobs = (await call("GET", "/users/outside-sends", BOB)).body.sends;
-    expect(bobs.map((s: { id: string; hostId: number }) => [s.id, s.hostId])).toEqual([[id, 2]]);
+    expect(
+      bobs.map((s: { id: string; hostId: number }) => [s.id, s.hostId]),
+    ).toEqual([[id, 2]]);
     expect((await call("GET", "/users/outside-sends")).body.sends).toEqual([]);
-    expect((await call("POST", `/users/outside-sends/${id}/send`, BOB)).body.state).toBe("sent");
+    expect(
+      (await call("POST", `/users/outside-sends/${id}/send`, BOB)).body.state,
+    ).toBe("sent");
   });
 
   it("refuses a send from no conversation, or one the person can't see", async () => {
-    const none = await engine.submit(HOST, { ...req({ to: ["jo@client.com"], text: "hi" }), conversation: undefined });
+    const none = await engine.submit(HOST, {
+      ...req({ to: ["jo@client.com"], text: "hi" }),
+      conversation: undefined,
+    });
     expect(errorOf(none)?.code).toBe("needs_conversation");
     canSee = false;
-    expect(errorOf(await engine.submit(HOST, req({ to: ["jo@client.com"], text: "hi" })))?.code).toBe("needs_conversation");
+    expect(
+      errorOf(
+        await engine.submit(HOST, req({ to: ["jo@client.com"], text: "hi" })),
+      )?.code,
+    ).toBe("needs_conversation");
     expect(sent).toHaveLength(0);
     expect(await store.listForUser(ALICE)).toEqual([]);
   });
 
   it("lets the agent withdraw its own waiting send, from its own conversation only", async () => {
-    const id = errorOf(await engine.submit(HOST, req({ to: ["jo@client.com"], text: "v1" })))!.approval!;
+    const id = errorOf(
+      await engine.submit(HOST, req({ to: ["jo@client.com"], text: "v1" })),
+    )!.approval!;
     expect((await withdraw(id, "100", "other-agent")).ok).toBe(false);
     expect((await withdraw(id, "999", "scout")).ok).toBe(false);
     expect((await withdraw(id, "100", "scout")).ok).toBe(true);
     expect((await call("GET", "/users/outside-sends")).body.sends).toEqual([]);
-    expect((await call("POST", `/users/outside-sends/${id}/send`)).status).toBe(404);
+    expect((await call("POST", `/users/outside-sends/${id}/send`)).status).toBe(
+      404,
+    );
     expect(sent).toHaveLength(0);
   });
 
   it("holds at most 25 per person", async () => {
     for (let i = 0; i < 25; i++) {
-      expect(errorOf(await engine.submit(HOST, req({ to: ["jo@client.com"], text: `n${i}` })))?.code).toBe("awaiting_approval");
+      expect(
+        errorOf(
+          await engine.submit(
+            HOST,
+            req({ to: ["jo@client.com"], text: `n${i}` }),
+          ),
+        )?.code,
+      ).toBe("awaiting_approval");
     }
-    expect(errorOf(await engine.submit(HOST, req({ to: ["jo@client.com"], text: "26" })))?.code).toBe("too_many_waiting");
+    expect(
+      errorOf(
+        await engine.submit(HOST, req({ to: ["jo@client.com"], text: "26" })),
+      )?.code,
+    ).toBe("too_many_waiting");
   });
 
   it("discards an archived conversation's sends", async () => {
     const id = errorOf(
       await engine.submit(
         HOST,
-        req({ to: ["jo@client.com"], text: "hi", files: [{ slot: "file1", name: "a.txt" }] }, { attachments: { file1: { ext: "txt", bytes: Buffer.from("x") } } }),
+        req(
+          {
+            to: ["jo@client.com"],
+            text: "hi",
+            files: [{ slot: "file1", name: "a.txt" }],
+          },
+          { attachments: { file1: { ext: "txt", bytes: Buffer.from("x") } } },
+        ),
       ),
     )!.approval!;
     await conversationGone(2, "scout"); // Bob's row of the same machine
@@ -382,7 +562,9 @@ describe("with the switch on", () => {
   });
 
   it("never runs again on its own a send interrupted by a restart", async () => {
-    const id = errorOf(await engine.submit(HOST, req({ to: ["jo@client.com"], text: "hi" })))!.approval!;
+    const id = errorOf(
+      await engine.submit(HOST, req({ to: ["jo@client.com"], text: "hi" })),
+    )!.approval!;
     await store.claim(id, "waiting", "sending");
     await settleInterrupted();
     const h = await store.getHeld(id);
@@ -392,9 +574,14 @@ describe("with the switch on", () => {
   });
 
   it("keeps trying to tell an agent it couldn't reach", async () => {
-    const id = errorOf(await engine.submit(HOST, req({ to: ["jo@client.com"], text: "hi" })))!.approval!;
+    const id = errorOf(
+      await engine.submit(HOST, req({ to: ["jo@client.com"], text: "hi" })),
+    )!.approval!;
     // The machine can't be reached at the press...
-    setOutsideSendsRuntime({ engine, hostForMachine: async (m) => (m === "100" ? HOST : null) });
+    setOutsideSendsRuntime({
+      engine,
+      hostForMachine: async (m) => (m === "100" ? HOST : null),
+    });
     const realInboxPush = inbox.push.bind(inbox);
     let fail = true;
     inbox.push = (...items) => {
@@ -410,5 +597,69 @@ describe("with the switch on", () => {
     expect(inbox).toHaveLength(1);
     expect((await store.getHeld(id))?.agentTold).toBe(true);
     inbox.push = realInboxPush;
+  });
+
+  it("carried files open on the card and must be unchanged at the press", async () => {
+    const id = errorOf(await engine.submit(HOST, req({ to: ["jo@client.com"], text: "fwd", carry: "secret plans" })))!.approval!;
+    const card = (await call("GET", "/users/outside-sends")).body.sends[0];
+    expect(card.shown.files).toMatchObject([{ slot: "carried1", name: "orig.txt", size: 12 }]);
+    const f = await readHeldFileAt(ALICE, `/${id}/carried1/orig.txt`);
+    expect(f.ok && f.bytes.toString()).toBe("secret plans");
+    // Someone changed the forwarded message's file meanwhile: refused.
+    carriedNow = "other plans";
+    expect((await call("POST", `/users/outside-sends/${id}/send`)).body.state).toBe("refused");
+    expect(sent).toHaveLength(0);
+  });
+
+  it("a carried file unchanged since the card goes out", async () => {
+    const id = errorOf(await engine.submit(HOST, req({ to: ["jo@client.com"], text: "fwd", carry: "plans" })))!.approval!;
+    expect((await call("POST", `/users/outside-sends/${id}/send`)).body.state).toBe("sent");
+    expect(sent).toHaveLength(1);
+  });
+
+  it("an archive never drops a send being sent right now", async () => {
+    const id = errorOf(await engine.submit(HOST, req({ to: ["jo@client.com"], text: "hi" })))!.approval!;
+    await store.claim(id, "waiting", "sending");
+    await conversationGone(1, "scout");
+    expect((await store.getHeld(id))?.state).toBe("sending");
+  });
+
+  it("discards what waits for a conversation gone while nobody was looking", async () => {
+    const id = errorOf(await engine.submit(HOST, req({ to: ["jo@client.com"], text: "hi" })))!.approval!;
+    sqlite.prepare("UPDATE agent_service_held_sends SET created_at = ?").run(new Date(Date.now() - 3600_000).toISOString());
+    await sweepGoneConversations();
+    expect(await store.getHeld(id)).not.toBeNull();
+    goneConversations.add("scout");
+    await sweepGoneConversations();
+    expect(await store.getHeld(id)).toBeNull();
+  });
+
+  it("refuses one send whose files alone are over the limit, saying so", async () => {
+    const big = Buffer.alloc(store.MAX_WAITING_BYTES_PER_PERSON + 1);
+    const a = await engine.submit(HOST, req({ to: ["jo@client.com"], text: "hi", carry: "x" }, {}));
+    expect(errorOf(a)?.code).toBe("awaiting_approval");
+    const r = await outsideSendsDeps.hold({
+      service: "fake-mail",
+      host: HOST,
+      conversation: "scout",
+      asUser: undefined,
+      user: { id: ALICE, username: "alice" },
+      input: {},
+      attachments: { file1: { filename: "file1.bin", ext: "bin", bytes: big } },
+      carried: {},
+      shown: { what: "Email", recipients: [{ kind: "To", address: "a@b.c", outside: true }], parts: [], files: [] },
+      fingerprint: "x",
+    });
+    expect(r.ok === false && r.code).toBe("too_large");
+  });
+});
+
+describe("card files", () => {
+  it("never serve anything that could run as the app", () => {
+    for (const t of ["application/xml", "image/svg+xml", "text/html", "application/xhtml+xml", "text/xml"]) {
+      expect(heldDispatch({ contentType: t, disposition: "inline" }).contentType).toBe("text/plain; charset=utf-8");
+    }
+    expect(heldDispatch({ contentType: "image/png", disposition: "inline" }).contentType).toBe("image/png");
+    expect(heldDispatch({ contentType: "application/zip", disposition: "attachment" })).toEqual({ contentType: "application/octet-stream", disposition: "attachment" });
   });
 });

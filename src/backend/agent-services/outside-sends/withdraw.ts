@@ -17,12 +17,14 @@ import { withdraw } from "./held.js";
 export default defineService({
   name: "outside-send-withdraw",
   title: "Withdraw a send waiting for approval",
-  description: "An agent withdraws one of its own sends that is still waiting for the person's approval",
+  description:
+    "An agent withdraws one of its own sends that is still waiting for the person's approval",
   input: z.strictObject({ approval: z.string().uuid() }),
   ttlMs: 60_000,
   concurrency: 4,
   async handle(input, ctx) {
-    const machineId = (ctx.host as { machineId?: string }).machineId ?? ctx.host.id;
+    const machineId =
+      (ctx.host as { machineId?: string }).machineId ?? ctx.host.id;
     return withdraw(input.approval, machineId, ctx.conversation);
   },
 });

@@ -238,7 +238,7 @@ export async function compose(m: MailCtx, input: ComposeInput, env: ComposeEnv, 
   }
 
   // ── attachments: the agent's, and a forward's originals ──
-  const files: Array<{ name: string; bytes: () => Promise<Buffer>; size: number }> = [];
+  const files: Array<{ name: string; bytes: () => Promise<Buffer>; size: number; carried?: boolean }> = [];
   for (const a of input.attachments ?? []) {
     const sent = env.attachments[a.slot];
     if (!sent) return fail("invalid_request", `attachment ${a.slot} wasn't sent with the request`);
@@ -251,11 +251,14 @@ export async function compose(m: MailCtx, input: ComposeInput, env: ComposeEnv, 
     // Inline pictures go along as attachments: their places in the quoted
     // text don't survive the trip.
     for (const a of orig.attachments) {
-      const get =
+      const fetchIt =
         a.inline && a.cid
           ? () => m.api.bytes({ method: "GET", path: `${base}/inline`, query: { contentId: a.cid, fileName: a.name } })
           : () => m.api.bytes({ method: "GET", path: `${base}/attachments/${a.id}` });
-      files.push({ name: a.name, size: a.size, bytes: get });
+      // Fetched once: the approval card shows the same bytes that go out.
+      let got: Promise<Buffer> | null = null;
+      const get = () => (got ??= fetchIt());
+      files.push({ name: a.name, size: a.size, bytes: get, carried: true });
     }
   }
   if (files.reduce((n, f) => n + f.size, 0) > MAX_ATTACHMENT_BYTES) {
@@ -280,12 +283,16 @@ export async function compose(m: MailCtx, input: ComposeInput, env: ComposeEnv, 
         // What the agent wrote; a reply's quote and a forward's original are the provider's.
         { label: "Text", text: input.html !== undefined ? htmlToText(input.html) : (input.text ?? "") },
         ...(input.html !== undefined ? [{ label: "Written as HTML", text: input.html }] : []),
+        // The earlier message goes along in full (forwarded, or quoted under a
+        // reply), and its writer may be the agent itself: shown whole.
+        ...(orig ? [{ label: input.kind === "forward" ? "Forwarded message" : "Quoted message", text: looksLikeHtml(orig.html) ? htmlToText(orig.html) : orig.html }] : []),
       ],
       files: (input.attachments ?? []).map((a) => ({ slot: a.slot, name: a.name })),
-      ...(orig && input.kind === "forward" && input.include_attachments !== false && orig.attachments.length
-        ? { otherFiles: orig.attachments.map((a) => ({ name: a.name })) }
-        : {}),
     };
+    if (await env.outside.active()) {
+      const carried = files.filter((f) => f.carried);
+      if (carried.length) send.carriedFiles = await Promise.all(carried.map(async (f) => ({ name: f.name, ext: extOf(f.name), bytes: await f.bytes() })));
+    }
     const held = await env.outside.check(send);
     if (held) return held;
   }

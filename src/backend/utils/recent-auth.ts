@@ -37,6 +37,23 @@ function presentedToken(req: Request): string | undefined {
 }
 
 /**
+ * Only a signed-in browser session: refuses access keys and sessionless
+ * tokens, without asking for a recent confirmation. Mount after sign-in.
+ */
+export function requireBrowserSession(req: Request, res: Response, next: NextFunction): void {
+  const authReq = req as AuthenticatedRequest;
+  if (!authReq.userId) {
+    res.status(401).json({ error: "Authentication required" });
+    return;
+  }
+  if ((presentedToken(req)?.startsWith("tmx_") ?? false) || !authReq.sessionId) {
+    res.status(403).json({ error: "This needs a signed-in browser session. Access keys can't do it.", code: REAUTH_UNAVAILABLE });
+    return;
+  }
+  next();
+}
+
+/**
  * Mount AFTER the route's sign-in / admin check (it relies on the userId and
  * sessionId those set). Responds 403 `REAUTH_REQUIRED` when the session
  * hasn't confirmed recently, and 403 `REAUTH_UNAVAILABLE` when the caller is

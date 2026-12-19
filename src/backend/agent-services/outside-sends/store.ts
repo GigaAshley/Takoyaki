@@ -23,7 +23,7 @@ import { SystemCrypto } from "../../utils/system-crypto.js";
 import { systemLogger } from "../../utils/logger.js";
 import { persist } from "../admin/persist.js";
 import type { ServiceAttachment } from "../engine/types.js";
-import type { ShownSend } from "./describe.js";
+import { isCarriedSlot, type ShownSend } from "./describe.js";
 
 /** Most sends one person can have waiting. */
 export const MAX_WAITING_PER_PERSON = 25;
@@ -32,7 +32,13 @@ export const MAX_WAITING_BYTES_PER_PERSON = 100 * 1024 * 1024;
 /** Decided sends' lines kept per person; the oldest go first. */
 export const MAX_DECIDED_PER_PERSON = 500;
 
-export type HeldState = "waiting" | "sending" | "sent" | "not_sent" | "refused" | "withdrawn";
+export type HeldState =
+  | "waiting"
+  | "sending"
+  | "sent"
+  | "not_sent"
+  | "refused"
+  | "withdrawn";
 
 export interface HeldSend {
   id: string;
@@ -77,36 +83,78 @@ function fromRow(r: Row): HeldSend {
     shown: r.shown ? (JSON.parse(r.shown) as ShownSend) : null,
     fingerprint: r.fingerprint,
     bytes: r.bytes,
-    outcome: r.outcome ? (JSON.parse(r.outcome) as Record<string, unknown>) : null,
+    outcome: r.outcome
+      ? (JSON.parse(r.outcome) as Record<string, unknown>)
+      : null,
     agentTold: r.agentTold,
   };
 }
 
 async function fileKey(id: string, slot: string): Promise<Buffer> {
   const master = await SystemCrypto.getInstance().getEncryptionKey();
-  return Buffer.from(crypto.hkdfSync("sha256", master, Buffer.alloc(0), `held-send:${id}:${slot}`, 32));
+  return Buffer.from(
+    crypto.hkdfSync(
+      "sha256",
+      master,
+      Buffer.alloc(0),
+      `held-send:${id}:${slot}`,
+      32,
+    ),
+  );
 }
 
-async function sealFile(id: string, slot: string, bytes: Buffer): Promise<Buffer> {
+async function sealFile(
+  id: string,
+  slot: string,
+  bytes: Buffer,
+): Promise<Buffer> {
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm", await fileKey(id, slot), iv);
+  const cipher = crypto.createCipheriv(
+    "aes-256-gcm",
+    await fileKey(id, slot),
+    iv,
+  );
   const body = Buffer.concat([cipher.update(bytes), cipher.final()]);
   return Buffer.concat([iv, cipher.getAuthTag(), body]);
 }
 
-async function openFile(id: string, slot: string, sealed: Buffer): Promise<Buffer> {
-  const decipher = crypto.createDecipheriv("aes-256-gcm", await fileKey(id, slot), sealed.subarray(0, 12));
+async function openFile(
+  id: string,
+  slot: string,
+  sealed: Buffer,
+): Promise<Buffer> {
+  const decipher = crypto.createDecipheriv(
+    "aes-256-gcm",
+    await fileKey(id, slot),
+    sealed.subarray(0, 12),
+  );
   decipher.setAuthTag(sealed.subarray(12, 28));
-  return Buffer.concat([decipher.update(sealed.subarray(28)), decipher.final()]);
+  return Buffer.concat([
+    decipher.update(sealed.subarray(28)),
+    decipher.final(),
+  ]);
 }
 
 /** What one person has waiting: how many, and how many file bytes. */
-export async function waitingTotals(userId: string): Promise<{ count: number; bytes: number }> {
+export async function waitingTotals(
+  userId: string,
+): Promise<{ count: number; bytes: number }> {
   const rows = await getDb()
-    .select({ count: sql<number>`count(*)`, bytes: sql<number>`coalesce(sum(${agentServiceHeldSends.bytes}), 0)` })
+    .select({
+      count: sql<number>`count(*)`,
+      bytes: sql<number>`coalesce(sum(${agentServiceHeldSends.bytes}), 0)`,
+    })
     .from(agentServiceHeldSends)
-    .where(and(eq(agentServiceHeldSends.userId, userId), inArray(agentServiceHeldSends.state, ["waiting", "sending"])));
-  return { count: Number(rows[0]?.count ?? 0), bytes: Number(rows[0]?.bytes ?? 0) };
+    .where(
+      and(
+        eq(agentServiceHeldSends.userId, userId),
+        inArray(agentServiceHeldSends.state, ["waiting", "sending"]),
+      ),
+    );
+  return {
+    count: Number(rows[0]?.count ?? 0),
+    bytes: Number(rows[0]?.bytes ?? 0),
+  };
 }
 
 /** Keep a send for the person: its files first, then the row that points at them. */
@@ -134,7 +182,11 @@ export async function hold(h: {
       if (!SLOT_RE.test(slot)) throw new Error(`bad slot ${slot}`);
       const a = h.attachments[slot]!;
       bytes += a.bytes.byteLength;
-      await fs.writeFile(path.join(dir, slot), await sealFile(h.id, slot, a.bytes), { mode: 0o600 });
+      await fs.writeFile(
+        path.join(dir, slot),
+        await sealFile(h.id, slot, a.bytes),
+        { mode: 0o600 },
+      );
       await fs.writeFile(path.join(dir, `${slot}.ext`), a.ext, { mode: 0o600 });
     }
   }
@@ -161,7 +213,11 @@ export async function hold(h: {
 
 export async function getHeld(id: string): Promise<HeldSend | null> {
   if (!ID_RE.test(id)) return null;
-  const rows = await getDb().select().from(agentServiceHeldSends).where(eq(agentServiceHeldSends.id, id)).limit(1);
+  const rows = await getDb()
+    .select()
+    .from(agentServiceHeldSends)
+    .where(eq(agentServiceHeldSends.id, id))
+    .limit(1);
   return rows[0] ? fromRow(rows[0]) : null;
 }
 
@@ -176,25 +232,43 @@ export async function listForUser(userId: string): Promise<HeldSend[]> {
 }
 
 /** The request's files, as the engine takes attachments. */
-export async function loadAttachments(id: string): Promise<Record<string, ServiceAttachment>> {
+export async function loadAttachments(
+  id: string,
+): Promise<Record<string, ServiceAttachment>> {
   const dir = sendDir(id);
   const names = await fs.readdir(dir).catch((err: NodeJS.ErrnoException) => {
     if (err.code === "ENOENT") return [] as string[];
     throw err;
   });
   const out: Record<string, ServiceAttachment> = {};
-  for (const slot of names.filter((n) => SLOT_RE.test(n))) {
-    const ext = (await fs.readFile(path.join(dir, `${slot}.ext`), "utf8")).trim();
-    out[slot] = { filename: `${slot}.${ext}`, ext, bytes: await openFile(id, slot, await fs.readFile(path.join(dir, slot))) };
+  // Carried files are only for the person to see; the request never had them.
+  for (const slot of names.filter(
+    (n) => SLOT_RE.test(n) && !isCarriedSlot(n),
+  )) {
+    const ext = (
+      await fs.readFile(path.join(dir, `${slot}.ext`), "utf8")
+    ).trim();
+    out[slot] = {
+      filename: `${slot}.${ext}`,
+      ext,
+      bytes: await openFile(id, slot, await fs.readFile(path.join(dir, slot))),
+    };
   }
   return out;
 }
 
 /** One of the request's files, or null. */
-export async function loadFile(id: string, slot: string): Promise<Buffer | null> {
+export async function loadFile(
+  id: string,
+  slot: string,
+): Promise<Buffer | null> {
   if (!ID_RE.test(id) || !SLOT_RE.test(slot)) return null;
   try {
-    return await openFile(id, slot, await fs.readFile(path.join(sendDir(id), slot)));
+    return await openFile(
+      id,
+      slot,
+      await fs.readFile(path.join(sendDir(id), slot)),
+    );
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw err;
@@ -206,11 +280,20 @@ export async function loadFile(id: string, slot: string): Promise<Buffer | null>
  * wins the change gets true. Another press, a withdraw or an archive that got
  * there first leaves it alone.
  */
-export async function claim(id: string, from: HeldState, to: HeldState): Promise<boolean> {
+export async function claim(
+  id: string,
+  from: HeldState,
+  to: HeldState,
+): Promise<boolean> {
   const res = await getDb()
     .update(agentServiceHeldSends)
     .set({ state: to })
-    .where(and(eq(agentServiceHeldSends.id, id), eq(agentServiceHeldSends.state, from)))
+    .where(
+      and(
+        eq(agentServiceHeldSends.id, id),
+        eq(agentServiceHeldSends.state, from),
+      ),
+    )
     .run();
   const changed = Number((res as { changes?: number }).changes ?? 0) > 0;
   if (changed) await persist("outside-send-claimed");
@@ -221,10 +304,26 @@ export async function claim(id: string, from: HeldState, to: HeldState): Promise
  * The send is decided: keep only the conversation's line and how it ended,
  * and remove its request, card and files.
  */
-export async function finish(id: string, state: HeldState, summary: string, outcome: Record<string, unknown>, now: Date): Promise<void> {
+export async function finish(
+  id: string,
+  state: HeldState,
+  summary: string,
+  outcome: Record<string, unknown>,
+  now: Date,
+): Promise<void> {
   await getDb()
     .update(agentServiceHeldSends)
-    .set({ state, summary, outcome: JSON.stringify(outcome), input: null, shown: null, fingerprint: null, bytes: 0, agentTold: false, decidedAt: now.toISOString() })
+    .set({
+      state,
+      summary,
+      outcome: JSON.stringify(outcome),
+      input: null,
+      shown: null,
+      fingerprint: null,
+      bytes: 0,
+      agentTold: false,
+      decidedAt: now.toISOString(),
+    })
     .where(eq(agentServiceHeldSends.id, id));
   await persist("outside-send-decided");
   await removeFiles(id);
@@ -233,27 +332,56 @@ export async function finish(id: string, state: HeldState, summary: string, outc
 
 /** Keep the person's decided lines bounded. */
 async function pruneDecided(id: string): Promise<void> {
-  const row = (await getDb().select({ userId: agentServiceHeldSends.userId }).from(agentServiceHeldSends).where(eq(agentServiceHeldSends.id, id)).limit(1))[0];
+  const row = (
+    await getDb()
+      .select({ userId: agentServiceHeldSends.userId })
+      .from(agentServiceHeldSends)
+      .where(eq(agentServiceHeldSends.id, id))
+      .limit(1)
+  )[0];
   if (!row) return;
   const decided = await getDb()
     .select({ id: agentServiceHeldSends.id })
     .from(agentServiceHeldSends)
-    .where(and(eq(agentServiceHeldSends.userId, row.userId), inArray(agentServiceHeldSends.state, ["sent", "not_sent", "refused"])))
+    .where(
+      and(
+        eq(agentServiceHeldSends.userId, row.userId),
+        inArray(agentServiceHeldSends.state, ["sent", "not_sent", "refused"]),
+      ),
+    )
     .orderBy(asc(agentServiceHeldSends.decidedAt));
   const extra = decided.length - MAX_DECIDED_PER_PERSON;
   if (extra <= 0) return;
-  await getDb().delete(agentServiceHeldSends).where(inArray(agentServiceHeldSends.id, decided.slice(0, extra).map((r) => r.id)));
+  await getDb()
+    .delete(agentServiceHeldSends)
+    .where(
+      inArray(
+        agentServiceHeldSends.id,
+        decided.slice(0, extra).map((r) => r.id),
+      ),
+    );
   await persist("outside-send-pruned", false);
 }
 
 /** A send that couldn't run after its press goes back to waiting. */
 export async function backToWaiting(id: string): Promise<void> {
-  await getDb().update(agentServiceHeldSends).set({ state: "waiting" }).where(and(eq(agentServiceHeldSends.id, id), eq(agentServiceHeldSends.state, "sending")));
+  await getDb()
+    .update(agentServiceHeldSends)
+    .set({ state: "waiting" })
+    .where(
+      and(
+        eq(agentServiceHeldSends.id, id),
+        eq(agentServiceHeldSends.state, "sending"),
+      ),
+    );
   await persist("outside-send-back-to-waiting");
 }
 
 export async function markAgentTold(id: string): Promise<void> {
-  await getDb().update(agentServiceHeldSends).set({ agentTold: true }).where(eq(agentServiceHeldSends.id, id));
+  await getDb()
+    .update(agentServiceHeldSends)
+    .set({ agentTold: true })
+    .where(eq(agentServiceHeldSends.id, id));
   await persist("outside-send-agent-told", false);
 }
 
@@ -269,22 +397,35 @@ export async function untold(): Promise<HeldSend[]> {
 
 /** Sends that were being sent when the app stopped. */
 export async function listSending(): Promise<HeldSend[]> {
-  const rows = await getDb().select().from(agentServiceHeldSends).where(eq(agentServiceHeldSends.state, "sending"));
+  const rows = await getDb()
+    .select()
+    .from(agentServiceHeldSends)
+    .where(eq(agentServiceHeldSends.state, "sending"));
   return rows.map(fromRow);
 }
 
 /** Every send of one conversation's, any state. */
-export async function forConversation(machineId: string, conversation: string): Promise<HeldSend[]> {
+export async function forConversation(
+  machineId: string,
+  conversation: string,
+): Promise<HeldSend[]> {
   const rows = await getDb()
     .select()
     .from(agentServiceHeldSends)
-    .where(and(eq(agentServiceHeldSends.machineId, machineId), eq(agentServiceHeldSends.conversation, conversation)));
+    .where(
+      and(
+        eq(agentServiceHeldSends.machineId, machineId),
+        eq(agentServiceHeldSends.conversation, conversation),
+      ),
+    );
   return rows.map(fromRow);
 }
 
 /** Gone without a trace (the agent withdrew it before anyone decided). */
 export async function remove(id: string): Promise<void> {
-  await getDb().delete(agentServiceHeldSends).where(eq(agentServiceHeldSends.id, id));
+  await getDb()
+    .delete(agentServiceHeldSends)
+    .where(eq(agentServiceHeldSends.id, id));
   await persist("outside-send-removed");
   await removeFiles(id);
 }
@@ -293,18 +434,66 @@ export async function remove(id: string): Promise<void> {
  * A conversation was archived: its waiting sends are discarded and its lines
  * go with it. Returns how many were waiting.
  */
-export async function discardConversation(machineId: string, conversation: string): Promise<number> {
-  const rows = await getDb()
-    .select({ id: agentServiceHeldSends.id, state: agentServiceHeldSends.state })
-    .from(agentServiceHeldSends)
-    .where(and(eq(agentServiceHeldSends.machineId, machineId), eq(agentServiceHeldSends.conversation, conversation)));
+export async function discardConversation(
+  machineId: string,
+  conversation: string,
+): Promise<number> {
+  // A send being sent right now finishes and is recorded; everything else goes.
+  const rows = (
+    await getDb()
+      .select({
+        id: agentServiceHeldSends.id,
+        state: agentServiceHeldSends.state,
+      })
+      .from(agentServiceHeldSends)
+      .where(
+        and(
+          eq(agentServiceHeldSends.machineId, machineId),
+          eq(agentServiceHeldSends.conversation, conversation),
+        ),
+      )
+  ).filter((r) => r.state !== "sending");
   if (rows.length === 0) return 0;
   await getDb()
     .delete(agentServiceHeldSends)
-    .where(and(eq(agentServiceHeldSends.machineId, machineId), eq(agentServiceHeldSends.conversation, conversation)));
+    .where(
+      inArray(
+        agentServiceHeldSends.id,
+        rows.map((r) => r.id),
+      ),
+    );
   await persist("outside-send-conversation-archived");
   for (const r of rows) await removeFiles(r.id);
-  return rows.filter((r) => r.state === "waiting" || r.state === "sending").length;
+  return rows.filter((r) => r.state === "waiting").length;
+}
+
+/** Each conversation (by person) with sends waiting since before `before`. */
+export async function waitingConversations(
+  before: string,
+): Promise<Array<{ userId: string; machineId: string; conversation: string }>> {
+  const rows = await getDb()
+    .select({
+      userId: agentServiceHeldSends.userId,
+      machineId: agentServiceHeldSends.machineId,
+      conversation: agentServiceHeldSends.conversation,
+      createdAt: agentServiceHeldSends.createdAt,
+    })
+    .from(agentServiceHeldSends)
+    .where(eq(agentServiceHeldSends.state, "waiting"));
+  const seen = new Set<string>();
+  const out = [];
+  for (const r of rows) {
+    if (r.createdAt >= before) continue;
+    const k = `${r.userId}\u0000${r.machineId}\u0000${r.conversation}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push({
+      userId: r.userId,
+      machineId: r.machineId,
+      conversation: r.conversation,
+    });
+  }
+  return out;
 }
 
 /** Remove files left with no send of theirs (a deleted account's, an interrupted hold's). */

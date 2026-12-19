@@ -43,7 +43,8 @@ export interface HeldSend {
 }
 
 function serverError(e: unknown, op: string): never {
-  if (axios.isAxiosError(e) && typeof e.response?.data?.error === "string") throw new Error(e.response.data.error);
+  if (axios.isAxiosError(e) && typeof e.response?.data?.error === "string")
+    throw new Error(e.response.data.error);
   handleApiError(e, op);
 }
 
@@ -57,9 +58,14 @@ export async function listHeldSends(): Promise<HeldSend[]> {
 }
 
 /** Send or Don't send. Send asks the person to confirm it's them when their sign-in isn't recent. */
-export async function decideHeldSend(id: string, send: boolean): Promise<{ state: HeldState; summary: string }> {
+export async function decideHeldSend(
+  id: string,
+  send: boolean,
+): Promise<{ state: HeldState; summary: string }> {
   try {
-    const r = await authApi.post(`/users/outside-sends/${encodeURIComponent(id)}/${send ? "send" : "discard"}`);
+    const r = await authApi.post(
+      `/users/outside-sends/${encodeURIComponent(id)}/${send ? "send" : "discard"}`,
+    );
     return r.data as { state: HeldState; summary: string };
   } catch (e) {
     serverError(e, send ? "send" : "discard");
@@ -75,7 +81,9 @@ export async function getHoldingOutsideSends(): Promise<boolean> {
   }
 }
 
-export async function setHoldingOutsideSends(holding: boolean): Promise<boolean> {
+export async function setHoldingOutsideSends(
+  holding: boolean,
+): Promise<boolean> {
   try {
     const r = await authApi.put("/users/admin/outside-sends", { holding });
     return r.data?.holding === true;

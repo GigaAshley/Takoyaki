@@ -50,7 +50,7 @@ import type {
   ServiceOutputFile,
   ServiceResult,
 } from "./types.js";
-import { describeError, fingerprint, reachesOutside, shownSend, type ShownSend } from "../outside-sends/describe.js";
+import { carriedSlot, describeError, fingerprint, reachesOutside, shownSend, type ShownSend } from "../outside-sends/describe.js";
 
 export interface RequestHost {
   id: string;
@@ -80,6 +80,8 @@ export interface OutsideSendsDeps {
     user: ActingUser;
     input: unknown;
     attachments: Record<string, ServiceAttachment>;
+    /** Files that go along from elsewhere, kept so the person can open them. */
+    carried: Record<string, ServiceAttachment>;
     shown: ShownSend;
     fingerprint: string;
   }): Promise<ServiceResult<never>>;
@@ -606,8 +608,14 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
   ): OutsideSendGate {
     let checks = 0;
     return {
+      async active() {
+        if (approved) return true;
+        return deps.outsideSends ? deps.outsideSends.holding() : false;
+      },
       async check(send) {
         checks++;
+        // Switched off, or nobody outside: exactly as before, nothing described.
+        if (!approved && (!deps.outsideSends || !reachesOutside(send) || !(await deps.outsideSends.holding()))) return null;
         const problem = describeError(send, attachments);
         if (problem) {
           systemLogger.error("agent-services: a service described a send wrongly", {
@@ -633,10 +641,13 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
           }
           return null;
         }
-        if (!reachesOutside(send) || !deps.outsideSends) return null;
-        if (!(await deps.outsideSends.holding())) return null;
         if (!user) return engineFailure("internal", `${def.name} sends outside the organisation without acting for anyone`);
-        return deps.outsideSends.hold({ service: def.name, host, conversation, asUser, user, input, attachments, shown, fingerprint: fingerprint(shown) });
+        const carried: Record<string, ServiceAttachment> = {};
+        (send.carriedFiles ?? []).forEach((f, i) => {
+          const slot = carriedSlot(i);
+          carried[slot] = { filename: `${slot}.${f.ext}`, ext: f.ext, bytes: f.bytes };
+        });
+        return deps.outsideSends!.hold({ service: def.name, host, conversation, asUser, user, input, attachments, carried, shown, fingerprint: fingerprint(shown) });
       },
     };
   }
@@ -783,19 +794,32 @@ export function createAgentServiceEngine(deps: EngineDeps): AgentServiceEngine {
     if (!input.success) {
       return respond(host, id, run.service, engineFailure("malformed", "the held request no longer fits this service"));
     }
+    // Pressed sends' files count against the same memory budget as queued requests.
+    const bytes = Object.values(run.attachments).reduce((n, a) => n + a.bytes.byteLength, 0);
+    if (bytes > 0 && heldBytes + bytes > maxHeldBytes) {
+      return respond(host, id, run.service, engineFailure("queue_full", "too many large requests waiting, try again later"));
+    }
+    heldBytes += bytes;
     let resolveAnswer!: (a: ServiceAnswer) => void;
     const done = new Promise<ServiceAnswer>((r) => (resolveAnswer = r));
     const queued = rt.queue.enqueue({
       key: rt.def.serializeBy?.(input.data),
       run: async () => {
-        resolveAnswer(
-          await runJob(rt, host, id, now(), input.data, run.attachments, run.asUser, undefined, run).catch((err) =>
-            respond(host, id, run.service, engineFailure("internal", err instanceof Error ? err.message : String(err))),
-          ),
-        );
+        try {
+          resolveAnswer(
+            await runJob(rt, host, id, now(), input.data, run.attachments, run.asUser, undefined, run).catch((err) =>
+              respond(host, id, run.service, engineFailure("internal", err instanceof Error ? err.message : String(err))),
+            ),
+          );
+        } finally {
+          heldBytes -= bytes;
+        }
       },
     });
-    if (!queued) return respond(host, id, run.service, engineFailure("queue_full", "queue full, try again later"));
+    if (!queued) {
+      heldBytes -= bytes;
+      return respond(host, id, run.service, engineFailure("queue_full", "queue full, try again later"));
+    }
     return done;
   }
 

@@ -27,10 +27,17 @@ if (held) return held;
 - `recipients`: everyone it reaches, by kind, each marked `outside` when it's
   outside the organisation or can't be vouched for. Include the ones the agent
   didn't type itself (a reply-all's).
-- `parts`, `files`, `otherFiles`: everything the agent chose or wrote: its
-  text, the template it picked, which message it answers or forwards, the
-  files it attached. Leave out what the provider adds by itself (a quoted
-  earlier message, filled-in template blanks).
+- `parts` and `files`: everything the agent chose or wrote: its text, the
+  template it picked, which message it answers or forwards, the files it
+  attached. Also anything that goes out with it that the agent may have
+  written earlier: a forwarded or quoted message in full, an event's own
+  description and files, the record values a template's blanks will take.
+  Leave out only what the provider adds that no agent could have written.
+- `carriedFiles`: files that go along from elsewhere (a forwarded message's
+  own), with their bytes, so the person can open them and the press can check
+  they're unchanged. `otherFiles` names files that can't be fetched.
+- Lookups that only feed the card (fetching a template, a forward's files)
+  can wait for `ctx.outside.active()`: false while nothing is being held.
 - Keep it stable: the same request must describe itself the same way when it
   runs again after the press. Nothing that changes by itself (a version tag, a
   relative time) belongs in it.
@@ -50,11 +57,11 @@ Don't send discards it. Either way the conversation keeps a line ("You sent:
 
 ## Where things live
 
-| Path          | What                                                                        |
-| ------------- | --------------------------------------------------------------------------- |
+| Path          | What                                                                         |
+| ------------- | ---------------------------------------------------------------------------- |
 | `describe.ts` | The fixed form, the card's view of it, its fingerprint                       |
-| `store.ts`    | Rows (`agent_service_held_sends`), files encrypted on disk, the caps          |
-| `held.ts`     | The switch, holding, the press, telling the agent, archive and restart rules  |
+| `store.ts`    | Rows (`agent_service_held_sends`), files encrypted on disk, the caps         |
+| `held.ts`     | The switch, holding, the press, telling the agent, archive and restart rules |
 | `routes.ts`   | The person's list and presses; the admin's switch                            |
 | `files.ts`    | The card's files, under the reserved file host `.held-send`                  |
 | `withdraw.ts` | The agent's own withdraw of a send still waiting (a core handler)            |

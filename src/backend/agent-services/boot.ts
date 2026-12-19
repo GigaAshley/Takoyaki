@@ -31,6 +31,7 @@ import {
   setHeldSendsNotifier,
   setOutsideSendsRuntime,
   settleInterrupted,
+  sweepGoneConversations,
   sweepUntold,
 } from "./outside-sends/held.js";
 import { getRegistry } from "../fleet-status/registry-holder.js";
@@ -189,7 +190,19 @@ export async function startAgentServices(): Promise<void> {
     }),
   );
   void heldSweep();
-  const heldSweepTimer = setInterval(() => void heldSweep(), HELD_SWEEP_INTERVAL_MS);
+  let heldSweeps = 0;
+  const heldSweepTimer = setInterval(() => {
+    void heldSweep();
+    // Every quarter hour: conversations archived while nobody was looking.
+    if (++heldSweeps % 15 === 0) {
+      void sweepGoneConversations().catch((err) =>
+        systemLogger.warn("outside-sends: checking for gone conversations failed", {
+          operation: "outside_sends_gone_sweep_failed",
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    }
+  }, HELD_SWEEP_INTERVAL_MS);
   heldSweepTimer.unref?.();
 
   delivery = createCredentialDelivery({
