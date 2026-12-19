@@ -59,7 +59,8 @@ describe("door setup on a machine", () => {
     expect(json("fleet/identities-archive/old/relay.json").base).toBe(door);
     expect(json("fleet/identities/ana/elsewhere.json").base).toBe("https://other.example/_matrix/client/v3");
     expect(json("fleet/identities/ana/notes.json").base).toBe(OLD);
-    expect(fs.existsSync(path.join(home, "fleet/host/service-credential"))).toBe(false);
+    // Left for a rollback to an older version; nothing reads it.
+    expect(fs.existsSync(path.join(home, "fleet/host/service-credential"))).toBe(true);
     expect(fs.statSync(path.join(home, "fleet/identities/ana/relay.json")).mode & 0o777).toBe(0o600);
   });
 

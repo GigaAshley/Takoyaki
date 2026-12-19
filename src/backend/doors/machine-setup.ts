@@ -9,8 +9,8 @@
  *     there holds (relay.json and any other account file in an identity
  *     folder, live or archived) at the door, and the receiver's cached copy
  *     of the address with it; accounts on another relay are left alone;
- *   - removes the old service pass (~/fleet/host/service-credential), which
- *     nothing reads any more.
+ *   - leaves the old service pass (~/fleet/host/service-credential) alone:
+ *     nothing reads it any more, and a rollback to an older version needs it.
  *
  * Idempotent: a machine already pointed at its door is left as it is.
  */
@@ -46,10 +46,6 @@ except OSError:
     current = None
 if current != door:
     write(door_file, door + "\n", 0o644)
-try:
-    os.remove(os.path.join(host_dir, "service-credential"))
-except OSError:
-    pass
 
 def at_door(base):
     i = base.find("/_matrix/")
