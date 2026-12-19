@@ -51,6 +51,16 @@ FILE="$HOME/fleet/identities/$FLEET_IDENTITY/$FLEET_IDENTITY.md"
 # the hook stays silent forever for that identity's session.
 grep -qE '^task: ["'\'']?Untitled conversation["'\'']?$' "$FILE" || exit 0
 
+# A long-term agent keeps no task line (its long-term instructions have it
+# remove the placeholder), so nudging it to fill one in contradicts them.
+# Same rule as the other long-term readers: `longTerm: true` inside a closed
+# frontmatter block that starts on line 1.
+awk 'NR==1 { sub(/^\xef\xbb\xbf/, ""); if ($0 !~ /^---[ \t]*\r?$/) exit 1; next }
+     /^---[ \t]*\r?$/ { closed = 1; exit (lt ? 0 : 1) }
+     { sub(/\r$/, "") }
+     /^longTerm:[ \t]*(true|True|TRUE)[ \t]*(#.*)?$/ { lt = 1 }
+     END { if (!closed) exit 1; exit (lt ? 0 : 1) }' "$FILE" 2>/dev/null && exit 0
+
 # jq is present on every fleet-managed host (asserted by run-bootstrap.ts).
 # If it isn't, emit a plain-text fallback so we don't just silently do nothing.
 if command -v jq >/dev/null 2>&1; then
