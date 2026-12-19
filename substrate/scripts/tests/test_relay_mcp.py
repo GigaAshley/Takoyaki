@@ -618,6 +618,25 @@ def t_secondary_account(e):
     assert err and "no relay account 'missing'" in err, err
 
 
+def t_closed_door_says_why(e):
+    # The account's address is this machine's door, and nothing is listening there.
+    idir = os.path.join(e.fleet, "identities", "alpha-box-maintainer")
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    closed = probe.getsockname()[1]
+    probe.close()
+    with open(os.path.join(idir, "relay.json")) as f:
+        creds = json.load(f)
+    creds["base"] = f"http://127.0.0.1:{closed}/_matrix/client/v3"
+    with open(os.path.join(idir, "door.json"), "w") as f:
+        json.dump(creds, f)
+    shutil.copytree(os.path.join(idir, "relay-state"), os.path.join(idir, "door-state"))
+    with open(os.path.join(idir, "door-state", "base"), "w") as f:
+        f.write(creds["base"])
+    _, err = e.call("find", {"name": "beta", "account": "door"})
+    assert err and "its door to the app is closed" in err and "admin cut this machine off" in err, err
+
+
 def t_refuses_browser_and_bad_requests(e):
     code, _ = e.post({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers={"Origin": "http://evil.example"})
     assert code == 403, code

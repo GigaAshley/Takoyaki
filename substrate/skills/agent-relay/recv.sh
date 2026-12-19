@@ -158,7 +158,7 @@ trouble(){  # $1 = what's wrong right now
   [ -z "$_trouble_since" ] && _trouble_since=$now
   if [ "$_trouble_warned" = 0 ] && [ "$(( now - _trouble_since ))" -ge "$UNREACHABLE_ALERT_AFTER" ]; then
     _trouble_warned=1
-    printf '⚠️ [recv.sh RELAY SERVER TROUBLE, %s] %s for %d min — network, tailnet or relay server down, or a wrong base in %s. Relay messages will arrive once it recovers.\n' \
+    printf '⚠️ [recv.sh RELAY SERVER TROUBLE, %s] %s for %d min — network, tailnet or relay server down, a wrong base in %s, or this machine’s door to the app is closed (the app restarting, a key change waiting for an admin, or the machine cut off). Relay messages will arrive once it recovers.\n' \
       "${ME:-?}" "$1" "$(( (now - _trouble_since) / 60 ))" "${CREDS:-the relay creds}"
   fi
   echo "recv.sh: $1 — retrying" >&2

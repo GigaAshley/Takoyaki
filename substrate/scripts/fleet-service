@@ -185,6 +185,8 @@ fi
 
 # ---- where to send: this machine's door ------------------------------------
 
+DOOR_CLOSED="Can't reach the app from this machine right now: its door to the app is closed. That happens while the app restarts, while this machine's changed key waits for an admin, or if an admin cut this machine off. Messages wait for you; try again in a few minutes, and if it lasts, tell the user."
+
 base=$({ tr -d '[:space:]' < "$HOME/fleet/host/door"; } 2>/dev/null)
 base="${base%/}"
 [ -n "$base" ] || client_error not_set_up "this machine doesn't have its door address yet (~/fleet/host/door is missing); the app writes it when it connects to the machine"
@@ -225,7 +227,7 @@ while :; do
     if [ "$ever_reached" -eq 1 ]; then
       client_error timeout "the backend accepted the request but did not answer within ${timeout_sec}s; it keeps going, and 'fleet-service collect $id' gets the answer"
     fi
-    client_error unreachable "couldn't reach the backend at $base${curl_err:+: $curl_err}"
+    client_error unreachable "$DOOR_CLOSED (${curl_err:-no answer at $base})"
   fi
   if [ "$method" = POST ]; then
     call POST "$SEND_HOLD_SEC" "${form[@]}"

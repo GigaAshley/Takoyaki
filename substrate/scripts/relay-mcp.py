@@ -98,6 +98,11 @@ FROZEN_MSG = (
 # The relay refuses an account that doesn't exist exactly as it refuses one out of
 # reach, and every refusal about a named account says both, so no reply ever tells
 # them apart.
+DOOR_CLOSED_MSG = (
+    "Can't reach the app from this machine right now: its door to the app is closed. That happens "
+    "while the app restarts, while this machine's changed key waits for an admin, or if an admin cut "
+    "this machine off. Messages wait for you; try again in a few minutes, and if it lasts, tell the user."
+)
 UNREACHABLE_MSG = "That account doesn't exist, or it's on a machine you can't reach. " + ASK_FOR_OPENING
 GROUP_UNREACHABLE_MSG = (
     "No room was made: some of the people you invited don't exist, or can't reach you or each "
@@ -242,6 +247,10 @@ class Matrix:
             raise ToolError(f"homeserver said {e.code} {err.get('errcode', '')}: {err.get('error', '')}".strip(),
                             status=e.code, errcode=err.get("errcode"))
         except (urllib.error.URLError, TimeoutError, OSError) as e:
+            refused = isinstance(getattr(e, "reason", e), ConnectionRefusedError)
+            if refused and urllib.parse.urlsplit(self.base).hostname in ("127.0.0.1", "localhost"):
+                # The machine's door (a local address on the app's own connection) isn't open.
+                raise ToolError(DOOR_CLOSED_MSG)
             raise ToolError(f"can't reach the homeserver at {self.base}: {e}")
 
     # --- helpers -----------------------------------------------------------
