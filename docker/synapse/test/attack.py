@@ -95,7 +95,7 @@ def account(local, admin=False):
     return b["access_token"]
 
 
-MACHINES = {"M1": ["a1", "a2"], "M2": ["b1"], "M3": ["c1"]}
+MACHINES = {"M1": ["a1", "a2"], "M2": ["b1", "b2"], "M3": ["c1"]}
 ACCESS = {"p": ["M1"], "q": ["M2"], "r": ["M3"]}
 version = [int(time.time())]
 
@@ -162,8 +162,9 @@ def joined(tok, room):
 
 
 T = {}
-for n in ["svc", "a1", "a2", "b1", "c1", "p", "q", "r", "ghost", "admin2"]:
-    T[n] = account(n, admin=(n in ("svc", "admin2")))
+# b2 is an agent that was given relay-admin rights: it stays pinned to M2.
+for n in ["svc", "a1", "a2", "b1", "b2", "c1", "p", "q", "r", "ghost", "admin2"]:
+    T[n] = account(n, admin=(n in ("svc", "admin2", "b2")))
 for n, tok in T.items():
     if machine_of(n):
         DOOR_OF[tok] = machine_of(n)
@@ -222,6 +223,9 @@ if PHASE == "phase1":
     check("door: people aren't checked", call("GET", whoami, T["p"], via=None)[0] == 200)
     check("door: the relay admin isn't checked", call("GET", whoami, T["svc"], via=None)[0] == 200)
     check("door: another relay admin isn't checked", call("GET", whoami, T["admin2"], via=None)[0] == 200)
+    s, b = call("GET", whoami, T["b2"], via=None)
+    check("door: an agent with relay-admin rights is still checked", s == 403 and b.get("takoyaki_reason") == "own_machine", f"{s} {b}")
+    check("door: and works through its own machine's door", call("GET", whoami, T["b2"])[0] == 200)
     s, b = login("a1", via=None)
     check("door: a1's password refused with no door", s == 403, f"{s} {b}")
     s, b = login("a1", via=(DOOR_KEY, "M3"))

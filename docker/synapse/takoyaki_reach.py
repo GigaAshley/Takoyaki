@@ -22,8 +22,8 @@ isolated. The last list survives relay restarts.
 Doors (shape-relay-account-machine-pinning): every agent request reaches the relay
 through the door on Takoyaki's connection to the agent's machine, and Takoyaki marks it
 with two lines: the door key and the machine it came through. Any account that isn't a
-person, the relay admin or a relay admin needs a valid key and a machine line naming the
-machine the account is on record for. An account with no machine on record is refused
+person, the relay admin or a relay admin not on record as an agent needs a valid key and
+a machine line naming the machine the account is on record for. An account with no machine on record is refused
 through any door.
 """
 
@@ -319,9 +319,11 @@ class TakoyakiReach:
         door. People and relay admins aren't checked."""
         if mxid in self.people or mxid in self.exempt or not self._local(mxid):
             return
-        if await self._is_admin(mxid):
-            return
         machine = self.machines.get(mxid)
+        # A relay admin (Takoyaki's own, which hands over the list) skips the check,
+        # but never an account on record as an agent.
+        if machine is None and mxid not in self.agents and await self._is_admin(mxid):
+            return
         if not self._key_ok(_header(request, DOOR_KEY_HEADER)):
             logger.info("takoyaki_reach: refused %s: not through a door", mxid)
             raise AuthError(403, OWN_MACHINE, Codes.FORBIDDEN, {"takoyaki_reason": "own_machine"})
