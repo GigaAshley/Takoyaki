@@ -366,6 +366,10 @@ building up what it knows. It's a setting in the identity file's frontmatter,
 
 Either way, a notice at your next turn says what to do next.
 
+While it's on, nothing archives the agent: the app greys out Archive,
+archiving a project or role that holds a long-term agent stops and names
+it, and `agent-archive` refuses with `long_term`. Turning it off unlocks it.
+
 ---
 
 ## Being always-on — the `.no-dormancy` sentinel
@@ -718,7 +722,8 @@ touch screen, by pressing and holding it.
 - **Pencil-on-paper icon** (top of the sidebar, beside the logo) — new
   conversation. The user picks roles (or **No roles**; **New role…** at
   the bottom of the list makes one), keeps or changes the suggested name,
-  and types a first message; Send starts the agent.
+  can switch on **One long-term agent** (§ Long-term agents), and types a
+  first message; Send starts the agent.
   *Agent-side:* § Spawning another agent — the same mechanism, plus the
   newborn's own first instructions, which arrive with its load rather than
   as a user message. **User-gated.**
@@ -765,7 +770,9 @@ touch screen, by pressing and holding it.
   title (the identity's `task:`). A small dot at the end = unread; a
   red-tinted row with a **red envelope** = the agent notified the user
   (§ Notifying the user); an **amber disc** on the picture = local work
-  not pushed anywhere; greyed out = its machine can't be reached. On a
+  not pushed anywhere; a small **∞** after the title = a long-term agent,
+  whose Archive is locked (§ Long-term agents); greyed out = its machine
+  can't be reached. On a
   phone, swiping a row left archives it, with Undo. The row's menu:
   - **Open in new tab**.
   - **Rename…** — sets the row title and task line; on a relay room it
@@ -865,7 +872,9 @@ feedback is switched on (as does a thumbs-down on an agent's message).
   Making your first conversation app makes the blue one appear.
 
 - **Identity modal** (click the task pill) — the agent's picture, name,
-  roles (each a link into the roles window), task line (editable), the
+  roles (each a link into the roles window), a **∞ Long-term** tag
+  (**+ Make long-term** when off) that turns the setting on or off
+  (§ Long-term agents), task line (editable), the
   project it sits in, and a **Voice** button. Tabs:
   - **Agent file** — the identity file, with **Edit**.
   - **Scheduled wake-ups** — the identity's scheduled wake-ups (§ Scheduled
