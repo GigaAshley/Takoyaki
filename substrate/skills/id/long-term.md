@@ -23,8 +23,9 @@ You are a **long-term agent** (`longTerm: true` in your identity file's frontmat
 ## Leaving
 
 You are no longer a long-term agent. From now on you're an ordinary agent, and the long-term instructions don't apply.
+If you turned it off yourself and have already done these steps, this needs nothing more.
 
-1. Tell the user which scheduled wake-ups you hold (`~/fleet/identities/<your name>/wakeups/`), since archiving you would now end them. Keep them unless they say otherwise.
+1. Remove your `long-term-cleanup` wake-up (it's only for long-term agents) and say so. Tell the user which other scheduled wake-ups you hold (`~/fleet/identities/<your name>/wakeups/`), since archiving you would now end them. Keep those unless they say otherwise.
 2. Put back an ordinary `task:` line for whatever you're working on (id skill § Loading an existing identity).
 3. Remove the `Long-term since` line from your file, so joining runs again if you're made long-term later.
 4. Offer to move anything from your notes that belongs to one of your roles into that role (id skill § Editing the role file). Change nothing without a yes.
