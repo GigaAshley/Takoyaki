@@ -4,19 +4,41 @@
     <meta charset="utf-8" />
     <!--
       Isolated page that shows an HTML email body. The email viewer frames it
-      (opaque-origin sandbox) and posts it the sanitized email document; the
-      email's own policy then allows remote pictures only after the reader
-      has confirmed them. Its own page, so the app page's rule against
-      outside pictures doesn't apply here. The same policy is sent as a
-      header by nginx (docker/nginx*.conf).
+      (opaque-origin sandbox) and posts it the sanitized email plus the
+      picture policy; the page writes that policy first, then the email, so
+      remote pictures load only once the reader has confirmed them. Its own
+      page, so the app page's rule against outside pictures doesn't apply
+      here. The only script allowed is the one below, by its hash — not
+      'self', which some browsers can't match from an opaque origin. The same
+      policy is sent as a header by nginx (docker/nginx*.conf). Editing the
+      script changes its hash: update it here and in both nginx configs.
     -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; img-src data: https: http:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'sha256-723kGf2N+uGE1EEaYjerKNNwx3YMuN9XzsIRR4px3Is='; img-src data: https: http:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'"
     />
     <title>Email</title>
   </head>
   <body>
-    <script src="frame.js"></script>
+    <script>
+      (function () {
+        var parentOrigin = new URL(location.href).origin;
+        var strictest = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:";
+        var shown = false;
+        window.addEventListener("message", function (e) {
+          if (shown || e.source !== window.parent || e.origin !== parentOrigin) return;
+          var d = e.data;
+          if (!d || d.type !== "mail-frame:show" || typeof d.html !== "string") return;
+          shown = true;
+          var policy = (typeof d.policy === "string" ? d.policy : strictest).replace(/[&"<>]/g, function (c) {
+            return "&#" + c.charCodeAt(0) + ";";
+          });
+          document.open();
+          document.write('<!doctype html><meta http-equiv="Content-Security-Policy" content="' + policy + '">' + d.html);
+          document.close();
+        });
+        window.parent.postMessage({ type: "mail-frame:ready" }, parentOrigin);
+      })();
+    </script>
   </body>
 </html>

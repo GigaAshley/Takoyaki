@@ -1,8 +1,26 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import Anser from "anser";
+import DOMPurify from "dompurify";
 import { joinText, type MultilineString, type NbOutput } from "./nb-model";
 import { NbMarkdown } from "./NbMarkdown";
 import { formatCell } from "../data/cell-format";
+
+// Notebook HTML output may reach outside the app in ways the page's backstop
+// doesn't cover (stylesheets, frames, embedded objects, a refresh to another
+// address). Strip those, and give the frame its own policy, first in its
+// head: nothing loads from outside, pictures and fonts only from the app.
+const OUTPUT_POLICY =
+  `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data: blob:; style-src 'unsafe-inline'; font-src 'self' data:">`;
+
+function safeOutputHtml(html: string): string {
+  return DOMPurify.sanitize(html, {
+    // Keep a leading <style> (pandas tables start with one).
+    FORCE_BODY: true,
+    ADD_TAGS: ["style"],
+    FORBID_TAGS: ["meta", "link", "base", "iframe", "frame", "object", "embed", "form", "input", "button", "textarea", "select"],
+    FORBID_ATTR: ["srcset"],
+  }) as string;
+}
 
 /**
  * Cell outputs, richest safe representation first. Nothing a notebook
@@ -114,7 +132,7 @@ function HtmlFrame({ html }: { html: string }): JSX.Element {
       // No allow-scripts: notebook HTML is displayed, never executed.
       // allow-same-origin only lets us measure the content's height.
       sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-      srcDoc={`<!doctype html><html><head><meta charset="utf-8"><base target="_blank">${FRAME_STYLE}</head><body>${html}</body></html>`}
+      srcDoc={`<!doctype html><html><head>${OUTPUT_POLICY}<meta charset="utf-8"><base target="_blank">${FRAME_STYLE}</head><body>${safeOutputHtml(html)}</body></html>`}
       className="block w-full rounded border-0 bg-white"
       style={{ height }}
       data-testid="nb-html-output"

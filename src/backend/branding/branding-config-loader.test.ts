@@ -313,5 +313,6 @@ describe("branding-config-loader — Phase 74 shape guard (avatarDirectorSpec + 
     expect(isLocalPicturePath("")).toBe(false);
     expect(isLocalPicturePath("  https://cdn.example/x.png")).toBe(false);
     expect(isLocalPicturePath("ht\ttps://cdn.example/x.png")).toBe(false);
+    expect(isLocalPicturePath("\u0001//cdn.example/x.png")).toBe(false);
   });
 });

@@ -1,6 +1,6 @@
 import { kitConfirm } from "@/components/kit";
 import { systemLogger } from "@/lib/frontend-logger";
-import { outsideSite } from "./outside-address";
+import { normalizedAddress, outsideSite } from "./outside-address";
 
 // The one confirmation every way out of the app goes through: an outside
 // link, a blocked picture / video / sound, a link printed in a terminal. The
@@ -34,7 +34,10 @@ function OutsideAddress({ href }: { href: string }) {
 }
 
 /** Ask, then open `href` in a new tab if the user continues. Resolves whether it opened. */
-export async function confirmOutsideOpen(href: string, kind: OutsideKind = "link"): Promise<boolean> {
+export async function confirmOutsideOpen(raw: string, kind: OutsideKind = "link"): Promise<boolean> {
+  // Shown and opened as the browser reads it, so the address seen is the
+  // address used.
+  const href = normalizedAddress(raw);
   if (pending.has(href)) return false;
   pending.add(href);
   const site = outsideSite(href);

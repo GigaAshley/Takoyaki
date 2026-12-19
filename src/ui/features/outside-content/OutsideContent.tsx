@@ -3,7 +3,7 @@ import type * as React from "react";
 import type { Components } from "react-markdown";
 import { Film, Image as ImageIcon, Music } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { classifyAddress, outsideSite, srcSetIsOwn } from "./outside-address";
+import { classifyAddress, isDrawableHere, outsideSite, srcSetIsOwn } from "./outside-address";
 import { confirmOutsideOpen, type OutsideKind } from "./confirm-outside";
 
 // What formatted text draws for addresses: outside links stay links but ask
@@ -52,7 +52,8 @@ const MEDIA_WORD = { picture: "Picture", video: "Video", sound: "Sound" } as con
 /**
  * Stands in for an outside picture, video or sound: chip-sized on its own
  * line, naming only the site — never the agent's description, which a
- * tricked agent could word as bait. Tapping asks, then opens it in a new tab.
+ * tricked agent could word as bait. Tapping asks, then opens it in a new tab
+ * (a live link to the user's own machine opens without asking).
  */
 function OutsideMediaPlaceholder({
   src,
@@ -69,7 +70,11 @@ function OutsideMediaPlaceholder({
     <span className={cn("my-1.5 block", className)}>
       <button
         type="button"
-        onClick={() => void confirmOutsideOpen(src, kind)}
+        onClick={() => {
+          // A live link to the user's own machine opens without asking.
+          if (classifyAddress(src) === "own") window.open(src, "_blank", "noopener,noreferrer");
+          else void confirmOutsideOpen(src, kind);
+        }}
         className={cn(
           "inline-flex max-w-full cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs",
           "border-[var(--k-hair2)] bg-[var(--k-s1)] text-[var(--k-t2)]",
@@ -98,8 +103,7 @@ function renderMedia(
   { node, src, children, ...rest }: React.MediaHTMLAttributes<HTMLMediaElement> & { node?: unknown; children?: React.ReactNode },
 ) {
   const address = mediaSrc(node, src);
-  const kind = classifyAddress(address);
-  if (address && kind === "outside") {
+  if (address && !isDrawableHere(address) && classifyAddress(address) !== "other") {
     return <OutsideMediaPlaceholder src={address} kind={tag === "video" ? "video" : "sound"} />;
   }
   const Tag = tag;
@@ -120,8 +124,9 @@ export const outsideSafeComponents: Pick<Components, "a" | "img" | "video" | "au
   img: ({ node: _node, src, srcSet, ...rest }) => {
     const address = typeof src === "string" ? src : "";
     const kind = classifyAddress(address);
-    if (kind === "outside") return <OutsideMediaPlaceholder src={address} kind="picture" />;
     if (!address || kind === "other") return null;
+    // Outside, or a live link on another origin the page won't load anyway.
+    if (!isDrawableHere(address)) return <OutsideMediaPlaceholder src={address} kind="picture" />;
     return <img {...rest} src={address} srcSet={srcSetIsOwn(srcSet) ? srcSet : undefined} />;
   },
   video: (props) => renderMedia("video", props as Parameters<typeof renderMedia>[1]),

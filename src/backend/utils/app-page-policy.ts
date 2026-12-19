@@ -11,3 +11,9 @@
  */
 export const APP_PAGE_CSP =
   "img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data: blob:";
+
+/**
+ * Outside links stay real links until confirmed; stop the browser looking up
+ * their sites ahead of a click, which would already reach whoever runs them.
+ */
+export const APP_PAGE_DNS_PREFETCH = "off";

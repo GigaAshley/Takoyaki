@@ -247,7 +247,7 @@ import type {
   AuthenticatedRequest,
 } from "../../types/index.js";
 import { getDb, DatabaseSaveTrigger } from "./db/index.js";
-import { APP_PAGE_CSP } from "../utils/app-page-policy.js";
+import { APP_PAGE_CSP, APP_PAGE_DNS_PREFETCH } from "../utils/app-page-policy.js";
 import Database from "better-sqlite3";
 import { fileURLToPath } from "url";
 
@@ -2334,6 +2334,7 @@ if (frontendDist) {
           );
           if (relativePath === "index.html") {
             res.setHeader("Content-Security-Policy", APP_PAGE_CSP);
+            res.setHeader("X-DNS-Prefetch-Control", APP_PAGE_DNS_PREFETCH);
           }
         }
       },
@@ -2356,6 +2357,7 @@ if (frontendDist) {
         "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0",
       );
       res.setHeader("Content-Security-Policy", APP_PAGE_CSP);
+      res.setHeader("X-DNS-Prefetch-Control", APP_PAGE_DNS_PREFETCH);
       void getBrandedIndexHtml(frontendDist)
         .then((html) => {
           if (html) {

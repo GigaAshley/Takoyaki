@@ -44,8 +44,29 @@ function isServeHost(host: string): boolean {
   return SERVE_LABEL_RE.test(host.slice(0, -suffix.length));
 }
 
+/**
+ * Whether the page itself may load this as a picture, video or sound: only
+ * this origin and inline data. A live link to the user's machine is the
+ * user's own, but on another origin the page's backstop refuses it.
+ */
+export function isDrawableHere(href: string | null | undefined): boolean {
+  const kind = classifyAddress(href);
+  if (kind === "inline") return true;
+  if (kind !== "own") return false;
+  return new URL(href!, window.location.href).origin === window.location.origin;
+}
+
 export function isOutsideAddress(href: string | null | undefined): boolean {
   return classifyAddress(href) === "outside";
+}
+
+/** The address as the browser will use it (encoded, so hidden direction marks show). */
+export function normalizedAddress(href: string): string {
+  try {
+    return new URL(href, window.location.href).href;
+  } catch {
+    return href;
+  }
 }
 
 /** The site part of an address, as the confirmation and placeholder show it. */

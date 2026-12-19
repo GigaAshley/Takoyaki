@@ -4,7 +4,7 @@ import type { FileModeViewProps } from "../registry";
 import { FileView } from "../FileView";
 import { isTextByName } from "../registry";
 import { parseMail, type MailAttachment, type MailMessage } from "./mail-model";
-import { remoteSites, safeEmailDocument } from "./mail-html";
+import { emailPicturePolicy, remoteSites, safeEmailDocument } from "./mail-html";
 import { formatBytes } from "../data/columnar/columnar-source";
 import { saveFile } from "@/lib/save-file";
 import { getBasePath } from "@/lib/base-path";
@@ -48,27 +48,30 @@ async function confirmRemoteImages(sites: string[]): Promise<boolean> {
 
 /**
  * The email body in its own page: the frame says when it's ready, then gets
- * the sanitized document. Only messages from this frame are answered.
+ * the sanitized document and the picture policy to write ahead of it. Only
+ * this frame's first "ready" is answered — the email goes out once.
  */
-function EmailBodyFrame({ doc }: { doc: string }) {
+function EmailBodyFrame({ doc, allowRemote }: { doc: string; allowRemote: boolean }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
+    let sent = false;
     const onMessage = (e: MessageEvent) => {
       const win = frameRef.current?.contentWindow;
-      if (!win || e.source !== win) return;
+      if (sent || !win || e.source !== win) return;
       if ((e.data as { type?: unknown } | null)?.type !== "mail-frame:ready") return;
+      sent = true;
       // The frame's origin is opaque (sandboxed), so it can't be named.
-      win.postMessage({ type: "mail-frame:show", html: doc }, "*");
+      win.postMessage({ type: "mail-frame:show", html: doc, policy: emailPicturePolicy(allowRemote) }, "*");
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [doc]);
+  }, [doc, allowRemote]);
   return (
     <iframe
       ref={frameRef}
       title="Email body"
-      // Only the frame's own script runs (its page policy blocks any in the
-      // email); no same-origin access; links open in new tabs.
+      // Only the page's own script runs (allowed by hash; its policy blocks
+      // any in the email); no same-origin access; links open in new tabs.
       sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
       src={`${getBasePath()}/mail-frame/frame.html`}
       className="h-full w-full border-0 bg-white"
@@ -143,8 +146,8 @@ export default function EmailViewer({ filename, src }: FileModeViewProps): JSX.E
     return () => ctrl.abort();
   }, [src, filename]);
 
-  const doc = useMemo(() => (mail?.html ? safeEmailDocument(mail.html, mail.inline, allowRemote) : null), [mail, allowRemote]);
-  const sites = useMemo(() => (mail?.html ? remoteSites(mail.html) : []), [mail]);
+  const doc = useMemo(() => (mail?.html ? safeEmailDocument(mail.html, mail.inline) : null), [mail]);
+  const sites = useMemo(() => (doc ? remoteSites(doc) : []), [doc]);
   const remote = sites.length > 0;
 
   if (error) return <div className="p-8 text-center text-sm text-[#cfc8b8]" data-testid="email-error">{error}</div>;
@@ -212,7 +215,7 @@ export default function EmailViewer({ filename, src }: FileModeViewProps): JSX.E
       ) : null}
       <div className="min-h-0 flex-1">
         {doc ? (
-          <EmailBodyFrame key={allowRemote ? "remote" : "local"} doc={doc} />
+          <EmailBodyFrame key={allowRemote ? "remote" : "local"} doc={doc} allowRemote={allowRemote} />
         ) : (
           <pre className="h-full overflow-auto whitespace-pre-wrap break-words px-4 py-3 font-sans text-[13.5px] leading-relaxed" data-testid="email-text">
             {mail.text || "(no message body)"}

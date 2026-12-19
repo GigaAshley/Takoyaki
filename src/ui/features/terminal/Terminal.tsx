@@ -67,6 +67,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/button";
 import { resolveSkynetThemeColors } from "./terminal-theme.ts";
 import type { TerminalHandle, TerminalHostConfig } from "./terminal-types.ts";
+
 export type { TerminalHandle, IdentityPaneHandle, TerminalHostConfig } from "./terminal-types.ts";
 import { Toolbar } from "@/features/keyboard/Toolbar.tsx";
 import { makeSshAdapter } from "@/features/keyboard/sshAdapter.ts";
@@ -82,6 +83,12 @@ import {
   lockSkewedSession,
   getSkewLockedSnapshot,
 } from "@/state/skew-lock-store";
+
+/** A link a program printed may lead outside: ask first. */
+function openTerminalLink(url: string): void {
+  if (isOutsideAddress(url)) void confirmOutsideOpen(url, "link");
+  else window.open(url, "_blank", "noopener,noreferrer");
+}
 
 // Phase 31 Plan 02: dedup instances for hot-path ref transitions.
 // visibilityDedup — isVisibleRef flap is the confirmed hot path (D-17 opt-in).
@@ -2508,6 +2515,9 @@ const TerminalInner = forwardRef<TerminalHandle, SSHTerminalProps>(
         rightClickSelectsWord: config.rightClickSelectsWord,
         fastScrollSensitivity: config.fastScrollSensitivity,
         allowProposedApi: true,
+        // Hyperlinks a program prints in the terminal's own link format: the
+        // same ask-first opening as plain addresses (below).
+        linkHandler: { activate: (_event, uri) => openTerminalLink(uri) },
         minimumContrastRatio: config.minimumContrastRatio,
         letterSpacing: config.letterSpacing,
         lineHeight: config.lineHeight,
@@ -2547,9 +2557,7 @@ const TerminalInner = forwardRef<TerminalHandle, SSHTerminalProps>(
           uri.startsWith("http://") || uri.startsWith("https://")
             ? uri
             : `https://${uri}`;
-        // A link a program printed may lead outside: ask first.
-        if (isOutsideAddress(url)) void confirmOutsideOpen(url, "link");
-        else window.open(url, "_blank", "noopener,noreferrer");
+        openTerminalLink(url);
       });
 
       fitAddonRef.current = fitAddon;

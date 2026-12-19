@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { describeRecurrence, parseCalendar } from "./calendar-model";
 import { parseContacts, parseRawVcards } from "./contacts-model";
 import { parseEml } from "./mail-model";
-import { remoteSites, safeEmailDocument } from "./mail-html";
+import { emailPicturePolicy, remoteSites, safeEmailDocument } from "./mail-html";
 
 const ICS = `BEGIN:VCALENDAR
 VERSION:2.0
@@ -139,13 +139,29 @@ describe("email", () => {
 
   it("sanitizes the body, resolves cid: and blocks remote images until allowed", async () => {
     const mail = await parseEml(new TextEncoder().encode(EML));
-    const html = mail.html!;
+    const doc = safeEmailDocument(mail.html!, mail.inline);
+    expect(doc).not.toMatch(/<script|onclick|http-equiv="refresh"/i);
+    expect(doc).toContain("data:image/png;base64");
     // Only the picture's site: links and the stripped refresh load nothing.
-    expect(remoteSites(html)).toEqual(["tracker.example"]);
-    const blocked = safeEmailDocument(html, mail.inline, false);
-    expect(blocked).not.toMatch(/<script|onclick|http-equiv="refresh"/i);
-    expect(blocked).toContain("data:image/png;base64");
-    expect(blocked).toContain("img-src data:;");
-    expect(safeEmailDocument(html, mail.inline, true)).toContain("img-src data: https: http:");
+    expect(remoteSites(doc)).toEqual(["tracker.example"]);
+    expect(emailPicturePolicy(false)).toContain("img-src data:;");
+    expect(emailPicturePolicy(true)).toContain("img-src data: https: http:;");
+  });
+
+  it("finds every remote picture site the reader would be agreeing to", () => {
+    const doc = safeEmailDocument(
+      [
+        '<img src="&#104;ttps://encoded.example/p.gif">',
+        '<img src="//relative.example/p.gif">',
+        '<table background="https://bg.example/b.png"><tr><td style="background:url(\'https://css.example/c.png\')">x</td></tr></table>',
+        '<style>.a{background-image:image-set("https://set.example/s.png" 1x)}</style>',
+        '<svg><image href="https://svg.example/i.png"></image></svg>',
+        '<a href="https://link.example/">a link</a>',
+      ].join(""),
+      {},
+    );
+    expect(remoteSites(doc).sort()).toEqual(
+      ["bg.example", "css.example", "encoded.example", "relative.example", "set.example", "svg.example"].sort(),
+    );
   });
 });

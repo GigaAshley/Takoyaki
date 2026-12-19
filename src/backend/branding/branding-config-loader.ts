@@ -258,10 +258,17 @@ export async function loadBrandingConfig(): Promise<BrandingConfig> {
  */
 export function isLocalPicturePath(p: string): boolean {
   // Read it the way a browser does (surrounding spaces trimmed, tabs and
-  // newlines dropped), then: no scheme ("https:", "data:"), not "//host/x",
-  // no backslashes (read as slashes) — whatever is left is on this server.
+  // newlines dropped): no scheme ("https:", "data:"), not "//host/x", no
+  // backslashes (read as slashes).
   const q = p.replace(/[\t\n\r]/g, "").trim();
-  return q !== "" && !/^[a-z][a-z0-9+.-]*:/i.test(q) && !q.startsWith("//") && !q.includes("\\");
+  if (q === "" || /^[a-z][a-z0-9+.-]*:/i.test(q) || q.startsWith("//") || q.includes("\\")) return false;
+  // And as the URL parser resolves it (it also drops leading control
+  // characters): it must stay on this server.
+  try {
+    return new URL(p, "http://instance.invalid/").origin === "http://instance.invalid";
+  } catch {
+    return false;
+  }
 }
 
 const PICTURE_KEYS = ["iconPath", "wordmarkPath", "faviconPath"] as const;

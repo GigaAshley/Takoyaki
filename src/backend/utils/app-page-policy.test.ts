@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { APP_PAGE_CSP } from "./app-page-policy.js";
+import crypto from "node:crypto";
+import { APP_PAGE_CSP, APP_PAGE_DNS_PREFETCH } from "./app-page-policy.js";
 
 // The backstop is sent from three places (the app server's page responses
 // and both web-server configs); the email page's policy from two (its meta
@@ -28,20 +29,26 @@ describe("app page backstop", () => {
   it.each(NGINX)("%s sends the same policy for the page served from disk", (conf) => {
     const block = locationBlock(read(conf), "        location / {");
     expect(block).toContain(`add_header Content-Security-Policy "${APP_PAGE_CSP}" always;`);
+    expect(block).toContain(`add_header X-DNS-Prefetch-Control ${APP_PAGE_DNS_PREFETCH} always;`);
   });
 
   it("the app server sends it with the main page", () => {
     const src = read("src/backend/database/database.ts");
     expect(src.match(/res\.setHeader\("Content-Security-Policy", APP_PAGE_CSP\)/g)).toHaveLength(2);
+    expect(src.match(/res\.setHeader\("X-DNS-Prefetch-Control", APP_PAGE_DNS_PREFETCH\)/g)).toHaveLength(2);
   });
 });
 
 describe("email page policy", () => {
   const meta = read("public/mail-frame/frame.html").match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/)?.[1];
 
-  it("allows no outside scripts and only this page's own script", () => {
+  it("allows exactly the page's own script, by its hash", () => {
+    const html = read("public/mail-frame/frame.html");
+    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+    expect(scripts).toHaveLength(1);
+    const hash = crypto.createHash("sha256").update(scripts[0][1]).digest("base64");
     expect(meta).toContain("default-src 'none'");
-    expect(meta).toContain("script-src 'self';");
+    expect(meta).toContain(`script-src 'sha256-${hash}';`);
   });
 
   it.each(NGINX)("%s sends the same policy as the page's meta tag", (conf) => {
