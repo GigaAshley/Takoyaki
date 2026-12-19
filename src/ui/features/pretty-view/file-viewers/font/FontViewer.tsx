@@ -12,6 +12,7 @@ import {
   type FontInfo,
   type ReadFont,
 } from "./font-model";
+import { OutsideAwareLink } from "@/features/outside-content/OutsideContent";
 
 /**
  * Font viewer, view-only (.ttf/.otf/.woff/.woff2): a specimen with the
@@ -311,7 +312,7 @@ function Characters({ font, family }: { font: ReadFont; family: string | null })
 function Details({ info }: { info: FontInfo }): JSX.Element {
   const link = (url: string | null) =>
     url && /^https?:\/\//i.test(url) ? (
-      <a href={url} target="_blank" rel="noopener noreferrer" className="break-all text-[#9fb4e8] hover:underline">{url}</a>
+      <OutsideAwareLink href={url} className="break-all text-[#9fb4e8] hover:underline">{url}</OutsideAwareLink>
     ) : (
       url
     );

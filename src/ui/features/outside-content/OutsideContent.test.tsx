@@ -13,7 +13,7 @@ import { linkifyText } from "../pretty-view/linkify-text";
 import { NbMarkdown } from "../pretty-view/file-viewers/notebook/NbMarkdown";
 import { NbOutputs } from "../pretty-view/file-viewers/notebook/NbOutputs";
 import { CompactionDivider } from "../pretty-view/CompactionDivider";
-import { useOutsideLinkGuard } from "./OutsideContent";
+import { guardFrameLinks, useOutsideLinkGuard } from "./OutsideContent";
 
 vi.mock("@/api/voice-api", () => ({
   postSpeakStream: vi.fn(),
@@ -233,5 +233,21 @@ describe("formatted text a library draws", () => {
     expect(fireEvent.click(screen.getByText("own file"))).toBe(true);
     expect(fireEvent.click(screen.getByText("elsewhere on the page"))).toBe(true);
     expect(dialogs.calls).toHaveLength(2);
+  });
+});
+
+describe("links in a frame the app can reach (notebook output)", () => {
+  it("ask before following an outside link, and leave the app's own alone", async () => {
+    const dialogs = autoAnswerKitDialogs({ confirm: false });
+    const doc = document.implementation.createHTMLDocument("out");
+    doc.body.innerHTML = `<a id="out" href="${LEAK}">out</a><a id="own" href="${ORIGIN}/file/box/a.md">own</a>`;
+    const unguard = guardFrameLinks(doc);
+    const click = (id: string) => doc.getElementById(id)!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(click("out")).toBe(false);
+    await waitFor(() => expect(dialogs.calls).toHaveLength(1));
+    expect(click("own")).toBe(true);
+    unguard();
+    expect(click("out")).toBe(true);
+    expect(dialogs.calls).toHaveLength(1);
   });
 });

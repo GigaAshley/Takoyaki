@@ -3,6 +3,7 @@ import { CalendarDays, Clock, Download, MapPin, Repeat, User, Users } from "luci
 import type { FileModeViewProps } from "../registry";
 import { parseCalendar, type CalEvent, type Calendar } from "./calendar-model";
 import { interceptDownloadLink } from "@/lib/save-file";
+import { OutsideAwareLink } from "@/features/outside-content/OutsideContent";
 
 /**
  * Calendar (.ics) viewer, view-only: one event as a card, several as an
@@ -89,9 +90,9 @@ function EventCard({ ev }: { ev: CalEvent }): JSX.Element {
           </div>
         ) : null}
         {ev.url ? (
-          <a href={ev.url} target="_blank" rel="noopener noreferrer" className="w-fit text-[#9fb4e8] hover:underline">
+          <OutsideAwareLink href={ev.url} className="w-fit text-[#9fb4e8] hover:underline">
             {ev.url}
-          </a>
+          </OutsideAwareLink>
         ) : null}
         {ev.description ? <p className="mt-1 whitespace-pre-wrap rounded bg-[#13151c] p-2.5 text-[12.5px] text-[#cfc8b8]">{ev.description}</p> : null}
       </div>

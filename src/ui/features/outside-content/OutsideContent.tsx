@@ -140,6 +140,37 @@ export const outsideSafeComponents: Pick<Components, "a" | "img" | "video" | "au
 };
 
 /**
+ * Ask-first for every outside link clicked inside `target` (a document or
+ * element) for which `within(link)` holds. Plain, modifier and middle
+ * clicks; returns the cleanup.
+ */
+function guardLinks(target: Document | HTMLElement, within: (a: HTMLAnchorElement) => boolean): () => void {
+  const onClick = (e: Event) => {
+    const me = e as MouseEvent;
+    if (me.type === "auxclick" && me.button !== 1) return;
+    const el = me.target as { closest?: (s: string) => Element | null } | null;
+    const a = typeof el?.closest === "function" ? el.closest("a[href]") : null;
+    if (!a || a.localName !== "a" || !within(a as HTMLAnchorElement)) return;
+    const href = (a as HTMLAnchorElement).href;
+    if (classifyAddress(href) !== "outside") return;
+    me.preventDefault();
+    me.stopImmediatePropagation();
+    void confirmOutsideOpen(href, "link");
+  };
+  target.addEventListener("click", onClick, true);
+  target.addEventListener("auxclick", onClick, true);
+  return () => {
+    target.removeEventListener("click", onClick, true);
+    target.removeEventListener("auxclick", onClick, true);
+  };
+}
+
+/** Ask-first for outside links in a frame's document the app can reach (same-origin). */
+export function guardFrameLinks(doc: Document): () => void {
+  return guardLinks(doc, () => true);
+}
+
+/**
  * For formatted text drawn by a library rather than by our markdown
  * overrides: any click on an outside link inside `root` (or, with
  * `alsoWithin`, inside elements matching that selector — a library's popups
@@ -149,25 +180,12 @@ export function useOutsideLinkGuard(
   root: React.RefObject<HTMLElement | null>,
   alsoWithin?: string,
 ): void {
-  useEffect(() => {
-    const onClick = (e: MouseEvent) => {
-      if (e.type === "auxclick" && e.button !== 1) return;
-      const target = e.target instanceof Element ? e.target : null;
-      const a = target?.closest("a[href]");
-      if (!(a instanceof HTMLAnchorElement)) return;
-      const inside = root.current?.contains(a) || (alsoWithin ? a.closest(alsoWithin) !== null : false);
-      if (!inside) return;
-      const href = a.getAttribute("href");
-      if (!href || classifyAddress(href) !== "outside") return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      void confirmOutsideOpen(a.href, "link");
-    };
-    document.addEventListener("click", onClick, true);
-    document.addEventListener("auxclick", onClick, true);
-    return () => {
-      document.removeEventListener("click", onClick, true);
-      document.removeEventListener("auxclick", onClick, true);
-    };
-  }, [root, alsoWithin]);
+  useEffect(
+    () =>
+      guardLinks(
+        document,
+        (a) => root.current?.contains(a) === true || (alsoWithin ? a.closest(alsoWithin) !== null : false),
+      ),
+    [root, alsoWithin],
+  );
 }

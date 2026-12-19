@@ -3,6 +3,7 @@ import { Building2, Cake, Globe, Mail, MapPin, Phone, Search, StickyNote } from 
 import { cn } from "@/lib/utils";
 import type { FileModeViewProps } from "../registry";
 import { parseContacts, type Contact } from "./contacts-model";
+import { OutsideAwareLink } from "@/features/outside-content/OutsideContent";
 
 /**
  * Contacts (.vcf) viewer, view-only: a card per contact (photo, name,
@@ -70,7 +71,7 @@ function ContactCard({ c }: { c: Contact }): JSX.Element {
         ))}
         {c.urls.map((u, i) => (
           <Row key={`u${i}`} icon={<Globe size={14} aria-hidden />}>
-            <a href={/^https?:/i.test(u) ? u : `https://${u}`} target="_blank" rel="noopener noreferrer" className="break-all text-[#9fb4e8] hover:underline">{u}</a>
+            <OutsideAwareLink href={/^https?:/i.test(u) ? u : `https://${u}`} className="break-all text-[#9fb4e8] hover:underline">{u}</OutsideAwareLink>
           </Row>
         ))}
         {c.org && !c.title ? null : null}

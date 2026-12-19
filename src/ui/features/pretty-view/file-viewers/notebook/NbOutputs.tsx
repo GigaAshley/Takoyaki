@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import Anser from "anser";
 import DOMPurify from "dompurify";
+import { guardFrameLinks } from "@/features/outside-content/OutsideContent";
 import { joinText, type MultilineString, type NbOutput } from "./nb-model";
 import { NbMarkdown } from "./NbMarkdown";
 import { formatCell } from "../data/cell-format";
@@ -111,8 +112,12 @@ function HtmlFrame({ html }: { html: string }): JSX.Element {
       if (!doc?.documentElement) return;
       setHeight(Math.min(2000, doc.documentElement.scrollHeight + 2));
     };
+    let unguard: (() => void) | undefined;
     const onLoad = () => {
       measure();
+      // Links in the output ask before leaving for an outside site.
+      unguard?.();
+      if (frame.contentDocument) unguard = guardFrameLinks(frame.contentDocument);
       const body = frame.contentDocument?.body;
       if (body) {
         observer = new ResizeObserver(measure);
@@ -123,6 +128,7 @@ function HtmlFrame({ html }: { html: string }): JSX.Element {
     return () => {
       frame.removeEventListener("load", onLoad);
       observer?.disconnect();
+      unguard?.();
     };
   }, [html]);
   return (
@@ -130,7 +136,8 @@ function HtmlFrame({ html }: { html: string }): JSX.Element {
       ref={ref}
       title="Cell output"
       // No allow-scripts: notebook HTML is displayed, never executed.
-      // allow-same-origin only lets us measure the content's height.
+      // allow-same-origin only lets us measure the content's height and
+      // catch its outside links for the confirmation.
       sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
       srcDoc={`<!doctype html><html><head>${OUTPUT_POLICY}<meta charset="utf-8"><base target="_blank">${FRAME_STYLE}</head><body>${safeOutputHtml(html)}</body></html>`}
       className="block w-full rounded border-0 bg-white"

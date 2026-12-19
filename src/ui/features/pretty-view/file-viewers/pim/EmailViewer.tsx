@@ -10,6 +10,8 @@ import { saveFile } from "@/lib/save-file";
 import { getBasePath } from "@/lib/base-path";
 import { kitConfirm } from "@/components/kit";
 import { systemLogger } from "@/lib/frontend-logger";
+import { isOutsideAddress } from "@/features/outside-content/outside-address";
+import { confirmOutsideOpen } from "@/features/outside-content/confirm-outside";
 
 /**
  * Email viewer (.eml, Outlook .msg), view-only. The HTML body is sanitized
@@ -49,7 +51,8 @@ async function confirmRemoteImages(sites: string[]): Promise<boolean> {
 /**
  * The email body in its own page: the frame says when it's ready, then gets
  * the sanitized document and the picture policy to write ahead of it. Only
- * this frame's first "ready" is answered — the email goes out once.
+ * this frame's first "ready" is answered — the email goes out once. Links to
+ * other sites clicked in the email come back here to be confirmed.
  */
 function EmailBodyFrame({ doc, allowRemote }: { doc: string; allowRemote: boolean }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -57,8 +60,14 @@ function EmailBodyFrame({ doc, allowRemote }: { doc: string; allowRemote: boolea
     let sent = false;
     const onMessage = (e: MessageEvent) => {
       const win = frameRef.current?.contentWindow;
-      if (sent || !win || e.source !== win) return;
-      if ((e.data as { type?: unknown } | null)?.type !== "mail-frame:ready") return;
+      if (!win || e.source !== win) return;
+      const data = e.data as { type?: unknown; href?: unknown } | null;
+      // A link in the email to another site: ask before opening it.
+      if (data?.type === "mail-frame:open") {
+        if (typeof data.href === "string" && isOutsideAddress(data.href)) void confirmOutsideOpen(data.href, "link");
+        return;
+      }
+      if (sent || data?.type !== "mail-frame:ready") return;
       sent = true;
       // The frame's origin is opaque (sandboxed), so it can't be named.
       win.postMessage({ type: "mail-frame:show", html: doc, policy: emailPicturePolicy(allowRemote) }, "*");

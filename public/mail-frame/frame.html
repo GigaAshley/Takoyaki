@@ -6,7 +6,8 @@
       Isolated page that shows an HTML email body. The email viewer frames it
       (opaque-origin sandbox) and posts it the sanitized email plus the
       picture policy; the page writes that policy first, then the email, so
-      remote pictures load only once the reader has confirmed them. Its own
+      remote pictures load only once the reader has confirmed them. Clicked
+      links to other sites are handed to the viewer, which asks first. Its own
       page, so the app page's rule against outside pictures doesn't apply
       here. The only script allowed is the one below, by its hash — not
       'self', which some browsers can't match from an opaque origin. The same
@@ -15,7 +16,7 @@
     -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'sha256-723kGf2N+uGE1EEaYjerKNNwx3YMuN9XzsIRR4px3Is='; img-src data: https: http:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'sha256-XV5fdFvPO1/4jvoedIGkfTzNUGoPftC6LQY67TIg/dg='; img-src data: https: http:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'"
     />
     <title>Email</title>
   </head>
@@ -36,6 +37,24 @@
           document.open();
           document.write('<!doctype html><meta http-equiv="Content-Security-Policy" content="' + policy + '">' + d.html);
           document.close();
+          // Links to other sites go to the app, which asks before opening
+          // them; links to the app itself open as they are.
+          var onClick = function (ev) {
+            if (ev.type === "auxclick" && ev.button !== 1) return;
+            var a = ev.target && ev.target.closest ? ev.target.closest("a[href]") : null;
+            if (!a) return;
+            var u;
+            try {
+              u = new URL(a.href);
+            } catch (err) {
+              return;
+            }
+            if ((u.protocol !== "https:" && u.protocol !== "http:") || u.origin === parentOrigin) return;
+            ev.preventDefault();
+            window.parent.postMessage({ type: "mail-frame:open", href: u.href }, parentOrigin);
+          };
+          document.addEventListener("click", onClick, true);
+          document.addEventListener("auxclick", onClick, true);
         });
         window.parent.postMessage({ type: "mail-frame:ready" }, parentOrigin);
       })();

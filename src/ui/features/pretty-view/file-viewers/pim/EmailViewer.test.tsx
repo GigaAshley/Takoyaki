@@ -74,6 +74,20 @@ describe("EmailViewer", () => {
     expect(post).toHaveBeenCalledTimes(1);
   });
 
+  it("asks before opening a link to another site clicked in the email", async () => {
+    const dialogs = autoAnswerKitDialogs({ confirm: false });
+    render(<EmailViewer filename="news.eml" src="/file/box/news.eml" content="" onChange={vi.fn()} />);
+    await screen.findByTestId("email-body");
+    window.dispatchEvent(
+      new MessageEvent("message", { source: frame().contentWindow, data: { type: "mail-frame:open", href: "https://example.com/?d=x" } }),
+    );
+    await waitFor(() => expect(dialogs.calls).toHaveLength(1));
+    expect((dialogs.calls[0].opts as KitConfirmOptions).title).toBe("Open example.com?");
+    // Only the frame may ask.
+    window.dispatchEvent(new MessageEvent("message", { source: window, data: { type: "mail-frame:open", href: "https://example.com/" } }));
+    expect(dialogs.calls).toHaveLength(1);
+  });
+
   it("ignores messages that aren't from its own frame", async () => {
     render(<EmailViewer filename="news.eml" src="/file/box/news.eml" content="" onChange={vi.fn()} />);
     await screen.findByTestId("email-body");
