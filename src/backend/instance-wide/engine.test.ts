@@ -706,6 +706,15 @@ describe("InstanceWideEngine — per-item machines", () => {
     expect(Object.keys(cDemo.manifest).sort()).toEqual(["SKILL.md", "scripts/run.sh"]);
     expect(cDemo.manifest["scripts/run.sh"]).toMatch(/^[0-9a-f]{64}$/);
 
+    // An edit on a machine that sends back reaches the master; gamma's manifest follows it.
+    const before = cDemo.manifest["SKILL.md"];
+    await put("a", "SKILL.md", "edited on alpha\n");
+    await engine.syncNow();
+    await engine.syncNow();
+    const cAfter = items("c").items.find((i: { name: string }) => i.name === "demo");
+    expect(cAfter.manifest["SKILL.md"]).not.toBe(before);
+    expect(cAfter.manifest["SKILL.md"]).toMatch(/^[0-9a-f]{64}$/);
+
     // Beta only gets the skill.
     expect(items("b").items.map((i: { name: string }) => i.name)).toEqual(["demo"]);
 

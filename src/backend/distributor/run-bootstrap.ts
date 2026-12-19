@@ -75,7 +75,9 @@
  *          each contain a "shared-folder-check" entry with NO matcher — tells
  *          an agent in its next step when its action pushed a shared role or
  *          skill past the limits, or changed one where this machine doesn't
- *          send changes back. See substrate/scripts/shared-folder-check.py.
+ *          send changes back. The command checks for the shared-items list
+ *          in the shell first, so with nothing shared no Python starts.
+ *          See substrate/scripts/shared-folder-check.py.
  *      Merges the flags in without clobbering any other keys (OAuth token,
  *      other hooks, statusLine, theme, etc.). Creates the file if absent.
  *      Idempotent — a jq predicate short-circuits when all are already
@@ -473,9 +475,9 @@ export const SETTINGS_MERGE_JQ =
   `      | .SessionStart = ((.SessionStart // []) | if any(.[]?.hooks[]?.command // ""; test("pending-context-drain")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/pending-context-drain"}]}] end)` +
   `      | .PostToolUse = ((.PostToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("id-load-context")) then . else . + [{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/id-load-context"}]}] end)` +
   `      | .PostToolUse = ((.PostToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context")) then . else . + [{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/borrowable-roles-context"}]}] end)` +
-  `      | .PreToolUse = ((.PreToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("shared-folder-check")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/shared-folder-check"}]}] end)` +
-  `      | .PostToolUse = ((.PostToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("shared-folder-check")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/shared-folder-check"}]}] end)` +
-  `      | .PostToolUseFailure = ((.PostToolUseFailure // []) | if any(.[]?.hooks[]?.command // ""; test("shared-folder-check")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/shared-folder-check"}]}] end)` +
+  `      | .PreToolUse = ((.PreToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("shared-folder-check")) then . else . + [{"hooks":[{"type":"command","command":"[ -s \\"$HOME/fleet/host/instance-wide.json\\" ] || exit 0; exec $HOME/.local/bin/shared-folder-check"}]}] end)` +
+  `      | .PostToolUse = ((.PostToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("shared-folder-check")) then . else . + [{"hooks":[{"type":"command","command":"[ -s \\"$HOME/fleet/host/instance-wide.json\\" ] || exit 0; exec $HOME/.local/bin/shared-folder-check"}]}] end)` +
+  `      | .PostToolUseFailure = ((.PostToolUseFailure // []) | if any(.[]?.hooks[]?.command // ""; test("shared-folder-check")) then . else . + [{"hooks":[{"type":"command","command":"[ -s \\"$HOME/fleet/host/instance-wide.json\\" ] || exit 0; exec $HOME/.local/bin/shared-folder-check"}]}] end)` +
   `      | .PreCompact = ((.PreCompact // []) | if any(.[]?.hooks[]?.command // ""; test("precompact-reground")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/precompact-reground"}]}] end)` +
   `      | .SessionStart = ((.SessionStart // []) | if any(.[]?.hooks[]?.command // ""; test("machine-people")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/machine-people"}]}] end)` +
   `      | .SessionStart = ((.SessionStart // []) | if any(.[]?.hooks[]?.command // ""; test("person-files")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/person-files"}]}] end)` +

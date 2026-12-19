@@ -34,6 +34,9 @@ const PRUNED_SEGMENTS = new Set([".git", "node_modules", "__pycache__", ".cache"
 
 function counted(p: string): boolean {
   if (p.split("/").some((seg) => PRUNED_SEGMENTS.has(seg))) return false;
+  // The sync can't carry a name with a newline or backslash (its hashing
+  // escapes them), so such files never count toward the limits.
+  if (p.includes("\n") || p.includes("\\")) return false;
   return !isIgnoredPath(p) && !isConflictCopy(p);
 }
 

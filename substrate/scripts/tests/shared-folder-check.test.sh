@@ -97,6 +97,33 @@ t_over_limit_tells_the_agent_once() {
   teardown
 }
 
+t_trimmed_but_still_over_then_grown_is_told() {
+  setup; write_list true
+  step "big \$HOME/fleet/roles/helper/a 1500" >/dev/null
+  step "big \$HOME/fleet/roles/helper/a 1100" >/dev/null
+  local out; out=$(step "big \$HOME/fleet/roles/helper/b 200")
+  [[ "$out" == *"Your last step pushed"* ]] && ok "${FUNCNAME[0]}" || bad "${FUNCNAME[0]}" "$out"
+  teardown
+}
+
+t_overlapping_action_is_worded_as_such() {
+  setup; write_list true
+  printf '{"hook_event_name":"PreToolUse","tool_use_id":"long-running"}' | python3 "$SCRIPT"   # e.g. a helper still at work
+  local out; out=$(step "big \$HOME/fleet/roles/helper/x 5000")
+  [[ "$out" == *"or another action of yours running alongside it"* ]] && ok "${FUNCNAME[0]}" || bad "${FUNCNAME[0]}" "$out"
+  teardown
+}
+
+t_odd_names_dont_count() {
+  setup; write_list true
+  export ODD1="$T/fleet/roles/helper/back\\slash" ODD2="$T/fleet/roles/helper/new
+line"
+  local out; out=$(step 'big "$ODD1" 5000 && big "$ODD2" 5000')
+  if [ -z "$out" ] && [ -f "$ODD1" ] && [ -f "$ODD2" ]; then ok "${FUNCNAME[0]}"; else bad "${FUNCNAME[0]}" "$out"; fi
+  unset ODD1 ODD2
+  teardown
+}
+
 t_already_over_and_not_grown_is_quiet() {
   setup; write_list true
   big "$T/fleet/roles/helper/old" 5000

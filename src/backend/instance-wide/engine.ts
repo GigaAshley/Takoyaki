@@ -49,6 +49,7 @@ import {
 import { planMerge, planIsNoop, type MergePlan } from "./merge.js";
 import { InstanceWideStore, sha256, type SyncState, type MachineState, type ItemMeta } from "./store.js";
 import * as hostOps from "./host-ops.js";
+import { promises as fs } from "fs";
 import { systemLogger } from "../utils/logger.js";
 import { renderStandin } from "../utils/skill-standin.js";
 
@@ -557,6 +558,31 @@ export class InstanceWideEngine {
   }
 
   /**
+   * The master's manifest, re-hashed only when one of its files changed (by
+   * size or exact modified time) — the shared-items list needs it for every
+   * machine that doesn't send the item back, on every pass.
+   */
+  private manifestCache = new Map<ItemKey, { signature: string; manifest: Manifest }>();
+  private async cachedManifest(kind: ItemKind, name: string): Promise<Manifest> {
+    const key = itemKey(kind, name);
+    const parts: string[] = [];
+    for (const rel of await this.store.listFiles(kind, name)) {
+      try {
+        const st = await fs.stat(this.store.absolutePath(kind, name, rel));
+        parts.push(`${rel}\0${st.size}\0${st.mtimeMs}`);
+      } catch {
+        parts.push(`${rel}\0?`);
+      }
+    }
+    const signature = parts.join("\n");
+    const hit = this.manifestCache.get(key);
+    if (hit && hit.signature === signature) return hit.manifest;
+    const manifest = await this.store.manifest(kind, name);
+    this.manifestCache.set(key, { signature, manifest });
+    return manifest;
+  }
+
+  /**
    * Tell the machine everything shared to it — where each item lives, whether
    * this machine sends its changes back (and which machines do), the limits,
    * and, where it doesn't send back, the master's manifest — for the
@@ -589,7 +615,7 @@ export class InstanceWideEngine {
               .map(hostNameOf)
               .filter((n): n is string => typeof n === "string" && n.length > 0)
               .sort(),
-            ...(sendsBack ? {} : { manifest: await this.store.manifest(i.kind, i.name) }),
+            ...(sendsBack ? {} : { manifest: await this.cachedManifest(i.kind, i.name) }),
           });
         }
         body = Buffer.from(JSON.stringify(list), "utf-8");

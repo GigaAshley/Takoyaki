@@ -12,6 +12,7 @@ import os from "os";
 import path from "path";
 import * as hostOps from "./host-ops.js";
 import { isConflictCopy, isIgnoredPath } from "./model.js";
+import { applyChanges } from "./limit-guard.js";
 import type { SshChannel } from "../fleet-status/ssh-poll-orchestrator.js";
 
 const SCRIPT = path.resolve(__dirname, "../../../substrate/scripts/shared-folder-check.py");
@@ -64,6 +65,8 @@ describe("shared-folder check counts like the sync", () => {
       "demo.md.conflict-beta-20261219T000000Z": 900,
       "keep.swz": 7,
       "bakery.md": 8,
+      "back\\slash.md": 900,
+      "new\nline.md": 900,
     };
     for (const [rel, size] of Object.entries(files)) {
       await fs.mkdir(path.dirname(path.join(dir, rel)), { recursive: true });
@@ -82,6 +85,9 @@ describe("shared-folder check counts like the sync", () => {
     }
     const check = JSON.parse(execFileSync("python3", [SCRIPT, "--count", dir], { encoding: "utf-8" }));
     expect(check).toEqual(sync);
+    // The app's own measurement, once the limit check has dropped what the sync doesn't count.
+    const app = applyChanges((await hostOps.folderSizes(bashChannel(home), "fleet/roles/demo"))!, []);
+    expect(app).toEqual(sync);
     expect(Object.keys(check).sort()).toEqual([".hidden", "bakery.md", "deep/er/still.txt", "demo.md", "keep.swz", "skills/a/SKILL.md"]);
   });
 });

@@ -83,8 +83,8 @@ def walk(folder):
         except OSError:
             continue
         for e in entries:
-            if e.name in PRUNED_NAMES:
-                continue
+            if e.name in PRUNED_NAMES or "\n" in e.name or "\\" in e.name:
+                continue  # the sync can't carry names with a newline or backslash either
             rel = rel_dir + "/" + e.name if rel_dir else e.name
             try:
                 if e.is_symlink():
@@ -270,8 +270,16 @@ def label(it):
     return "shared %s '%s' (~/%s)" % (it["kind"], it["name"], it["folder"])
 
 
-def over_text(it, lim, files, nbytes, grew, between):
-    head = ("Since your last step, the " if between else "Your last step pushed the ") + label(it)
+HEADS = {
+    "self": "Your last step pushed the ",
+    "overlap": "Your last step (or another action of yours running alongside it) pushed the ",
+    "between": "Since your last step, the ",
+}
+
+
+def over_text(it, lim, files, nbytes, grew, mode):
+    between = mode == "between"
+    head = HEADS[mode] + label(it)
     return (
         "%s over its limit: it's now %s in %d files; the limit is %s and %d files. "
         "While it's over, it won't sync between this machine and the others it's shared to. "
@@ -289,7 +297,7 @@ def over_text(it, lim, files, nbytes, grew, between):
     )
 
 
-def readonly_text(it, changes):
+def readonly_text(it, changes, overlap):
     hosts = [h for h in it.get("sendBackHosts") or [] if isinstance(h, str)]
     shown = changes[:8]
     more = len(changes) - len(shown)
@@ -302,8 +310,9 @@ def readonly_text(it, changes):
     else:
         where = "No machine sends changes back for it; ask an admin to change it in the app, or to let this machine send changes back."
     return (
-        "Your last step changed the %s, but this machine doesn't send changes back for it, so the sync will undo "
-        "your change within a few minutes: %s. %s" % (label(it), listing, where)
+        "%s changed the %s, but this machine doesn't send changes back for it, so the sync will undo "
+        "the change within a few minutes: %s. %s"
+        % ("Your last step (or another action of yours running alongside it)" if overlap else "Your last step", label(it), listing, where)
     )
 
 
@@ -348,7 +357,6 @@ def post(lst, state_dir, tool_use_id, roles):
         os.remove(pre_path)
     except OSError:
         pass
-    now = snapshot(lst)
     lim = lst["limits"]
     try:
         lim = {"files": int(lim["files"]), "bytes": int(lim["bytes"])}
@@ -358,6 +366,8 @@ def post(lst, state_dir, tool_use_id, roles):
     notices = []
     with open(os.path.join(state_dir, "lock"), "w") as lockf:
         fcntl.flock(lockf, fcntl.LOCK_EX)
+        now = snapshot(lst)
+        overlap = others_in_flight(state_dir)
         last = read_json(os.path.join(state_dir, "last.json"), {})
         told = read_json(os.path.join(state_dir, "told.json"), {})
         told_over = told.get("over", {})
@@ -379,25 +389,30 @@ def post(lst, state_dir, tool_use_id, roles):
                 t = told_over.get(key)
                 worse = t is None or nbytes > t.get("bytes", 0) or files > t.get("files", 0)
                 if not worse:
+                    # Trimmed but still over: the next growth counts as worse again.
+                    told_over[key] = {"files": files, "bytes": nbytes}
                     continue
                 grew_now = before is not None and (totals(after)[1] > totals(before)[1] or len(after) > len(before))
                 if grew_now:
-                    notices.append(over_text(it, lim, files, nbytes, what_grew(before, after), False))
+                    notices.append(over_text(it, lim, files, nbytes, what_grew(before, after), "overlap" if overlap else "self"))
                     told_over[key] = {"files": files, "bytes": nbytes}
                     continue
                 base = before if before is not None else after
                 grew_between = prev is not None and (totals(base)[1] > totals(prev)[1] or len(base) > len(prev))
                 if grew_between and holds(it, roles):
-                    notices.append(over_text(it, lim, files, nbytes, what_grew(prev, base), True))
+                    notices.append(over_text(it, lim, files, nbytes, what_grew(prev, base), "between"))
                     told_over[key] = {"files": files, "bytes": nbytes}
                 continue
 
             told_over.pop(key, None)
             already = told_ro.get(key, {})
             # Forget told files that match the master again (put back, or fixed).
+            # Only files that changed since the last check need looking at.
             if already:
-                still = readonly_deviations(it, folder, sorted(already), after)
-                already = {p: how for p, how in still}
+                recheck = sorted(p for p in already if prev is None or after.get(p) != prev.get(p))
+                still = dict(readonly_deviations(it, folder, recheck, after))
+                already = {p: how for p, how in already.items() if p not in recheck or p in still}
+                already.update(still)
             if before is not None:
                 fresh = [
                     (p, how)
@@ -405,7 +420,7 @@ def post(lst, state_dir, tool_use_id, roles):
                     if already.get(p) != how
                 ]
                 if fresh:
-                    notices.append(readonly_text(it, fresh))
+                    notices.append(readonly_text(it, fresh, overlap))
                     for p, how in fresh:
                         already[p] = how
             if already:
@@ -423,9 +438,28 @@ def post(lst, state_dir, tool_use_id, roles):
     return notices
 
 
+PRE_STALE_SEC = 6 * 3600
+
+
+def others_in_flight(state_dir):
+    """Another of this agent's actions (a parallel call, a helper) is still running."""
+    d = os.path.join(state_dir, "pre")
+    cutoff = time.time() - PRE_STALE_SEC
+    try:
+        for n in os.listdir(d):
+            try:
+                if n.endswith(".json") and os.stat(os.path.join(d, n)).st_mtime >= cutoff:
+                    return True
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return False
+
+
 def sweep_stale_pre(state_dir):
     d = os.path.join(state_dir, "pre")
-    cutoff = time.time() - 24 * 3600
+    cutoff = time.time() - PRE_STALE_SEC
     try:
         for n in os.listdir(d):
             p = os.path.join(d, n)

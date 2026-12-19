@@ -1458,11 +1458,6 @@ workspaceRoutes.put(
     const target = targetResult.target;
     if (!(await guardHostTarget(res, userId, target))) return;
     if (target.kind === "role" && !(await guardInstanceWideRoleWrite(res, userId, Number(hostId), target.roleSlug))) return;
-    if (
-      target.kind === "role" &&
-      !(await guardSharedLimit(res, { userId, hostId: Number(hostId), kind: "role", name: target.roleSlug, changes: [{ op: "write", path: relativePath, size: Buffer.byteLength(content, "utf-8") }] }))
-    )
-      return;
 
     try {
       validateRelativePath(relativePath);
@@ -1487,6 +1482,11 @@ workspaceRoutes.put(
       res.status(403).json({ error: "permission_denied" });
       return;
     }
+    if (
+      target.kind === "role" &&
+      !(await guardSharedLimit(res, { userId, hostId: Number(hostId), kind: "role", name: target.roleSlug, changes: [{ op: "write", path: relativePath, size: Buffer.byteLength(content, "utf-8") }] }))
+    )
+      return;
 
     const poolKey = hostPoolKey(host);
     const ctrl = new AbortController();
@@ -1703,11 +1703,6 @@ workspaceRoutes.post(
     const target = targetResult.target;
     if (!(await guardHostTarget(res, userId, target))) return;
     if (target.kind === "role" && !(await guardInstanceWideRoleWrite(res, userId, Number(hostId), target.roleSlug))) return;
-    if (
-      target.kind === "role" &&
-      !(await guardSharedLimit(res, { userId, hostId: Number(hostId), kind: "role", name: target.roleSlug, changes: [{ op: "rename", from, to }] }))
-    )
-      return;
 
     // Validate both from and to
     try {
@@ -1734,6 +1729,11 @@ workspaceRoutes.post(
       res.status(403).json({ error: "permission_denied" });
       return;
     }
+    if (
+      target.kind === "role" &&
+      !(await guardSharedLimit(res, { userId, hostId: Number(hostId), kind: "role", name: target.roleSlug, changes: [{ op: "rename", from, to }] }))
+    )
+      return;
 
     const poolKey = hostPoolKey(host);
     const ctrl = new AbortController();
@@ -1924,11 +1924,6 @@ workspaceRoutes.post(
     const target = targetResult.target;
     if (!(await guardHostTarget(res, userId, target))) return;
     if (target.kind === "role" && !(await guardInstanceWideRoleWrite(res, userId, Number(hostId), target.roleSlug))) return;
-    if (
-      target.kind === "role" &&
-      !(await guardSharedLimit(res, { userId, hostId: Number(hostId), kind: "role", name: target.roleSlug, changes: [{ op: "write", path: relativePath, size: 0 }] }))
-    )
-      return;
 
     try {
       validateRelativePath(relativePath);
@@ -1953,6 +1948,11 @@ workspaceRoutes.post(
       res.status(403).json({ error: "permission_denied" });
       return;
     }
+    if (
+      target.kind === "role" &&
+      !(await guardSharedLimit(res, { userId, hostId: Number(hostId), kind: "role", name: target.roleSlug, changes: [{ op: "write", path: relativePath, size: 0 }] }))
+    )
+      return;
 
     const poolKey = hostPoolKey(host);
     const ctrl = new AbortController();
@@ -2036,11 +2036,6 @@ workspaceRoutes.post(
     const target = targetResult.target;
     if (!(await guardHostTarget(res, userId, target))) return;
     if (target.kind === "role" && !(await guardInstanceWideRoleWrite(res, userId, Number(hostId), target.roleSlug))) return;
-    if (
-      target.kind === "role" &&
-      !(await guardSharedLimit(res, { userId, hostId: Number(hostId), kind: "role", name: target.roleSlug, changes: [{ op: "write", path: relativePath, size: req.file.size }] }))
-    )
-      return;
 
     try {
       validateRelativePath(relativePath);
@@ -2065,6 +2060,11 @@ workspaceRoutes.post(
       res.status(403).json({ error: "permission_denied" });
       return;
     }
+    if (
+      target.kind === "role" &&
+      !(await guardSharedLimit(res, { userId, hostId: Number(hostId), kind: "role", name: target.roleSlug, changes: [{ op: "write", path: relativePath, size: req.file.size }] }))
+    )
+      return;
 
     const fileBuffer = req.file.buffer;
     // No version: a new file, so one of that name already there is asked about first

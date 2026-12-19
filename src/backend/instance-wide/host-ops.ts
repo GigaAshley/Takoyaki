@@ -156,13 +156,14 @@ export async function folderSizes(ch: SshChannel, relDir: string): Promise<Recor
     `d=${shq(relDir)}; ` +
       `if [ ! -e "$H/$d" ] && [ ! -L "$H/$d" ]; then echo '@M'; ` +
       `elif ! iw_dir "$d" || [ ! -d "$D" ]; then echo '@U'; ` +
-      `else ( cd "$D" && find . ${PRUNE} -type f -printf 'S %s\t%P\n' 2>/dev/null ); fi; echo '@END'`,
+      `else ( cd "$D" && find . ${PRUNE} -type f -printf 'S %s\\t%P\\0' 2>/dev/null ); fi; echo '@END'`,
   );
   if (!out.endsWith("@END")) throw new Error("folder size listing truncated");
+  if (out.split("\n").includes("@U")) return null;
   const sizes: Record<string, number> = {};
-  for (const line of out.split("\n")) {
-    if (line === "@U") return null;
-    const m = /^S (\d+)\t(.+)$/.exec(line);
+  // NUL-separated, so a name with a newline can't be misread.
+  for (const entry of out.split("\0")) {
+    const m = /^S (\d+)\t([\s\S]+)$/.exec(entry);
     if (m) sizes[m[2]] = parseInt(m[1], 10);
   }
   return sizes;

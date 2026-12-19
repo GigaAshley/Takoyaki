@@ -18,6 +18,7 @@ import { isSafeRelPath, isValidItemName } from "./model.js";
 import { COMMON_RESPONSE_HEADERS, dispatchByExtensionOnly } from "../utils/sftp-file-response.js";
 import { callerIsAdmin } from "./admin.js";
 import { refuseIfNameMismatch } from "../utils/folder-item-name.js";
+import { limitRefusal, type FolderChange } from "./limit-guard.js";
 
 export const INSTANCE_HOST_ID = 0;
 
@@ -130,6 +131,24 @@ export async function readInstanceSkillFile(req: Request, res: Response): Promis
   res.json({ content: isText ? buf.toString("utf-8") : "", mtime: st.mtime, size: st.size, isText });
 }
 
+/**
+ * The master copy is what goes out to every machine, so an admin's edit here
+ * is held to the same limits as an edit on a machine: refused (413,
+ * shared_limit) when it would leave the skill over a limit and bigger than it
+ * is now. Returns false when it has responded.
+ */
+async function withinLimits(res: Response, skill: string, changes: FolderChange[]): Promise<boolean> {
+  const store = getInstanceWide()!.masterStore;
+  const sizes: Record<string, number> = {};
+  for (const rel of await store.listFiles("skill", skill)) {
+    sizes[rel] = (await store.statFile("skill", skill, rel))?.size ?? 0;
+  }
+  const refusal = limitRefusal("skill", skill, sizes, changes);
+  if (!refusal) return true;
+  res.status(413).json({ error: refusal, code: "shared_limit" });
+  return false;
+}
+
 // PUT /write
 export async function writeInstanceSkillFile(req: Request, res: Response): Promise<void> {
   if (!(await requireAdmin(req, res))) return;
@@ -160,6 +179,7 @@ export async function writeInstanceSkillFile(req: Request, res: Response): Promi
       return;
     }
   }
+  if (!(await withinLimits(res, skill, [{ op: "write", path: rel, size: Buffer.byteLength(content, "utf-8") }]))) return;
   await engine.editMaster("skill", skill, (s) => s.writeFile("skill", skill, rel, Buffer.from(content, "utf-8")));
   res.json({ mtime: (await store.statFile("skill", skill, rel))?.mtime ?? 0 });
 }
@@ -183,6 +203,7 @@ export async function writeInstanceSkillBinary(req: Request, res: Response): Pro
   if (rel === "SKILL.md" && (await refuseIfNameMismatch(res, "skill", skill, bytes.toString("utf-8"), () => masterText(skill)))) {
     return;
   }
+  if (!(await withinLimits(res, skill, [{ op: "write", path: rel, size: bytes.length }]))) return;
   await getInstanceWide()!.editMaster("skill", skill, (s) => s.writeFile("skill", skill, rel, bytes));
   res.json({ ok: true });
 }
@@ -203,6 +224,7 @@ export async function createInstanceSkillFile(req: Request, res: Response): Prom
     res.status(409).json({ error: "file exists" });
     return;
   }
+  if (!(await withinLimits(res, skill, [{ op: "write", path: rel, size: 0 }]))) return;
   await engine.editMaster("skill", skill, (s) => s.writeFile("skill", skill, rel, Buffer.alloc(0)));
   res.json({ path: rel, mtime: (await engine.masterStore.statFile("skill", skill, rel))?.mtime ?? 0 });
 }

@@ -758,7 +758,7 @@ describe("BR2 — bootstrap patches settings.json + runs gsd-context-monitor cle
     // its three events.
     for (const event of ["PreToolUse", "PostToolUse", "PostToolUseFailure"]) {
       const group = (parsed.hooks[event] as Array<{ matcher?: string; hooks?: Array<{ command?: string }> }>).find((g) =>
-        (g.hooks ?? []).some((h) => h.command === "$HOME/.local/bin/shared-folder-check"),
+        (g.hooks ?? []).some((h) => h.command === '[ -s "$HOME/fleet/host/instance-wide.json" ] || exit 0; exec $HOME/.local/bin/shared-folder-check'),
       );
       expect(group, event).toBeDefined();
       expect(group?.matcher, event).toBeUndefined();
