@@ -15,7 +15,7 @@ The per-role Borrowable switch was a trial, and it's being retired. Every role o
 - **Taking a role on (agents that aren't long-term).** Done without asking. The agent says so in a sentence in its conversation ("I've taken on the Engineer role for this"), because its conversation's look changes: a no-role agent picks up the role's picture, colour and voice, and an agent that goes from one role to two turns gold with the default picture.
 - **Borrowing (long-term agents).** Done without asking, for work in hand. The role is never added to the agent's roles and is gone after the next compaction, as today. Taking a role on for good still needs the user's yes: the agent may offer it when it keeps borrowing the same role.
 - **Switching long-term on or off mid-conversation.** The notice the agent already gets says what changes for roles. Turned off: from now on it takes roles on instead of borrowing, and if it's partway through work in a borrowed role, it takes that role on and carries on. Turned on: from now on it borrows. Roles it already took on stay.
-- **Where the instructions live.** The how-to for borrowing moves out of the main id skill into the long-term instructions, which only long-term agents load and which the on/off notices already point to. The main id skill keeps a short statement of the split, and gains the "take it on yourself when work fits" rule for other agents. Ashley approves the exact id skill and long-term text before it's written.
+- **Where the instructions live.** The how-to for borrowing moves out of the main id skill into the long-term instructions, which only long-term agents load and which the on/off notices already point to. The main id skill keeps a short statement of the split, and gains the "take it on yourself when work fits" rule for other agents. the owner approves the exact id skill and long-term text before it's written.
 - **The switch disappears from the app.** No Borrowable switch on the new-role form or on a role's page, and no Borrowable tag in the role list. Nothing takes its place. The agent-side command for editing a role no longer accepts the setting.
 - **Old settings are ignored.** A role file that still says it's borrowable is left alone; the line just stops meaning anything.
 
@@ -52,10 +52,10 @@ It violates the spirit if any agent has to ask before using a role, if an agent 
 ## Handoff notes
 
 - Built by Isis (box-maintainer). The repo work happens in this Takoyaki checkout; this file sits beside the campaign file in the same folder.
-- Every id skill and long-term instructions edit needs Ashley's yes on the exact text before it's written (box-maintainer role, plus the role's id-skill editing guide).
+- Every id skill and long-term instructions edit needs the owner's yes on the exact text before it's written (box-maintainer role, plus the role's id-skill editing guide).
 - The extra context slots are hook registrations, which the distributor installs on every managed machine. Existing machines need them added idempotently, the same way the current roles-list slot was added.
 - Pushing to main also reaches T800 on its next deploy.
-- Committing follows the role's deploy boundary: commit and scoped tests; push or ship only on Ashley's word.
+- Committing follows the role's deploy boundary: commit and scoped tests; push or ship only on the owner's word.
 
 ---
 
@@ -69,12 +69,12 @@ It violates the spirit if any agent has to ask before using a role, if an agent 
 - **What this is** — present · Every role on a machine is open to every agent with no asking; long-term agents borrow, others take on; the list is given at load and after each compaction.
 - **Shape: The roles list, for every agent** — present · Every role the agent doesn't hold is listed with its description and role file; archived roles never listed; no role-file setting decides what's listed.
 - **Shape: Two wordings of the list** — present · Long-term: borrow on your own; others: take it on yourself, no need to ask.
-- **Shape: Room for a growing list** — drifted · Four labelled slots, silent when unused, file pointer only past four. If the overflow file can't be saved, every slot is filled and the last says how many roles weren't shown and where the rest are; Ashley accepted this for that rare failure.
+- **Shape: Room for a growing list** — drifted · Four labelled slots, silent when unused, file pointer only past four. If the overflow file can't be saved, every slot is filled and the last says how many roles weren't shown and where the rest are; the owner accepted this for that rare failure.
 - **Shape: When work fits a role** — present · The old test kept word for word.
 - **Shape: Taking a role on (agents that aren't long-term)** — present · No asking; says so in a sentence because the look changes.
 - **Shape: Borrowing (long-term agents)** — present · Borrow on your own, never added, gone after compaction; taking on for good only on the user's yes.
 - **Shape: Switching long-term on or off mid-conversation** — present · Both notices say what changes for roles; Leaving says take on a role you're mid-borrow.
-- **Shape: Where the instructions live** — present · Borrowing how-to in the long-term instructions; id skill states the split. Ashley approved the exact text in conversation on 2026-12-19 before it was committed.
+- **Shape: Where the instructions live** — present · Borrowing how-to in the long-term instructions; id skill states the split. the owner approved the exact text in conversation on 2026-12-19 before it was committed.
 - **Shape: The switch disappears from the app** — present · No switch, no tag, no replacement; role-edit command refuses the setting.
 - **Shape: Old settings are ignored** — present · Old lines kept as written and ignored everywhere.
 - **Philosophy** — present · No asking; the one remaining gate is a long-term agent taking a role on for good.
@@ -82,7 +82,7 @@ It violates the spirit if any agent has to ask before using a role, if an agent 
 - **Scope edges** — present · All In items present; no Out or tempting-but-no item done.
 - **What would make it wrong: An agent asks the user before taking on or borrowing a role** — present · Guarded.
 - **What would make it wrong: Short-term told to borrow, or long-term takes a role on for good without a yes** — present · Guarded.
-- **What would make it wrong: An agent misses a role because the list was trimmed or pointed at a file while it would have fit** — drifted · In the one failure case the agent is told how many weren't shown and where they are; Ashley accepted this.
+- **What would make it wrong: An agent misses a role because the list was trimmed or pointed at a file while it would have fit** — drifted · In the one failure case the agent is told how many weren't shown and where they are; the owner accepted this.
 - **What would make it wrong: A borrowable line still changes anything, or the app shows any trace** — present · Guarded.
 - **What would make it wrong: Conversation changes look with no word from the agent** — present · Guarded.
 - **What would make it wrong: Turning long-term off leaves an agent borrowing or stuck mid-work** — present · Guarded.
@@ -90,11 +90,11 @@ It violates the spirit if any agent has to ask before using a role, if an agent 
 
 ### Additions (in the result, not in the shape)
 
-- When the list is too long for all four slots and the full-list file can't be saved, the agent gets as much as fits plus a closing line saying how many roles weren't shown and where the rest are (added at Ashley's request during close). — endorsed-as-drift
+- When the list is too long for all four slots and the full-list file can't be saved, the agent gets as much as fits plus a closing line saying how many roles weren't shown and where the rest are (added at the owner's request during close). — endorsed-as-drift
 
 ### Follow-ups
 
-- Ashley's approval of the exact id skill and long-term text — given in conversation on 2026-12-19 ("Yes, commit it"); recorded here. — accepted-as-drift
+- The owner's approval of the exact id skill and long-term text — given in conversation on 2026-12-19 ("Yes, commit it"); recorded here. — accepted-as-drift
 - In the rare overflow case where the file can't be saved, some roles can go unshown, but the agent is told and pointed at the role files. — accepted-as-drift
 
 ### Notes

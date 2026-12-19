@@ -14,7 +14,7 @@ The per-role Borrowable switch was a trial and it's being retired. Every role on
 - Long-term agents borrow on their own; other agents take roles on on their own; neither asks. A long-term agent taking a role on for good still needs the user's yes.
 - Turning long-term on or off mid-conversation tells the agent what changes for roles.
 - The app has no Borrowable switch or tag anywhere, and the agent-side role-edit command no longer takes the setting.
-- The id skill and long-term instructions describe the split plainly, with Ashley's yes on the exact text.
+- The id skill and long-term instructions describe the split plainly, with the owner's yes on the exact text.
 - An old "borrowable" line in a role file is harmless and ignored.
 - No What's-new note.
 
