@@ -6,7 +6,7 @@
  * to every request it passes from a door to the relay (relay-proxy.ts). The
  * relay holds only its hash, handed over with the reach list
  * (relay-isolation/reach.ts). It never goes to any machine, and it is left
- * out of data exports and imports.
+ * out of data exports and imports (database/portable-settings.ts).
  */
 import { createHash, randomBytes } from "crypto";
 import { eq } from "drizzle-orm";
@@ -15,7 +15,7 @@ import { settings } from "../database/db/schema.js";
 import { DatabaseSaveTrigger } from "../utils/database-save-trigger.js";
 import { systemLogger } from "../utils/logger.js";
 
-/** Left out of data exports and imports (database.ts). */
+/** Left out of data exports and imports (database/portable-settings.ts). */
 export const DOOR_KEY_SETTING = "relay_door_key";
 const SETTING_KEY = DOOR_KEY_SETTING;
 
