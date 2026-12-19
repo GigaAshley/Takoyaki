@@ -173,6 +173,7 @@ for want in "Unused desktop check ($AGENT) — delivered by agent-supervisor" \
             "tabs, half-filled forms, unsaved work" \
             "someone still needs to use something on it" \
             "exactly NO_REPLY" \
+            "in the middle of other work, deal with the desktop and carry on with that work" \
             "every 2 hours"; do
   printf '%s' "$t" | grep -qF "$want" || { ok=0; printf '  missing: %s\n' "$want" >&2; }
 done

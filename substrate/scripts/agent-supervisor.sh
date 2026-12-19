@@ -4561,7 +4561,7 @@ If you are finished with it, close it: run agent-desktop down. It starts again b
 
 Keep it only if someone still needs to use something on it, or something open there would be lost and is still needed. Otherwise close it.
 
-Either way, reply with exactly NO_REPLY and nothing else. This check comes again every $every while the desktop stays unused.</event>
+If this reached you in the middle of other work, deal with the desktop and carry on with that work. Otherwise reply with exactly NO_REPLY and nothing else. This check comes again every $every while the desktop stays unused.</event>
 </task-notification>"
 }
 
