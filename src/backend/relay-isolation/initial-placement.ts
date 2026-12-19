@@ -12,7 +12,7 @@
  * Nothing runs this automatically.
  */
 import { databaseLogger } from "../utils/logger.js";
-import { listAgentRecords, noteAgentConflict, recordInitialPlacement } from "./store.js";
+import { listAgentRecords, noteAgentConflict, recordInitialPlacement, saveRelayIsolation } from "./store.js";
 
 export interface PlacementMachine {
   machineId: string;
@@ -82,22 +82,25 @@ export async function placeExistingAgents(deps: PlacementDeps): Promise<Placemen
       report.alreadyRecorded++;
       if ([...machines].some((m) => m !== own)) {
         const all = [...new Set([own, ...machines])].sort();
-        await noteAgentConflict(mxid, all);
+        await noteAgentConflict(mxid, all, { deferSave: true });
         report.conflicts.push({ mxid, machineIds: all });
       }
       continue;
     }
     if (machines.size > 1) {
       const all = [...machines].sort();
-      await noteAgentConflict(mxid, all);
+      await noteAgentConflict(mxid, all, { deferSave: true });
       report.conflicts.push({ mxid, machineIds: all });
       continue;
     }
     const [machineId] = machines;
-    if (await recordInitialPlacement({ mxid, machineId, identityName: name })) {
+    // Thousands of agents: one save at the end, not one per agent (each save writes the whole database).
+    if (await recordInitialPlacement({ mxid, machineId, identityName: name }, { deferSave: true })) {
       report.placed.push({ mxid, machineId });
     }
   }
+
+  if (report.placed.length > 0 || report.conflicts.length > 0) saveRelayIsolation("relay-isolation-initial-placement");
 
   databaseLogger.info("relay isolation: existing agents placed", {
     operation: "relay_isolation_initial_placement",

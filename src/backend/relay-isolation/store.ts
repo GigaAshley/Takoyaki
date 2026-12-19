@@ -100,14 +100,18 @@ export async function recordAgentMachine(rec: AgentMachineRecord): Promise<void>
 }
 
 /** The admin's one-time placement: insert only if the agent has no record. */
-export async function recordInitialPlacement(rec: Omit<AgentMachineRecord, "source">): Promise<boolean> {
+/** `deferSave`: the caller saves once after many (each save writes the whole database). */
+export async function recordInitialPlacement(
+  rec: Omit<AgentMachineRecord, "source">,
+  opts: { deferSave?: boolean } = {},
+): Promise<boolean> {
   const result = await db
     .insert(relayAgentMachines)
     .values({ ...rec, source: "initial", recordedAt: new Date().toISOString() })
     .onConflictDoNothing()
     .run();
   const inserted = result.changes > 0;
-  if (inserted) save("relay-isolation-initial-placement");
+  if (inserted && !opts.deferSave) save("relay-isolation-initial-placement");
   return inserted;
 }
 
@@ -136,7 +140,11 @@ function parseMachines(raw: string): string[] {
 }
 
 /** Note that an agent name was seen on these machines; merges with what's stored. */
-export async function noteAgentConflict(mxid: string, machineIds: readonly string[]): Promise<void> {
+export async function noteAgentConflict(
+  mxid: string,
+  machineIds: readonly string[],
+  opts: { deferSave?: boolean } = {},
+): Promise<void> {
   const existing = await db.select().from(relayAgentConflicts).where(eq(relayAgentConflicts.mxid, mxid)).limit(1);
   const before = existing.length > 0 ? parseMachines(existing[0].machines) : [];
   const merged = [...new Set([...before, ...machineIds])].sort();
@@ -150,7 +158,12 @@ export async function noteAgentConflict(mxid: string, machineIds: readonly strin
     mxid,
     machineIds: merged,
   });
-  save("relay-isolation-agent-conflict");
+  if (!opts.deferSave) save("relay-isolation-agent-conflict");
+}
+
+/** Save now, after writes made with `deferSave`. */
+export function saveRelayIsolation(reason: string): void {
+  save(reason);
 }
 
 export async function listOpenings(): Promise<Opening[]> {
