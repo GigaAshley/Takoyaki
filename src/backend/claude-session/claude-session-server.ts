@@ -2271,6 +2271,23 @@ export async function handleRoleEdit(ws: WebSocket, msg: unknown, userId: string
     }
     if (check.verdict === "admin") instanceWideMachineId = check.machineId;
     if (check.verdict === "writeBack") instanceWideWriteBack = true;
+    // The edit rewrites a few frontmatter lines on the machine; at most it adds
+    // each set key and value as a new line.
+    let growth = 0;
+    for (const [k, v] of Object.entries(set as Record<string, unknown>)) {
+      growth += Buffer.byteLength(`${k}: ${JSON.stringify(v) ?? ""}\n`, "utf-8");
+    }
+    const refusal = await sharedLimitRefusal({
+      userId,
+      hostId: hostIdNum,
+      kind: "role",
+      name: roleName,
+      changes: [{ op: "grow", path: `${roleName}.md`, bytes: growth }],
+    });
+    if (refusal) {
+      reply({ markdown: "", error: refusal, code: "shared_limit" });
+      return;
+    }
   }
   const edit = (c: Parameters<typeof submitFrontDoor>[0]) =>
     submitFrontDoor(c, "role-edit", { name: roleName, set, unset }, { hostId: hostIdNum, by: userId });

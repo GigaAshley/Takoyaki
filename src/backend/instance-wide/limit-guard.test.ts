@@ -11,6 +11,11 @@ describe("applyChanges", () => {
     expect(applyChanges(sizes, [{ op: "write", path: "/new/./f", size: 1 }])["new/f"]).toBe(1);
   });
 
+  it("grows a file in place", () => {
+    expect(applyChanges(sizes, [{ op: "grow", path: "a.md", bytes: 5 }])["a.md"]).toBe(15);
+    expect(applyChanges(sizes, [{ op: "grow", path: "new.md", bytes: 5 }])["new.md"]).toBe(5);
+  });
+
   it("removes a file or a whole folder", () => {
     expect(Object.keys(applyChanges(sizes, [{ op: "remove", path: "dir" }])).sort()).toEqual(["a.md", "other/z"]);
     expect(Object.keys(applyChanges(sizes, [{ op: "remove", path: "a.md" }]))).not.toContain("a.md");

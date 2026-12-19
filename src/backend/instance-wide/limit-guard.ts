@@ -25,6 +25,8 @@ import { sshLogger } from "../utils/logger.js";
 /** One change a request is about to make, with paths relative to the item folder. */
 export type FolderChange =
   | { op: "write"; path: string; size: number }
+  /** The file grows by at most this many bytes (an in-place edit read on the machine). */
+  | { op: "grow"; path: string; bytes: number }
   | { op: "remove"; path: string }
   | { op: "rename"; from: string; to: string };
 
@@ -49,6 +51,8 @@ export function applyChanges(sizes: Record<string, number>, changes: FolderChang
   for (const c of changes) {
     if (c.op === "write") {
       next[norm(c.path)] = c.size;
+    } else if (c.op === "grow") {
+      next[norm(c.path)] = (next[norm(c.path)] ?? 0) + Math.max(0, c.bytes);
     } else if (c.op === "remove") {
       const dir = norm(c.path);
       for (const p of Object.keys(next)) if (under(p, dir)) delete next[p];
