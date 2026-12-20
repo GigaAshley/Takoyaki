@@ -231,6 +231,13 @@ describe("AskTray — one Send, tap selects", () => {
     act(() => { fireEvent.click(t.view.getByRole("button", { name: "Hide the question for now" })); });
     expect(t.view.getByTestId("ask-tray").textContent).toContain("Question waiting · 1 picked — goes with your next Send");
   });
+
+  it("collapsed with a decide labelled only in part, the strip says it goes with the next Send", () => {
+    const t = mount("question: Triage?\nkind: decide\nitems: [x, y]\nchoices: [Keep, Drop]");
+    act(() => { fireEvent.click(within(t.tray.getByRole("radiogroup", { name: "y" })).getByRole("radio", { name: "Drop" })); });
+    act(() => { fireEvent.click(t.tray.getByRole("button", { name: "Hide the question for now" })); });
+    expect(t.view.getByTestId("ask-tray").textContent).toContain("Question waiting · 1 picked — goes with your next Send");
+  });
 });
 
 describe("AskTray — review fixes", () => {

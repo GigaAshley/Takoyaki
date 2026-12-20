@@ -73,7 +73,11 @@ export function AskTray({ open, drafts, onDrafts, restoredGen = 0, onSubmit, hos
 
   const q = ask.questions[Math.min(tab, ask.questions.length - 1)];
   const draft = drafts[q.index] ?? null;
-  const answeredCount = ask.questions.filter((qq) => isAnswered(qq, drafts[qq.index] ?? null)).length;
+  // What goes with the next Send: a decide labelled only in part counts too.
+  const answeredCount = ask.questions.filter((qq) => {
+    const d = drafts[qq.index] ?? null;
+    return isAnswered(qq, d) || isPartlyDecided(qq, d);
+  }).length;
 
   function setDraft(i: number, d: Draft) {
     onDrafts(ask.questions.map((_, j) => (j === i ? d : drafts[j] ?? null)));
@@ -313,8 +317,9 @@ function KindBody({ q, draft, hostName, onOpenFile, onPickOne, onDraft, onEnter,
         const rest = decided.filter((d) => d.item.value !== o.value);
         // Tapping the chosen label again takes it back.
         const next = choiceOf(o) === choice ? rest : [...rest, { item: o, choice }];
-        // Keep the agent's item order.
-        next.sort((a, b) => q.options.indexOf(a.item) - q.options.indexOf(b.item));
+        // Keep the agent's item order — by value, since restored picks are copies.
+        const at = (o: AskOption) => q.options.findIndex((x) => x.value === o.value);
+        next.sort((a, b) => at(a.item) - at(b.item));
         onDraft(next.length ? { kind: "decide", decided: next } : null);
       };
       return (
