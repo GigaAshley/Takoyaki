@@ -141,6 +141,9 @@ function answerEntry(q: AskQuestion, a: QuestionAnswer): Record<string, unknown>
       }
       e.answer = human;
       if (!sameAll(a.decided.map((d) => d.item))) e.value = machine;
+      // Sent with only some items labelled: name the rest for the agent.
+      const left = q.options.filter((o) => !a.decided.some((d) => d.item.value === o.value));
+      if (left.length > 0) e.undecided = left.map((o) => o.label);
       break;
     }
     case "text":
@@ -240,6 +243,7 @@ function chipsOf(answer: unknown): { chips: string[] } {
 function viewOf(entry: Record<string, unknown>): AnswerView {
   const unanswered = entry.unanswered === true;
   const { chips } = unanswered ? { chips: [] } : chipsOf(entry.answer);
+  if (!unanswered && Array.isArray(entry.undecided)) chips.push(...entry.undecided.map((x) => `${String(x)} → not decided`));
   return {
     question: typeof entry.question === "string" ? entry.question : "",
     chips,

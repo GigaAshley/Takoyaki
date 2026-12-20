@@ -211,6 +211,19 @@ describe("Interactive responses — the tray above the compose box", () => {
     expect(textarea(container).value).toBe("");
   });
 
+  it("decide with only some items labelled: Send carries those labels and names the rest as not decided", async () => {
+    const { ws, container } = await mount();
+    frame(ws, "assistant", "Ten items.\n\n```ask\nid: triage\nquestion: Which of these?\nkind: decide\nitems: [Fix A, Fix B, Fix C]\nchoices: [Spawn an agent, Drop it]\n```\n");
+    await waitFor(() => expect(tray()).not.toBeNull());
+    const t = () => within(tray()!);
+    act(() => { fireEvent.click(within(t().getByRole("radiogroup", { name: "Fix B" })).getByRole("radio", { name: "Drop it" })); });
+    expect(t().getByTestId("ask-hint").textContent).toBe("1 of 3 decided · Send now and the rest go as not decided");
+    act(() => { fireEvent.change(textarea(container), { target: { value: "rest can wait" } }); });
+    act(() => { fireEvent.click(sendButton()); });
+    expect(sent()).toBe("```answer\nask: triage\nquestion: Which of these?\nanswer:\n  Fix B: Drop it\nundecided:\n  - Fix A\n  - Fix C\n```\n\nrest can wait");
+    await waitFor(() => expect(container.querySelector('[data-event-id^="pending-"] [data-testid="answer-bubble"]')?.textContent).toContain("Fix A → not decided"));
+  });
+
   it("the salsa case: picks on every tab, then words sent with Enter — all of it goes in one message", async () => {
     const { ws, container } = await mount();
     frame(ws, "assistant", BOX);

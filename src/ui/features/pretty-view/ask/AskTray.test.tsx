@@ -21,17 +21,25 @@ describe("AskTray — each kind of question", () => {
     expect(a?.kind === "order" && a.ordered.map((o) => o.label)).toEqual(["a", "c", "b"]);
   });
 
-  it("decide each: answered once every item has a label; tapping a label again takes it back", () => {
-    const { tray, answers } = mount("question: Triage?\nkind: decide\nitems: [x, y]\nchoices: [Keep, Drop]");
+  it("decide each: one label is enough to send, the hint counts what's decided; tapping a label again takes it back", () => {
+    const { tray, answers, sendable } = mount("question: Triage?\nkind: decide\nitems: [x, y]\nchoices: [Keep, Drop]");
     const radio = (item: string, c: string) => within(tray.getByRole("radiogroup", { name: item })).getByRole("radio", { name: c });
+    const hint = () => tray.getByTestId("ask-hint").textContent;
+    expect(sendable()).toBe(false);
     act(() => { fireEvent.click(radio("x", "Keep")); });
-    expect(answers()[0]).toBeNull();
+    expect(sendable()).toBe(true);
+    expect(hint()).toBe("1 of 2 decided · Send now and the rest go as not decided");
+    const part = answers()[0];
+    expect(part?.kind === "decide" && part.decided.map((d) => `${d.item.label}:${d.choice}`)).toEqual(["x:Keep"]);
     act(() => { fireEvent.click(radio("y", "Drop")); });
+    expect(hint()).toBe("Answered · Send below — anything you type goes along");
     const a = answers()[0];
     expect(a?.kind === "decide" && a.decided.map((d) => `${d.item.label}:${d.choice}`)).toEqual(["x:Keep", "y:Drop"]);
     act(() => { fireEvent.click(radio("y", "Drop")); });
+    act(() => { fireEvent.click(radio("x", "Keep")); });
     expect(radio("y", "Drop").getAttribute("aria-checked")).toBe("false");
     expect(answers()[0]).toBeNull();
+    expect(sendable()).toBe(false);
   });
 
   it("short text: Enter sends, as the compose box's Send would", () => {

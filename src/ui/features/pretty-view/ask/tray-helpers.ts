@@ -69,21 +69,31 @@ export function faceUrl(ref: string | undefined, hostName?: string): string | nu
 }
 
 
+/** Some items of a decide labelled, not all: Send still carries them, the rest as not decided. */
+export function isPartlyDecided(q: AskQuestion, d: Draft): boolean {
+  return d?.kind === "decide" && d.decided.length > 0 && !isAnswered(q, d);
+}
+
+/** What a send carries for this question: a full answer, or a partly-decided one. */
+function goesWithSend(q: AskQuestion, d: Draft): boolean {
+  return isAnswered(q, d) || isPartlyDecided(q, d);
+}
+
 /** At least one question has an answer, so the next send carries the picks. */
 export function anyAnswered(questions: readonly AskQuestion[], drafts: readonly Draft[]): boolean {
-  return questions.some((q, i) => isAnswered(q, drafts[i] ?? null));
+  return questions.some((q, i) => goesWithSend(q, drafts[i] ?? null));
 }
 
 /**
- * What the next send carries: each answered question's answer, null for the
- * rest. A secret not yet written onto the machine is never carried — the
+ * What the next send carries: each answered question's answer (a decide with
+ * only some items labelled included), null for the rest. A secret not yet written onto the machine is never carried — the
  * compose box delivers secrets before it sends (pendingSecrets).
  */
 export function answersToSend(questions: readonly AskQuestion[], drafts: readonly Draft[]): Array<QuestionAnswer | null> {
   return questions.map((q, i) => {
     const d = drafts[i] ?? null;
     if (d?.kind === "secret") return null;
-    return d && isAnswered(q, d) ? d : null;
+    return d && goesWithSend(q, d) ? d : null;
   });
 }
 

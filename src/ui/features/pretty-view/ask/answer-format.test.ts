@@ -89,6 +89,11 @@ questions:
     expect(yamlOf(buildAnswerMessage(tri, [{ kind: "decide", decided: [{ item: ba, choice: "Keep" }, { item: bb, choice: "Drop" }] }], ""))).toMatchObject({
       answer: { "Bug A": "Keep", "Bug B": "Drop" },
     });
+    expect(yamlOf(buildAnswerMessage(tri, [{ kind: "decide", decided: [{ item: ba, choice: "Keep" }, { item: bb, choice: "Drop" }] }], ""))).not.toHaveProperty("undecided");
+    const partial = buildAnswerMessage(tri, [{ kind: "decide", decided: [{ item: bb, choice: "Drop" }] }], "");
+    expect(yamlOf(partial)).toEqual({ ask: tri.id, question: "Triage?", answer: { "Bug B": "Drop" }, undecided: ["Bug A"] });
+    expect(parseAnswerMessage(partial)?.answers[0].chips).toEqual(["Bug B → Drop", "Bug A → not decided"]);
+    expect(outcomeOfReply(partial)).toEqual({ kind: "picked", answers: ["Bug B → Drop, Bug A → not decided"], withNote: false });
     const split = ask("question: Split?\nkind: split\ntotal: 10\nitems: [x, y]");
     const [x, y] = split.questions[0].options;
     expect(yamlOf(buildAnswerMessage(split, [{ kind: "split", parts: [{ item: x, amount: 7 }, { item: y, amount: 3 }] }], ""))).toMatchObject({

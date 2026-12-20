@@ -8,7 +8,7 @@ import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronUp, Eye, EyeOff, FileText, KeyRound, MessageCircleQuestion } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fileNameOfPath } from "../file-url";
-import { faceUrl, initialDraft, isAnswered, isUntouchedDefault, numberProblem, secretSummary, splitLeft, type Draft } from "./tray-helpers";
+import { faceUrl, initialDraft, isAnswered, isPartlyDecided, isUntouchedDefault, numberProblem, secretSummary, splitLeft, type Draft } from "./tray-helpers";
 import { formatSlotTime, type AskOption, type AskQuestion } from "./ask-format";
 import { formatMoney } from "./answer-format";
 import type { OpenAsk } from "./open-ask";
@@ -40,14 +40,22 @@ const HINT_NOTHING = "Pick here, then Send below — anything you type goes alon
 /** The tray's bottom line: what Send will do with what's picked. */
 export function trayHint(questions: readonly AskQuestion[], drafts: readonly Draft[]): string {
   const done = questions.filter((q, i) => isAnswered(q, drafts[i] ?? null)).length;
-  if (done === 0) return HINT_NOTHING;
+  const partly = questions.filter((q, i) => isPartlyDecided(q, drafts[i] ?? null)).length;
+  if (done === 0 && partly === 0) return HINT_NOTHING;
   if (questions.length === 1) {
+    const d = drafts[0];
+    if (partly > 0 && d?.kind === "decide") {
+      return `${d.decided.length} of ${questions[0].options.length} decided · Send now and the rest go as not decided`;
+    }
     const k = questions[0].kind;
     return k === "pick-one" || k === "pick-several" || k === "dropdown"
       ? "Picked · tap another to change, then Send below — anything you type goes along"
       : "Answered · Send below — anything you type goes along";
   }
-  if (done < questions.length) return `${done} of ${questions.length} answered · Send now and the rest go as unanswered`;
+  if (done < questions.length) {
+    const rest = done + partly === questions.length ? "not decided" : partly > 0 ? "unanswered or not decided" : "unanswered";
+    return `${done} of ${questions.length} answered${partly > 0 ? `, ${partly} partly` : ""} · Send now and the rest go as ${rest}`;
+  }
   return "All answered · they go with your next Send, plus anything you type";
 }
 
