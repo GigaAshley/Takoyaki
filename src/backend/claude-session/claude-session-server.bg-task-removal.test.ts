@@ -153,6 +153,21 @@ describe("backgrounded task removal", () => {
     expect(state.backgroundedAgents.size).toBe(0);
   });
 
+  it("removes every agent named in a multi-task stopped notification", () => {
+    const state = makeState();
+    agentLaunch("toolu_agentA", "acf967fabaebd45e5").forEach((l) => admit(l, state));
+    agentLaunch("toolu_agentB", "a37d3d3b29fb4e930").forEach((l) => admit(l, state));
+    agentLaunch("toolu_agentC", "ab31905fb0f245b4a").forEach((l) => admit(l, state));
+    expect(state.backgroundedAgents.size).toBe(3);
+
+    applyNotification(
+      '<task-notification>\n<task-id>acf967fabaebd45e5</task-id>\n<task-id>a37d3d3b29fb4e930</task-id>\n<task-id>ab31905fb0f245b4a</task-id>\n<status>stopped</status>\n<summary>3 background agents didn\'t finish before the previous session ended: "Audit lifecycle flows" (acf967fabaebd45e5), "Audit lifecycle flows" (a37d3d3b29fb4e930), "Audit lifecycle flows" (ab31905fb0f245b4a).</summary>\n</task-notification>',
+      state,
+    );
+    expect(state.backgroundedAgents.size).toBe(0);
+    expect(state.taskIdToToolUseId.size).toBe(0);
+  });
+
   it("removes a shell when the agent stops it via TaskStop", () => {
     const state = makeState();
     bashLaunch("toolu_shell2", "bz72m2a29").forEach((l) => admit(l, state));

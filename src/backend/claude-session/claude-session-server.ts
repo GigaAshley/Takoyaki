@@ -988,12 +988,15 @@ export function __applyTaskNotificationForTests(
   const bodyStart = payload.search(/<summary>|<result>/);
   const header = bodyStart === -1 ? payload : payload.slice(0, bodyStart);
   if (!TASK_NOTIFICATION_TERMINAL_STATUS_RE.test(header)) return;
-  const toolUseIdMatch = header.match(
-    /<tool-use-id>(toolu_[^<]+)<\/tool-use-id>/,
-  );
-  const taskIdMatch = header.match(/<task-id>([^<]+)<\/task-id>/);
-  if (toolUseIdMatch) removeBackgroundedTask(state, toolUseIdMatch[1]);
-  if (taskIdMatch) removeBackgroundedTask(state, taskIdMatch[1]);
+  // One notification can name several tasks — after a resume the harness
+  // reports every agent the previous session left running in a single
+  // "stopped" notice.
+  for (const m of header.matchAll(/<tool-use-id>(toolu_[^<]+)<\/tool-use-id>/g)) {
+    removeBackgroundedTask(state, m[1]);
+  }
+  for (const m of header.matchAll(/<task-id>([^<]+)<\/task-id>/g)) {
+    removeBackgroundedTask(state, m[1]);
+  }
 }
 
 // Patch #66 completion signal for backgrounded Agents. Claude Code /
