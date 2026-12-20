@@ -1812,6 +1812,7 @@ _retire_identity_move() {
     rm -rf -- "${archdir:?}/secrets" 2>/dev/null || log "ERROR: '$name' retire: tray secrets that arrived during the move could not be deleted from $archdir/secrets"
   fi
 
+  forget_helper_swap "$name"
   log "'$name' retire complete (matrix + graceful-exit + tmux + sentinel-delete + folder-move)"
   return 0
 }
@@ -3446,6 +3447,14 @@ helper_swap_probation() {
   printf '%s' "$HELPER_CODE_NOW" > "$DORMANCY_STATE_DIR/helper-swap-paused"
   log "ERROR: '$name' new helper bundle FAILED within ${age}s of its swap (monitor=${mpid:-none}, watchers=$now_kids, was $old) — helper swaps PAUSED on this machine until different helper code lands. Agents not yet swapped keep their old bundles. See $IDENTITIES_DIR/$name/ambient-monitor.log"
   metric event=helper-swap-paused identity="$name" watchers="$now_kids" watchers_before="$old"
+}
+
+# forget_helper_swap <name> — drop an archived agent's swap records (retire_identity's last step).
+forget_helper_swap() {
+  local n="$1"
+  rm -f "$DORMANCY_STATE_DIR/$n.helper-swapped" "$DORMANCY_STATE_DIR/$n.helper-swap-probation" \
+        "$DORMANCY_STATE_DIR/$n.helper-swap-held" 2>/dev/null
+  return 0
 }
 
 # maybe_swap_helpers <name> <session> — the alive-check's swap (see above). Runs before

@@ -31,6 +31,8 @@
 #   T-19  — the new bundle could not start: no probation written, logged
 #   T-20  — a bundle started by a swap logs, rather than tells the agent, known state
 #           (no relay accounts); a normally started one still tells the agent
+#   T-21  — archiving an agent drops its swap records, and only its own; the archive's folder-move step does it
+#           once the folder has moved
 #
 # Exits 0 on all-pass; 1 on any failure.
 #
@@ -337,6 +339,19 @@ reset; START_FAILS=1; start_fake_monitor bob
 maybe_swap_helpers bob sess-bob
 if [ ! -e "$DORMANCY_STATE_DIR/bob.helper-swap-probation" ] && grep -q "could not start the new one" "$SCRATCH/log"; then pass
 else fail "probation=$(cat "$DORMANCY_STATE_DIR/bob.helper-swap-probation" 2>/dev/null) log=$(tr '\n' '|' < "$SCRATCH/log")"; fi
+
+CURRENT_TEST="T-21 archiving drops the agent's swap records, and only its own"
+reset
+for n in bob bob-2; do
+  for suf in helper-swapped helper-swap-probation helper-swap-held; do printf 'x' > "$DORMANCY_STATE_DIR/$n.$suf"; done
+done
+forget_helper_swap bob
+left_bob="$(ls "$DORMANCY_STATE_DIR" | grep -c '^bob\.')"
+left_bob2="$(ls "$DORMANCY_STATE_DIR" | grep -c '^bob-2\.')"
+retire_body="$(declare -f _retire_identity_move)"
+if [ "$left_bob" = 0 ] && [ "$left_bob2" = 3 ] \
+   && printf '%s' "$retire_body" | awk '/step 4b/ { m=NR } /forget_helper_swap/ { f=NR } END { exit !(m && f && f > m) }'; then pass
+else fail "bob left=$left_bob bob-2 left=$left_bob2 (want 0 and 3), or the archive's folder-move step doesn't call it after the move"; fi
 
 echo "==============================="
 echo "PASS: $PASS  FAIL: $FAIL"
