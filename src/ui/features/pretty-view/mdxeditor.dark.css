@@ -45,6 +45,14 @@
   background: transparent;
 }
 
+/* Sticky toolbar: MDXEditor's ._toolbarRoot is `position: sticky` with
+ * `background-color: var(--baseBg)`, which our remap makes ~6% white, so
+ * scrolled text reads through it. Lay the same tint over an opaque
+ * page-coloured base: same look at rest, nothing shows through. */
+.mdxeditor.skynet-mdxeditor [class*="_toolbarRoot_"] {
+  background: linear-gradient(var(--baseBg), var(--baseBg)), var(--k-bg, #111216);
+}
+
 /* Inline code (single backticks). We target the LEXICAL DOM: `code`
  * outside a `pre` is inline; `code` inside `pre` (or the .cm-editor pane)
  * is fenced. Skynet's --color-pv-code-fg (#ffb896) is the single source of
