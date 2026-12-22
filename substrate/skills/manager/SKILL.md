@@ -95,6 +95,8 @@ asks you to.
   understand it and decide. Agents tend to be wordy; cut repetition and
   filler. Anything the user is approving, such as a draft going to a person,
   stays word for word.
+- Whenever you mention an agent to the user, say what it's working on as well
+  as its name, even briefly. The user rarely knows agents by name.
 - When proxying, bring the user one agent's news at a time, unless they say
   otherwise.
 - Whenever you pick what to bring next, weigh everyone waiting on the user,
