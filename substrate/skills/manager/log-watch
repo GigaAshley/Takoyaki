@@ -16,8 +16,8 @@ line: `name`, `name@box`, `project:<slug>`, `project:<slug>@box`, `user:<name>`,
 `user:<name>@box` (every agent that person can see: its own users: list and
 every role's include them, or have none), or `*` for every agent on every box.
 A target starting with `-` is an exception (`-some-agent`, `-project:games`);
-exceptions always win. A bare target matches on any box. Blank or missing
-file = every agent. The file is re-read on every scan. Your own entries are
+exceptions always win. A bare target matches on any box. A blank file = every
+agent; a missing one is an error. The file is re-read on every scan. Your own entries are
 always skipped.
 
 Each fire reports only new events. The first fire after a fresh start lists the
@@ -228,8 +228,10 @@ def probe(box, target, after):
 def read_targets():
     try:
         words = TARGETS.read_text().split()
-    except OSError:
-        words = []
+    except OSError as e:
+        # never fall back to following everyone: a wrong SENSOR_DIR would list every agent everywhere
+        sys.exit(f"log-watch: can't read {TARGETS} ({e.strerror}). Run it from the sensor/ folder, or set "
+                 "SENSOR_DIR to it. To follow every agent, put * in targets.txt.")
     return [w for w in words if not w.startswith("#")]
 
 

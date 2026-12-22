@@ -8,6 +8,7 @@
 #   - log-watch tells times in the time zone of the person the agent works for (the
 #     people file), falling back to the first person, then the machine's own zone
 #   - `fleet list` and `log-watch --once` work on a machine with no machine list
+#   - log-watch fails loudly when it can't find targets.txt, never following everyone
 #
 # Usage: bash substrate/scripts/tests/manager.test.sh   (from repo root)
 
@@ -124,8 +125,20 @@ test_tools_run_with_no_machine_list() {
   out=$(cd "$h" && HOME="$h" python3 "$FLEET" list --all 2>&1); rc=$?
   assert_eq "0" "$rc" "fleet list exit ($out)"
   case "$out" in *boss*) ;; *) fail "fleet list doesn't show the local agent: $out" ;; esac
+  echo '*' > "$h/fleet/identities/boss/wakeups/log-watch/sensor/targets.txt"
   out=$(cd "$h/fleet/identities/boss/wakeups/log-watch/sensor" && HOME="$h" SENSOR_DIR="$PWD" timeout 60 python3 "$LOGWATCH" --once 2>&1); rc=$?
   assert_eq "0" "$rc" "log-watch --once exit ($out)"
+  rm -rf "$h"
+}
+
+test_missing_targets_file_fails_loudly() {
+  local h; h=$(mk_home)
+  local w="$h/fleet/identities/boss/wakeups/log-watch" out rc
+  echo '*' > "$w/sensor/targets.txt"
+  # SENSOR_DIR one folder too high: no targets.txt there
+  out=$(cd "$w" && HOME="$h" SENSOR_DIR="$PWD" timeout 60 python3 "$LOGWATCH" --once --agents 2>&1); rc=$?
+  assert_eq "1" "$rc" "log-watch exit with no targets file ($out)"
+  case "$out" in *"can't read $w/targets.txt"*) ;; *) fail "no error naming the missing file: $out" ;; esac
   rm -rf "$h"
 }
 
@@ -136,6 +149,7 @@ run_test test_ssh_target_never_read_as_an_option
 run_test test_old_role_list_is_not_read
 run_test test_zone_follows_the_agents_person
 run_test test_tools_run_with_no_machine_list
+run_test test_missing_targets_file_fails_loudly
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 for f in "${FAILURES[@]+"${FAILURES[@]}"}"; do printf '  - %s\n' "$f"; done

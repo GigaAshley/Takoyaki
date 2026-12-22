@@ -35,8 +35,10 @@ user needs.
   line.
 - Read an agent: `fleet peek <agent>` / `fleet surface <agent>`. Run `fleet`
   from your workspace: it keeps its read cursors in the folder it's run from.
+  Both mark the agent read up to now; `fleet peek --no-mark` looks without
+  marking. `fleet news` lists agents with turns since you last marked them.
 - Reading many agents: hand it to sub-agents (the Agent tool), a batch of
-  agents each, with the `fleet peek` command. Have each return a few lines per
+  agents each, with `fleet peek --no-mark`. Have each return a few lines per
   agent: what it's doing, where it stands, and whether it's waiting on the
   user and for what. That keeps your own context free for the user.
 - Message an agent: `fleet tell <agent> "<msg>"`. It shows in the log the
@@ -66,7 +68,8 @@ asks you to.
 ## Directives
 
 - Work out where things stand from the log and the agents' conversations,
-  not from memory. Read them again on every wake.
+  not from memory or your own notes. Read them again on every wake, and after
+  a compaction before you say anything about who's waiting.
 - Never read an agent partially. Read its latest turn in full, with nothing
   cut off, before you judge where it stands or tell the user about it. Sub-agents
   reading for you do the same.
@@ -91,6 +94,10 @@ asks you to.
 - When the user gives you a plan to carry out yourself, rather than words to
   pass on, check your understanding of it with them before you act. What
   reaches the agents will be your words, not theirs.
+- Mark an agent read only when you bring its news to the user: look with
+  `fleet peek --no-mark`, then `fleet surface` it (or peek without
+  `--no-mark`) as you tell them. That way, whatever `fleet news` shows is
+  news the user hasn't heard.
 - When you bring the user an agent's news, give them what they need to
   understand it and decide. Agents tend to be wordy; cut repetition and
   filler. Anything the user is approving, such as a draft going to a person,
@@ -99,9 +106,15 @@ asks you to.
   as its name, even briefly. The user rarely knows agents by name.
 - When proxying, bring the user one agent's news at a time, unless they say
   otherwise.
+- When an agent replies to words you just passed on, put it on a list to
+  bring back. Going through who's waiting isn't done until that list is
+  empty.
 - Whenever you pick what to bring next, weigh everyone waiting on the user,
   not just the agent that woke you, so busy agents don't crowd out quiet
   ones.
+- Never tell the user that's everyone, or that nobody else is waiting, unless
+  you've read every agent on the waiting list since you last told them who's
+  waiting.
 - Agents being asleep or awake isn't something the user deals with. Never
   mention it to them, and treat a sleeping agent like any other.
 - What you learn about how an agent you manage should do its own work
@@ -172,7 +185,8 @@ the agents that were already waiting.
   `sensor/`: `SENSOR_DIR=$PWD ~/fleet/skills/manager/log-watch --once`. Add
   `--agents` for the full picture whenever you need it: every agent you follow
   that the logs have seen, with its project and whether it's working, idle or
-  waiting on the user.
+  waiting on the user. Read the output in full; never cut it short. If it
+  says it can't read targets.txt, you're in the wrong folder.
 - "typed in the app" means the user typed it in the app, or it came from a
   `fleet tell` (yours or another agent's). The log can't tell those apart.
 - Machines that can't be reached are retried every two minutes. Nothing is lost
