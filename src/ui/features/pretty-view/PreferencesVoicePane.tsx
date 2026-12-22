@@ -6,7 +6,8 @@
  * windows open in a panel), shown right in the page here.
  *
  * Design decisions (CONTEXT.md):
- *   D-06: One-line blurb above the picker. No <h3> title (nav item IS the title).
+ *   D-06: The voice list sits last, under its own title, so the shorter
+ *         settings above it aren't lost below a long list.
  *   D-07: No Save button — autosaves on each picker change.
  *   D-13: Inline error on failure (inline div below the picker per D-13 pattern).
  *   D-15: Reuses VoicePicker verbatim.
@@ -332,33 +333,6 @@ export function PreferencesVoicePane({
   return (
     <div data-testid="preferences-voice-pane">
       <KitSettingsGroup
-        footer={
-          error !== null ? (
-            <span className="k-err" role="alert" data-testid="preferences-voice-error">
-              {error}
-            </span>
-          ) : (
-            "Each agent can have its own voice; this is the one they use when they don't."
-          )
-        }
-      >
-        <div className="p-1.5">
-          <VoicePicker
-            value={fallbackVoice}
-            onChange={(next) => {
-              void handleVoiceChange(next);
-            }}
-            disabled={saving}
-            ariaLabel="Voice"
-            defaultLabel="Default"
-            defaultDescription="The voice service's own default"
-            unavailableNote={unavailableNote}
-            listClassName="max-h-[480px]"
-          />
-        </div>
-      </KitSettingsGroup>
-
-      <KitSettingsGroup
         title="Speed"
         footer={
           speedError !== null ? (
@@ -532,6 +506,33 @@ export function PreferencesVoicePane({
         ) : null}
       </section>
 
+      <KitSettingsGroup
+        title="Default voice"
+        footer={
+          error !== null ? (
+            <span className="k-err" role="alert" data-testid="preferences-voice-error">
+              {error}
+            </span>
+          ) : (
+            "Each agent can have its own voice; this is the one they use when they don't."
+          )
+        }
+      >
+        <div className="p-1.5">
+          <VoicePicker
+            value={fallbackVoice}
+            onChange={(next) => {
+              void handleVoiceChange(next);
+            }}
+            disabled={saving}
+            ariaLabel="Voice"
+            defaultLabel="Default"
+            defaultDescription="The voice service's own default"
+            unavailableNote={unavailableNote}
+            listClassName="max-h-[480px]"
+          />
+        </div>
+      </KitSettingsGroup>
     </div>
   );
 }
