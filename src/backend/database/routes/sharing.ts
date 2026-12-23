@@ -273,6 +273,8 @@ function planSummary(plan: SharePlan, state: ShareHostState, you: string) {
   const ua = split(plan.alsoUnshared.agents, seesAgent);
   const gone = split(plan.disappearing, seesAgent);
   const kept = plan.keptShared.filter((k) => seesAgent(k.agent));
+  // Seeing an agent means seeing every role it holds, so its roles can be named.
+  const still = plan.stillHidden.filter((s) => seesAgent(s.agent));
   return {
     added: plan.added,
     removed: plan.removed,
@@ -281,6 +283,8 @@ function planSummary(plan: SharePlan, state: ShareHostState, you: string) {
     alsoUnshared: { projects: up.labels, agents: ua.labels, hidden: up.hidden + ua.hidden },
     keptShared: kept.map((k) => ({ agent: k.agent.label, people: k.people })),
     keptHidden: plan.keptShared.length - kept.length,
+    stillHidden: still.map((s) => ({ agent: s.agent.label, roles: s.roles.map((r) => r.label), people: s.people })),
+    stillHiddenHidden: plan.stillHidden.length - still.length,
     disappearing: gone.labels,
     disappearingHidden: gone.hidden,
   };
@@ -419,6 +423,7 @@ router.put("/", authenticateJWT, async (req: Request, res: Response) => {
           writes: written,
           shareRoles: change.shareRoles,
           fixRoles: change.shareRolesFor?.length ?? 0,
+          stillHidden: plan.stillHidden.map((s) => `${s.agent.name}:${s.roles.map((r) => r.name).join("+")}`),
         });
         if (plan.writes.some((w) => w.kind === "project")) {
           try {

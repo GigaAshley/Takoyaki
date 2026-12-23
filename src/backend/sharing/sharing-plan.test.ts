@@ -159,6 +159,24 @@ describe("planShareChange — projects", () => {
     expect(plan.writes.some((w) => w.kind === "role")).toBe(false);
   });
 
+  it("names agents inside that a role kept on every machine still hides, and leaves that role alone", () => {
+    const s = state();
+    s.roles.push(role("builder", ["ana"], true));
+    s.agents.push(agent("cyclone", { project: "garden", roles: ["builder"] }));
+    s.agents.push(agent("mixed", { project: "prints", roles: ["painter", "builder"] }));
+    const plan = planShareChange(s, "project", "garden", { add: ["bo"] });
+    expect(plan.stillHidden).toEqual([
+      { agent: { name: "cyclone", label: "CYCLONE" }, roles: [{ name: "builder", label: "builder role" }], people: ["bo"] },
+      { agent: { name: "mixed", label: "MIXED" }, roles: [{ name: "builder", label: "builder role" }], people: ["bo"] },
+    ]);
+    expect(plan.writes.some((w) => w.kind === "role" && w.slug === "builder")).toBe(false);
+    expect(plan.writes).toContainEqual({ kind: "role", slug: "painter", users: ["ana", "bo"] });
+  });
+
+  it("names nothing still hidden when every role inside can be shared", () => {
+    expect(planShareChange(state(), "project", "garden", { add: ["bo"] }).stillHidden).toEqual([]);
+  });
+
   it("keeps an agent shared when the person is the only one on its list", () => {
     const s = state();
     s.projects[0].users = ["ana", "bo"];

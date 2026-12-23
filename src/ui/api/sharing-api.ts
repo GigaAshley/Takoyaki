@@ -50,6 +50,9 @@ export interface SharePlanSummary {
   alsoUnshared: { projects: string[]; agents: string[]; hidden: number };
   keptShared: Array<{ agent: string; people: string[] }>;
   keptHidden: number;
+  /** Project share: agents inside that stay hidden from the people added, and the roles kept on every machine that hide them. */
+  stillHidden: Array<{ agent: string; roles: string[]; people: string[] }>;
+  stillHiddenHidden: number;
   disappearing: string[];
   disappearingHidden: number;
   /** username → how to show them (their name); absent = show the username. */

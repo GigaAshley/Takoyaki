@@ -84,6 +84,11 @@ export interface SharePlan {
   rolesToShare: Array<{ name: string; label: string; people: string[] }>;
   /** Project share: everything inside it that also gets the new people. */
   alsoShared: { projects: ShareRef[]; agents: ShareRef[]; roles: ShareRef[] };
+  /**
+   * Project share: agents inside it that stay hidden from people being added,
+   * because a role they hold is kept on every machine (only an admin shares those).
+   */
+  stillHidden: Array<{ agent: ShareRef; roles: ShareRef[]; people: string[] }>;
   /** Project unshare: everything inside it the people lose. */
   alsoUnshared: { projects: ShareRef[]; agents: ShareRef[] };
   /** Project unshare: agents left shared with someone because nobody else is on their list. */
@@ -292,6 +297,7 @@ export function planShareChange(
     rolesToShare: [],
     alsoShared: { projects: [], agents: [], roles: [] },
     alsoUnshared: { projects: [], agents: [] },
+    stillHidden: [],
     keptShared: [],
     disappearing: [],
     added,
@@ -370,6 +376,22 @@ export function planShareChange(
         const role = rolesByName.get(name)!;
         put("role", name, editList(listOf("role", name, role.users)!, people, []));
         plan.alsoShared.roles.push({ name: role.name, label: role.label });
+      }
+      for (const a of agentsInside) {
+        const locked = new Map<string, ShareRole>();
+        const people: string[] = [];
+        for (const person of added) {
+          const hiding = rolesHiding(a, rolesByName, person).filter((r) => r.instanceWide);
+          if (hiding.length === 0) continue;
+          people.push(person);
+          for (const r of hiding) locked.set(r.name, r);
+        }
+        if (people.length === 0) continue;
+        plan.stillHidden.push({
+          agent: { name: a.name, label: a.label },
+          roles: [...locked.values()].map((r) => ({ name: r.name, label: r.label })),
+          people,
+        });
       }
     }
 

@@ -37,6 +37,8 @@ const emptyPlan = (o: Partial<SharePlanSummary> = {}): SharePlanSummary => ({
   alsoUnshared: { projects: [], agents: [], hidden: 0 },
   keptShared: [],
   keptHidden: 0,
+  stillHidden: [],
+  stillHiddenHidden: 0,
   disappearing: [],
   disappearingHidden: 0,
   ...o,
@@ -230,6 +232,46 @@ describe("SharedWithButton", () => {
     await waitFor(() => expect(api.applySharing).toHaveBeenCalled());
     expect(dialogs.calls[0].opts.title).toBe("Share Garden with bo?");
     expect(dialogs.calls[0].opts.body).toBe("It also shares the Prints sub-project and Scout with bo.");
+  });
+
+  it("says which agents inside a role kept on every machine still hides", async () => {
+    api.getSharing.mockResolvedValue(state());
+    api.planSharing.mockResolvedValue(
+      emptyPlan({
+        added: ["bo"],
+        alsoShared: { projects: [], agents: ["Scout"], roles: [], hidden: 0 },
+        stillHidden: [
+          { agent: "Cyclone", roles: ["Game Dev"], people: ["bo"] },
+          { agent: "Birch", roles: ["Game Dev"], people: ["bo"] },
+        ],
+        stillHiddenHidden: 1,
+      }),
+    );
+    api.applySharing.mockResolvedValue(state({ users: ["ana", "bo"] }));
+    const dialogs = autoAnswerKitDialogs({ confirm: true });
+    render(<SharedWithButton hostId={3} kind="project" slug="garden" itemLabel="Garden" />);
+    fireEvent.click(await screen.findByTestId("shared-with-button"));
+    fireEvent.click(await screen.findByLabelText("bo"));
+    await waitFor(() => expect(api.applySharing).toHaveBeenCalled());
+    expect(dialogs.calls[0].opts.body).toBe(
+      "It also shares Scout with bo. Cyclone, Birch and 1 more you can't see still won't show up for bo: the Game Dev role is kept on every machine, so only an admin can share it with bo.",
+    );
+  });
+
+  it("confirms a project share even when the only news is what stays hidden", async () => {
+    api.getSharing.mockResolvedValue(state());
+    api.planSharing.mockResolvedValue(
+      emptyPlan({ added: ["bo"], stillHidden: [{ agent: "Cyclone", roles: ["Game Dev"], people: ["bo"] }] }),
+    );
+    api.applySharing.mockResolvedValue(state({ users: ["ana", "bo"] }));
+    const dialogs = autoAnswerKitDialogs({ confirm: true });
+    render(<SharedWithButton hostId={3} kind="project" slug="garden" itemLabel="Garden" />);
+    fireEvent.click(await screen.findByTestId("shared-with-button"));
+    fireEvent.click(await screen.findByLabelText("bo"));
+    await waitFor(() => expect(api.applySharing).toHaveBeenCalled());
+    expect(dialogs.calls[0].opts.body).toBe(
+      "Cyclone still won't show up for bo: the Game Dev role is kept on every machine, so only an admin can share it with bo.",
+    );
   });
 });
 

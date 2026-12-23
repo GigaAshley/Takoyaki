@@ -102,6 +102,29 @@ function keptLine(plan: SharePlanSummary): string {
   return lines.join(" ");
 }
 
+/** Project share: the agents inside that still won't show up for `username`, and why. */
+export function stillHiddenLine(plan: SharePlanSummary, username: string): string {
+  const person = shownPerson(plan.names, username);
+  const still = (plan.stillHidden ?? []).filter((s) => s.people.includes(username));
+  const shown = still.map((s) => s.agent);
+  const unseen = plan.stillHiddenHidden ?? 0;
+  if (shown.length === 0 && unseen === 0) return "";
+  const roles = [...new Set(still.flatMap((s) => s.roles))];
+  const who =
+    unseen === 0
+      ? joinAnd(shown)
+      : shown.length > 0
+        ? joinAnd([...shown, `${unseen} more you can't see`])
+        : count(unseen, "agent you can't see", "agents you can't see");
+  const why =
+    roles.length === 0
+      ? `a role they hold is kept on every machine, so only an admin can share it`
+      : roles.length === 1
+        ? `the ${roles[0]} role is kept on every machine, so only an admin can share it`
+        : `the ${joinAnd(roles)} roles are kept on every machine, so only an admin can share them`;
+  return `${atStart(who)} still won't show up for ${person}: ${why} with ${person}.`;
+}
+
 /**
  * The confirm a change needs, or null when it can go straight through.
  * Resolves to { go, shareRoles }.
@@ -129,10 +152,13 @@ async function confirmChange(
       });
       return { go, shareRoles: go };
     }
-    if (kind === "project" && hasReach(plan.alsoShared)) {
+    const still = kind === "project" ? stillHiddenLine(plan, username) : "";
+    if (kind === "project" && (hasReach(plan.alsoShared) || still)) {
       const go = await kitConfirm({
         title: `Share ${itemLabel} with ${person}?`,
-        body: `It also shares ${describeReach(plan.alsoShared)} with ${person}.`,
+        body: [hasReach(plan.alsoShared) ? `It also shares ${describeReach(plan.alsoShared)} with ${person}.` : "", still]
+          .filter(Boolean)
+          .join(" "),
         confirmLabel: "Share",
       });
       return { go, shareRoles: false };
