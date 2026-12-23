@@ -106,23 +106,22 @@ function keptLine(plan: SharePlanSummary): string {
 export function stillHiddenLine(plan: SharePlanSummary, username: string): string {
   const person = shownPerson(plan.names, username);
   const still = (plan.stillHidden ?? []).filter((s) => s.people.includes(username));
-  const shown = still.map((s) => s.agent);
-  const unseen = plan.stillHiddenHidden ?? 0;
-  if (shown.length === 0 && unseen === 0) return "";
-  const roles = [...new Set(still.flatMap((s) => s.roles))];
-  const who =
-    unseen === 0
-      ? joinAnd(shown)
-      : shown.length > 0
-        ? joinAnd([...shown, `${unseen} more you can't see`])
-        : count(unseen, "agent you can't see", "agents you can't see");
-  const why =
-    roles.length === 0
-      ? `a role they hold is kept on every machine, so only an admin can share it`
-      : roles.length === 1
+  const unseen = plan.stillHiddenHidden?.[username] ?? 0;
+  const lines: string[] = [];
+  if (still.length > 0) {
+    const roles = [...new Set(still.flatMap((s) => s.roles))];
+    const why =
+      roles.length === 1
         ? `the ${roles[0]} role is kept on every machine, so only an admin can share it`
         : `the ${joinAnd(roles)} roles are kept on every machine, so only an admin can share them`;
-  return `${atStart(who)} still won't show up for ${person}: ${why} with ${person}.`;
+    lines.push(`${atStart(joinAnd(still.map((s) => s.agent)))} still won't show up for ${person}: ${why} with ${person}.`);
+  }
+  if (unseen > 0) {
+    lines.push(
+      `${count(unseen, "agent you can't see stays", "agents you can't see stay")} hidden from ${person} too, behind a role kept on every machine.`,
+    );
+  }
+  return lines.join(" ");
 }
 
 /**

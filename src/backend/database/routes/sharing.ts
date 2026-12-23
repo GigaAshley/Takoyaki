@@ -222,6 +222,8 @@ function describe(state: ShareHostState, t: Target, you: string) {
 interface Loaded {
   state: ShareHostState;
   you: string;
+  /** The roles kept on every machine couldn't be read, so every role was treated as one. */
+  rolesUnknown: boolean;
 }
 
 /**
@@ -242,7 +244,18 @@ async function load(conn: SSHClientType | null, t: Target, userId: string, peopl
   if (iw === "unknown" && t.kind === "role") throw new HttpError(503, "Try again in a moment");
   const state = await readShareHostState(conn, people, iw === "unknown" ? "all" : iw, t);
   if (!visibleTo(state, t, you)) throw new HttpError(404, "Not found");
-  return { state, you };
+  return { state, you, rolesUnknown: iw === "unknown" };
+}
+
+/**
+ * The plan for `change`. When the roles kept on every machine couldn't be
+ * read, every role looked like one — so a plan that would leave agents hidden
+ * behind a role is refused rather than blame an ordinary role for it.
+ */
+function planFor(loaded: Loaded, t: Target, change: Parameters<typeof planShareChange>[3] & Parameters<typeof planShareChange>[4]): SharePlan {
+  const plan = planShareChange(loaded.state, t.kind, t.slug, change, change);
+  if (loaded.rolesUnknown && plan.stillHidden.length > 0) throw new HttpError(503, "Try again in a moment");
+  return plan;
 }
 
 /**
@@ -284,7 +297,9 @@ function planSummary(plan: SharePlan, state: ShareHostState, you: string) {
     keptShared: kept.map((k) => ({ agent: k.agent.label, people: k.people })),
     keptHidden: plan.keptShared.length - kept.length,
     stillHidden: still.map((s) => ({ agent: s.agent.label, roles: s.roles.map((r) => r.label), people: s.people })),
-    stillHiddenHidden: plan.stillHidden.length - still.length,
+    stillHiddenHidden: Object.fromEntries(
+      plan.added.map((u) => [u, plan.stillHidden.filter((s) => s.people.includes(u) && !seesAgent(s.agent)).length]),
+    ),
     disappearing: gone.labels,
     disappearingHidden: gone.hidden,
   };
@@ -368,7 +383,7 @@ router.post("/plan", authenticateJWT, async (req: Request, res: Response) => {
     if (people.length < 2) throw new HttpError(409, "Only one person uses this host");
     const out = await withHost(t.hostId, userId, async (conn) => {
       const loaded = await load(conn, t, userId, people);
-      return { ...planSummary(planShareChange(loaded.state, t.kind, t.slug, change, change), loaded.state, loaded.you), names };
+      return { ...planSummary(planFor(loaded, t, change), loaded.state, loaded.you), names };
     });
     res.json(out);
   } catch (err) {
@@ -396,7 +411,7 @@ router.put("/", authenticateJWT, async (req: Request, res: Response) => {
     const out = await withWriteLock(key, () => taskLock(() =>
       withHost(t.hostId, userId, async (conn) => {
         const loaded = await load(conn, t, userId, people);
-        const plan = planShareChange(loaded.state, t.kind, t.slug, change, change);
+        const plan = planFor(loaded, t, change);
         const written: string[] = [];
         try {
           for (const w of plan.writes) {
@@ -423,7 +438,9 @@ router.put("/", authenticateJWT, async (req: Request, res: Response) => {
           writes: written,
           shareRoles: change.shareRoles,
           fixRoles: change.shareRolesFor?.length ?? 0,
-          stillHidden: plan.stillHidden.map((s) => `${s.agent.name}:${s.roles.map((r) => r.name).join("+")}`),
+          ...(plan.stillHidden.length > 0
+            ? { stillHidden: plan.stillHidden.map((s) => `${s.agent.name}:${s.roles.map((r) => r.name).join("+")}`) }
+            : {}),
         });
         if (plan.writes.some((w) => w.kind === "project")) {
           try {

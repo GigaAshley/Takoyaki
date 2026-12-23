@@ -260,6 +260,26 @@ describe("projects and roles kept on every machine", () => {
     await send("PUT", "", { hostId: 3, kind: "agent", slug: "scout", add: ["bo"], shareRoles: true });
     expect(m.writes.some((w) => w.kind === "role")).toBe(false);
   });
+
+  it("names agents inside a project a role kept on every machine still hides, counting ones the caller can't see", async () => {
+    m.people = ["ana", "bo", "cy"];
+    m.state!.people = ["ana", "bo", "cy"];
+    m.state!.roles[0].instanceWide = true;
+    m.state!.roles.push({ name: "ops", label: "Ops", users: ["bo"], instanceWide: true });
+    m.state!.agents.push({ name: "secret", label: "Secret", roles: ["ops"], project: "garden", users: null });
+    const r = await send("POST", "/plan", { hostId: 3, kind: "project", slug: "garden", add: ["cy"] });
+    expect(r.status).toBe(200);
+    expect(r.body.stillHidden).toEqual([{ agent: "Scout", roles: ["Painter"], people: ["cy"] }]);
+    expect(r.body.stillHiddenHidden).toEqual({ cy: 1 });
+    expect(JSON.stringify(r.body)).not.toMatch(/Secret|Ops/);
+  });
+
+  it("when the list of every-machine roles can't be read, a project share that would leave agents hidden is refused", async () => {
+    m.iwBroken = true;
+    expect((await send("POST", "/plan", { hostId: 3, kind: "project", slug: "garden", add: ["bo"] })).status).toBe(503);
+    expect((await send("PUT", "", { hostId: 3, kind: "project", slug: "garden", add: ["bo"] })).status).toBe(503);
+    expect(m.writes).toEqual([]);
+  });
 });
 
 describe("apps and scheduled tasks", () => {

@@ -38,7 +38,7 @@ const emptyPlan = (o: Partial<SharePlanSummary> = {}): SharePlanSummary => ({
   keptShared: [],
   keptHidden: 0,
   stillHidden: [],
-  stillHiddenHidden: 0,
+  stillHiddenHidden: {},
   disappearing: [],
   disappearingHidden: 0,
   ...o,
@@ -244,7 +244,7 @@ describe("SharedWithButton", () => {
           { agent: "Cyclone", roles: ["Game Dev"], people: ["bo"] },
           { agent: "Birch", roles: ["Game Dev"], people: ["bo"] },
         ],
-        stillHiddenHidden: 1,
+        stillHiddenHidden: { bo: 1, cy: 4 },
       }),
     );
     api.applySharing.mockResolvedValue(state({ users: ["ana", "bo"] }));
@@ -254,7 +254,7 @@ describe("SharedWithButton", () => {
     fireEvent.click(await screen.findByLabelText("bo"));
     await waitFor(() => expect(api.applySharing).toHaveBeenCalled());
     expect(dialogs.calls[0].opts.body).toBe(
-      "It also shares Scout with bo. Cyclone, Birch and 1 more you can't see still won't show up for bo: the Game Dev role is kept on every machine, so only an admin can share it with bo.",
+      "It also shares Scout with bo. Cyclone and Birch still won't show up for bo: the Game Dev role is kept on every machine, so only an admin can share it with bo. 1 agent you can't see stays hidden from bo too, behind a role kept on every machine.",
     );
   });
 
