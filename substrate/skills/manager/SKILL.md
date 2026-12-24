@@ -111,7 +111,8 @@ asks you to.
   empty.
 - Whenever you pick what to bring next, weigh everyone waiting on the user,
   not just the agent that woke you, so busy agents don't crowd out quiet
-  ones.
+  ones. When the agent you're bringing goes off to work, bring the next one
+  waiting instead of holding for it.
 - Never tell the user that's everyone, or that nobody else is waiting, unless
   you've read every agent on the waiting list since you last told them who's
   waiting.
@@ -171,9 +172,11 @@ the agents that were already waiting.
   file path. Read it.
 - Every turn a followed agent finishes wakes you, whatever started it: someone
   writing, its own wake-ups, sensors or background jobs, or the machine
-  (compaction done, background-work checks, loading). Machine-started turns
-  often have nothing for the user; NO_REPLY those. A turn that ends in
-  NO_REPLY never wakes anyone.
+  (compaction done, background-work checks, loading). Read every wake's
+  findings before deciding there's nothing for the user: never assume a turn
+  belongs to an agent you're already dealing with. Machine-started turns
+  often have nothing for the user; NO_REPLY those once you've read them. A
+  turn that ends in NO_REPLY never wakes anyone.
 - Each wake reports only what's new, once. The first wake after the sensor
   starts fresh also lists who was already waiting on the user (nobody has
   written to them since their turn ended), longest wait first. Waiting doesn't
