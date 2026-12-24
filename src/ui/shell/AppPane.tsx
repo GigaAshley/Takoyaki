@@ -519,7 +519,12 @@ export function AppPane({
     }
   };
 
-  const src = `/apps/${encodeURIComponent(hostId)}/${encodeURIComponent(slug)}/pane/`;
+  // The frame's address names the box's machine id — the number every user
+  // with the box shares, and the one apps bake into their own links — not
+  // this viewer's host row id. An app that routes in the browser only knows
+  // its own address, so on a second user's row id it can't find its pages.
+  const paneHostId = tile?.machineId ?? String(hostId);
+  const src = `/apps/${encodeURIComponent(paneHostId)}/${encodeURIComponent(slug)}/pane/`;
   return (
     <div
       className="flex flex-col h-full w-full bg-[var(--color-pv-base)]"

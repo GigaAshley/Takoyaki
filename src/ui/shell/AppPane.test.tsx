@@ -33,6 +33,8 @@ import {
   injectDarkViewerStylesheetIfApplicable,
 } from "./AppPane";
 import { DRAG_PREVIEW_WATCHDOG_MS } from "./drag-preview-session";
+import { publishAppSnapshot, __resetForTest as resetAppTiles } from "@/state/app-tiles-store";
+import type { AppState } from "@/api/fleet-status-types";
 
 // Map-backed DataTransfer stub. Mirrors the shape used in
 // SplitView.text-selection-drag.test.tsx so the type-gate check
@@ -79,6 +81,38 @@ describe("AppPane iframe wrapper (Phase 120 D-05)", () => {
     );
     const iframe = container.querySelector("iframe");
     expect(iframe?.getAttribute("src")).toBe("/apps/1/todo/pane/");
+  });
+
+  describe("pane address names the box's machine id", () => {
+    const app = (over: Partial<AppState>): AppState => ({
+      hostId: "22",
+      slug: "game",
+      title: "Game",
+      description: "",
+      port: 9548,
+      hasIcon: false,
+      createdAtMs: 0,
+      isHealthy: true,
+      healthMessage: null,
+      ...over,
+    });
+    afterEach(() => resetAppTiles());
+
+    it("uses the machine id when the viewer's own host row id differs", () => {
+      publishAppSnapshot([app({ machineId: "3" })]);
+      const { container } = render(
+        <AppPane hostId={22} slug="game" tabId="t1" isVisible={true} />,
+      );
+      expect(container.querySelector("iframe")?.getAttribute("src")).toBe("/apps/3/game/pane/");
+    });
+
+    it("falls back to the host row id when the app carries no machine id", () => {
+      publishAppSnapshot([app({})]);
+      const { container } = render(
+        <AppPane hostId={22} slug="game" tabId="t1" isVisible={true} />,
+      );
+      expect(container.querySelector("iframe")?.getAttribute("src")).toBe("/apps/22/game/pane/");
+    });
   });
 
   it("Test 3: slug with space is URL-encoded (T-120-32 mitigation)", () => {
