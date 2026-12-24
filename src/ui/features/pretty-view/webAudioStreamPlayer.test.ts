@@ -905,6 +905,21 @@ describe("createWebAudioStreamPlayer — stuck clock (iOS back from the backgrou
     vi.useRealTimers();
   });
 
+  /** Make every new context start its clock at `t`. */
+  function ctxInstancesStartAt(t: number): void {
+    vi.stubGlobal(
+      "AudioContext",
+      class {
+        constructor() {
+          const ctx = makeMockContext();
+          ctx.currentTime = t;
+          ctxInstances.push(ctx);
+          return ctx;
+        }
+      },
+    );
+  }
+
   const twoSamples = () => makeMockResponse([makeWavChunk(new Uint8Array([0x00, 0x00, 0xff, 0x7f]))]);
 
   it("rebuilds the context once and moves the scheduled audio onto it", async () => {
@@ -947,6 +962,57 @@ describe("createWebAudioStreamPlayer — stuck clock (iOS back from the backgrou
     expect(onError).toHaveBeenCalledTimes(1);
     expect((onError.mock.calls[0][0] as Error).message).toMatch(/clock never moved/);
     expect(ctxInstances[1]._closed).toBe(true);
+  });
+
+  it("rebuilds when the clock froze after it had moved a little", async () => {
+    vi.useFakeTimers();
+    const player = createWebAudioStreamPlayer({});
+    ctxInstancesStartAt(0.4);
+    await player.play(twoSamples());
+    await vi.advanceTimersByTimeAsync(STUCK_CLOCK_MS + 10);
+    expect(ctxInstances).toHaveLength(2);
+    player.stop();
+  });
+
+  it("does not rebuild when the user pauses while the session is being primed", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("navigator", { userAgent: "iPhone", maxTouchPoints: 5 });
+    vi.stubGlobal(
+      "Audio",
+      class {
+        play = () => new Promise<void>(() => {});
+      },
+    );
+    const onError = vi.fn();
+    const player = createWebAudioStreamPlayer({ onError });
+    await player.play(twoSamples());
+    await vi.advanceTimersByTimeAsync(STUCK_CLOCK_MS + 10); // prime now waiting
+    await player.pause();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(ctxInstances).toHaveLength(1);
+    expect(onError).not.toHaveBeenCalled();
+    player.stop();
+  });
+
+  it("skips the <audio> prime when asked to (voice mode holds the mic)", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("navigator", { userAgent: "iPhone", maxTouchPoints: 5 });
+    const made = vi.fn();
+    vi.stubGlobal(
+      "Audio",
+      class {
+        constructor() {
+          made();
+        }
+        play = () => Promise.resolve();
+      },
+    );
+    const player = createWebAudioStreamPlayer({ primeOnStuckClock: false });
+    await player.play(twoSamples());
+    await vi.advanceTimersByTimeAsync(STUCK_CLOCK_MS + 10);
+    expect(made).not.toHaveBeenCalled();
+    expect(ctxInstances).toHaveLength(2); // still rebuilt
+    player.stop();
   });
 
   it("leaves a context whose clock is moving alone", async () => {

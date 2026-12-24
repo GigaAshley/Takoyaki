@@ -1452,6 +1452,8 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
       setErrorMessage("Voice mode: couldn't speak that reply");
     };
     const player = createWebAudioStreamPlayer({
+      // The mic is held: an <audio> prime outside a tap would be refused or misrouted.
+      primeOnStuckClock: false,
       onCanPlay: () => {
         if (reading.began || getCurrentOwner() !== owner) return;
         reading.began = true;

@@ -116,6 +116,12 @@ export interface WebAudioStreamPlayerOptions {
   onPause?: () => void;    // AudioContext suspended (pause path)
   onStalled?: () => void;  // reader stall detected (done=false, value=undefined)
   onSuspend?: () => void;  // AudioContext moved to suspended state unexpectedly
+  /**
+   * On a stuck clock, play a moment of silence through an <audio> element
+   * before rebuilding the context (default true). Off while the mic is held:
+   * iOS blocks or misroutes <audio> playback outside a tap then.
+   */
+  primeOnStuckClock?: boolean;
 }
 
 export interface WebAudioStreamPlayer {
@@ -273,7 +279,7 @@ export function createWebAudioStreamPlayer(
         console.warn(
           `[tts-player] clock-stuck afterMs=${STUCK_CLOCK_MS} ctxState=${ctx.state} ctxTime=${ctx.currentTime.toFixed(3)} sources=${sources.length}`,
         );
-        void rebuildContext(ctx);
+        void rebuildContext(ctx, startTime);
       }, STUCK_CLOCK_MS);
     }
     neverStartedTimer = setTimeout(() => {
@@ -331,11 +337,12 @@ export function createWebAudioStreamPlayer(
    * move everything scheduled so far onto a fresh context. The read loop
    * carries on scheduling onto the new one. Done once per play session.
    */
-  async function rebuildContext(stuckCtx: AudioContext): Promise<void> {
+  async function rebuildContext(stuckCtx: AudioContext, startTime: number): Promise<void> {
     rebuilt = true;
-    await primeAudioSession("tts-clock-stuck");
-    if (stopped || onEndedFired || onErrorFired || audioContext !== stuckCtx) return;
-    if (endedSources > 0 || stuckCtx.currentTime > 0.05) {
+    if (opts.primeOnStuckClock !== false) await primeAudioSession("tts-clock-stuck");
+    // Paused meanwhile: leave it be — the never-started watch still covers a resume.
+    if (!waitingToStart(stuckCtx)) return;
+    if (stuckCtx.currentTime > startTime + 0.05) {
       console.info(`[tts-player] clock-started-while-priming ctxTime=${stuckCtx.currentTime.toFixed(3)}`);
       return;
     }

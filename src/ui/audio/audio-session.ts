@@ -9,6 +9,8 @@
  * media playback would pause other apps' audio for nothing.
  */
 
+import { noteAppSound } from "./app-sound-log";
+
 /** How long to wait for the silent clip before carrying on regardless. */
 const PRIME_WAIT_MS = 300;
 
@@ -65,6 +67,7 @@ export function primeAudioSession(reason: string): Promise<void> {
   try {
     el = new Audio(silentClip());
     played = el.play();
+    noteAppSound("audio-session-prime");
   } catch (err) {
     const errMessage = err instanceof Error ? err.message : String(err);
     console.warn(`[audio-session] prime reason=${reason} result=error errMessage="${errMessage}"`);
