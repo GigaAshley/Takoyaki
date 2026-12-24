@@ -83,3 +83,22 @@ export function findAppForLink(
   }
   return best;
 }
+
+/**
+ * The number an app's pane address should name. Apps bake the box's machine
+ * id into their own links, so the frame opens at the machine id whenever the
+ * server would land that on this same host row: the viewer doesn't own the
+ * row the machine id names, and no lower row of theirs on the box takes it
+ * (the server resolves to their lowest-numbered row). Otherwise — a viewer
+ * with several rows for the box, opening a row other than the one the server
+ * would pick — keep the row id, so the frame still reaches this row's app.
+ */
+export function paneAddressHostId(apps: readonly AppState[], app: AppState): string {
+  const machineId = app.machineId;
+  if (!machineId || machineId === app.hostId) return app.hostId;
+  for (const a of apps) {
+    if (a.machineId !== machineId) continue;
+    if (a.hostId === machineId || Number(a.hostId) < Number(app.hostId)) return app.hostId;
+  }
+  return machineId;
+}

@@ -30,6 +30,7 @@ import { watchFrameBackdrop } from "./app-frame-backdrop";
 import { PANE_BAR_BUTTON_CLASS, PaneBar } from "./PaneBar";
 import { useAppMoveProjects } from "@/features/apps/use-app-move-projects";
 import { useMultiUserMachine } from "@/features/sharing/AppShareWindow";
+import { paneAddressHostId } from "@/features/apps/app-link";
 
 // Re-exported for existing importers; the bar now lives in PaneBar.
 export { sidebarToggleClearance } from "./PaneBar";
@@ -519,11 +520,14 @@ export function AppPane({
     }
   };
 
-  // The frame's address names the box's machine id — the number every user
-  // with the box shares, and the one apps bake into their own links — not
-  // this viewer's host row id. An app that routes in the browser only knows
-  // its own address, so on a second user's row id it can't find its pages.
-  const paneHostId = tile?.machineId ?? String(hostId);
+  // The frame's address names the box's machine id where it can — the number
+  // every user with the box shares, and the one apps bake into their own
+  // links. An app that routes in the browser only knows its own address, so
+  // on a second user's row id it can't find its pages. Once chosen it sticks,
+  // so the app briefly leaving the list doesn't reload the frame.
+  const paneHostIdRef = useRef<string | null>(null);
+  if (tile) paneHostIdRef.current = paneAddressHostId(tiles, tile);
+  const paneHostId = paneHostIdRef.current ?? String(hostId);
   const src = `/apps/${encodeURIComponent(paneHostId)}/${encodeURIComponent(slug)}/pane/`;
   return (
     <div

@@ -106,6 +106,40 @@ describe("AppPane iframe wrapper (Phase 120 D-05)", () => {
       expect(container.querySelector("iframe")?.getAttribute("src")).toBe("/apps/3/game/pane/");
     });
 
+    it("keeps the row id when the machine id names another row of the viewer's", () => {
+      publishAppSnapshot([
+        app({ hostId: "3", machineId: "3", slug: "other" }),
+        app({ hostId: "5", machineId: "3" }),
+      ]);
+      const { container } = render(
+        <AppPane hostId={5} slug="game" tabId="t1" isVisible={true} />,
+      );
+      expect(container.querySelector("iframe")?.getAttribute("src")).toBe("/apps/5/game/pane/");
+    });
+
+    it("keeps the row id when a lower row of the viewer's is on the same box", () => {
+      publishAppSnapshot([
+        app({ hostId: "22", machineId: "3", slug: "other" }),
+        app({ hostId: "25", machineId: "3" }),
+      ]);
+      const { container } = render(
+        <AppPane hostId={25} slug="game" tabId="t1" isVisible={true} />,
+      );
+      expect(container.querySelector("iframe")?.getAttribute("src")).toBe("/apps/25/game/pane/");
+    });
+
+    it("moves to the machine id when the app arrives after mount, and keeps it if the app drops out", () => {
+      const { container } = render(
+        <AppPane hostId={22} slug="game" tabId="t1" isVisible={true} />,
+      );
+      const src = () => container.querySelector("iframe")?.getAttribute("src");
+      expect(src()).toBe("/apps/22/game/pane/");
+      act(() => publishAppSnapshot([app({ machineId: "3" })]));
+      expect(src()).toBe("/apps/3/game/pane/");
+      act(() => publishAppSnapshot([]));
+      expect(src()).toBe("/apps/3/game/pane/");
+    });
+
     it("falls back to the host row id when the app carries no machine id", () => {
       publishAppSnapshot([app({})]);
       const { container } = render(
