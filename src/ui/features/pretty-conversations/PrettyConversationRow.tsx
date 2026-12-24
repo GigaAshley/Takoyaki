@@ -593,7 +593,10 @@ function PrettyConversationRowImpl({
     // addressable (specForTab produces a spec). Window.open without
     // "noopener" so we can detect popup-blocker returns null.
     if (!isMobile) {
-      const spec = specForTab({ type: row.type, host: row.host, targetTmuxSession: row.targetTmuxSession });
+      const spec =
+        row.kind === "relay-room"
+          ? specForTab({ type: row.type, sessionKind: "relay-room", relayRoomId: row.roomId })
+          : specForTab({ type: row.type, host: row.host, targetTmuxSession: row.targetTmuxSession });
       if (spec !== null) {
         items.push({
           label: "Open in new tab",

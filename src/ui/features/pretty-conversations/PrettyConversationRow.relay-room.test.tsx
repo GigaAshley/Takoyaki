@@ -30,6 +30,7 @@ vi.mock("./relay-room-row-actions", () => ({
 }));
 
 import { PrettyConversationRow } from "./PrettyConversationRow";
+import { encodeWorkspaceSpec } from "@/lib/tab-url";
 
 const AGENT: RelayRoomFace = { mxid: "@finch:hs", kind: "agent", name: "finch" };
 const PERSON: RelayRoomFace = {
@@ -114,6 +115,23 @@ describe("relay-room row menu", () => {
     expect(items[0].getAttribute("aria-disabled") ?? items[0].getAttribute("data-disabled")).toBeTruthy();
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Rename…" }));
     expect(renameMock).toHaveBeenCalledWith({ roomId: "!room:hs", currentTitle: "Launch plans", frozen: clashes });
+  });
+
+  it("Open in new tab opens the room alone in a new tab", async () => {
+    const original = window.open;
+    const openMock = vi.fn(() => ({}) as Window);
+    window.open = openMock as unknown as typeof window.open;
+    try {
+      const { container } = renderRow(roomRow());
+      const menu = await openMenu(container);
+      fireEvent.click(within(menu).getByRole("menuitem", { name: "Open in new tab" }));
+      expect(openMock).toHaveBeenCalledTimes(1);
+      const [url, target] = openMock.mock.calls[0] as unknown as [string, string];
+      expect(target).toBe("_blank");
+      expect(url).toBe("#" + encodeWorkspaceSpec({ tabs: [{ protocol: "relay", roomId: "!room:hs" }], activeIndex: 0, only: true }));
+    } finally {
+      window.open = original;
+    }
   });
 
   it("agent rows get no Leave", async () => {
