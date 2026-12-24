@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { postSpeakStream, speakResponseError } from "@/api/voice-api";
 import { noteAppSound } from "@/audio/app-sound-log";
+import { primeAudioSession } from "@/audio/audio-session";
 import { notifySpeakFailed, speakErrorStatus } from "./speak-errors";
 import { createWebAudioStreamPlayer } from "./webAudioStreamPlayer";
 import {
@@ -296,6 +297,9 @@ export function useSpeakPlayback(opts: {
       return;
     }
 
+    // Still inside the tap: wake iOS's audio session, which can come back
+    // dead after the app was in the background.
+    void primeAudioSession("speak-click");
     pausedRef.current = false;
     heldRef.current = null;
     beganWhilePausedRef.current = null;

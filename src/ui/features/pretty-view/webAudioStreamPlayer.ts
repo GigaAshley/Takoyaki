@@ -15,14 +15,19 @@
  * 19-CONTEXT.md § Frontend player to avoid sample-rate-mismatch bugs across
  * calls (Chatterbox voices may have different sample rates).
  *
- * If the audio never starts (context stuck suspended, nobody paused it),
- * onError fires after NEVER_STARTED_MS rather than waiting forever.
+ * If the context says it is running but its clock hasn't moved after
+ * STUCK_CLOCK_MS (iOS, back from the background), the audio session is
+ * re-primed and the context rebuilt once, with everything scheduled so far
+ * moved onto the new one. If the audio still never starts (context stuck
+ * suspended or frozen, nobody paused it), onError fires after
+ * NEVER_STARTED_MS rather than waiting forever.
  *
  * Patch #237 (Phase 19 Plan 04).
  */
 
 import { parseRiffHeader, decodePcmChunk, type RiffHeader } from "./riffPcmDecode";
 import { createTimeStretcher, type TimeStretcher } from "./timeStretch";
+import { primeAudioSession } from "@/audio/audio-session";
 
 // Client-side playback speed. Applied by time-stretching the decoded PCM
 // (timeStretch.ts) before scheduling, so the pitch stays put; sources then
@@ -95,6 +100,9 @@ const STRETCH_SLICE_SECONDS = 1;
 
 /** Audio scheduled but the clock never moved for this long (and no pause) → give up. */
 export const NEVER_STARTED_MS = 8000;
+
+/** Context "running" but its clock still at the start this long after audio was scheduled → rebuild it. */
+export const STUCK_CLOCK_MS = 1000;
 
 // ─── Public API ───────────────────────────────────────────────────────────────
 
@@ -188,6 +196,11 @@ export function createWebAudioStreamPlayer(
   /** A suspend() pause() started and hasn't finished — resume() waits for it. */
   let pendingSuspend: Promise<void> | null = null;
   let neverStartedTimer: ReturnType<typeof setTimeout> | null = null;
+  let stuckClockTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The context has already been rebuilt once for a stuck clock — no second try. */
+  let rebuilt = false;
+  /** Where the next source starts on the context clock. */
+  const nextStartTimeRef = { value: 0 };
   /** Sits between the sources and the speakers so the level can be read. */
   let analyser: AnalyserNode | null = null;
   let levelBuf: Float32Array<ArrayBuffer> | null = null;
@@ -230,28 +243,130 @@ export function createWebAudioStreamPlayer(
       }
     }
     sources.length = 0;
-    if (neverStartedTimer !== null) clearTimeout(neverStartedTimer);
-    neverStartedTimer = null;
+    clearStartTimers();
     if (audioContext && audioContext.state !== "closed") {
       audioContext.close().catch(() => {});
     }
     audioContext = null;
   }
 
+  function clearStartTimers(): void {
+    if (neverStartedTimer !== null) clearTimeout(neverStartedTimer);
+    neverStartedTimer = null;
+    if (stuckClockTimer !== null) clearTimeout(stuckClockTimer);
+    stuckClockTimer = null;
+  }
+
+  /** Audio is scheduled on `ctx` and nothing has played or been paused yet. */
+  function waitingToStart(ctx: AudioContext): boolean {
+    return !stopped && !onEndedFired && !onErrorFired && !userPaused && audioContext === ctx && endedSources === 0;
+  }
+
   /** First chunk scheduled: nudge a suspended context, and watch that the clock starts. */
   function watchStart(ctx: AudioContext): void {
     if (ctx.state === "suspended" && !userPaused) void ctx.resume().catch(() => {});
+    const startTime = ctx.currentTime;
+    if (!rebuilt) {
+      stuckClockTimer = setTimeout(() => {
+        stuckClockTimer = null;
+        if (!waitingToStart(ctx) || ctx.state !== "running" || ctx.currentTime > startTime + 0.05) return;
+        console.warn(
+          `[tts-player] clock-stuck afterMs=${STUCK_CLOCK_MS} ctxState=${ctx.state} ctxTime=${ctx.currentTime.toFixed(3)} sources=${sources.length}`,
+        );
+        void rebuildContext(ctx);
+      }, STUCK_CLOCK_MS);
+    }
     neverStartedTimer = setTimeout(() => {
       neverStartedTimer = null;
-      if (stopped || onEndedFired || onErrorFired || userPaused || audioContext !== ctx) return;
-      if (endedSources > 0 || (ctx.state === "running" && ctx.currentTime > 0.05)) return;
+      if (!waitingToStart(ctx) || (ctx.state === "running" && ctx.currentTime > startTime + 0.05)) return;
       console.error(
-        `[tts-player] never-started afterMs=${NEVER_STARTED_MS} ctxState=${ctx.state} ctxTime=${ctx.currentTime.toFixed(3)} sources=${sources.length}`,
+        `[tts-player] never-started afterMs=${NEVER_STARTED_MS} ctxState=${ctx.state} ctxTime=${ctx.currentTime.toFixed(3)} sources=${sources.length} rebuilt=${rebuilt}`,
       );
+      const state = ctx.state;
       onErrorFired = true;
       teardown();
-      opts.onError?.(new Error("Audio never started (AudioContext stayed suspended)"));
+      opts.onError?.(
+        new Error(
+          state === "running"
+            ? "Audio never started (AudioContext running but its clock never moved)"
+            : `Audio never started (AudioContext stayed ${state})`,
+        ),
+      );
     }, NEVER_STARTED_MS);
+  }
+
+  /** Make the context for this play session (or its stuck-clock replacement). */
+  function openContext(): AudioContext {
+    const ctx = new AudioContext();
+    audioContext = ctx;
+    // Best-effort level tap; without it playback goes straight to the speakers.
+    analyser = null;
+    levelBuf = null;
+    try {
+      if (typeof ctx.createAnalyser === "function") {
+        analyser = ctx.createAnalyser();
+        analyser.fftSize = 1024;
+        analyser.connect(ctx.destination);
+        levelBuf = new Float32Array(analyser.fftSize);
+      }
+    } catch {
+      analyser = null;
+      levelBuf = null;
+    }
+    // iOS can bring an interrupted context straight back to running when a
+    // call ends — while held, put it back on hold.
+    ctx.onstatechange = () => {
+      if (userPaused && !stopped && ctx.state === "running" && audioContext === ctx && !pendingSuspend) {
+        console.info(`[tts-player] re-held after state change to running`);
+        void suspendForPause(ctx);
+      }
+    };
+    // Paused before playback began: hold the new context from the start.
+    if (userPaused) void suspendForPause(ctx);
+    return ctx;
+  }
+
+  /**
+   * The clock on `stuckCtx` never moved: re-prime the audio session, then
+   * move everything scheduled so far onto a fresh context. The read loop
+   * carries on scheduling onto the new one. Done once per play session.
+   */
+  async function rebuildContext(stuckCtx: AudioContext): Promise<void> {
+    rebuilt = true;
+    await primeAudioSession("tts-clock-stuck");
+    if (stopped || onEndedFired || onErrorFired || audioContext !== stuckCtx) return;
+    if (endedSources > 0 || stuckCtx.currentTime > 0.05) {
+      console.info(`[tts-player] clock-started-while-priming ctxTime=${stuckCtx.currentTime.toFixed(3)}`);
+      return;
+    }
+    clearStartTimers();
+    const buffers: AudioBuffer[] = [];
+    for (const s of sources) {
+      if (s.buffer) buffers.push(s.buffer);
+      s.onended = null;
+      try {
+        s.stop();
+      } catch {
+        /* never started */
+      }
+    }
+    sources.length = 0;
+    scheduledMeta.length = 0;
+    stuckCtx.onstatechange = null;
+    if (stuckCtx.state !== "closed") stuckCtx.close().catch(() => {});
+    const ctx = openContext();
+    nextStartTimeRef.value = ctx.currentTime + 0.02;
+    for (const buffer of buffers) scheduleBuffer(buffer, ctx);
+    console.info(
+      `[tts-player] context-rebuilt rescheduled=${buffers.length} ctxState=${ctx.state} ctxTime=${ctx.currentTime.toFixed(3)} readerDone=${readerDone}`,
+    );
+    watchStart(ctx);
+    // The read loop may be parked at the backpressure gate against the old clock.
+    if (scheduleWakeup) {
+      const wake = scheduleWakeup;
+      scheduleWakeup = null;
+      wake();
+    }
   }
 
   /**
@@ -300,19 +415,18 @@ export function createWebAudioStreamPlayer(
    * schedule at nextStartTime, then advance nextStartTime by buffer.duration
    * so consecutive buffers play gaplessly.
    */
-  function scheduleChunk(
-    channelData: Float32Array[],
-    hdr: RiffHeader,
-    ctx: AudioContext,
-    nextStartTimeRef: { value: number },
-  ): void {
+  function scheduleChunk(channelData: Float32Array[], hdr: RiffHeader, ctx: AudioContext): void {
     if (channelData[0].length === 0) return;
 
     const buffer = ctx.createBuffer(hdr.channels, channelData[0].length, hdr.sampleRate);
     for (let ch = 0; ch < hdr.channels; ch++) {
       buffer.getChannelData(ch).set(channelData[ch]);
     }
+    scheduleBuffer(buffer, ctx);
+  }
 
+  /** Schedule `buffer` at nextStartTimeRef on `ctx` and advance the running clock. */
+  function scheduleBuffer(buffer: AudioBuffer, ctx: AudioContext): void {
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(analyser ?? ctx.destination);
@@ -361,31 +475,8 @@ export function createWebAudioStreamPlayer(
 
     // Fresh AudioContext per invocation — avoids sample-rate mismatch across calls
     // (19-CONTEXT.md § Frontend player, locked decision).
-    audioContext = new AudioContext();
-    const ctx = audioContext;
-    // Best-effort level tap; without it playback goes straight to the speakers.
-    try {
-      if (typeof ctx.createAnalyser === "function") {
-        analyser = ctx.createAnalyser();
-        analyser.fftSize = 1024;
-        analyser.connect(ctx.destination);
-        levelBuf = new Float32Array(analyser.fftSize);
-      }
-    } catch {
-      analyser = null;
-      levelBuf = null;
-    }
-    // iOS can bring an interrupted context straight back to running when a
-    // call ends — while held, put it back on hold.
-    ctx.onstatechange = () => {
-      if (userPaused && !stopped && ctx.state === "running" && audioContext === ctx && !pendingSuspend) {
-        console.info(`[tts-player] re-held after state change to running`);
-        void suspendForPause(ctx);
-      }
-    };
+    const ctx = openContext();
     reader = response.body.getReader();
-    // Paused before playback began: hold the new context from the start.
-    if (userPaused) void suspendForPause(audioContext);
 
     let headerBytes: Uint8Array | null = null;
     let header: RiffHeader | null = null;
@@ -398,7 +489,7 @@ export function createWebAudioStreamPlayer(
     let pcmRemainder = new Uint8Array(0);
     // 20ms epsilon — small enough to be imperceptible, large enough to prevent
     // underrun on the very first scheduled source.
-    const nextStartTimeRef = { value: audioContext.currentTime + 0.02 };
+    nextStartTimeRef.value = ctx.currentTime + 0.02;
     let firstChunkScheduled = false;
     let stretcher: TimeStretcher | null = null;
 
@@ -441,7 +532,6 @@ export function createWebAudioStreamPlayer(
           channelData.map((c) => c.subarray(subOffset, subEnd)),
           hdr,
           audioContext,
-          nextStartTimeRef,
         );
         subOffset = subEnd;
         // Fire onCanPlay on the first successfully scheduled chunk — analogous

@@ -13,6 +13,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   createWebAudioStreamPlayer,
   NEVER_STARTED_MS,
+  STUCK_CLOCK_MS,
   getTtsPlaybackRate,
   setTtsPlaybackRate,
 } from "./webAudioStreamPlayer";
@@ -896,6 +897,79 @@ describe("createWebAudioStreamPlayer — never-started guard", () => {
     await player.pause();
     await vi.advanceTimersByTimeAsync(NEVER_STARTED_MS + 10);
     expect(onError).not.toHaveBeenCalled();
+  });
+});
+
+describe("createWebAudioStreamPlayer — stuck clock (iOS back from the background)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const twoSamples = () => makeMockResponse([makeWavChunk(new Uint8Array([0x00, 0x00, 0xff, 0x7f]))]);
+
+  it("rebuilds the context once and moves the scheduled audio onto it", async () => {
+    vi.useFakeTimers();
+    const onError = vi.fn();
+    const onEnded = vi.fn();
+    const player = createWebAudioStreamPlayer({ onError, onEnded });
+    await player.play(twoSamples());
+    const stuck = ctxInstances[0];
+    expect(stuck.state).toBe("running");
+    expect(stuck.sources).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(STUCK_CLOCK_MS + 10);
+
+    expect(ctxInstances).toHaveLength(2);
+    expect(stuck._closed).toBe(true);
+    expect(stuck.sources[0]._stopped).toBe(true);
+    const fresh = ctxInstances[1];
+    expect(fresh.sources).toHaveLength(1);
+    expect(fresh.sources[0].buffer).toBe(stuck.sources[0].buffer);
+    expect(fresh.sources[0]._started).toBe(true);
+
+    // The new clock runs: no give-up, and the audio ends naturally.
+    fresh.currentTime = 1;
+    await vi.advanceTimersByTimeAsync(NEVER_STARTED_MS + 10);
+    expect(onError).not.toHaveBeenCalled();
+    stuck.sources[0].onended?.(); // the old source can no longer count
+    expect(onEnded).not.toHaveBeenCalled();
+    fresh.sources[0].onended?.();
+    expect(onEnded).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives up with a message saying the clock never moved when the new context is stuck too", async () => {
+    vi.useFakeTimers();
+    const onError = vi.fn();
+    const player = createWebAudioStreamPlayer({ onError });
+    await player.play(twoSamples());
+    await vi.advanceTimersByTimeAsync(STUCK_CLOCK_MS + NEVER_STARTED_MS + 20);
+    expect(ctxInstances).toHaveLength(2); // rebuilt once, never twice
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect((onError.mock.calls[0][0] as Error).message).toMatch(/clock never moved/);
+    expect(ctxInstances[1]._closed).toBe(true);
+  });
+
+  it("leaves a context whose clock is moving alone", async () => {
+    vi.useFakeTimers();
+    const player = createWebAudioStreamPlayer({});
+    await player.play(twoSamples());
+    ctxInstances[0].currentTime = 0.5;
+    await vi.advanceTimersByTimeAsync(STUCK_CLOCK_MS + 10);
+    expect(ctxInstances).toHaveLength(1);
+    player.stop();
+  });
+
+  it("does not rebuild while the user has it paused, or after stop()", async () => {
+    vi.useFakeTimers();
+    const paused = createWebAudioStreamPlayer({});
+    await paused.play(twoSamples());
+    await paused.pause();
+    const stopped = createWebAudioStreamPlayer({});
+    await stopped.play(twoSamples());
+    stopped.stop();
+    await vi.advanceTimersByTimeAsync(STUCK_CLOCK_MS + 10);
+    expect(ctxInstances).toHaveLength(2);
+    paused.stop();
   });
 });
 
