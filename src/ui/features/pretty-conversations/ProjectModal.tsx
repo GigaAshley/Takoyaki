@@ -6,6 +6,9 @@
 // tile, parent lineage for a sub-project, name, a count of what sits directly
 // in it), what it holds sits in tabs underneath. Close X only.
 //
+// The name is edited in place: click it, Enter or clicking away saves (the
+// same rename as the sidebar menu's Rename project), Esc cancels.
+//
 // Tabs:
 //   - Project file — formatted reading of project.md (frontmatter stripped),
 //     Edit at the foot opens the editor with Cancel / Save. A file with
@@ -31,8 +34,9 @@ import remarkGfm from "remark-gfm";
 import { AppWindow, FileText, Folder, Pencil } from "lucide-react";
 import { Modal, ModalHead, ModalFoot, ModalTabs, escBelongsElsewhere } from "@/components/modal";
 import { Tabs, TabsContent } from "@/components/tabs";
-import { KitBanner, KitButton, KitEmpty, KitLoading, kitConfirm } from "@/components/kit";
-import { getProjectFile, updateProjectFile } from "@/api/project-list-api";
+import { toast } from "sonner";
+import { KitBanner, KitButton, KitEmpty, KitInput, KitLoading, kitConfirm } from "@/components/kit";
+import { getProjectFile, renameProject, updateProjectFile } from "@/api/project-list-api";
 import { ABSENT_VERSION, FileChangedError } from "@/api/file-changed-error";
 import { askReloadOrKeep, keptNote } from "@/lib/changed-file-prompt";
 import { useProjects } from "@/state/conversation-store";
@@ -50,6 +54,9 @@ const BASE_NAV_SECTIONS = [
   { value: "files", label: "Files", Icon: Folder },
 ] as const;
 const APPS_NAV_SECTION = { value: "apps", label: "Apps", Icon: AppWindow } as const;
+
+/** The in-place name editor's cap (same as the sidebar's Rename project). */
+const PROJECT_NAME_MAX = 80;
 
 /** Canonical modal hue — the Files tab tints against it. */
 const CANONICAL_HUE = 220;
@@ -115,6 +122,17 @@ export function ProjectModal({
   // The tab shown: Apps falls back to the project file if its last app moved away.
   const shownTab = activeTab === "apps" && projectApps.length === 0 ? "project" : activeTab;
 
+  // Name (edited in place). A saved name shows until the sidebar's own copy
+  // catches up and comes back through displayName.
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState(displayName);
+  const [savingName, setSavingName] = useState(false);
+  const [savedName, setSavedName] = useState<string | null>(null);
+  // Esc sets this so a blur fired as the input goes away doesn't save.
+  const nameCancelled = useRef(false);
+  useEffect(() => setSavedName(null), [displayName]);
+  const shownName = savedName ?? displayName;
+
   // Parents only — the project's own name is the title.
   const projects = useProjects();
   const lineage = projectLineage(projects, hostId, slug).slice(0, -1);
@@ -123,6 +141,7 @@ export function ProjectModal({
   useEffect(() => {
     if (!open) {
       setActiveTab("project");
+      setEditingName(false);
       setFileState({ status: "loading" });
       setEditing(false);
       setDraft("");
@@ -281,6 +300,33 @@ export function ProjectModal({
     }
   }, [saving, hostId, slug, draft]);
 
+  async function saveName(): Promise<void> {
+    if (savingName || nameCancelled.current) return;
+    const next = nameDraft.replace(/\s+/g, " ").trim();
+    // An empty name keeps the old one.
+    if (next === "" || next === shownName) {
+      setEditingName(false);
+      return;
+    }
+    setSavingName(true);
+    try {
+      await renameProject(hostId, slug, next);
+      setSavedName(next);
+      console.info({ operation: "project_display_name_saved", hostId, slug });
+      setEditingName(false);
+    } catch (err) {
+      console.warn({
+        operation: "project_modal_rename_failed",
+        slug,
+        hostId,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+      toast.error(err instanceof Error ? `Rename failed: ${err.message}` : "Rename failed");
+    } finally {
+      setSavingName(false);
+    }
+  }
+
   // ── Top ──────────────────────────────────────────────────────────────────
   // The last known count stays up if the sidebar briefly loses the project
   // (a refetch, or it's archived elsewhere) rather than the line blinking out.
@@ -310,9 +356,50 @@ export function ProjectModal({
             In {lineage.join(" › ")}
           </div>
         )}
-        <div className="text-[24px] max-sm:text-[21px] font-bold tracking-[-0.025em] truncate" aria-hidden="true">
-          {displayName}
-        </div>
+        {editingName ? (
+          <KitInput
+            type="text"
+            value={nameDraft}
+            maxLength={PROJECT_NAME_MAX}
+            onChange={(e) => setNameDraft(e.target.value)}
+            onFocus={(e) => e.target.select()}
+            onBlur={() => void saveName()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void saveName();
+              } else if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                nameCancelled.current = true;
+                setEditingName(false);
+                setNameDraft(shownName);
+              }
+            }}
+            // Esc cancels the edit, not the modal.
+            data-modal-esc-local=""
+            autoFocus
+            disabled={savingName}
+            aria-label="Project name"
+            className="text-[20px] max-sm:text-[18px] font-bold tracking-[-0.025em]"
+            data-testid="project-modal-name-input"
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              nameCancelled.current = false;
+              setNameDraft(shownName);
+              setEditingName(true);
+            }}
+            title="Rename"
+            aria-label={`Rename ${shownName}`}
+            className="group self-start max-w-full inline-flex items-center gap-2 text-left text-[24px] max-sm:text-[21px] font-bold tracking-[-0.025em] cursor-pointer bg-transparent border-0 p-0 text-inherit"
+            data-testid="project-modal-name"
+          >
+            <span className="truncate">{shownName}</span>
+            <Pencil className="size-4 shrink-0 text-[var(--k-t3)] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 max-sm:opacity-100" aria-hidden="true" />
+          </button>
+        )}
         {countBits.length > 0 && (
           <div className="text-[13.5px] text-[var(--k-t2)]" data-testid="project-modal-count">
             {countBits.join(" · ")}
@@ -322,7 +409,7 @@ export function ProjectModal({
           hostId={hostId}
           kind="project"
           slug={slug}
-          itemLabel={displayName}
+          itemLabel={shownName}
           hint="Also shares its sub-projects and the agents in them."
           onGone={() => onOpenChange(false)}
           className="mt-1 self-start"
@@ -404,7 +491,7 @@ export function ProjectModal({
       data-testid="project-modal"
     >
       <ModalHead
-        title={<span className="sr-only">{displayName}</span>}
+        title={<span className="sr-only">{shownName}</span>}
         closeTestId="project-modal-close"
         className="pb-0"
       />

@@ -4,6 +4,8 @@
  * Behavior surface:
  *   - open=false: nothing in the DOM, nothing fetched
  *   - top: folder tile, name, lineage for a sub-project, the count line;
+ *   - the name renames in place: Enter / blur saves, Esc cancels, empty or
+ *     unchanged keeps it, a failure keeps the old name
  *     tabs are Project file + Files; X only, no foot Close
  *   - Project file reads formatted (frontmatter stripped); Edit opens the
  *     editor with Cancel / Save; Save writes and returns to reading
@@ -51,7 +53,13 @@ const updateProjectFileSpy = vi.fn<
   (hostId: number, slug: string, contents: string, version?: string) => Promise<{ markdown: string; version?: string }>
 >(async () => ({ markdown: "", version: "v1" }));
 
+const renameProjectSpy = vi.fn<
+  (hostId: number, slug: string, displayName: string) => Promise<{ ok: true }>
+>(async () => ({ ok: true }));
+
 vi.mock("@/api/project-list-api", () => ({
+  renameProject: (hostId: number, slug: string, displayName: string) =>
+    renameProjectSpy(hostId, slug, displayName),
   getProjectFile: (hostId: number, slug: string) =>
     getProjectFileSpy(hostId, slug),
   updateProjectFile: (hostId: number, slug: string, contents: string, version: string) =>
@@ -160,6 +168,63 @@ describe("ProjectModal", () => {
     await waitFor(() => expect(getProjectFileSpy).toHaveBeenCalledWith(42, "banana-project"));
     // Files content isn't fetched until its tab is opened.
     expect(listWorkspace).not.toHaveBeenCalled();
+  });
+
+  it("clicking the name edits it in place; Enter saves the rename and shows the new name", async () => {
+    renderModal({ hostId: 42, slug: "banana-project", displayName: "Banana Project" });
+    fireEvent.click(screen.getByTestId("project-modal-name"));
+    const input = screen.getByTestId("project-modal-name-input") as HTMLInputElement;
+    expect(input.value).toBe("Banana Project");
+    fireEvent.change(input, { target: { value: "  Plantain   Project " } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(renameProjectSpy).toHaveBeenCalledWith(42, "banana-project", "Plantain Project"));
+    await waitFor(() => expect(screen.getByTestId("project-modal-name")).toHaveTextContent("Plantain Project"));
+    expect(screen.queryByTestId("project-modal-name-input")).toBeNull();
+  });
+
+  it("clicking away from the name saves it", async () => {
+    renderModal();
+    fireEvent.click(screen.getByTestId("project-modal-name"));
+    const input = screen.getByTestId("project-modal-name-input");
+    fireEvent.change(input, { target: { value: "Beta" } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(renameProjectSpy).toHaveBeenCalledWith(1, "alpha", "Beta"));
+  });
+
+  it("Esc cancels the name edit without saving or closing the window", async () => {
+    const { onOpenChange } = renderModal();
+    fireEvent.click(screen.getByTestId("project-modal-name"));
+    const input = screen.getByTestId("project-modal-name-input");
+    fireEvent.change(input, { target: { value: "Beta" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.blur(input);
+    expect(screen.getByTestId("project-modal-name")).toHaveTextContent("Alpha");
+    expect(renameProjectSpy).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  });
+
+  it("an empty or unchanged name keeps the old one without saving", async () => {
+    renderModal();
+    for (const value of ["   ", "Alpha"]) {
+      fireEvent.click(screen.getByTestId("project-modal-name"));
+      const input = screen.getByTestId("project-modal-name-input");
+      fireEvent.change(input, { target: { value } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() => expect(screen.getByTestId("project-modal-name")).toHaveTextContent("Alpha"));
+    }
+    expect(renameProjectSpy).not.toHaveBeenCalled();
+  });
+
+  it("a failed rename keeps the editor open on the draft and the old name", async () => {
+    renameProjectSpy.mockRejectedValueOnce(new Error("refused"));
+    renderModal();
+    fireEvent.click(screen.getByTestId("project-modal-name"));
+    const input = screen.getByTestId("project-modal-name-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "Beta" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(renameProjectSpy).toHaveBeenCalled());
+    await waitFor(() => expect(input).not.toBeDisabled());
+    expect(input.value).toBe("Beta");
   });
 
   it("count drops the sub-project part when there are none; singular wording", () => {
