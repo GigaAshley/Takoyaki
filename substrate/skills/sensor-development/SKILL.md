@@ -27,8 +27,9 @@ findings. Checking, remembering what was already seen, and deciding to fire
 are yours.
 
 **Governance is unchanged.** A sensor-triggered scheduled wake-up or scheduled conversation is
-still a scheduled wake-up or scheduled conversation: only the user authorizes creating one (they
-ask, or say yes to your suggestion). Agents never self-schedule.
+still a scheduled wake-up or scheduled conversation, under the id skill's rules: a one-time
+sensor on your own scheduled wake-up, checking on work in flight, is pre-approved; anything
+else needs the user's go-ahead (they ask, or say yes to your suggestion).
 
 ## Where it lives
 
@@ -157,7 +158,7 @@ should give up, fire with that as the findings (e.g. "gave up after 2 days").
 
 ## Making one
 
-1. Get the user's go-ahead for the scheduled wake-up or scheduled conversation (governance above).
+1. Get the user's go-ahead for the scheduled wake-up or scheduled conversation, unless it's pre-approved (governance above).
 2. Create the trigger with `"schedule": {"type": "sensor"}` — for a scheduled wake-up,
    `wakeups/<slug>/wakeup.json`; its `instruction` says what to do with findings.
    For a one-time sensor, leave `"once"` off until step 5.

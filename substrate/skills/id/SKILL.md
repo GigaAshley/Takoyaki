@@ -1601,6 +1601,18 @@ user's call.
 
 An identity can hold **scheduled wake-ups** — things to check on a clock. They can be one-time, or recurring. When they fire, you will be automatically woken and receive an event for that scheduled wake-up.
 
+### Who may create one
+
+- **Pre-approved — a one-time check on work in flight.** A `one_shot`
+  scheduled wake-up, or a one-time sensor (`"once": true`), to come back to
+  something you're already working on — a build, a deploy, a long job, a
+  reply you're waiting on. Set it yourself without asking, and say in your
+  reply that you did.
+- **User-gated — anything recurring.** A scheduled wake-up that fires again
+  and again (interval, daily, weekly, monthly, yearly, or a sensor without
+  `once`) is standing work over time: suggest it, and create it only when
+  the user asks for it or says yes.
+
 ### When the user asks you to "schedule" something — ASK first
 
 A user requesting anything schedule-shaped be created is ambiguous between TWO different mechanisms with different lifetimes:
@@ -1831,7 +1843,7 @@ archive itself either.
 
 ### Governance — user-reserved
 
-Same rule as scheduled wake-ups. An agent may **suggest** a scheduled conversation, but
+An agent may **suggest** a scheduled conversation, but
 only the user creates one — they say yes to a suggestion, or ask for it
 directly. Agents never self-schedule.
 
