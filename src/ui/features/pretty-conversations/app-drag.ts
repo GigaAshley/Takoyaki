@@ -10,6 +10,7 @@
 // app chip dragged out of a chat only ever opens a pane.
 
 import { APP_TILE_MIME } from "../apps/app-link";
+import { dragPayload } from "@/shell/local-drag-data";
 
 export interface DraggedApp {
   hostId: string;
@@ -59,7 +60,7 @@ export function getDraggedApp(): DraggedApp | null {
 export function droppedApp(dt: DataTransfer | null | undefined): DraggedApp | null {
   if (current === null || !dt) return null;
   try {
-    const p = JSON.parse(dt.getData(APP_TILE_MIME)) as { hostId?: unknown; slug?: unknown };
+    const p = JSON.parse(dragPayload(dt).getData(APP_TILE_MIME)) as { hostId?: unknown; slug?: unknown };
     return String(p.hostId) === current.hostId && p.slug === current.slug ? current : null;
   } catch {
     return null;
@@ -67,5 +68,6 @@ export function droppedApp(dt: DataTransfer | null | undefined): DraggedApp | nu
 }
 
 export function hasAppMime(dt: DataTransfer | null | undefined): boolean {
-  return !!dt && Array.from(dt.types).includes(APP_TILE_MIME);
+  const d = dragPayload(dt);
+  return !!d && d.types.includes(APP_TILE_MIME);
 }

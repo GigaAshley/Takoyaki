@@ -8,6 +8,8 @@
 // the drop lane and the sidebar's filing targets. Once the pane exists, its
 // pill drags as a badge like every other pane's handle.
 
+import { dragPayload } from "./local-drag-data";
+
 export const NEW_CONVERSATION_DRAG_MIME = "application/x-skynet-new-conversation";
 
 export function writeNewConversationDragData(dt: DataTransfer): void {
@@ -16,5 +18,6 @@ export function writeNewConversationDragData(dt: DataTransfer): void {
 }
 
 export function hasNewConversationDragMime(dt: DataTransfer | null | undefined): boolean {
-  return !!dt && !!dt.types && Array.from(dt.types).includes(NEW_CONVERSATION_DRAG_MIME);
+  const d = dragPayload(dt);
+  return !!d && d.types.includes(NEW_CONVERSATION_DRAG_MIME);
 }

@@ -34,6 +34,7 @@ import {
   rowMembers,
 } from "@/lib/split-tree";
 import { subscribeDragSessionEnd, useDragPreviewClaim } from "./drag-preview-session";
+import { dragPayload, type DragPayload } from "./local-drag-data";
 // Phase 120 LOW-15 cleanup (2026-09-19): route the app-tile drop-dispatch
 // logs through the fleet's structured frontend logger instead of raw
 // console.info / console.warn. Every other console.* call in this file is
@@ -596,7 +597,7 @@ function EmptyDropTarget({
       onDrop={(e) => {
         e.preventDefault();
         setIsDragOver(false);
-        const tabId = e.dataTransfer.getData("text/plain");
+        const tabId = dragPayload(e.dataTransfer)?.getData("text/plain");
         if (tabId) onOpenSessionInTree?.(tabId, [], "left");
       }}
     >
@@ -621,6 +622,10 @@ function EmptyDropTarget({
 // onDragLeave, onDrop) to reject browser text-selection drags, which carry
 // only text/plain=<selected-text> and were falsely passing the old gate.
 export function hasSkynetDragPayload(dt: DataTransfer | null | undefined): boolean {
+  return hasSkynetType(dragPayload(dt));
+}
+
+function hasSkynetType(dt: DragPayload | null): boolean {
   return (
     (dt?.types.includes("application/x-skynet-badge") ?? false) ||
     (dt?.types.includes("application/x-skynet-row") ?? false) ||
@@ -866,7 +871,7 @@ const Pane = memo(function Pane({
       if (zone === "center") {
         let sourceTabId = "";
         const badgeJson =
-          e.dataTransfer?.getData("application/x-skynet-badge") ?? "";
+          dragPayload(e.dataTransfer)?.getData("application/x-skynet-badge") ?? "";
         if (badgeJson.length > 0) {
           try {
             const parsed = JSON.parse(badgeJson) as { tabId?: unknown };
@@ -877,7 +882,7 @@ const Pane = memo(function Pane({
         }
         if (sourceTabId.length === 0) {
           const rowJson =
-            e.dataTransfer?.getData("application/x-skynet-row") ?? "";
+            dragPayload(e.dataTransfer)?.getData("application/x-skynet-row") ?? "";
           if (rowJson.length > 0) {
             try {
               const parsed = JSON.parse(rowJson) as { id?: unknown };
@@ -983,11 +988,11 @@ const Pane = memo(function Pane({
       // emit contradicted that. If the MIME shape ever widens, this would
       // start emitting user text. Now `tabIdSourceLen=<n>` matches the
       // badge/row payload treatment.
-      const diagSourceTabId = e.dataTransfer?.getData("text/plain") ?? "";
+      const diagSourceTabId = dragPayload(e.dataTransfer)?.getData("text/plain") ?? "";
       const diagBadgeJsonLen =
-        (e.dataTransfer?.getData("application/x-skynet-badge") ?? "").length;
+        (dragPayload(e.dataTransfer)?.getData("application/x-skynet-badge") ?? "").length;
       const diagRowJsonLen =
-        (e.dataTransfer?.getData("application/x-skynet-row") ?? "").length;
+        (dragPayload(e.dataTransfer)?.getData("application/x-skynet-row") ?? "").length;
       // eslint-disable-next-line no-console
       console.info(
         `[pv-split-drop-diag] phase=drop pane path=${JSON.stringify(path)} tabIdSourceLen=${diagSourceTabId.length} hasBadgePayload=${diagBadgeJsonLen > 0} hasRowPayload=${diagRowJsonLen > 0}`,
@@ -1009,7 +1014,7 @@ const Pane = memo(function Pane({
       // In-scope items 2, 3, 5.
       if (zone === "center") {
         const badgeJson =
-          e.dataTransfer?.getData("application/x-skynet-badge") ?? "";
+          dragPayload(e.dataTransfer)?.getData("application/x-skynet-badge") ?? "";
         if (badgeJson.length > 0) {
           try {
             const parsed = JSON.parse(badgeJson) as { tabId?: unknown };
@@ -1054,7 +1059,7 @@ const Pane = memo(function Pane({
           }
         }
         const rowJson =
-          e.dataTransfer?.getData("application/x-skynet-row") ?? "";
+          dragPayload(e.dataTransfer)?.getData("application/x-skynet-row") ?? "";
         if (rowJson.length > 0) {
           try {
             const parsed = JSON.parse(rowJson) as { id?: unknown };
@@ -1112,7 +1117,7 @@ const Pane = memo(function Pane({
         // "replace what was here" semantic — user gesture is unambiguous
         // (drop app on center of pane = replace pane with app).
         const appTileJsonCenter =
-          e.dataTransfer?.getData("application/x-skynet-app-tile") ?? "";
+          dragPayload(e.dataTransfer)?.getData("application/x-skynet-app-tile") ?? "";
         if (appTileJsonCenter.length > 0 && onCenterDropAppTile) {
           try {
             const parsed = JSON.parse(appTileJsonCenter) as {
@@ -1138,7 +1143,7 @@ const Pane = memo(function Pane({
         }
         // File-chip center drop: open a new file leaf in place of the target.
         const fileChipCenter = parseFileChipPayload(
-          e.dataTransfer?.getData(FILE_CHIP_MIME) ?? "",
+          dragPayload(e.dataTransfer)?.getData(FILE_CHIP_MIME) ?? "",
         );
         if (fileChipCenter !== null && onCenterDropFileChip) {
           systemLogger.info("pv-split-drop center-drop dispatch=file-chip", {
@@ -1152,7 +1157,7 @@ const Pane = memo(function Pane({
         }
         // Desktop-button center drop: open a new desktop leaf in place of the target.
         const desktopCenter = parseDesktopDragPayload(
-          e.dataTransfer?.getData(DESKTOP_DRAG_MIME) ?? "",
+          dragPayload(e.dataTransfer)?.getData(DESKTOP_DRAG_MIME) ?? "",
         );
         if (desktopCenter !== null && onCenterDropDesktop) {
           systemLogger.info("pv-split-drop center-drop dispatch=desktop", {
@@ -1184,14 +1189,14 @@ const Pane = memo(function Pane({
         // no-op. See shape-multi-view-center-drop.closed.md § Additions.
         // eslint-disable-next-line no-console
         console.info(
-          `[pv-split-drop] center-drop-unknown-mime path=${JSON.stringify(path)} types=${JSON.stringify(Array.from(e.dataTransfer?.types ?? []))}`,
+          `[pv-split-drop] center-drop-unknown-mime path=${JSON.stringify(path)} types=${JSON.stringify(Array.from(dragPayload(e.dataTransfer)?.types ?? []))}`,
         );
         return;
       }
       // Zone is narrowed to DropEdge — 'center' returned above.
       const edge: DropEdge = zone;
       const richJson =
-        e.dataTransfer?.getData("application/x-skynet-row") ?? "";
+        dragPayload(e.dataTransfer)?.getData("application/x-skynet-row") ?? "";
       // eslint-disable-next-line no-console
       console.info(
         `[pv-split-drop] pane path=${JSON.stringify(path)} zone=${edge} edge=${edge} clientX=${Math.round(e.clientX)} clientY=${Math.round(e.clientY)} rectLTRB=${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.right)},${Math.round(rect.bottom)} hasRichPayload=${richJson.length > 0} richLen=${richJson.length} hasOnDropRowInTree=${!!onDropRowInTree}`,
@@ -1221,7 +1226,7 @@ const Pane = memo(function Pane({
       // NOT emit a bare-text payload, so the fallback branch further below
       // is unreachable for this source.
       const appTileJson =
-        e.dataTransfer?.getData("application/x-skynet-app-tile") ?? "";
+        dragPayload(e.dataTransfer)?.getData("application/x-skynet-app-tile") ?? "";
       if (appTileJson && onDropAppTileInTree) {
         try {
           const parsed = JSON.parse(appTileJson) as {
@@ -1248,7 +1253,7 @@ const Pane = memo(function Pane({
       }
       // File-chip edge drop: a chip drag CREATES a new file leaf (copy
       // gesture, like an app tile — the chip stays in its bubble).
-      const fileChip = parseFileChipPayload(e.dataTransfer?.getData(FILE_CHIP_MIME) ?? "");
+      const fileChip = parseFileChipPayload(dragPayload(e.dataTransfer)?.getData(FILE_CHIP_MIME) ?? "");
       if (fileChip !== null && onDropFileChipInTree) {
         systemLogger.info("pv-split-drop pane dispatch=file-chip", {
           operation: "pv_split_drop_file_chip",
@@ -1262,7 +1267,7 @@ const Pane = memo(function Pane({
       // Desktop-button edge drop: a copy gesture like a file chip — the
       // button stays beside its task pill; a new desktop leaf opens here.
       const desktopDrop = parseDesktopDragPayload(
-        e.dataTransfer?.getData(DESKTOP_DRAG_MIME) ?? "",
+        dragPayload(e.dataTransfer)?.getData(DESKTOP_DRAG_MIME) ?? "",
       );
       if (desktopDrop !== null && onDropDesktopInTree) {
         systemLogger.info("pv-split-drop pane dispatch=desktop", {
@@ -1291,7 +1296,7 @@ const Pane = memo(function Pane({
       // returns null, preventing the "Session no longer exists" black hole
       // that the old text/plain fallback produced on unknown tabIds.
       const badgeJson =
-        e.dataTransfer?.getData("application/x-skynet-badge") ?? "";
+        dragPayload(e.dataTransfer)?.getData("application/x-skynet-badge") ?? "";
       if (badgeJson && onDropBadgeInTree) {
         try {
           const parsed = JSON.parse(badgeJson);
@@ -1308,7 +1313,7 @@ const Pane = memo(function Pane({
           );
         }
       }
-      const payloadTabId = e.dataTransfer?.getData("text/plain") ?? "";
+      const payloadTabId = dragPayload(e.dataTransfer)?.getData("text/plain") ?? "";
       // eslint-disable-next-line no-console
       console.info(
         `[pv-split-drop] pane dispatch=fallback payloadTabId=${payloadTabId || "(empty)"}`,

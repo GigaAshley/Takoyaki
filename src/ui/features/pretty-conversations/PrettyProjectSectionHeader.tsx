@@ -57,6 +57,7 @@ import {
 import { ChevronDown, Folder, Mail } from "lucide-react";
 
 import { useDragPreviewClaim } from "@/shell/drag-preview-session";
+import { dragPayload } from "@/shell/local-drag-data";
 import {
   BADGE_MIME,
   getDraggedBadge,
@@ -183,7 +184,7 @@ export interface PrettyProjectSectionHeaderProps {
 const ROW_MIME = "application/x-skynet-row";
 
 const hasRowMime = (dt: DataTransfer | null | undefined) =>
-  !!dt && Array.from(dt.types).includes(ROW_MIME);
+  !!dt && dragPayload(dt).types.includes(ROW_MIME);
 
 /**
  * Per-project section wrapper: header + drop lane + collapsible rows.
@@ -343,11 +344,11 @@ export function PrettyProjectSectionHeader({
     }
     // Step 1: read the discriminator MIME. A badge drop files as the row
     // it resolves to; no row MIME and no resolvable badge = not ours.
-    const raw = e.dataTransfer?.getData(ROW_MIME) ?? "";
+    const raw = dragPayload(e.dataTransfer)?.getData(ROW_MIME) ?? "";
     let parsed: unknown;
     if (raw === "") {
       if (!hasBadgeMime(e.dataTransfer) || resolveBadgeDrop === undefined) return;
-      parsed = resolveBadgeDrop(parseBadgePayload(e.dataTransfer.getData(BADGE_MIME)));
+      parsed = resolveBadgeDrop(parseBadgePayload(dragPayload(e.dataTransfer).getData(BADGE_MIME)));
     } else {
       // Step 2: JSON.parse safely (T-117-08-01 — malformed payload silent drop).
       try {

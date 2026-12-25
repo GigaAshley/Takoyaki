@@ -206,6 +206,7 @@ import { useSidebarPeek, PEEK_SLIDE_MS, PEEK_EDGE_PX, EDGE_STRIP_ATTR } from "@/
 import { readSidebarOpenPref, writeSidebarOpenPref } from "@/shell/sidebar-open-pref";
 import { useSwipeToList } from "@/shell/use-swipe-to-list";
 import { isSplittableActiveTab, resolveOuterDrop } from "@/shell/outer-drop-resolve";
+import { dragPayload } from "@/shell/local-drag-data";
 // Phase 56 Plan 02 — split-tree state (retires the prior mode-enum + slot-
 // array state and their localStorage effects). URL is the single source of
 // truth for the split arrangement.
@@ -5210,7 +5211,7 @@ export function AppShell({
                 // hasSkynetDragPayload contract, and without it the very
                 // first drop from the sidebar Apps section on a fresh client
                 // (splitTree === null, no Pane mounted) silently no-ops.
-                const types = e.dataTransfer.types;
+                const types = dragPayload(e.dataTransfer).types;
                 if (
                   !types.includes("text/plain") &&
                   !types.includes("application/x-skynet-app-tile") &&
@@ -5242,7 +5243,7 @@ export function AppShell({
                 );
                 let wouldReplace = !activeIsSession || activeTab == null;
                 if (!wouldReplace && activeTab != null) {
-                  const badgeJson = e.dataTransfer.getData(
+                  const badgeJson = dragPayload(e.dataTransfer).getData(
                     "application/x-skynet-badge",
                   );
                   if (badgeJson) {
@@ -5284,7 +5285,7 @@ export function AppShell({
                 // — see the onDragOver gate above for the app-tile addendum
                 // rationale) so unrelated dragleaves (browser file drags,
                 // native OS drags) never clear tint state.
-                const types = e.dataTransfer.types;
+                const types = dragPayload(e.dataTransfer).types;
                 if (
                   !types.includes("text/plain") &&
                   !types.includes("application/x-skynet-app-tile") &&
@@ -5327,7 +5328,7 @@ export function AppShell({
                   );
                   prevEmptyPvZoneRef.current = null;
                 }
-                const types = e.dataTransfer.types;
+                const types = dragPayload(e.dataTransfer).types;
                 if (
                   !types.includes("text/plain") &&
                   !types.includes("application/x-skynet-app-tile") &&
@@ -5372,7 +5373,7 @@ export function AppShell({
                 // new-app-tab) at nearest edge. Never a self-drop
                 // (app-tile has no source tab), so no wouldReplace
                 // equality guard.
-                const appTileJson = e.dataTransfer.getData(
+                const appTileJson = dragPayload(e.dataTransfer).getData(
                   "application/x-skynet-app-tile",
                 );
                 if (appTileJson) {
@@ -5448,7 +5449,7 @@ export function AppShell({
                 // a conversation shown (typically the one the chip came
                 // from) → split it with the file at the nearest edge.
                 const fileChip = parseFileChipPayload(
-                  e.dataTransfer.getData(FILE_CHIP_MIME),
+                  dragPayload(e.dataTransfer).getData(FILE_CHIP_MIME),
                 );
                 if (fileChip !== null) {
                   const rect = e.currentTarget.getBoundingClientRect();
@@ -5502,7 +5503,7 @@ export function AppShell({
                 // Desktop-button branch — same shape as the file-chip
                 // branch: split the shown conversation, else fill the area.
                 const desktopDrop = parseDesktopDragPayload(
-                  e.dataTransfer.getData(DESKTOP_DRAG_MIME),
+                  dragPayload(e.dataTransfer).getData(DESKTOP_DRAG_MIME),
                 );
                 if (desktopDrop !== null) {
                   const rect = e.currentTarget.getBoundingClientRect();
@@ -5549,7 +5550,7 @@ export function AppShell({
                   Parameters<typeof resolveBadgePayloadTabId>[0] & {
                     dragId?: string | null;
                   }
-                >(e.dataTransfer, {
+                >(dragPayload(e.dataTransfer), {
                   resolveRow: (p) =>
                     resolveRowPayloadTabId(
                       p as Parameters<typeof resolveRowPayloadTabId>[0],

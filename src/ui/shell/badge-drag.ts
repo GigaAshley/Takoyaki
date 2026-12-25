@@ -15,6 +15,7 @@
 import { useSyncExternalStore } from "react";
 import { subscribeDragSessionEnd } from "./drag-preview-session";
 import { armOutboundDrag, mintDragId } from "./cross-window-drag";
+import { dragPayload } from "./local-drag-data";
 
 export const BADGE_MIME = "application/x-skynet-badge";
 
@@ -74,7 +75,8 @@ export function writeBadgeDragData(dt: DataTransfer, src: BadgeDragSource): stri
 }
 
 export function hasBadgeMime(dt: DataTransfer | null | undefined): boolean {
-  return !!dt && !!dt.types && Array.from(dt.types).includes(BADGE_MIME);
+  const d = dragPayload(dt);
+  return !!d && d.types.includes(BADGE_MIME);
 }
 
 /** Parses the badge MIME payload IdentityBadge writes at dragstart. */

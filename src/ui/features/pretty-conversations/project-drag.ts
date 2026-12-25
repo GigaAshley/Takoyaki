@@ -7,6 +7,8 @@
 // the drag — drop targets need it to decide whether to light up (a project's
 // own subtree never does).
 
+import { dragPayload } from "@/shell/local-drag-data";
+
 export const PROJECT_MIME = "application/x-skynet-project";
 
 export interface DraggedProject {
@@ -32,5 +34,6 @@ export function getDraggedProject(): DraggedProject | null {
 }
 
 export function hasProjectMime(dt: DataTransfer | null | undefined): boolean {
-  return !!dt && Array.from(dt.types).includes(PROJECT_MIME);
+  const d = dragPayload(dt);
+  return !!d && d.types.includes(PROJECT_MIME);
 }

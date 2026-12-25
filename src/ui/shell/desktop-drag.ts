@@ -11,6 +11,7 @@
 import { isPhoneScreen } from "@/features/guacamole/touch/touch-mode";
 import { isTouchDeviceNow } from "@/hooks/use-is-touch-device";
 import { APP_HOST_ID_RE, DESKTOP_IDENTITY_RE } from "@/lib/tab-url";
+import { dragPayload } from "./local-drag-data";
 
 export const DESKTOP_DRAG_MIME = "application/x-skynet-desktop";
 
@@ -29,7 +30,8 @@ export function writeDesktopDragData(dt: DataTransfer, payload: DesktopDragPaylo
 }
 
 export function hasDesktopDragMime(dt: DataTransfer | null | undefined): boolean {
-  return !!dt && !!dt.types && Array.from(dt.types).includes(DESKTOP_DRAG_MIME);
+  const d = dragPayload(dt);
+  return !!d && d.types.includes(DESKTOP_DRAG_MIME);
 }
 
 /** Parse + validate a DESKTOP_DRAG_MIME payload. Null when malformed. */

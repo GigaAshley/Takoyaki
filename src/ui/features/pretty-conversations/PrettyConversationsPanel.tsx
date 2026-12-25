@@ -81,6 +81,7 @@ import { RolesWindow, type RolesWindowStart } from "@/features/pretty-view/roles
 import { useTranslation } from "react-i18next";
 import { isCoarsePointer } from "./row-touch-gestures";
 import { useDragPreviewClaim } from "@/shell/drag-preview-session";
+import { dragPayload } from "@/shell/local-drag-data";
 import {
   BADGE_MIME,
   getDraggedBadge,
@@ -2821,7 +2822,7 @@ export function PrettyConversationsPanel({
   // Pinned / Conversations accept row drags and resolvable badge drags.
   const acceptsSidebarDrag = useCallback(
     (dt: DataTransfer | null | undefined): boolean =>
-      (!!dt && Array.from(dt.types).includes("application/x-skynet-row")) ||
+      (!!dt && dragPayload(dt).types.includes("application/x-skynet-row")) ||
       (hasBadgeMime(dt) && resolveBadgeDrop(getDraggedBadge()) !== null),
     [resolveBadgeDrop],
   );
@@ -2829,10 +2830,10 @@ export function PrettyConversationsPanel({
   // The dropped payload: the row MIME, else the dropped badge's row.
   const readSidebarDrop = useCallback(
     (dt: DataTransfer | null | undefined): unknown => {
-      const raw = dt?.getData("application/x-skynet-row") ?? "";
+      const raw = dragPayload(dt)?.getData("application/x-skynet-row") ?? "";
       if (raw === "") {
         return hasBadgeMime(dt)
-          ? resolveBadgeDrop(parseBadgePayload(dt!.getData(BADGE_MIME)))
+          ? resolveBadgeDrop(parseBadgePayload(dragPayload(dt!).getData(BADGE_MIME)))
           : null;
       }
       try {
