@@ -2317,6 +2317,11 @@ export function createSshPollOrchestrator(
       if (!thisTickLiveTreeIdentities.has(previousName)) {
         departedThisTick.add(previousName);
         deps.registry.publishIdentityGoneByName(host.id, previousName);
+        // Forget what source B last published for her: if she comes back
+        // unchanged (an un-archive of a dormant agent), a remembered
+        // fingerprint would suppress her return frame and no open tab would
+        // learn she's back.
+        hostState.sourceBIdentityState.delete(previousName);
         // An archived conversation's sends waiting for approval go with it.
         const hostIdNum = Number(host.id);
         if (Number.isInteger(hostIdNum)) {
@@ -2689,6 +2694,14 @@ export function createSshPollOrchestrator(
       .split("\n")
       .map((l) => l.trim())
       .filter(Boolean);
+
+    // An identity no longer listed has left: forget its last-published
+    // fingerprint so an unchanged return still publishes (same as the batch
+    // path's departure reconcile).
+    const listed = new Set(identityNames);
+    for (const cachedName of [...sourceBIdentityState.keys()]) {
+      if (!listed.has(cachedName)) sourceBIdentityState.delete(cachedName);
+    }
 
     // Phase 1 — parallel-stat all three sentinels per identity.
     const fetchedStates = await Promise.all(

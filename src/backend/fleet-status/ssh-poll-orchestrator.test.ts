@@ -3025,6 +3025,37 @@ describe("Phase 52 Plan 01 Task 3 — source B dormant-only enumeration + publis
     expect(deps.registry.publishedStates.length).toBe(publishesAfterTick1);
   });
 
+  it("a dormant identity that leaves the listing and returns unchanged is published again", async () => {
+    const channel = new MockSshChannel();
+    wireEmptySessions(channel);
+    channel.setResponse("~/fleet/identities/ -mindepth", "tina\ntanya\n");
+    channel.setResponse("stat ~/fleet/identities/'tina'/.dormant", "yes\n");
+    channel.setResponse("stat ~/fleet/identities/'tanya'/.dormant", "yes\n");
+
+    const setIntervalFns: Array<{ fn: () => void; ms: number }> = [];
+    const deps = buildDeps({
+      acquireSshChannel: vi.fn().mockResolvedValue(channel),
+      setInterval: vi.fn((fn: () => void, ms: number) => {
+        setIntervalFns.push({ fn, ms });
+        return setIntervalFns.length as unknown as ReturnType<typeof setInterval>;
+      }),
+    });
+    const orchestrator = createSshPollOrchestrator(deps);
+    await orchestrator.start();
+    const pollFn = setIntervalFns.find((f) => f.ms === 2000)!;
+    const tinaFrames = () =>
+      deps.registry.publishedStates.filter((p) => p.state.tmuxSession === "tina").length;
+    expect(tinaFrames()).toBe(1);
+
+    channel.setResponse("~/fleet/identities/ -mindepth", "tanya\n");
+    await pollFn.fn();
+    expect(tinaFrames()).toBe(1);
+
+    channel.setResponse("~/fleet/identities/ -mindepth", "tina\ntanya\n");
+    await pollFn.fn();
+    expect(tinaFrames()).toBe(2);
+  });
+
   // ---------------------------------------------------------------------------
   // Test P52-01-T3-v — tick 1 dormant:true for name X. Tick 2 stat returns
   //                    dormant:false for X → publish frame with dormant:false.
@@ -8812,6 +8843,42 @@ describe("archived identity — cosmetics cache outlives the identity_gone tick"
     await pollFn.fn();
     expect(orchestrator.getCachedIdentityCosmetics("host-1", "scarlet")).toBeNull();
     expect(orchestrator.getCachedIdentityCosmetics("host-1", "keeper")).not.toBeNull();
+  });
+
+  it("a dormant identity un-archived unchanged is published again on her return", async () => {
+    const dormantLine = (name: string) => ({ ...identityLine(name), dormant: true });
+    const channel = new MockSshChannel();
+    channel.setResponse("test -x ~/.local/bin/fleet-status-sweep", "yes\n");
+    const sweepCmd = "~/.local/bin/fleet-status-sweep 2>/dev/null";
+    const both = makeSweepJsonl({ identities: [dormantLine("scarlet"), dormantLine("keeper")], pids: [] });
+    channel.setResponse(sweepCmd, both);
+    const setIntervalFns: Array<{ fn: () => void; ms: number }> = [];
+    const deps = buildDeps({
+      acquireSshChannel: vi.fn().mockResolvedValue(channel),
+      setInterval: vi.fn((fn: () => void, ms: number) => {
+        setIntervalFns.push({ fn, ms });
+        return setIntervalFns.length as unknown as ReturnType<typeof setInterval>;
+      }),
+    });
+    const orchestrator = createSshPollOrchestrator(deps);
+    await orchestrator.start();
+    const pollFn = setIntervalFns.find((f) => f.ms === 2000)!;
+    const scarletFrames = () =>
+      deps.registry.publishedStates.filter((p) => p.state.tmuxSession === "scarlet").length;
+    expect(scarletFrames()).toBe(1);
+
+    // Archived: she leaves the live tree.
+    channel.setResponse(sweepCmd, makeSweepJsonl({ identities: [dormantLine("keeper")], pids: [] }));
+    await pollFn.fn();
+    expect(scarletFrames()).toBe(1);
+
+    // Un-archived, exactly as she left: her return must still be announced.
+    channel.setResponse(sweepCmd, both);
+    await pollFn.fn();
+    expect(scarletFrames()).toBe(2);
+    const last = deps.registry.publishedStates.filter((p) => p.state.tmuxSession === "scarlet").at(-1)!;
+    expect(last.state.dormant).toBe(true);
+    expect(last.state.sessionId).toBe("__dormant__");
   });
 });
 
