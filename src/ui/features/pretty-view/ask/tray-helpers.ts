@@ -118,11 +118,21 @@ export const SECRET_DOTS_MAX = 64;
  * for a short one-line secret, otherwise "4 lines · 1,700 characters".
  */
 export function secretMask(text: string): { kind: "dots" | "summary"; text: string } {
-  const chars = [...text].length;
-  const lines = text === "" ? 0 : text.split("\n").length;
+  // A trailing line break (a password copied from a terminal) isn't a line.
+  const body = text.replace(/\r?\n$/, "");
+  const chars = countCharacters(body);
+  const lines = body === "" ? 0 : body.split("\n").length;
   if (lines <= 1 && chars <= SECRET_DOTS_MAX) return { kind: "dots", text: "•".repeat(chars) };
   const size = `${chars.toLocaleString("en-US")} ${chars === 1 ? "character" : "characters"}`;
   return { kind: "summary", text: `${lines > 1 ? `${lines} lines · ${size}` : size} hidden` };
+}
+
+/** Characters as a person counts them: an emoji or an accented letter is one. */
+function countCharacters(text: string): number {
+  if (typeof Intl.Segmenter !== "function") return [...text].length;
+  let n = 0;
+  for (const _ of new Intl.Segmenter().segment(text)) n++;
+  return n;
 }
 
 /** Why a typed number won't count yet, or null when it's fine (or empty). */

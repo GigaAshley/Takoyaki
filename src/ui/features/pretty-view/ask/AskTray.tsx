@@ -440,8 +440,9 @@ function KindBody({ q, draft, hostName, onOpenFile, onPickOne, onDraft, onEnter,
 /**
  * shape-tray-secrets: masked, multi-line, no dictation. Shift+Enter (or a
  * paste) keeps line breaks; Enter sends. Hidden, a short one-line secret
- * shows as dots and anything longer as how much is there. Once written onto the machine it shows that instead, with
- * Replace to type a new one.
+ * shows as dots and anything longer as how much is there. Once written onto
+ * the machine, the field gives way to a note saying so, with Replace to type
+ * a new one.
  */
 function SecretField({ q, draft, onDraft, onEnter, disabled }: { q: AskQuestion; draft: Draft; onDraft: (d: Draft) => void; onEnter: () => void; disabled?: boolean }) {
   const [shown, setShown] = useState(false);
@@ -463,7 +464,7 @@ function SecretField({ q, draft, onDraft, onEnter, disabled }: { q: AskQuestion;
   }
   return (
     <div className="pv-ask-secret">
-      <div className="pv-ask-secret-box" data-hidden={shown ? undefined : "true"}>
+      <div className="pv-ask-secret-box" data-hidden={shown ? undefined : "true"} data-mask={mask?.kind}>
         <textarea
           className="pv-ask-input pv-ask-secret-input"
           aria-label={q.question}

@@ -249,6 +249,9 @@ select.pv-ask-input { appearance: auto; }
 .pv-ask-secret-box { position: relative; }
 .pv-ask-secret-input { display: block; resize: none; padding-right: 42px; line-height: 1.45; font-family: var(--font-mono, ui-monospace, monospace); font-size: 13.5px; }
 .pv-ask-secret-box[data-hidden] .pv-ask-secret-input { color: transparent; caret-color: var(--k-t1); -webkit-text-security: disc; overflow: hidden; white-space: nowrap; }
+/* The dots are the whole display: a caret over them would drift, since the
+   text underneath has its own widths and scrolls on its own. */
+.pv-ask-secret-box[data-mask="dots"] .pv-ask-secret-input { caret-color: transparent; }
 .pv-ask-secret-box[data-hidden] .pv-ask-secret-input::selection { color: transparent; background: transparent; }
 .pv-ask-secret-mask {
   position: absolute; left: 12px; top: 50%; transform: translateY(-50%); pointer-events: none;

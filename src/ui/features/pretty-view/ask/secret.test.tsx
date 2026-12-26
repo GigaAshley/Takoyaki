@@ -118,6 +118,8 @@ describe("secretMask", () => {
   it("draws a short one-line secret as a dot per character", () => {
     expect(secretMask("hunter2")).toEqual({ kind: "dots", text: "•••••••" });
     expect(secretMask("pässwörd🔑")).toEqual({ kind: "dots", text: "•".repeat(9) });
+    expect(secretMask("ca\u0301fe👍🏽")).toEqual({ kind: "dots", text: "•".repeat(5) });
+    expect(secretMask("hunter2\n")).toEqual({ kind: "dots", text: "•".repeat(7) });
     expect(secretMask("x".repeat(SECRET_DOTS_MAX)).kind).toBe("dots");
   });
 
