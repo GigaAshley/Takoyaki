@@ -3054,6 +3054,9 @@ describe("Phase 52 Plan 01 Task 3 — source B dormant-only enumeration + publis
     channel.setResponse("~/fleet/identities/ -mindepth", "tina\ntanya\n");
     await pollFn.fn();
     expect(tinaFrames()).toBe(2);
+    const last = deps.registry.publishedStates.filter((p) => p.state.tmuxSession === "tina").at(-1)!;
+    expect(last.state.dormant).toBe(true);
+    expect(last.state.sessionId).toBe("__dormant__");
   });
 
   // ---------------------------------------------------------------------------
