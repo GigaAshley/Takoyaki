@@ -244,7 +244,7 @@ select.pv-ask-input { appearance: auto; }
 .pv-answer-note { white-space: pre-wrap; }
 
 /* A secret (shape-tray-secrets): masked until the eye shows it. Hidden, the
-   text is drawn invisible and a summary sits over it. */
+   text is drawn invisible and dots or a summary sit over it. */
 .pv-ask-secret { display: flex; flex-direction: column; gap: 6px; }
 .pv-ask-secret-box { position: relative; }
 .pv-ask-secret-input { display: block; resize: none; padding-right: 42px; line-height: 1.45; font-family: var(--font-mono, ui-monospace, monospace); font-size: 13.5px; }
@@ -253,6 +253,10 @@ select.pv-ask-input { appearance: auto; }
 .pv-ask-secret-mask {
   position: absolute; left: 12px; top: 50%; transform: translateY(-50%); pointer-events: none;
   font-size: 13px; color: var(--k-t2); font-style: italic;
+}
+.pv-ask-secret-mask[data-mask="dots"] {
+  right: 42px; overflow: hidden; white-space: nowrap;
+  font-family: var(--font-mono, ui-monospace, monospace); font-size: 13.5px; font-style: normal; color: var(--k-t1);
 }
 .pv-ask-secret-eye {
   position: absolute; right: 4px; top: 50%; transform: translateY(-50%);

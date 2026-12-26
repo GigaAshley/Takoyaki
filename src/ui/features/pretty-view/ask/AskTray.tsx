@@ -8,7 +8,7 @@ import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronUp, Eye, EyeOff, FileText, KeyRound, MessageCircleQuestion } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fileNameOfPath } from "../file-url";
-import { faceUrl, initialDraft, isAnswered, isPartlyDecided, isUntouchedDefault, numberProblem, secretSummary, splitLeft, type Draft } from "./tray-helpers";
+import { faceUrl, initialDraft, isAnswered, isPartlyDecided, isUntouchedDefault, numberProblem, secretMask, splitLeft, type Draft } from "./tray-helpers";
 import { formatSlotTime, type AskOption, type AskQuestion } from "./ask-format";
 import { formatMoney } from "./answer-format";
 import type { OpenAsk } from "./open-ask";
@@ -439,14 +439,15 @@ function KindBody({ q, draft, hostName, onOpenFile, onPickOne, onDraft, onEnter,
 
 /**
  * shape-tray-secrets: masked, multi-line, no dictation. Shift+Enter (or a
- * paste) keeps line breaks; Enter sends. Hidden, the field shows only how
- * much is there. Once written onto the machine it shows that instead, with
+ * paste) keeps line breaks; Enter sends. Hidden, a short one-line secret
+ * shows as dots and anything longer as how much is there. Once written onto the machine it shows that instead, with
  * Replace to type a new one.
  */
 function SecretField({ q, draft, onDraft, onEnter, disabled }: { q: AskQuestion; draft: Draft; onDraft: (d: Draft) => void; onEnter: () => void; disabled?: boolean }) {
   const [shown, setShown] = useState(false);
   const text = draft?.kind === "secret" ? draft.text : "";
   const delivered = draft?.kind === "secret-delivered";
+  const mask = !shown && text !== "" ? secretMask(text) : null;
   const hint = <span className="pv-ask-secret-hint">Kept out of the chat — the agent gets a file, not the text.</span>;
   if (delivered) {
     return (
@@ -485,8 +486,8 @@ function SecretField({ q, draft, onDraft, onEnter, disabled }: { q: AskQuestion;
             }
           }}
         />
-        {!shown && text !== "" && (
-          <span className="pv-ask-secret-mask" aria-hidden="true" data-testid="ask-secret-summary">{secretSummary(text)} hidden</span>
+        {mask && (
+          <span className="pv-ask-secret-mask" data-mask={mask.kind} aria-hidden="true" data-testid="ask-secret-summary">{mask.text}</span>
         )}
         <button
           type="button"

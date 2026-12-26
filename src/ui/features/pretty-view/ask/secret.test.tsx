@@ -6,7 +6,7 @@ import { parse as parseYaml } from "yaml";
 import { mountTray as mount } from "./tray-test-harness";
 import { parseAskBlock, type Ask } from "./ask-format";
 import { buildAnswerMessage, parseAnswerMessage, SECRET_ANSWER, SECRET_HANDLING } from "./answer-format";
-import { answersToSend, isAnswered, pendingSecrets, picksForSaving, secretSummary, type Draft } from "./tray-helpers";
+import { answersToSend, isAnswered, pendingSecrets, picksForSaving, SECRET_DOTS_MAX, secretMask, type Draft } from "./tray-helpers";
 
 function ask(body: string): Ask {
   const r = parseAskBlock(body);
@@ -37,11 +37,17 @@ describe("secret questions — the field", () => {
     const t = mount("question: Deploy key?\nkind: secret");
     const input = t.tray.getByTestId("ask-secret-input");
     act(() => { fireEvent.change(input, { target: { value: "line one\nline two\nline three" } }); });
-    expect(t.tray.getByTestId("ask-secret-summary").textContent).toBe("3 lines · 28 bytes hidden");
+    expect(t.tray.getByTestId("ask-secret-summary").textContent).toBe("3 lines · 28 characters hidden");
     expect(t.tray.getByRole("button", { name: "Show the secret" }).getAttribute("aria-pressed")).toBe("false");
     act(() => { fireEvent.click(t.tray.getByRole("button", { name: "Show the secret" })); });
     expect(t.tray.queryByTestId("ask-secret-summary")).toBeNull();
     expect(t.tray.getByRole("button", { name: "Hide the secret" })).toBeTruthy();
+  });
+
+  it("shows a short password as dots", () => {
+    const t = mount("question: Password?\nkind: secret");
+    act(() => { fireEvent.change(t.tray.getByTestId("ask-secret-input"), { target: { value: "hunter2" } }); });
+    expect(t.tray.getByTestId("ask-secret-summary").textContent).toBe("•••••••");
   });
 
   it("keeps the text exactly — line breaks and spaces — and says it's kept out of the chat", () => {
@@ -108,11 +114,16 @@ describe("secret questions — never carried, saved or written into an answer", 
   });
 });
 
-describe("secretSummary", () => {
-  it("counts lines and size", () => {
-    expect(secretSummary("abc")).toBe("3 bytes");
-    expect(secretSummary("a")).toBe("1 byte");
-    expect(secretSummary("a\nb")).toBe("2 lines · 3 bytes");
-    expect(secretSummary("x".repeat(1800))).toBe("1.8 KB");
+describe("secretMask", () => {
+  it("draws a short one-line secret as a dot per character", () => {
+    expect(secretMask("hunter2")).toEqual({ kind: "dots", text: "•••••••" });
+    expect(secretMask("pässwörd🔑")).toEqual({ kind: "dots", text: "•".repeat(9) });
+    expect(secretMask("x".repeat(SECRET_DOTS_MAX)).kind).toBe("dots");
+  });
+
+  it("summarises a long or multi-line secret in characters", () => {
+    expect(secretMask("x".repeat(SECRET_DOTS_MAX + 1))).toEqual({ kind: "summary", text: "65 characters hidden" });
+    expect(secretMask("a\nb")).toEqual({ kind: "summary", text: "2 lines · 3 characters hidden" });
+    expect(secretMask("x".repeat(1800)).text).toBe("1,800 characters hidden");
   });
 });

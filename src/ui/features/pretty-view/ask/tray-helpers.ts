@@ -110,12 +110,19 @@ export function picksForSaving(drafts: readonly Draft[]): Draft[] {
   return drafts.map((d) => (d?.kind === "secret" ? null : d));
 }
 
-/** "4 lines · 1.7 KB" — what a hidden secret field shows instead of the text. */
-export function secretSummary(text: string): string {
-  const bytes = new TextEncoder().encode(text).byteLength;
+/** Longest one-line secret still drawn as dots, like a password field. */
+export const SECRET_DOTS_MAX = 64;
+
+/**
+ * What a hidden secret field shows instead of the text: a dot per character
+ * for a short one-line secret, otherwise "4 lines · 1,700 characters".
+ */
+export function secretMask(text: string): { kind: "dots" | "summary"; text: string } {
+  const chars = [...text].length;
   const lines = text === "" ? 0 : text.split("\n").length;
-  const size = bytes < 1024 ? `${bytes} ${bytes === 1 ? "byte" : "bytes"}` : `${(bytes / 1024).toFixed(1)} KB`;
-  return lines > 1 ? `${lines} lines · ${size}` : size;
+  if (lines <= 1 && chars <= SECRET_DOTS_MAX) return { kind: "dots", text: "•".repeat(chars) };
+  const size = `${chars.toLocaleString("en-US")} ${chars === 1 ? "character" : "characters"}`;
+  return { kind: "summary", text: `${lines > 1 ? `${lines} lines · ${size}` : size} hidden` };
 }
 
 /** Why a typed number won't count yet, or null when it's fine (or empty). */
