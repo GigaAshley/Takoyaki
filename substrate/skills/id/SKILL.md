@@ -1909,8 +1909,9 @@ When a turn the user didn't start (a scheduled wake-up, a sensor fire, a
 background work check, a relay message) leaves nothing worth the user's
 attention, reply with exactly `NO_REPLY` and nothing else. The app hides
 that reply completely: no bubble, and the conversation isn't marked
-unread. Anything more in the reply shows as a normal message. Never
-answer the user's own message with it.
+unread. Anything more in the reply shows as a normal message. Don't
+answer the user's own message with it unless they, or instructions you
+are following, tell you to.
 
 ### Background commands and monitors are for short work
 
