@@ -39,12 +39,18 @@ ones sent around the relay tools, so the limit can't be dodged and doesn't depen
 - **[declared] shape-wake-memory-gate**: the supervisor wakes an agent only when memory allows
   (350 MB per agent plus a buffer); other wakes wait and go ahead as memory frees up. Waiting agents
   are woken longest-waiting first, not in the supervisor's fixed order, and an agent woken late is told
-  its messages waited and for how long. Status: in_progress
+  its messages waited and for how long. Status: closed (2026-12-29, committed, not pushed)
 - **[declared] shape-relay-reach-limit**: the relay server refuses an agent that reaches more than
   the limit of different agents in an hour (default 10, set in the admin panel), with the plain-words
   refusal. Status: in_progress
 
 ## Other work
+
+- Machines that rely on compressed swap to fit more agents (workstation, thenasty) get no credit for it:
+  the memory check counts only real free memory, so it may hold starts that would have fitted. Watch
+  after the ship. State: noted-only
+- On a machine with sleeping switched off, agents beyond what memory allows never start (nothing
+  frees memory). That's the check doing its job, but worth knowing. State: noted-only
 
 - The relay instructions' fallback section for sending by hand with curl: still accurate, but rarely
   needed. Decide whether to trim it. State: open

@@ -105,3 +105,93 @@ machine was 4 GB its free memory once fell to 125 MB.
 - The app's sleeping-agent send path and the new-conversation path are the two places a person's
   start is checked. The machine-side rule must be callable from both. A machine that hasn't got the
   new rule yet should be treated as having room, as today.
+
+---
+
+## Close-Out
+
+**Closed:** 2026-12-29
+**Overall verdict:** closed-hit (the one divergence, the late note's two-minute floor, endorsed by Ashley)
+
+### Shape features (conformance)
+
+- **What this is** — present · Each machine checks free memory before starting a sleeping or unstarted agent. Starts that don't fit wait where they already are. A person's send or new conversation fails at once, and agent-caused starts stop at a higher line.
+- **What counts as a start** — present · Covers relay, schedule and inbox wakes, crash restarts, agents coming back after their session went away, new agents (including the early-launch path), and a person's send. An awake agent is never checked.
+- **The two lines** — present · 850 MB for a person's start, 1200 MB for anything else.
+- **Not-yet-grown agents** — present · An agent started under a minute ago counts as a whole one still to come; one to five minutes ago, as half.
+- **One rule, one place per machine** — present · One machine-side rule, installed everywhere, asked by both the supervisor and the app.
+- **Waiting, for everything except a person** — present · Held starts are found again next pass where their reason already lives. The only new record notes when the wait began.
+- **Order** — present · A person's start first, then the earliest-waiting.
+- **Late note** — present (endorsed drift) · Covers relay messages, the inbox and scheduled wake-ups, saying when a schedule was due and how late it ran. Only sent for waits of two minutes or more.
+- **A person's send, when there's no room** — present · Refused before any wake, as a red bubble with the agreed text.
+- **A person's new conversation, when there's no room** — present · Refused before anything is made, with the agreed text.
+- **Settings** — present · Defaults with a per-machine override in the supervisor's config. Nothing in the admin panel.
+- **If memory can't be read** — present · Starts go ahead as before, with a warning.
+- **Visible in the logs** — present · Logged on first hold, and on a late start with how long it waited.
+- **Philosophy** — present
+- **Prior context commitments** — present
+- **Scope edges** — present · Nothing marked out was built.
+- **Handoff notes** — present
+- **What would make it wrong: any start pushing a machine past its memory** — present
+- **What would make it wrong: anything waiting being lost** — present
+- **What would make it wrong: a person's message held out of sight or typed into a shell** — present
+- **What would make it wrong: the app and the supervisor disagreeing** — present
+- **What would make it wrong: a person refused every time in a storm** — present
+- **What would make it wrong: a broken memory reading freezing every agent** — present
+- **What would make it wrong: a fixed order always winning** — present
+
+### Additions (in the result, not in the shape)
+
+- The late note is only sent for waits of two minutes or more (adjustable) — endorsed-as-drift (Ashley, 2026-12-29)
+- The supervisor doesn't re-check a start the app already checked for a person; a person marker older than ten minutes stops counting — endorsed-as-drift
+- Once one agent-caused start doesn't fit in a pass, the rest of that pass's agent-caused starts are held without being checked again — endorsed-as-drift
+- Held and late starts are also recorded as metric events, and the "can't read memory" warning is sent at most once every ten minutes — endorsed-as-drift
+
+### Follow-ups
+
+- If the activity log never takes a "created by a person" note, every later start of that agent would skip the check — issue, fixed the same day: the note only counts while it is fresh.
+
+### Notes
+
+Births requested by agents and by schedules carry their own marker, so the agent line applies to them.
+
+---
+
+## Close-Out
+
+**Closed:** 2026-12-29 (re-close, after the code-review fixes)
+**Overall verdict:** closed-hit
+
+### Shape features (conformance)
+
+- **What counts as a start** — present · Every supervisor wake and launch goes through the end-of-pass start list or the new-agent fast path, and both ask the memory rule. The app checks a person's send only when the agent is asleep.
+- **The two lines** — present · 850 MB for a person's start, 1200 MB for anything else.
+- **Not-yet-grown agents** — present · A start in the last minute counts as a whole agent still to grow, one in the last five minutes as half. A person's check also records its start.
+- **One rule, one place per machine** — present
+- **Waiting for everything except a person, no new queue** — present
+- **Longest-waiting first** — present
+- **Late note (two-minute floor, approved)** — present
+- **A person's send refused** — present · The agreed wording, on a red failed bubble.
+- **A person's new conversation refused** — present · Refused before anything is made, and its slot is given back.
+- **Settings** — present · The override sets the agent size and the buffer, and both lines follow from them.
+- **Fail-open** — present · A missing rule, an unreadable reading, a crash or a timeout all count as room.
+- **Log lines** — present
+- **Every failure mode in "What would make it wrong"** — present
+- **Scope edges (out, and tempting but no)** — present · None of it was built.
+
+### Additions (in the result, not in the shape)
+
+- A new agent made by another agent or a schedule, held for memory, is reported as made and waiting for memory, not as a timed-out failure — endorsed-as-drift (Ashley, 2026-12-29)
+- A start the app approved for a person is made at once mid-pass, without a second check; the person marker counts for ten minutes — endorsed-as-drift
+- A held start not asked for again within ten minutes is forgotten, along with its waiting time — endorsed-as-drift
+- The per-machine setting sets the agent size and the buffer, not each line directly — endorsed-as-drift
+- Held starts are logged when first held and again when they start, not every pass — endorsed-as-drift
+- Metric records for held and late starts; the warning capped at once every ten minutes; agents already held skip the two-second re-check — endorsed-as-drift
+
+### Follow-ups
+
+None.
+
+### Notes
+
+None.
