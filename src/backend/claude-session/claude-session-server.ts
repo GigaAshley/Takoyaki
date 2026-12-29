@@ -3323,7 +3323,7 @@ export async function __applyInputMessageForTests(deps: {
   // with the low-memory reason and wakes no one; null (the machine can't say)
   // goes ahead as before.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  roomProbe?: (conn: any) => Promise<WakeRoomVerdict | null>;
+  roomProbe?: (conn: any, name: string) => Promise<WakeRoomVerdict | null>;
 }): Promise<void> {
   const { sshConn, currentTmuxSession, currentHostId, execCommand: exec } = deps;
   // Diagnostic drop: pv-claude-session-ws-zombie-after-tmux-teardown — forensic drop log
@@ -3447,7 +3447,7 @@ export async function __applyInputMessageForTests(deps: {
     }
   }
   if (wasDormant && deps.roomProbe) {
-    const room = await deps.roomProbe(sshConn);
+    const room = await deps.roomProbe(sshConn, currentTmuxSession);
     if (room === "no-room") {
       sshLogger.info("[pv-input] send refused — the agent's machine is low on memory", {
         operation: "pv_input_low_memory_refused",
@@ -7118,8 +7118,8 @@ wss.on("connection", async (ws: WebSocket, req) => {
             now: () => Date.now(),
             paneProbe: (conn: unknown, name: string) =>
               probePaneForSend(conn, name, execCommand as (c: unknown, cmd: string) => Promise<string>),
-            roomProbe: async (conn: unknown) => {
-              const r = await probeWakeRoomForPerson(conn, execCommand as (c: unknown, cmd: string) => Promise<string>);
+            roomProbe: async (conn: unknown, name: string) => {
+              const r = await probeWakeRoomForPerson(conn, name, execCommand as (c: unknown, cmd: string) => Promise<string>);
               if (r) {
                 sshLogger.info(`[pv-input] wake-room ${r.verdict} (${r.line})`, {
                   operation: "pv_input_wake_room",

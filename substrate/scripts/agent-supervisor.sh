@@ -5269,7 +5269,9 @@ sweep_skill_standins() {
 # folder), so the next pass lines it up again. Waiting starts go longest-waiting first. A start
 # a person asked for (the app drops .person-start before waking for a person's send; a
 # conversation a person created carries {"user": …} in .created-by) was already checked by the
-# app against the person line, and goes ahead first without a check.
+# app against the person line, and is started at once in the pass, without a check. Those
+# markers are trusted as written: anything running as this user can write them, the same as it
+# can already wake an agent by removing its .dormant.
 WAKE_ROOM_BIN="${AGENT_WAKE_ROOM_BIN:-$HOME/.local/bin/wake-room}"
 WAKE_LATE_NOTE_SECONDS="${WAKE_LATE_NOTE_SECONDS:-120}"     # a start this late gets the late note
 PERSON_START_MAX_AGE="${PERSON_START_MAX_AGE:-600}"         # an older .person-start is stale
@@ -5279,22 +5281,38 @@ WAKE_ROOM_LINE=""
 WAKE_ROOM_WARNED_AT=0
 START_QUEUE=()
 
-# want_start <name> <session> <kind> <trigger>: line a start up for this pass's run_starts.
-# kind: wake (dormant, trigger matrix|schedule|inbox) | recover (claude dead in its session) |
-# fresh (no session yet).
+# want_start <name> <session> <kind> <trigger>: line a start up for this pass's run_starts —
+# or, for a start a person asked for, make it now, so the app's wait for it isn't spent on the
+# rest of the pass. kind: wake (dormant, trigger matrix|schedule|inbox) | recover (claude dead
+# in its session) | fresh (no session yet).
 want_start() {
+  if person_start_pending "$1"; then
+    do_start "$1" "$2" "$3" "$4"
+    [ "${DRY_RUN:-0}" = 1 ] || sleep "${STAGGER_SECONDS:-8}"
+    return 0
+  fi
   START_QUEUE+=("$1"$'\t'"$2"$'\t'"$3"$'\t'"$4")
 }
 
 # note_start <name>: record a start, for wake-room's count of agents not yet at full size.
-# Keeps only the last five minutes.
+# Keeps only the last five minutes, and doesn't record twice a start the app already recorded
+# when it checked for a person (wake-room person <name>). Under the same lock wake-room takes.
 note_start() {
   local now; now=$(date +%s)
   mkdir -p "$DORMANCY_STATE_DIR" 2>/dev/null
-  {
-    [ -f "$WAKE_RECENT_STARTS" ] && awk -v now="$now" '$1 ~ /^[0-9]+$/ && now - $1 < 300' "$WAKE_RECENT_STARTS"
-    printf '%s %s\n' "$now" "$1"
-  } > "$WAKE_RECENT_STARTS.tmp" && mv "$WAKE_RECENT_STARTS.tmp" "$WAKE_RECENT_STARTS"
+  (
+    command -v flock >/dev/null 2>&1 && flock -w 5 9
+    {
+      [ -f "$WAKE_RECENT_STARTS" ] && awk -v now="$now" '$1 ~ /^[0-9]+$/ && now - $1 < 300' "$WAKE_RECENT_STARTS"
+      awk -v now="$now" -v n="$1" '$1 ~ /^[0-9]+$/ && now - $1 < 60 && $2 == n {f=1} END {exit !f}' "$WAKE_RECENT_STARTS" 2>/dev/null \
+        || printf '%s %s\n' "$now" "$1"
+    } > "$WAKE_RECENT_STARTS.tmp" && mv "$WAKE_RECENT_STARTS.tmp" "$WAKE_RECENT_STARTS"
+  ) 9>>"$WAKE_RECENT_STARTS.lock"
+}
+
+# created_by_person <note>: the new agent's "created" note says a person made it.
+created_by_person() {
+  jq -e 'type == "object" and has("user")' "$1" >/dev/null 2>&1
 }
 
 # person_start_pending <name>: 0 if a person asked for this start — a fresh .person-start, or a
@@ -5309,7 +5327,7 @@ person_start_pending() {
     rm -f "$m"
   fi
   m="$dir/.created-by"
-  if [ -f "$m" ] && grep -q '"user"' "$m" 2>/dev/null; then
+  if [ -f "$m" ] && created_by_person "$m"; then
     age=$(( $(date +%s) - $(stat -c %Y "$m" 2>/dev/null || echo 0) ))
     [ "$age" -le "$PERSON_START_MAX_AGE" ] && return 0
   fi
@@ -5322,12 +5340,14 @@ person_start_pending() {
 wake_room_check() {
   local rc=0
   if [ -x "$WAKE_ROOM_BIN" ]; then
-    WAKE_ROOM_LINE="$("$WAKE_ROOM_BIN" agent 2>&1)" || rc=$?
+    WAKE_ROOM_LINE="$(timeout -k 2 10 "$WAKE_ROOM_BIN" agent 2>&1)" || rc=$?
   else
     WAKE_ROOM_LINE="unknown $WAKE_ROOM_BIN not installed"; rc=3
   fi
   [ "$rc" -eq 0 ] && return 0
-  [ "$rc" -eq 1 ] && return 1
+  # Only a clear answer holds starts: a crash also exits 1, and must not freeze them.
+  [ "$rc" -eq 1 ] && [[ "$WAKE_ROOM_LINE" == "no-room "* ]] && return 1
+  [ -n "$WAKE_ROOM_LINE" ] || WAKE_ROOM_LINE="exit $rc, no answer"
   local now; now=$(date +%s)
   if [ $((now - WAKE_ROOM_WARNED_AT)) -ge 600 ]; then
     WAKE_ROOM_WARNED_AT=$now
@@ -5340,7 +5360,7 @@ wake_room_check() {
 # (when, why, and a schedule's detail for the late note); later passes stay quiet.
 hold_start() {
   local name="$1" trig="$2" f="$WAKE_HELD_DIR/$1"
-  [ -f "$f" ] && return 0
+  if [ -f "$f" ]; then touch "$f"; return 0; fi     # still held: seen this pass
   mkdir -p "$WAKE_HELD_DIR" 2>/dev/null
   printf '%s\n%s\n%s\n' "$(date +%s)" "$trig" "${SCHEDULE_PEEK_SNAPSHOT[$name]:-}" > "$f"
   log "'$name' start held ($trig) — this machine is short on memory ($WAKE_ROOM_LINE); it starts when there's room"
@@ -5399,10 +5419,11 @@ do_start() {
   esac
 }
 
-# run_starts: make this pass's lined-up starts. A person's go first, unchecked; the rest go
-# longest-waiting first while wake-room says there's room. Once one doesn't fit, the rest are
-# held too. Held entries no longer lined up (the agent was started some other way, or archived)
-# are forgotten.
+# run_starts: make this pass's lined-up starts. A person's go first, unchecked (one that became a
+# person's after it was lined up); the rest go longest-waiting first while wake-room says there's
+# room. Once one doesn't fit, the rest are held too. A held entry not lined up for ten minutes
+# (the agent was archived, or its reason went away) is forgotten; a pass or two without it — a
+# relay check that failed for a moment — keeps its wait.
 run_starts() {
   local now e name sess kind trig pri since rows=() full=0 f
   local -A queued=()
@@ -5419,10 +5440,11 @@ run_starts() {
   START_QUEUE=()
   for f in "$WAKE_HELD_DIR"/*; do
     [ -f "$f" ] || continue
-    [ -n "${queued[${f##*/}]:-}" ] || rm -f "$f"
+    [ -n "${queued[${f##*/}]:-}" ] && continue
+    [ $((now - $(stat -c %Y "$f" 2>/dev/null || echo 0))) -ge 600 ] && rm -f "$f"
   done
   [ "${#rows[@]}" -eq 0 ] && return 0
-  while IFS=$'\t' read -r pri since name sess kind trig; do
+  while IFS=$'\t' read -r -u 3 pri since name sess kind trig; do
     [ -n "$name" ] || continue
     if [ "$pri" = 1 ]; then
       if [ "$full" = 1 ] || ! wake_room_check; then
@@ -5433,7 +5455,7 @@ run_starts() {
     fi
     do_start "$name" "$sess" "$kind" "$trig"
     [ "${DRY_RUN:-0}" = 1 ] || sleep "${STAGGER_SECONDS:-8}"
-  done < <(printf '%s\n' "${rows[@]}" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n)
+  done 3< <(printf '%s\n' "${rows[@]}" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n)
   return 0
 }
 
@@ -5564,7 +5586,9 @@ reconcile() {
         continue
       fi
       # Not detected live. Double-probe to rule out a transient misread before taking ANY action.
-      sleep 2
+      # (No pause for an agent already held for memory: it was double-checked when first held,
+      # and pausing for each one every pass would stretch a pass during a storm.)
+      [ -f "$WAKE_HELD_DIR/$name" ] || sleep 2
       if claude_running "$actual"; then
         [ "${VERBOSE:-0}" = 1 ] && log "'$name' alive on re-probe — skip"
         continue
@@ -5620,7 +5644,7 @@ log_created_agents() {
     name="$(basename "$(dirname "$note")")"
     # A conversation a person created: its start was checked against the person line when they
     # created it, so it goes ahead without the agent-start check (person_start_pending).
-    grep -q '"user"' "$note" 2>/dev/null && [ ! -e "$IDENTITIES_DIR/$name/.person-start" ] \
+    created_by_person "$note" && [ ! -e "$IDENTITIES_DIR/$name/.person-start" ] \
       && [ $(( $(date +%s) - $(stat -c %Y "$note" 2>/dev/null || echo 0) )) -le "$PERSON_START_MAX_AGE" ] \
       && touch "$IDENTITIES_DIR/$name/.person-start"
     FLEET_ACTIVITY_FLEET_DIR="$FLEET_DIR" timeout -k 5 15 python3 "$FLEET_ACTIVITY_BIN" created "$name" >/dev/null 2>&1 \

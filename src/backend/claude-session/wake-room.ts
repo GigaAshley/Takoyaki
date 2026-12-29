@@ -12,6 +12,8 @@
  */
 
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 /** Shown on a person's send that was refused because the machine is full. */
 export const LOW_MEMORY_SEND_MESSAGE =
@@ -21,9 +23,18 @@ export const LOW_MEMORY_SEND_MESSAGE =
 export const LOW_MEMORY_BIRTH_MESSAGE =
   "Couldn't start this conversation: the machine is low on memory right now. Try again in a few minutes.";
 
-/** One SSH exec; prints `wake-room <exit> <line>`, or `wake-room missing`. Always exits 0. */
-export const WAKE_ROOM_PERSON_COMMAND =
-  `b="$HOME/.local/bin/wake-room"; if [ -x "$b" ]; then o=$("$b" person 2>/dev/null); echo "wake-room $? $o"; else echo "wake-room missing"; fi`;
+/** Agent folder names are this shape (the orchestrator's IDENTITY_KEY_RE and then some). */
+const NAME_RE = /^[A-Za-z0-9._-]{1,80}$/;
+
+/**
+ * One SSH exec; prints `wake-room <exit> <line>`, or `wake-room missing`. Always exits 0.
+ * With the agent's name, a "room" answer records the start on the machine (so a second
+ * person's check a moment later counts it), and an agent already starting is answered "room".
+ */
+export function wakeRoomPersonCommand(name: string): string {
+  const arg = NAME_RE.test(name) ? ` '${name}'` : "";
+  return `b="$HOME/.local/bin/wake-room"; if [ -x "$b" ]; then o=$(timeout 10 "$b" person${arg} 2>/dev/null); echo "wake-room $? $o"; else echo "wake-room missing"; fi`;
+}
 
 export type WakeRoomVerdict = "room" | "no-room";
 
@@ -44,10 +55,11 @@ export function parseWakeRoom(out: string): { verdict: WakeRoomVerdict; line: st
  */
 export async function probeWakeRoomForPerson(
   conn: unknown,
+  name: string,
   exec: (conn: unknown, cmd: string) => Promise<string>,
 ): Promise<{ verdict: WakeRoomVerdict; line: string } | null> {
   try {
-    return parseWakeRoom(await exec(conn, WAKE_ROOM_PERSON_COMMAND));
+    return parseWakeRoom(await exec(conn, wakeRoomPersonCommand(name)));
   } catch {
     return null;
   }
@@ -60,16 +72,47 @@ export async function probeWakeRoomForPerson(
  */
 export function probeWakeRoomForPersonLocal(
   homeRoot: string,
+  name: string,
 ): Promise<{ verdict: WakeRoomVerdict; line: string } | null> {
   return new Promise((resolve) => {
     execFile(
       `${homeRoot}/.local/bin/wake-room`,
-      ["person"],
-      { env: { ...process.env, HOME: homeRoot }, timeout: 10_000 },
+      NAME_RE.test(name) ? ["person", name] : ["person"],
+      // Only what the script needs — not the server's own environment.
+      {
+        env: {
+          PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+          HOME: homeRoot,
+          ...(process.env.WAKE_ROOM_MEMINFO ? { WAKE_ROOM_MEMINFO: process.env.WAKE_ROOM_MEMINFO } : {}),
+        },
+        timeout: 10_000,
+      },
       (err, stdout) => {
         const code = err ? (typeof (err as { code?: unknown }).code === "number" ? (err as { code: number }).code : -1) : 0;
         resolve(parseWakeRoom(`wake-room ${code} ${String(stdout ?? "").trim()}`));
       },
     );
   });
+}
+
+/**
+ * Has the machine's supervisor held this agent's start for memory? Used while a
+ * new agent made by another agent or a schedule waits to come up: held means it
+ * was made and will start when there's room, not that its creation failed.
+ * `conn` null = the app's own machine, read through its bind-mounted home.
+ */
+export async function isStartHeldForMemory(
+  conn: unknown,
+  name: string,
+  exec: (conn: unknown, cmd: string) => Promise<string>,
+  localHome: () => string,
+): Promise<boolean> {
+  if (!NAME_RE.test(name)) return false;
+  if (conn === null) return existsSync(join(localHome(), ".claude", "agent-supervisor-state", "held", name));
+  try {
+    const out = await exec(conn, `[ -f "$HOME/.claude/agent-supervisor-state/held/${name}" ] && echo held || echo no`);
+    return out.trim().split("\n").pop() === "held";
+  } catch {
+    return false;
+  }
 }

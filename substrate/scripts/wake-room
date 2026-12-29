@@ -4,72 +4,104 @@
 # The one rule both the agent-supervisor (before every start it makes) and the app (before waking
 # a sleeping agent for a person, or creating a conversation for one) ask, so they always agree.
 #
-# Usage: wake-room person|agent
-#   person  a start a person asked for: room for one agent plus the buffer
-#   agent   any other start (another agent, a schedule, the inbox, a crash restart, a new agent
-#           made by a schedule or an agent): the same plus room for one more agent, so a person's
-#           start still fits once these stop
+# Usage:
+#   wake-room agent                 any start a person didn't ask for (another agent, a schedule,
+#                                   the inbox, a crash restart, a new agent made by a schedule or
+#                                   an agent): room for one agent plus the buffer plus one more
+#                                   agent, so a person's start still fits once these stop
+#   wake-room person [<name>]       a start a person asked for: room for one agent plus the buffer.
+#                                   With <name>, a "room" answer also records the start (as the
+#                                   supervisor does for its own), so a second person's check a
+#                                   moment later counts it; and an agent already starting (started
+#                                   in the last five minutes, or with a fresh .person-start) is
+#                                   answered "room" without counting it twice.
 #
 # Prints one line and exits:
-#   0  room     free=<MB> need=<MB> growing=<n>
+#   0  room     free=<MB> need=<MB> growing=<n>     (or "room already-starting")
 #   1  no-room  free=<MB> need=<MB> growing=<n>
-#   3  unknown  <why>    (free memory couldn't be read — callers start as if there were room)
+#   3  unknown  <why>    (free memory or the settings couldn't be read — callers start as if
+#                         there were room)
 #   2  usage error
+# Callers take "no room" only from exit 1 WITH a "no-room " line: anything else is unknown.
 #
 # "growing" is the agents started in the last few minutes, which haven't reached full size: one
 # started under a minute ago is counted as a whole agent still to come, one under five minutes
-# ago as half of one. The supervisor records each start it makes (one "<epoch> <name>" line in
-# $DORMANCY_STATE_DIR/recent-starts).
+# ago as half of one. Starts are recorded as "<epoch> <name>" lines in
+# $DORMANCY_STATE_DIR/recent-starts, under $DORMANCY_STATE_DIR/recent-starts.lock.
 #
-# Per-machine settings, in ~/.claude/agent-supervisor.conf (all optional):
+# Per-machine settings, in ~/.claude/agent-supervisor.conf (all optional, whole MB):
 #   WAKE_AGENT_MB=350     memory one newly started agent takes
 #   WAKE_BUFFER_MB=500    kept free beyond that, for agents growing and the work they do
-set -uo pipefail
+set -o pipefail
 
 CONF="${AGENT_SUPERVISOR_CONF:-$HOME/.claude/agent-supervisor.conf}"
 WAKE_AGENT_MB=350
 WAKE_BUFFER_MB=500
+# The config is the supervisor's, written for its environment: source it without -u, so a line
+# naming one of the supervisor's own variables can't stop this check.
 # shellcheck disable=SC1090
 [ -f "$CONF" ] && . "$CONF" >/dev/null 2>&1
+set -u
 DORMANCY_STATE_DIR="${DORMANCY_STATE_DIR:-$HOME/.claude/agent-supervisor-state}"
+IDENTITIES_DIR="${AGENT_IDENTITIES_DIR:-$HOME/fleet/identities}"
 MEMINFO="${WAKE_ROOM_MEMINFO:-/proc/meminfo}"
 NOW="${WAKE_ROOM_NOW:-$(date +%s)}"
+RECENT="$DORMANCY_STATE_DIR/recent-starts"
+PERSON_START_MAX_AGE=600
 
-kind="${1:-}"
+kind="${1:-}" name="${2:-}"
 case "$kind" in
-  person|agent) ;;
-  *) echo "usage: wake-room person|agent" >&2; exit 2 ;;
+  person) ;;
+  agent) [ -z "$name" ] || { echo "usage: wake-room person [<name>] | wake-room agent" >&2; exit 2; } ;;
+  *) echo "usage: wake-room person [<name>] | wake-room agent" >&2; exit 2 ;;
 esac
+if [ -n "$name" ] && ! [[ "$name" =~ ^[A-Za-z0-9._-]{1,80}$ ]]; then
+  echo "usage: <name> is an agent's folder name" >&2; exit 2
+fi
 
-case "$WAKE_AGENT_MB$WAKE_BUFFER_MB" in
-  *[!0-9]*) echo "unknown settings: WAKE_AGENT_MB and WAKE_BUFFER_MB must be whole numbers of MB"; exit 3 ;;
-esac
+for v in "$WAKE_AGENT_MB" "$WAKE_BUFFER_MB"; do
+  [[ "$v" =~ ^[0-9]{1,6}$ ]] || { echo "unknown settings: WAKE_AGENT_MB and WAKE_BUFFER_MB must be whole numbers of MB"; exit 3; }
+done
+agent_mb=$((10#$WAKE_AGENT_MB)) buffer_mb=$((10#$WAKE_BUFFER_MB))
 
 free_kb="$(awk '/^MemAvailable:/ {print $2; exit}' "$MEMINFO" 2>/dev/null)"
-case "$free_kb" in
-  ''|*[!0-9]*) echo "unknown can't read free memory from $MEMINFO"; exit 3 ;;
-esac
+[[ "$free_kb" =~ ^[0-9]+$ ]] || { echo "unknown can't read free memory from $MEMINFO"; exit 3; }
 free_mb=$((free_kb / 1024))
 
-growing=0 owed=0
-if [ -f "$DORMANCY_STATE_DIR/recent-starts" ]; then
-  while read -r ts _; do
-    case "$ts" in ''|*[!0-9]*) continue ;; esac
-    age=$((NOW - ts))
-    if [ "$age" -ge 0 ] && [ "$age" -lt 60 ]; then
-      growing=$((growing + 1)); owed=$((owed + WAKE_AGENT_MB))
-    elif [ "$age" -ge 60 ] && [ "$age" -lt 300 ]; then
-      growing=$((growing + 1)); owed=$((owed + WAKE_AGENT_MB / 2))
+decide() {
+  local growing=0 owed=0 ts who age need
+  if [ -n "$name" ]; then
+    local marker="$IDENTITIES_DIR/$name/.person-start" m_age
+    if [ -f "$marker" ]; then
+      m_age=$((NOW - $(stat -c %Y "$marker" 2>/dev/null || echo 0)))
+      [ "$m_age" -ge 0 ] && [ "$m_age" -le "$PERSON_START_MAX_AGE" ] && { echo "room already-starting"; return 0; }
     fi
-  done < "$DORMANCY_STATE_DIR/recent-starts"
-fi
+  fi
+  if [ -f "$RECENT" ]; then
+    while read -r ts who _; do
+      [[ "$ts" =~ ^[0-9]+$ ]] || continue
+      age=$((NOW - ts))
+      [ "$age" -ge 0 ] && [ "$age" -lt 300 ] || continue
+      if [ -n "$name" ] && [ "$who" = "$name" ]; then echo "room already-starting"; return 0; fi
+      growing=$((growing + 1))
+      if [ "$age" -lt 60 ]; then owed=$((owed + agent_mb)); else owed=$((owed + agent_mb / 2)); fi
+    done < "$RECENT"
+  fi
+  need=$((agent_mb + buffer_mb + owed))
+  [ "$kind" = agent ] && need=$((need + agent_mb))
+  if [ "$free_mb" -ge "$need" ]; then
+    echo "room free=${free_mb} need=${need} growing=${growing}"
+    [ -n "$name" ] && printf '%s %s\n' "$NOW" "$name" >> "$RECENT"
+    return 0
+  fi
+  echo "no-room free=${free_mb} need=${need} growing=${growing}"
+  return 1
+}
 
-need=$((WAKE_AGENT_MB + WAKE_BUFFER_MB + owed))
-[ "$kind" = agent ] && need=$((need + WAKE_AGENT_MB))
-
-if [ "$free_mb" -ge "$need" ]; then
-  echo "room free=${free_mb} need=${need} growing=${growing}"
-  exit 0
+# A person's check with a name records its start: take the lock the supervisor takes to record
+# its own, so two checks at once can't both see the same free memory.
+if [ -n "$name" ] && command -v flock >/dev/null 2>&1 && mkdir -p "$DORMANCY_STATE_DIR" 2>/dev/null; then
+  exec 9>>"$RECENT.lock"
+  flock -w 5 9 || true
 fi
-echo "no-room free=${free_mb} need=${need} growing=${growing}"
-exit 1
+decide

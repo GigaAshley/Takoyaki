@@ -61,6 +61,7 @@ import {
   LOW_MEMORY_BIRTH_MESSAGE,
   probeWakeRoomForPerson,
   probeWakeRoomForPersonLocal,
+  isStartHeldForMemory,
   type WakeRoomVerdict,
 } from "../../claude-session/wake-room.js";
 import pathModule from "node:path";
@@ -176,13 +177,14 @@ function deliverFirstMessage(hostId: number, userId: string, identityName: strin
 async function birthWakeRoom(
   hostId: number,
   userId: string,
+  name: string,
 ): Promise<{ verdict: WakeRoomVerdict; line: string } | null> {
   try {
-    if (isLocalHostId(hostId)) return await probeWakeRoomForPersonLocal(getLocalHomeRoot());
+    if (isLocalHostId(hostId)) return await probeWakeRoomForPersonLocal(getLocalHomeRoot(), name);
     return await withHost(hostId, userId, (conn) =>
       conn === null
         ? Promise.resolve(null)
-        : probeWakeRoomForPerson(conn, (c, cmd) => execWithTimeout(c as import("ssh2").Client, cmd)),
+        : probeWakeRoomForPerson(conn, name, (c, cmd) => execWithTimeout(c as import("ssh2").Client, cmd)),
     );
   } catch (err) {
     sshLogger.warn("identity-birth: couldn't check the machine's memory — going ahead", {
@@ -811,24 +813,6 @@ router.post(
     }
 
     // -----------------------------------------------------------------------
-    // Memory check (shape-wake-memory-gate): a conversation a person creates
-    // starts an agent at once, so it's refused before anything is made when
-    // the machine hasn't memory for one more (wake-room's person line). A
-    // machine that can't say goes ahead as before.
-    // -----------------------------------------------------------------------
-    const room = await birthWakeRoom(hostId, userId);
-    if (room?.verdict === "no-room") {
-      sshLogger.info("identity-birth: refused — the machine is low on memory", {
-        operation: "identity_birth_low_memory_refused",
-        hostId,
-        name: name.trim(),
-        line: room.line,
-      });
-      res.status(503).json({ error: LOW_MEMORY_BIRTH_MESSAGE });
-      return;
-    }
-
-    // -----------------------------------------------------------------------
     // Phase 110 (reshaped 2026-09-24 to per-host): acquire a per-target-host
     // birth-throttle slot before opening SSE. If the host's queue is at
     // capacity, reject with 429 JSON (Content-Type application/json) — do NOT
@@ -848,6 +832,28 @@ router.post(
         return;
       }
       throw err;
+    }
+
+    // -----------------------------------------------------------------------
+    // Memory check (shape-wake-memory-gate): a conversation a person creates
+    // starts an agent at once, so it's refused before anything is made when
+    // the machine hasn't memory for one more (wake-room's person line). Asked
+    // once this birth holds its slot, so a birth that queued behind another
+    // sees memory after that one, and a "room" answer records the start on
+    // the machine so the next check counts it. A machine that can't say goes
+    // ahead as before.
+    // -----------------------------------------------------------------------
+    const room = await birthWakeRoom(hostId, userId, name.trim());
+    if (room?.verdict === "no-room") {
+      sshLogger.info("identity-birth: refused — the machine is low on memory", {
+        operation: "identity_birth_low_memory_refused",
+        hostId,
+        name: name.trim(),
+        line: room.line,
+      });
+      release?.();
+      res.status(503).json({ error: LOW_MEMORY_BIRTH_MESSAGE });
+      return;
     }
 
     // -----------------------------------------------------------------------
@@ -990,6 +996,9 @@ router.post(
       // §"What would make it wrong" bullet 7.
       discoverIdentitySessionFile: (conn, identityName) =>
         discoverIdentitySessionFile(conn, identityName),
+      // A newborn its machine is holding for memory was made and starts later.
+      isStartHeldForMemory: (conn, identityName) =>
+        isStartHeldForMemory(conn, identityName, (c, cmd) => execWithTimeout(c as import("ssh2").Client, cmd), getLocalHomeRoot),
       // The first message goes in as soon as the agent's folder exists — not
       // on the success event, which a closed tab or a supervisor-wait
       // timeout never sends. The inbox holds it until the agent is up.

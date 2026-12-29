@@ -33,12 +33,15 @@ import {
   readIdentityFile,
   readRoleFileByName,
   writeMarkdownFileAtomic,
+  execWithTimeout,
+  getLocalHomeRoot,
 } from "../claude-session/identity-artifact-reader.js";
 import {
   listArchivedIdentityEntriesOnHost,
   type ArchivedIdentityEntry,
 } from "../claude-session/list-archived-identity-keys.js";
 import { discoverIdentitySessionFile } from "../claude-session/discover-identity-session-file.js";
+import { isStartHeldForMemory } from "../claude-session/wake-room.js";
 import { resolveHostById } from "../ssh/host-resolver.js";
 import { birthIdentity, ROLE_NAME_PATTERN, SSH_CONNECT_TIMEOUT_MS, type BirthEvent, type BirthDeps, type BirthOptions, type CreatedBy } from "../database/routes/identity-birth-orchestrator.js";
 import { acquireBirthSlot } from "../identity-birth/global-throttle.js";
@@ -687,6 +690,9 @@ const doBirth = async (item: PendingBirth, deps: WorkerDeps): Promise<void> => {
     // stream (or the spawn-request response file, in the worker path).
     discoverIdentitySessionFile: (conn, identityName) =>
       discoverIdentitySessionFile(conn, identityName),
+    // A newborn its machine is holding for memory was made and starts later.
+    isStartHeldForMemory: (conn, identityName) =>
+      isStartHeldForMemory(conn, identityName, (c, cmd) => execWithTimeout(c as import("ssh2").Client, cmd), getLocalHomeRoot),
   };
 
   // 6. Pool-pick + invoke birthIdentity via injected dep, with bounded retry

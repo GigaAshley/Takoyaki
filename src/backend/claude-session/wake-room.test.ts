@@ -5,7 +5,10 @@
  *   WR-1: parseWakeRoom reads room / no-room; anything unclear is null
  *   WR-2: probeWakeRoomForPerson — a failed exec is null (the start goes ahead)
  *   WR-3: probeWakeRoomForPersonLocal runs the machine's installed wake-room
- *         with HOME set to that machine's home; missing → null
+ *         with HOME set to that machine's home; a "room" answer records the
+ *         start, so a second person's check counts it, and the same agent
+ *         asked again is "already starting"; missing → null
+ *   WR-3b: isStartHeldForMemory reads the supervisor's held record
  *   WR-4: a send to a sleeping agent on a full machine is refused with the
  *         low-memory reason, and nobody is woken or typed to
  *   WR-5: room, or a machine that can't say → the wake and the send go ahead
@@ -33,7 +36,8 @@ import {
   parseWakeRoom,
   probeWakeRoomForPerson,
   probeWakeRoomForPersonLocal,
-  WAKE_ROOM_PERSON_COMMAND,
+  wakeRoomPersonCommand,
+  isStartHeldForMemory,
   type WakeRoomVerdict,
 } from "./wake-room.js";
 import { __applyInputMessageForTests } from "./claude-session-server.js";
@@ -51,11 +55,13 @@ describe("wake-room answers", () => {
   });
 
   it("WR-2: a failed exec is null; the command asks the person line", async () => {
-    expect(await probeWakeRoomForPerson({}, async () => { throw new Error("ssh down"); })).toBeNull();
+    expect(await probeWakeRoomForPerson({}, "alpha", async () => { throw new Error("ssh down"); })).toBeNull();
     const seen: string[] = [];
-    await probeWakeRoomForPerson({}, async (_c, cmd) => { seen.push(cmd); return "wake-room 0 room free=1 need=1 growing=0"; });
-    expect(seen).toEqual([WAKE_ROOM_PERSON_COMMAND]);
-    expect(WAKE_ROOM_PERSON_COMMAND).toContain('"$b" person');
+    await probeWakeRoomForPerson({}, "alpha", async (_c, cmd) => { seen.push(cmd); return "wake-room 0 room free=1 need=1 growing=0"; });
+    expect(seen).toEqual([wakeRoomPersonCommand("alpha")]);
+    expect(wakeRoomPersonCommand("alpha")).toContain(`"$b" person 'alpha'`);
+    // A name that isn't a folder name is never put in the command.
+    expect(wakeRoomPersonCommand("a'; rm -rf ~")).toContain(`"$b" person 2>`);
   });
 
   describe("WR-3: the app's own machine", () => {
@@ -76,14 +82,35 @@ describe("wake-room answers", () => {
 
     it("room and no-room, with that machine's own settings", async () => {
       install(900);
-      expect(await probeWakeRoomForPersonLocal(home)).toEqual({ verdict: "room", line: "room free=900 need=850 growing=0" });
       writeFileSync(join(home, ".claude", "agent-supervisor.conf"), "WAKE_BUFFER_MB=600\n");
-      expect(await probeWakeRoomForPersonLocal(home)).toEqual({ verdict: "no-room", line: "no-room free=900 need=950 growing=0" });
+      expect(await probeWakeRoomForPersonLocal(home, "alpha")).toEqual({ verdict: "no-room", line: "no-room free=900 need=950 growing=0" });
+      writeFileSync(join(home, ".claude", "agent-supervisor.conf"), "");
+      expect(await probeWakeRoomForPersonLocal(home, "alpha")).toEqual({ verdict: "room", line: "room free=900 need=850 growing=0" });
+    });
+
+    it("a room answer records the start: the next person's check counts it; the same agent is already starting", async () => {
+      install(1100);
+      expect((await probeWakeRoomForPersonLocal(home, "alpha"))?.line).toBe("room free=1100 need=850 growing=0");
+      expect(await probeWakeRoomForPersonLocal(home, "bravo")).toEqual({ verdict: "no-room", line: "no-room free=1100 need=1200 growing=1" });
+      expect(await probeWakeRoomForPersonLocal(home, "alpha")).toEqual({ verdict: "room", line: "room already-starting" });
     });
 
     it("not installed → null", async () => {
       home = mkdtempSync(join(tmpdir(), "wake-room-home-"));
-      expect(await probeWakeRoomForPersonLocal(home)).toBeNull();
+      expect(await probeWakeRoomForPersonLocal(home, "alpha")).toBeNull();
+    });
+
+    it("WR-3b: held record, local and over SSH", async () => {
+      home = mkdtempSync(join(tmpdir(), "wake-room-home-"));
+      const exec = async () => "";
+      expect(await isStartHeldForMemory(null, "alpha", exec, () => home)).toBe(false);
+      mkdirSync(join(home, ".claude", "agent-supervisor-state", "held"), { recursive: true });
+      writeFileSync(join(home, ".claude", "agent-supervisor-state", "held", "alpha"), "1\nmatrix\n\n");
+      expect(await isStartHeldForMemory(null, "alpha", exec, () => home)).toBe(true);
+      expect(await isStartHeldForMemory({}, "alpha", async () => "held\n", () => home)).toBe(true);
+      expect(await isStartHeldForMemory({}, "alpha", async () => "no", () => home)).toBe(false);
+      expect(await isStartHeldForMemory({}, "alpha", async () => { throw new Error("x"); }, () => home)).toBe(false);
+      expect(await isStartHeldForMemory({}, "../x", async () => "held", () => home)).toBe(false);
     });
   });
 });

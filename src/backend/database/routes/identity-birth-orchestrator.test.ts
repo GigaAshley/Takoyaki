@@ -770,6 +770,26 @@ describe("failure surfaces", () => {
     // supervisor may still pick it up. Do NOT deactivate on timeout.
     expect(deactivateMock).not.toHaveBeenCalled();
   });
+
+  it("start held for memory → ended:ok with waitingForMemory, well before the timeout, no rollback", async () => {
+    const { emit, events } = collectEvents();
+    const deactivateMock = vi.fn().mockResolvedValue({ ok: true });
+    const held = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    const deps = makeDeps({
+      discoverIdentitySessionFile: vi.fn().mockResolvedValue(null),
+      isStartHeldForMemory: held,
+      matrixDeactivateUser: deactivateMock,
+    });
+
+    const birthPromise = birthIdentity(makeOpts(), emit, deps);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await birthPromise;
+
+    const ended = events.find((e) => e.type === "ended");
+    expect(ended).toEqual(expect.objectContaining({ ok: true, waitingForMemory: true }));
+    expect(held).toHaveBeenCalledTimes(2);
+    expect(deactivateMock).not.toHaveBeenCalled();
+  });
 });
 
 // ---------------------------------------------------------------------------

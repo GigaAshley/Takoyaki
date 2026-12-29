@@ -184,6 +184,8 @@ export type BirthEvent =
       sessionName?: string;
       /** Made into a project that was gone by its filing: it's in Conversations, and why. */
       notFiled?: string;
+      /** Made, but its machine is holding its start until there's memory for it. */
+      waitingForMemory?: true;
     };
 
 export type CreatedBy =
@@ -515,6 +517,13 @@ export interface BirthDeps {
    * file §"What would make it wrong" bullet 7.
    */
   discoverIdentitySessionFile: (conn: SSHClient | null, identityName: string) => Promise<string | null>;
+  /**
+   * Has the target machine's supervisor held this newborn's start for memory
+   * (shape-wake-memory-gate)? Asked alongside the sensor above while waiting:
+   * held means the agent was made and starts when there's room, so the birth
+   * ends ok with waitingForMemory instead of timing out. Absent = never asked.
+   */
+  isStartHeldForMemory?: (conn: SSHClient | null, identityName: string) => Promise<boolean>;
   /**
    * Folder names already present on the TARGET host under
    * `~/fleet/identities/` OR `~/fleet/identities-archive/` (raw folder names,
@@ -1999,6 +2008,7 @@ export async function birthIdentity(
       const waitStartMs = Date.now();
       let discoveredPath: string | null = null;
       let clientAborted = false;
+      let heldForMemory = false;
       while (Date.now() - waitStartMs < WAIT_FOR_SUPERVISOR_TIMEOUT_MS) {
         if (opts.abortSignal?.aborted) {
           clientAborted = true;
@@ -2009,6 +2019,10 @@ export async function birthIdentity(
           identityFolderName,
         );
         if (discoveredPath !== null) break;
+        if (deps.isStartHeldForMemory && (await deps.isStartHeldForMemory(supervisorSensorConn, identityFolderName))) {
+          heldForMemory = true;
+          break;
+        }
         await sleep(WAIT_FOR_SUPERVISOR_POLL_MS);
       }
       if (clientAborted) {
@@ -2021,6 +2035,23 @@ export async function birthIdentity(
             elapsedMs: Date.now() - waitStartMs,
           },
         );
+        return;
+      }
+      if (heldForMemory) {
+        databaseLogger.info("identity birth: made; its machine is holding its start for memory", {
+          operation: "identity_birth_held_for_memory",
+          identityKey: identityFolderName,
+          hostId: opts.hostId,
+          elapsedMs: Date.now() - waitStartMs,
+        });
+        emit({
+          type: "ended",
+          ok: true,
+          identityId: identityFolderName,
+          sessionName: identityFolderName,
+          waitingForMemory: true,
+          ...(notFiled !== undefined ? { notFiled } : {}),
+        });
         return;
       }
       if (discoveredPath === null) {
