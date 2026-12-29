@@ -14,7 +14,8 @@
 #   WM-05 — run_starts: without room nothing agent-caused starts; each is held and logged once,
 #           and a later pass doesn't log it again
 #   WM-06 — a person's start (.person-start, or a conversation a person created) goes first and
-#           without the check, even with no room; a stale .person-start doesn't count
+#           without the check, even with no room; a stale .person-start or "created" note
+#           doesn't count
 #   WM-07 — a start that waited long enough gets the late note in its inbox; a short wait doesn't
 #   WM-08 — the late note for a held scheduled wake-up names it and when it was due
 #   WM-09 — a held entry no longer lined up is forgotten
@@ -183,13 +184,18 @@ held_since alpha "$((now - 600))" matrix
 touch "$IDENTITIES_DIR/bravo/.person-start"
 printf '{"user":"ashley"}' > "$IDENTITIES_DIR/charlie/.created-by"
 touch -d '20 minutes ago' "$IDENTITIES_DIR/delta/.person-start"
+mkid echo
+printf '{"user":"ashley"}' > "$IDENTITIES_DIR/echo/.created-by"
+touch -d '20 minutes ago' "$IDENTITIES_DIR/echo/.created-by"     # a note the activity log never took
 want_start alpha alpha wake matrix
 want_start bravo bravo recover ""
 want_start charlie charlie fresh ""
 want_start delta delta recover ""
+want_start echo echo recover ""
 run_starts
 got="$(starts | sort | tr '\n' '|')"
 if [ "$got" = "fresh charlie|recover bravo|" ] && [ -f "$WAKE_HELD_DIR/alpha" ] && [ -f "$WAKE_HELD_DIR/delta" ] \
+   && [ -f "$WAKE_HELD_DIR/echo" ] \
    && [ ! -e "$IDENTITIES_DIR/bravo/.person-start" ] && [ ! -e "$IDENTITIES_DIR/charlie/.person-start" ] \
    && [ ! -e "$IDENTITIES_DIR/delta/.person-start" ]; then pass
 else fail "starts='$got' charlie-marker=$([ -e "$IDENTITIES_DIR/charlie/.person-start" ] && echo left)"; fi

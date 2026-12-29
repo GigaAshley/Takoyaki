@@ -5298,7 +5298,8 @@ note_start() {
 }
 
 # person_start_pending <name>: 0 if a person asked for this start — a fresh .person-start, or a
-# new conversation a person created. A stale marker is removed.
+# new conversation a person created moments ago. A stale marker is removed; a stale "created"
+# note (one the activity log never took) no longer counts, so it can't exempt later starts.
 person_start_pending() {
   local dir="$IDENTITIES_DIR/$1" m age
   m="$dir/.person-start"
@@ -5307,7 +5308,11 @@ person_start_pending() {
     [ "$age" -le "$PERSON_START_MAX_AGE" ] && return 0
     rm -f "$m"
   fi
-  [ -f "$dir/.created-by" ] && grep -q '"user"' "$dir/.created-by" 2>/dev/null && return 0
+  m="$dir/.created-by"
+  if [ -f "$m" ] && grep -q '"user"' "$m" 2>/dev/null; then
+    age=$(( $(date +%s) - $(stat -c %Y "$m" 2>/dev/null || echo 0) ))
+    [ "$age" -le "$PERSON_START_MAX_AGE" ] && return 0
+  fi
   return 1
 }
 
@@ -5616,6 +5621,7 @@ log_created_agents() {
     # A conversation a person created: its start was checked against the person line when they
     # created it, so it goes ahead without the agent-start check (person_start_pending).
     grep -q '"user"' "$note" 2>/dev/null && [ ! -e "$IDENTITIES_DIR/$name/.person-start" ] \
+      && [ $(( $(date +%s) - $(stat -c %Y "$note" 2>/dev/null || echo 0) )) -le "$PERSON_START_MAX_AGE" ] \
       && touch "$IDENTITIES_DIR/$name/.person-start"
     FLEET_ACTIVITY_FLEET_DIR="$FLEET_DIR" timeout -k 5 15 python3 "$FLEET_ACTIVITY_BIN" created "$name" >/dev/null 2>&1 \
       || log "WARN: activity log: couldn't log '$name' as created — next pass"
