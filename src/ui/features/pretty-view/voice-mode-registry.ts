@@ -6,7 +6,9 @@
  * first one's track). Two flags:
  *
  *   - voice mode on: while any pane's useVoiceMode phase is not "off", every
- *     mic and every other pane's voice-mode button is disabled.
+ *     mic is disabled. Another pane's voice-mode button stays live: starting
+ *     there first switches the owner off (handOverVoiceMode), so the mic
+ *     still has one listener.
  *   - manual recording: while any pane's tap/hold mic is recording or
  *     transcribing, every pane's voice-mode button is disabled.
  *
@@ -51,7 +53,33 @@ function createFlag() {
 const voiceModeFlag = createFlag();
 const manualRecordingFlag = createFlag();
 
-export const registerVoiceModeActive = voiceModeFlag.register;
+/** How each voice-mode owner is switched off when another pane takes over. */
+const handOvers = new Map<symbol, () => void>();
+
+/**
+ * Mark one voice mode as on. `handOver` switches it off, silently and
+ * discarding anything unsent, when another pane starts voice mode.
+ */
+export function registerVoiceModeActive(token: symbol, handOver?: () => void): () => void {
+  if (handOver) handOvers.set(token, handOver);
+  const release = voiceModeFlag.register(token);
+  return () => {
+    handOvers.delete(token);
+    release();
+  };
+}
+
+/**
+ * Switch off every voice mode in this window, synchronously — called at the
+ * top of a start, inside the tap, so the old mic is released before the new
+ * one is requested (iOS).
+ */
+export function handOverVoiceMode(): void {
+  for (const [token, handOver] of [...handOvers]) {
+    handOvers.delete(token);
+    handOver();
+  }
+}
 export const registerManualRecording = manualRecordingFlag.register;
 
 /** True while any pane in this window has voice mode on. */
@@ -66,6 +94,7 @@ export function useManualRecordingAnywhere(): boolean {
 
 /** Test-only: clear leaked registrations between tests. */
 export function __resetVoiceModeRegistryForTests(): void {
+  handOvers.clear();
   voiceModeFlag.reset();
   manualRecordingFlag.reset();
 }

@@ -23,6 +23,20 @@ vi.mock("@/api/compose-drafts-api", () => ({
   flushComposeDraftKeepalive: vi.fn(),
 }));
 vi.mock("../../api/voice-api", () => ({ postSpeakStream: vi.fn().mockResolvedValue({ ok: true, status: 200 }) }));
+const autoSpeakCue = vi.hoisted(() => ({ playAutoSpeakOn: vi.fn(), playAutoSpeakOff: vi.fn(), __resetForTest: vi.fn() }));
+vi.mock("../../audio/auto-speak-cue", () => autoSpeakCue);
+/** Every cue voice mode played through its own audio context. */
+const cuesPlayed = vi.hoisted(() => [] as string[]);
+vi.mock("./voice-mode-cues", async (importActual) => {
+  const actual = await importActual<typeof import("./voice-mode-cues")>();
+  return {
+    ...actual,
+    createVoiceModeCues: (...args: Parameters<typeof actual.createVoiceModeCues>) => {
+      const cues = actual.createVoiceModeCues(...args);
+      return { ...cues, play: (cue: Parameters<typeof cues.play>[0]) => { cuesPlayed.push(cue); return cues.play(cue); } };
+    },
+  };
+});
 
 import { ComposeBox } from "./ComposeBox";
 
@@ -111,6 +125,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
   __resetVoiceModeRegistryForTests();
+  cuesPlayed.length = 0;
   level = 0;
   MockMediaRecorder.instances = [];
   vi.stubGlobal("MediaRecorder", MockMediaRecorder);
@@ -250,7 +265,7 @@ describe("ComposeBox — hands-free voice mode (aux-row button)", () => {
     expect(mic().disabled).toBe(false);
   });
 
-  it("voice mode in one pane disables every mic and the voice-mode button in other panes", async () => {
+  it("voice mode in one pane disables every mic, and other panes' voice-mode buttons offer to switch", async () => {
     render(
       <>
         <div data-testid="pane-a"><ComposeBox {...props({ tmuxSession: "a" })} /></div>
@@ -266,8 +281,8 @@ describe("ComposeBox — hands-free voice mode (aux-row button)", () => {
 
     expect(pane("pane-a").getByTestId("voice-mode-button").getAttribute("data-phase")).toBe("listening");
     const otherStart = pane("pane-b").getByRole("button", { name: "Start voice mode" }) as HTMLButtonElement;
-    expect(otherStart.disabled).toBe(true);
-    expect(otherStart.title).toBe("Voice mode is on");
+    expect(otherStart.disabled).toBe(false);
+    expect(otherStart.title).toBe("Switch voice mode here");
     expect(pane("pane-a").queryByRole("button", { name: "Record voice" })).toBeNull();
     for (const id of ["pane-b", "pane-relay"]) {
       expect((pane(id).getByRole("button", { name: "Record voice" }) as HTMLButtonElement).disabled).toBe(true);
@@ -278,9 +293,86 @@ describe("ComposeBox — hands-free voice mode (aux-row button)", () => {
       fireEvent.click(pane("pane-a").getByRole("button", { name: "End voice mode" }));
     });
     expect(otherStart.disabled).toBe(false);
+    expect(otherStart.title).toBe("Start voice mode");
     for (const id of ["pane-b", "pane-relay"]) {
       expect((pane(id).getByRole("button", { name: "Record voice" }) as HTMLButtonElement).disabled).toBe(false);
     }
+  });
+
+  it("starting voice mode in another pane switches it over: unsent words dropped, mic released, only the on sound", async () => {
+    const onSendA = vi.fn((_text: string, _mqid?: string) => true);
+    const onSendB = vi.fn((_text: string, _mqid?: string) => true);
+    const streams: ReturnType<typeof makeStream>[] = [];
+    getUserMedia.mockImplementation(() => {
+      const s = makeStream();
+      streams.push(s);
+      return Promise.resolve(s);
+    });
+    render(
+      <>
+        <div data-testid="pane-a"><ComposeBox {...props({ tmuxSession: "a", onSend: onSendA })} /></div>
+        <div data-testid="pane-b"><ComposeBox {...props({ tmuxSession: "b", onSend: onSendB })} /></div>
+      </>,
+    );
+    const pane = (id: string) => within(screen.getByTestId(id));
+    const phase = (id: string) => pane(id).getByTestId("voice-mode-button").getAttribute("data-phase");
+    await act(async () => {
+      fireEvent.click(pane("pane-a").getByRole("button", { name: "Start voice mode" }));
+    });
+    await flush();
+    // Say something in A; the turn hasn't ended yet when the switch comes.
+    level = 0.2;
+    await flush(500);
+    level = 0;
+    await flush(PIECE_GAP_MS + 100);
+    expect(onSendA).not.toHaveBeenCalled();
+    expect(autoSpeakCue.playAutoSpeakOn).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      fireEvent.click(pane("pane-b").getByRole("button", { name: "Start voice mode" }));
+    });
+    // A let go of its mic before B asked for one, inside the same tap.
+    expect(streams[0].getTracks()[0].stop).toHaveBeenCalled();
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    await flush();
+    expect(phase("pane-a")).toBe("off");
+    expect(phase("pane-b")).toBe("listening");
+
+    // A's unsent words never go anywhere, and A shows nothing went wrong.
+    await flush(PIECE_GAP_MS + TIMED_END_MS + 1000);
+    expect(onSendA).not.toHaveBeenCalled();
+    expect(onSendB).not.toHaveBeenCalled();
+    expect((pane("pane-a").getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+    expect(pane("pane-a").queryByText(/Voice mode/)).toBeNull();
+    // One "on" sound (B's), no "off" from A.
+    expect(autoSpeakCue.playAutoSpeakOn).toHaveBeenCalledTimes(2);
+    expect(autoSpeakCue.playAutoSpeakOff).not.toHaveBeenCalled();
+    expect(cuesPlayed).not.toContain("off");
+    // A's button offers to switch back.
+    expect(pane("pane-a").getByRole("button", { name: "Start voice mode" }).title).toBe("Switch voice mode here");
+  });
+
+  it("a paused voice mode switches over too", async () => {
+    render(
+      <>
+        <div data-testid="pane-a"><ComposeBox {...props({ tmuxSession: "a" })} /></div>
+        <div data-testid="pane-b"><ComposeBox {...props({ tmuxSession: "b" })} /></div>
+      </>,
+    );
+    const pane = (id: string) => within(screen.getByTestId(id));
+    await act(async () => {
+      fireEvent.click(pane("pane-a").getByRole("button", { name: "Start voice mode" }));
+    });
+    await flush();
+    act(() => {
+      fireEvent.click(pane("pane-a").getByRole("button", { name: "Pause voice mode" }));
+    });
+    await act(async () => {
+      fireEvent.click(pane("pane-b").getByRole("button", { name: "Start voice mode" }));
+    });
+    await flush();
+    expect(pane("pane-a").getByTestId("voice-mode-button").getAttribute("data-phase")).toBe("off");
+    expect(pane("pane-b").getByTestId("voice-mode-button").getAttribute("data-phase")).toBe("listening");
   });
 
   it("unmounting the pane that owns voice mode re-enables the other panes", async () => {

@@ -584,8 +584,10 @@ const VOICE_MODE_LABEL: Record<VoiceModePhase, string> = {
   paused: "Paused",
 };
 
-/** Tooltip on mics / voice-mode buttons disabled because voice mode is on. */
+/** Tooltip on mics disabled because voice mode is on. */
 const VOICE_MODE_ON_TITLE = "Voice mode is on";
+/** Tooltip on the voice-mode button while voice mode is on in another pane. */
+const VOICE_MODE_SWITCH_TITLE = "Switch voice mode here";
 /** Tooltip on voice-mode buttons disabled because a mic is recording somewhere. */
 const MIC_RECORDING_TITLE = "A mic is recording";
 
@@ -598,6 +600,7 @@ function VoiceModeControl({
   phase,
   disabled,
   disabledTitle,
+  startTitle = "Start voice mode",
   onStart,
   onStop,
   paused,
@@ -608,8 +611,10 @@ function VoiceModeControl({
 }: {
   phase: VoiceModePhase;
   disabled: boolean;
-  /** Tooltip shown instead of "Start voice mode" when disabled. */
+  /** Tooltip shown instead of `startTitle` when disabled. */
   disabledTitle?: string;
+  /** Tooltip while startable ("Start voice mode", or the switch wording). */
+  startTitle?: string;
   onStart: () => void;
   onStop: () => void;
   paused: boolean;
@@ -626,7 +631,7 @@ function VoiceModeControl({
         onClick={onStart}
         disabled={disabled}
         aria-label="Start voice mode"
-        title={disabled && disabledTitle ? disabledTitle : "Start voice mode"}
+        title={disabled && disabledTitle ? disabledTitle : startTitle}
         data-testid="voice-mode-button"
         data-phase="off"
       >
@@ -2140,8 +2145,8 @@ export function ComposeBox({
   });
 
   // 2026-10-10: one voice mode at a time. While it is on in ANY pane (this one
-  // included) every mic is disabled, and the voice-mode button is disabled in
-  // every pane but the one that owns it.
+  // included) every mic is disabled; another pane's voice-mode button switches
+  // voice mode over to that pane.
   const voiceModeAnywhere = useVoiceModeActiveAnywhere();
   // ...and the reverse: a manual recording in any pane blocks starting voice
   // mode anywhere.
@@ -2393,15 +2398,11 @@ export function ComposeBox({
             phase={voiceMode.phase}
             // voice.state: no second mic capture while dictating (iOS would
             // end the manual recording's track).
-            disabled={
-              asideActive === true ||
-              sendHeld === true ||
-              manualRecordingAnywhere ||
-              (voiceMode.phase === "off" && voiceModeAnywhere)
-            }
-            disabledTitle={
-              voiceModeAnywhere ? VOICE_MODE_ON_TITLE : manualRecordingAnywhere ? MIC_RECORDING_TITLE : undefined
-            }
+            // Voice mode on in another pane doesn't disable it: starting
+            // here switches that one off (handOverVoiceMode).
+            disabled={asideActive === true || sendHeld === true || manualRecordingAnywhere}
+            disabledTitle={manualRecordingAnywhere ? MIC_RECORDING_TITLE : undefined}
+            startTitle={voiceModeAnywhere ? VOICE_MODE_SWITCH_TITLE : undefined}
             onStart={voiceMode.start}
             onStop={voiceMode.stop}
             paused={voiceMode.paused}

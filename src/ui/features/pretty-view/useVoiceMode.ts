@@ -98,7 +98,7 @@ import {
 } from "./speak-singleton";
 import { buildHeardNote, sameReply, type HeardReply, type RunEntry } from "./heard-note";
 import { stripVoiceLabel } from "./voice-label";
-import { registerVoiceModeActive } from "./voice-mode-registry";
+import { handOverVoiceMode, registerVoiceModeActive } from "./voice-mode-registry";
 import { createVoiceModeCues, type VoiceModeCue, type VoiceModeCues } from "./voice-mode-cues";
 import { getVoiceModeSettings, VOICE_MODE_PAUSE_SECONDS_DEFAULT } from "./voice-mode-settings";
 import { describeMicTrack } from "./mic-level-monitor";
@@ -1164,6 +1164,26 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
   stopRef.current = stop;
 
   /**
+   * Another pane is starting voice mode: off at once, no cue (the new pane's
+   * "on" is the only sound), unsent words dropped, a paused reply stopped.
+   */
+  const handOver = useCallback(() => {
+    if (!activeRef.current) return;
+    const held = heldRef.current;
+    heldRef.current = null;
+    setHeldReply(false);
+    log(`hand-over draftPiecesDropped=${piecesRef.current.length} heldReply=${held?.kind ?? "none"}`);
+    if (held?.kind === "button" && getCurrentOwner() === held.owner) {
+      getCurrentPlayer()?.stop();
+      clearCurrentPlayer();
+    }
+    teardown();
+    setPhase("off");
+  }, [log, teardown, setPhase]);
+  const handOverRef = useRef(handOver);
+  handOverRef.current = handOver;
+
+  /**
    * Something went badly wrong mid-turn: off, error cue. Whatever of the
    * draft was transcribed goes into the compose box, unsent, with the gap
    * marked; `partWhat` describes the failure then.
@@ -1753,6 +1773,9 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
       setErrorMessage("Voice mode needs microphone access");
       return;
     }
+    // Voice mode on in another pane: switch it off first, inside this tap,
+    // so its mic is released before this one is requested.
+    handOverVoiceMode();
     const streamPromise = navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
@@ -2073,11 +2096,11 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
     return Math.sqrt(sum / buf.length);
   }, []);
 
-  // App-wide flag: while on, every other mic / voice-mode button is disabled.
+  // App-wide flag: while on, every mic is disabled; another pane's start hands over.
   const isOn = phase !== "off";
   useEffect(() => {
     if (!isOn) return;
-    return registerVoiceModeActive(Symbol("voice-mode"));
+    return registerVoiceModeActive(Symbol("voice-mode"), () => handOverRef.current());
   }, [isOn]);
 
   // Unmount → release the mic, player and wake lock.
