@@ -18,7 +18,7 @@ Works in the Zoho Desk of the person you act for, through their own Zoho account
 
 Never possible, at any level: emptying the Recycle Bin or deleting anything for good, merging, marking spam, splitting tickets, bulk changes, the community forum, inviting contacts to the help centre, and changing how Desk is set up (layouts, rules, automations, channels, settings, agents, roles). Every change is to one record.
 
-**Desk's own rules still run.** The organisation's Desk may email customers by itself when something happens, as when the person acts by hand: for example acknowledging a new ticket to its contact. Below Work and reply, this service tells Desk not to send its closure email when a ticket closes and not to email resolutions; anything else is the organisation's own setup. Create tickets for a contact only when the person asked for it.
+**Desk's own rules still run.** The organisation's Desk may email customers by itself when something happens, as when the person acts by hand: for example acknowledging a new ticket to its contact. Below Work and reply, this service tells Desk not to send its closure email when an update closes a ticket and not to email resolutions; anything else is the organisation's own setup. A process step (`transition`) that closes a ticket may still set off Desk's closure email: Desk gives no way to stop it there. Create tickets for a contact only when the person asked for it.
 
 ## Invocation
 
