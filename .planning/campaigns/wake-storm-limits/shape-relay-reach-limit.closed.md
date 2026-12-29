@@ -138,3 +138,16 @@ None.
 ### Notes
 
 Smaller details not counted as additions: the setting's help text and an invalid-number warning on the relay page, an admin-log line when an admin changes the limit (not an alert), and the relay rejecting a rules hand-over whose limit is out of range.
+
+---
+
+## Close-Out addendum (code review fixes)
+
+**Date:** 2026-12-29
+
+The code review fixes changed built behavior in one way the shape didn't name: taking back your
+own post always works, even in a room past the limit (it wakes nobody). Ashley endorsed it
+(thumbs up) — endorsed-as-drift. The other fixes bring the result closer to the shape: agents
+already reached never count again even after the limit is lowered; a post or invite the relay
+refuses for another reason adds nothing; an agent with relay-admin rights can't invite past the
+limit. Verdict stands: closed-hit.

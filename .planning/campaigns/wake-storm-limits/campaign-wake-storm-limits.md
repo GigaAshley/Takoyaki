@@ -42,7 +42,7 @@ ones sent around the relay tools, so the limit can't be dodged and doesn't depen
   its messages waited and for how long. Status: closed (2026-12-29, committed, not pushed)
 - **[declared] shape-relay-reach-limit**: the relay server refuses an agent that reaches more than
   the limit of different agents in an hour (default 10, set in the admin panel), with the plain-words
-  refusal. Status: in_progress
+  refusal. Status: closed (2026-12-29, committed, not pushed)
 
 ## Other work
 
@@ -51,6 +51,10 @@ ones sent around the relay tools, so the limit can't be dodged and doesn't depen
   after the ship. State: noted-only
 - On a machine with sleeping switched off, agents beyond what memory allows never start (nothing
   frees memory). That's the check doing its job, but worth knowing. State: noted-only
+
+- At the ship, deploy the relay server's new image before (or with) the app: an old relay ignores
+  the limit the admin panel shows. Also re-run the relay server's own test first. State: open
+  (done at campaign close)
 
 - The relay instructions' fallback section for sending by hand with curl: still accurate, but rarely
   needed. Decide whether to trim it. State: open
@@ -65,8 +69,8 @@ ones sent around the relay tools, so the limit can't be dodged and doesn't depen
   the agent, and the waiting survives supervisor restarts. What's new is the order of waking during a
   storm, and the note to a late-woken agent.
 
-- Can the relay server's refusal carry our own wording? If not, the relay tools give the wording and
-  the server enforces the limit underneath them. (relay-reach-limit)
+- Settled 2026-12-29: yes, the relay server's refusal carries our own wording, and the relay tools
+  pass it through as is. (relay-reach-limit)
 - Settled 2026-12-29: the buffer stays 500 MB. A start a person asks for needs 850 MB free; any other
   start needs about 1.2 GB, so room for one person's start is always held back. (wake-memory-gate)
 - Settled 2026-12-29: a waiting start never shows to a person, because a person's own start is never
