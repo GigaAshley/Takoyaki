@@ -19,7 +19,7 @@
 # (same sandbox, same PATH), on port 20000+<app port>; NAME=value pairs go
 # into its environment. Run it again to restart the copy.
 #
-# `apply` copies only code — src/, drizzle/, static/ and the top-level
+# `apply` copies only code — src/, bin/, drizzle/, static/ and the top-level
 # config files — and prints each file it changes. Anything else (uploaded
 # files, data folders, databases) stays as it is in the real app.
 
@@ -41,7 +41,7 @@ UNITS="$HERE/app-units.sh"
 COPY_DIR="$HOME/.cache/try-app/$SLUG"
 COPY_UNIT="try-$SLUG-copy"
 
-# Top-level files `apply` carries over, besides src/, drizzle/ and static/.
+# Top-level files `apply` carries over, besides src/, bin/, drizzle/ and static/.
 CODE_FILES=(package.json bun.lock bun.lockb svelte.config.js vite.config.ts vite.config.js
             tsconfig.json server.js README.md drizzle.config.ts)
 
@@ -117,7 +117,7 @@ apply)
     APP_DIR=$(app_dir)
     need_copy
     changed=$( {
-        for d in src drizzle static; do
+        for d in src bin drizzle static; do
             [ -d "$COPY_DIR/$d" ] || continue
             mkdir -p "$APP_DIR/$d"
             # static/ can hold files an app adds at run time: add, never delete.

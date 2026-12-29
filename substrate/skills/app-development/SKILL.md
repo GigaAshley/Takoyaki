@@ -119,6 +119,10 @@ enough.
 - When its data has to last, restart it (`systemctl --user restart
   app-<slug>`, or `try-app.sh run <slug>` again for a copy) and check it's
   all still there.
+- If agents put data into the app another way — a script in its `bin/`,
+  or its API — run each of those too, the way an agent would, and check the
+  result in the browser. A button working doesn't mean the agents' way in
+  does.
 - Watch the browser console for errors while you go.
 
 ### A second look for apps meant to last
@@ -127,6 +131,10 @@ Sidebar and project apps also get a review before handover. Start a
 sub-agent that hasn't seen you build the app, give it the app's folder and
 one line on what the app is for, and ask it to review the code for bugs.
 Check each finding yourself, fix the real ones, and try the app again.
+A later change to any app gets the same review when it adds or changes
+something that reaches outside the app — sending email or messages,
+writing to another system, anything a user can't take back — even if the
+app was reviewed before.
 Conversation apps made for one task skip this.
 
 ### Name your guesses at handover
