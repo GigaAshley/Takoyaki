@@ -58,7 +58,7 @@ Voice mode's whole loop and the existing Skip live in the voice mode hook in the
 - **The button** — present · It doesn't move, it's live only with a reply or a draft, and its spoken label changes between "Skip what's being read" and "Discard what you've said."
 - **Philosophy** — present · It never ends voice mode or recalls a sent turn; the ✕, typing and the other buttons are untouched.
 - **Scope edges: OUT and tempting-but-no** — present · None of the excluded items was built.
-- **Scope edges: what's-new note** — drifted · Ashley decided against a note.
+- **Scope edges: what's-new note** — drifted · The user decided against a note.
 - **What would make it wrong: discarded words reaching the agent, the next turn or the compose box** — present
 - **What would make it wrong: Skip pulling back an ended turn** — present
 - **What would make it wrong: a discard ending voice mode or leaving it unable to listen** — present
