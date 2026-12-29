@@ -169,7 +169,7 @@ async function search(m: DeskCtx, input: In<"search">): Promise<Outcome> {
 }
 
 /** Lists Desk won't give without saying how many. */
-const DEFAULT_LIMITS: Record<string, number> = { threads: 100, conversations: 100, comments: 100, messages: 100 };
+const DEFAULT_LIMITS: Record<string, number> = { threads: 100, conversations: 100, comments: 100, messages: 50 };
 
 async function related(m: DeskCtx, input: In<"related">): Promise<Outcome> {
   const lists = RELATED_PATHS[input.kind] as Record<string, string>;
@@ -196,7 +196,7 @@ async function article(m: DeskCtx, input: In<"article">): Promise<Outcome> {
 }
 
 /** The file addresses Desk hands out: attachments' content and threads' whole text. */
-const FILE_PATH = /^\/api\/v1\/[A-Za-z0-9_/]+\/(content|fullContent|originalContent)$|^\/api\/v1\/im\/sessions\/\d+\/attachments\/\d+$/;
+const FILE_PATH = /^\/api\/v1\/[A-Za-z0-9_/-]+\/(content|fullContent|originalContent)$|^\/api\/v1\/im\/sessions\/\d+\/attachments\/\d+$/;
 
 /** A safe extension for an output file, from the name Desk gives. */
 function extOf(disposition: string | null, type: string | null): string {
@@ -244,13 +244,24 @@ async function fromAddresses(m: DeskCtx, input: In<"from_addresses">): Promise<O
 
 const outsideOf = (m: DeskCtx) => (a: string) => !m.insideDomains.includes(domainOf(a));
 
-/** Everyone a ticket's public side reaches: its contact (by address when Desk has one). */
+/** Everyone a ticket's public side reaches: its contact and its secondary contacts (by address when Desk has one). */
 async function ticketAudience(m: DeskCtx, ticket: string): Promise<{ ticket: Json; recipients: OutsideSendRecipient[] }> {
   const t = await m.api.call({ method: "GET", path: `/tickets/${ticket}`, query: { include: "contacts" } });
+  const isOutside = outsideOf(m);
   const addr = plainAddress(str(t.email) ?? "") ?? plainAddress(str((t.contact as Json | undefined)?.email) ?? "");
-  const recipients = addr
-    ? [{ kind: "Contact", address: addr, outside: outsideOf(m)(addr) }]
+  const recipients: OutsideSendRecipient[] = addr
+    ? [{ kind: "Contact", address: addr, outside: isOutside(addr) }]
     : [{ kind: "Contact", address: "The ticket's contact (Desk has no email address for them)", outside: true }];
+  const secondary = (Array.isArray(t.secondaryContacts) ? t.secondaryContacts : []).map(str).filter((x): x is string => x !== null && /^\d{1,30}$/.test(x));
+  if (secondary.length > 0) {
+    const r = await m.api.call({ method: "GET", path: "/contacts/contactsByIds", query: { ids: secondary.slice(0, 20).join(",") } });
+    const found = list(r.data);
+    for (const c of found) {
+      const a = plainAddress(str(c.email) ?? "");
+      recipients.push(a ? { kind: "Secondary contact", address: a, outside: isOutside(a) } : { kind: "Secondary contact", address: "A secondary contact with no email address", outside: true });
+    }
+    if (secondary.length > found.length) recipients.push({ kind: "Secondary contact", address: `${secondary.length - found.length} more secondary contacts`, outside: true });
+  }
   return { ticket: t, recipients };
 }
 
@@ -291,13 +302,17 @@ const textParts = (content: string, type: string | undefined) => [
   ...(type === "html" ? [{ label: "Written as HTML", text: content }] : []),
 ];
 
+const fileForm = (f: { bytes: Buffer; name: string }) => {
+  const form = new FormData();
+  form.set("file", new Blob([new Uint8Array(f.bytes)]), f.name);
+  return form;
+};
+
 /** Uploads each sent file to Desk, giving an id each for a comment, reply or draft. */
 async function uploads(m: DeskCtx): Promise<string[]> {
   const ids: string[] = [];
   for (const f of m.sentFiles) {
-    const form = new FormData();
-    form.set("file", new Blob([new Uint8Array(f.bytes)]), f.name);
-    const r = await m.api.call({ method: "POST", path: "/uploads", form });
+    const r = await m.api.call({ method: "POST", path: "/uploads", form: fileForm(f) });
     const fid = str(r.id);
     if (!fid) throw new ZohoError("unavailable", "Desk didn't say where it kept a file", null);
     ids.push(fid);
@@ -325,6 +340,10 @@ async function create(m: DeskCtx, input: In<"create">): Promise<Outcome> {
 
 async function update(m: DeskCtx, input: In<"update">): Promise<Outcome> {
   if (input.notify_contact !== undefined && input.kind !== "tickets") return fail("invalid_request", "notify_contact is for tickets");
+  // A chat can be taken on or handed to a colleague; handing it to a bot would have the bot talk to the customer.
+  if (input.kind === "chats" && Object.keys(input.fields).some((k) => k !== "agentId" && k !== "status")) {
+    return fail("invalid_request", "a chat's update takes agentId and status only");
+  }
   const path = `${(GET_PATHS as Record<string, string>)[input.kind]}/${input.id}`;
   const change = () => m.api.call({ method: "PATCH", path, json: input.fields, query: input.kind === "tickets" ? { disableClosureNotification: input.notify_contact !== true } : undefined });
   if (input.kind === "tickets" && input.notify_contact) {
@@ -409,15 +428,26 @@ async function attach(m: DeskCtx, input: In<"attach">): Promise<Outcome> {
   const post = async () => {
     const ids: Array<string | null> = [];
     for (const f of m.sentFiles) {
-      const form = new FormData();
-      form.set("file", new Blob([new Uint8Array(f.bytes)]), f.name);
-      const r = await m.api.call({
-        method: "POST",
-        path: `${basePath(input.kind)}/${input.id}/attachments`,
-        form,
-        query: input.kind === "tickets" ? { isPublic: input.public === true } : undefined,
-      });
-      ids.push(str(r.id));
+      try {
+        const r = await m.api.call({
+          method: "POST",
+          path: `${basePath(input.kind)}/${input.id}/attachments`,
+          form: fileForm(f),
+          query: input.kind === "tickets" ? { isPublic: input.public === true } : undefined,
+        });
+        ids.push(str(r.id));
+      } catch (err) {
+        if (ids.length === 0) throw err;
+        // Some are attached already (and, if public, seen): say which, rather than fail the whole.
+        return done({
+          attached: true,
+          partly: true,
+          attachments: ids,
+          not_attached: m.sentFiles.slice(ids.length).map((x) => x.name),
+          ...(err instanceof ZohoError && err.detail ? { zoho_says: err.detail } : {}),
+          public: input.public === true,
+        });
+      }
     }
     return done({ attached: true, attachments: ids, public: input.public === true });
   };
@@ -461,7 +491,9 @@ async function resolution(m: DeskCtx, input: In<"resolution">): Promise<Outcome>
 }
 
 async function follow(m: DeskCtx, input: In<"follow"> | In<"unfollow">): Promise<Outcome> {
-  await m.api.call({ method: "POST", path: `${basePath(input.kind)}/${input.id}/${input.action}` });
+  const me = str((await m.api.call({ method: "GET", path: "/myinfo" })).id);
+  if (!me) throw new ZohoError("unavailable", "Desk didn't say who this person is", null);
+  await m.api.call({ method: "POST", path: `${basePath(input.kind)}/${input.id}/${input.action === "follow" ? "addFollowers" : "removeFollowers"}`, json: { followerIds: [me] } });
   return done({ [input.action === "follow" ? "following" : "unfollowed"]: true, kind: input.kind, id: input.id });
 }
 
@@ -484,14 +516,48 @@ async function answerApproval(m: DeskCtx, input: In<"answer_approval">): Promise
   return done({ answered: true, approval: input.approval, answer: input.answer });
 }
 
+/** Anything but an outright false (or nothing) counts as shown to the customer. */
+const shown = (v: unknown) => v !== undefined && v !== null && v !== false && v !== "false";
+
+/** A reply's addresses, one plain address each; null when any piece isn't one (so nothing slips past the card). */
+function plainList(v: unknown): string[] | null {
+  if (v === undefined || v === null || v === "") return [];
+  if (typeof v !== "string") return null;
+  const out: string[] = [];
+  for (const piece of v.split(/[,;]/)) {
+    if (!piece.trim()) continue;
+    const a = plainAddress(piece.trim());
+    if (!a) return null;
+    out.push(a);
+  }
+  return out;
+}
+
 async function transition(m: DeskCtx, input: In<"transition">): Promise<Outcome> {
   const parts = { ...(input.parts ?? {}) } as Record<string, Json>;
   const reply = parts.REPLY;
-  const notifies = parts.RESOLUTION?.toNotifyContactForResolution === true;
-  const publicFiles = list(parts.ATTACHMENT?.uploads).some((u) => u.isPublic === true);
-  const commentPublic = parts.COMMENT?.isPublic === true;
-  // At Work, Desk is told not to email the resolution.
-  if (parts.RESOLUTION && !notifies) parts.RESOLUTION = { ...parts.RESOLUTION, toNotifyContactForResolution: false };
+  const notifies = parts.RESOLUTION ? shown(parts.RESOLUTION.toNotifyContactForResolution) : false;
+  const commentPublic = parts.COMMENT ? shown(parts.COMMENT.isPublicComment) || shown(parts.COMMENT.isPublic) : false;
+  const uploadsIn = parts.ATTACHMENT?.uploads;
+  if (parts.ATTACHMENT && uploadsIn !== undefined && !Array.isArray(uploadsIn)) return fail("invalid_request", "ATTACHMENT.uploads is a list of {id, isPublic}");
+  const publicFiles = list(uploadsIn).some((u) => shown(u.isPublic));
+  // Said outright to Desk, so nothing rests on its defaults.
+  if (parts.RESOLUTION) parts.RESOLUTION = { ...parts.RESOLUTION, toNotifyContactForResolution: notifies };
+  if (parts.COMMENT) {
+    const { isPublic: _ignored, ...rest } = parts.COMMENT;
+    parts.COMMENT = { ...rest, isPublicComment: commentPublic };
+  }
+  if (parts.ATTACHMENT && Array.isArray(uploadsIn)) parts.ATTACHMENT = { ...parts.ATTACHMENT, uploads: list(uploadsIn).map((u) => ({ ...u, isPublic: shown(u.isPublic) })) };
+  let to: string[] = [];
+  let cc: string[] = [];
+  let bcc: string[] = [];
+  if (reply) {
+    const lists = [plainList(reply.to), plainList(reply.cc), plainList(reply.bcc)];
+    if (lists.some((x) => x === null)) return fail("invalid_request", "REPLY's to, cc and bcc must be plain email addresses separated by commas");
+    [to, cc, bcc] = lists as string[][];
+    if (str(reply.channel) === "FORUMS") return fail("not_allowed", "the community forum isn't offered");
+    parts.REPLY = { ...reply, to: to.join(","), cc: cc.join(","), bcc: bcc.join(",") };
+  }
   const perform = async () => {
     const r = await m.api.call({ method: "POST", path: `/tickets/${input.ticket}/transitions/${input.transition}/perform`, json: parts });
     return done({ performed: true, ticket: input.ticket, transition: input.transition, ...r });
@@ -501,31 +567,27 @@ async function transition(m: DeskCtx, input: In<"transition">): Promise<Outcome>
   if (refused) return refused;
   const { ticket, recipients: contact } = await ticketAudience(m, input.ticket);
   const isOutside = outsideOf(m);
-  const addrs = (v: unknown) =>
-    String(v ?? "")
-      .split(",")
-      .map((a) => plainAddress(a.trim()))
-      .filter((a): a is string => a !== null);
-  const replyTo = reply
-    ? [
-        ...addrs(reply.to).map((a) => ({ kind: "To", address: a, outside: isOutside(a) })),
-        ...addrs(reply.cc).map((a) => ({ kind: "Cc", address: a, outside: isOutside(a) })),
-        ...addrs(reply.bcc).map((a) => ({ kind: "Bcc", address: a, outside: isOutside(a) })),
-      ]
-    : [];
+  const replyTo = [
+    ...to.map((a) => ({ kind: "To", address: a, outside: isOutside(a) })),
+    ...cc.map((a) => ({ kind: "Cc", address: a, outside: isOutside(a) })),
+    ...bcc.map((a) => ({ kind: "Bcc", address: a, outside: isOutside(a) })),
+  ];
+  // The contact sees the resolution, a public comment or public files, and gets a reply that names no one.
+  const toContact = notifies || commentPublic || publicFiles || (reply !== undefined && to.length === 0);
+  const fileIds = [...list(uploadsIn).map((u) => str(u.id)), ...(Array.isArray(reply?.uploads) ? (reply!.uploads as unknown[]).map(str) : [])].filter(Boolean);
   return reachOut(
     m,
     {
       what: "Desk process step",
       ...(reply && str(reply.fromEmailAddress) ? { from: str(reply.fromEmailAddress)! } : {}),
-      recipients: replyTo.length > 0 ? replyTo : contact,
+      recipients: [...replyTo, ...(toContact ? contact : [])],
       parts: [
         { label: "Ticket", text: ticketLabel(ticket, input.ticket) },
         { label: "Step", text: input.transition },
         ...(reply && str(reply.content) ? textParts(str(reply.content)!, reply.contentType === "html" ? "html" : undefined).map((p) => ({ ...p, label: `Reply ${p.label.toLowerCase()}` })) : []),
         ...(notifies && str(parts.RESOLUTION.content) ? [{ label: "Resolution emailed to the contact", text: str(parts.RESOLUTION.content)! }] : []),
         ...(commentPublic && str(parts.COMMENT.content) ? [{ label: "Public comment", text: str(parts.COMMENT.content)! }] : []),
-        ...(publicFiles ? [{ label: "Files", text: "Attachments the contact can see" }] : []),
+        ...(fileIds.length > 0 ? [{ label: "Files already in Desk", text: fileIds.join(", ") }] : []),
       ],
     },
     perform,
@@ -556,6 +618,7 @@ async function draftReply(m: DeskCtx, input: In<"draft_reply">): Promise<Outcome
   const big = tooBig(m);
   if (big) return big;
   const channel = input.channel ?? "EMAIL";
+  if (channel === "FORUMS") return fail("not_allowed", "the community forum isn't offered");
   let from = input.from ? plainAddress(input.from) : null;
   if (!from && channel === "EMAIL") {
     const t = await m.api.call({ method: "GET", path: `/tickets/${input.ticket}` });
@@ -577,7 +640,7 @@ async function draftReply(m: DeskCtx, input: In<"draft_reply">): Promise<Outcome
   const r = input.draft
     ? await m.api.call({ method: "PATCH", path: `/tickets/${input.ticket}/draftReply/${input.draft}`, json: body })
     : await m.api.call({ method: "POST", path: `/tickets/${input.ticket}/draftReply`, json: body });
-  return done({ drafted: true, ticket: input.ticket, draft: str(r.id) ?? input.draft ?? null, note: "It waits in Desk unsent; the person (or reply, at Work and reply) sends it." });
+  return done({ drafted: true, ticket: input.ticket, draft: str(r.id) ?? input.draft ?? null, note: "It waits in Desk unsent, for the person to send from Desk." });
 }
 
 async function link(m: DeskCtx, input: In<"link"> | In<"unlink">): Promise<Outcome> {
@@ -586,7 +649,8 @@ async function link(m: DeskCtx, input: In<"link"> | In<"unlink">): Promise<Outco
     await m.api.call({
       method: "POST",
       path: `/contacts/${input.id}/${on ? "associateAccounts" : "dissociateAccounts"}`,
-      json: on ? { data: input.ids.map((id) => ({ id })) } : { ids: input.ids },
+      // Linked, the contact isn't shown the account's tickets in the help centre unless the person changes that in Desk.
+      json: on ? { data: input.ids.map((id) => ({ id, isAccountTicketsViewable: false })) } : { ids: input.ids },
     });
   } else if (input.kind === "accounts" && input.to === "products") {
     await m.api.call({ method: "POST", path: `/accounts/${input.id}/associateProducts`, json: { ids: input.ids, associate: on } });
@@ -666,6 +730,7 @@ async function reply(m: DeskCtx, input: In<"reply">): Promise<Outcome> {
   const big = tooBig(m);
   if (big) return big;
   const channel = input.channel ?? "EMAIL";
+  if (channel === "FORUMS") return fail("not_allowed", "the community forum isn't offered");
   const { ticket, recipients: contact } = await ticketAudience(m, input.ticket);
   const isOutside = outsideOf(m);
   const email = channel === "EMAIL";
@@ -742,7 +807,8 @@ async function chatMessage(m: DeskCtx, input: In<"chat_message">): Promise<Outco
     m,
     {
       what: "Desk chat message",
-      recipients: [addr ? { kind: "Chat", address: addr, outside: outsideOf(m)(addr) } : { kind: "Chat", address: who ? `${who} (in a ${str(s.channel) ?? "chat"})` : "The person in this chat", outside: true }],
+      // A chat visitor's address is whatever they typed in: always outside.
+      recipients: [{ kind: "Chat", address: addr ?? (who ? `${who} (in a ${str(s.channel) ?? "chat"})` : "The person in this chat"), outside: true }],
       parts: [{ label: "Message", text: input.message }],
     },
     async () => {

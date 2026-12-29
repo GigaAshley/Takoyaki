@@ -78,6 +78,9 @@ function standIn(overrides: Record<string, (c: Call) => Answer> = {}) {
     "POST /api/v1/tickets/1002/sendReply": () => ({ json: { id: "t4", status: "PENDING" } }),
     "POST /api/v1/im/sessions/6001/messages": () => ({ json: { id: "msg1" } }),
     "POST /api/v1/contacts/2001/associateAccounts": () => ({ json: {} }),
+    "POST /api/v1/tickets/1001/addFollowers": () => ({ json: {} }),
+    "GET /api/v1/tickets/1003": () => ({ json: { id: "1003", ticketNumber: "79", email: "kim@org.example", secondaryContacts: ["2002"] } }),
+    "GET /api/v1/contacts/contactsByIds": () => ({ json: { data: [{ id: "2002", email: "cc@client.example" }] } }),
     ...overrides,
   };
   const fetch = async (url: string, init: RequestInitLike): Promise<ResponseLike> => {
@@ -366,7 +369,7 @@ describe("zoho-desk: changing, inside Desk", () => {
   it("links a contact to an account", async () => {
     const t = setup({ level: "work" });
     okResult(await t.call({ action: "link", kind: "contacts", id: "2001", to: "accounts", ids: ["4001"] }));
-    expect(bodyOf(last(t.z.calls, "POST", "/api/v1/contacts/2001/associateAccounts"))).toEqual({ data: [{ id: "4001" }] });
+    expect(bodyOf(last(t.z.calls, "POST", "/api/v1/contacts/2001/associateAccounts"))).toEqual({ data: [{ id: "4001", isAccountTicketsViewable: false }] });
     expect(failed(await t.call({ action: "link", kind: "contacts", id: "2001", to: "products", ids: ["1"] })).code).toBe("invalid_request");
   });
 });
@@ -487,5 +490,76 @@ describe("zoho-desk: limits, regions, failures and the log", () => {
     const logged = JSON.stringify([...t.log.info.mock.calls, ...t.log.warn.mock.calls]);
     expect(logged).not.toContain(SECRET);
     expect(logged).not.toContain("lee@client.example");
+  });
+});
+
+describe("zoho-desk: process steps, chats and the people a ticket reaches", () => {
+  it("a step with a public comment or public files needs the top level, however Desk spells it", async () => {
+    const t = setup({ level: "work" });
+    expect(failed(await t.call({ action: "transition", ticket: "1001", transition: "77", parts: { COMMENT: { isPublicComment: true, content: "Hi" } } })).code).toBe("not_allowed");
+    expect(failed(await t.call({ action: "transition", ticket: "1001", transition: "77", parts: { COMMENT: { isPublic: "true", content: "Hi" } } })).code).toBe("not_allowed");
+    expect(failed(await t.call({ action: "transition", ticket: "1001", transition: "77", parts: { ATTACHMENT: { uploads: [{ id: "5", isPublic: "true" }] } } })).code).toBe("not_allowed");
+    expect(writes(t.z.calls)).toEqual([]);
+    okResult(await t.call({ action: "transition", ticket: "1001", transition: "77", parts: { COMMENT: { content: "Internal" } } }));
+    expect(bodyOf(last(t.z.calls, "POST", "/api/v1/tickets/1001/transitions/77/perform")).COMMENT).toEqual({ content: "Internal", isPublicComment: false });
+  });
+
+  it("a step that replies to a colleague and emails the resolution shows the contact too; odd addresses are refused", async () => {
+    const g = holdingGate();
+    const t = setup({ outside: g.gate });
+    expect(
+      failed(
+        await t.call({
+          action: "transition",
+          ticket: "1001",
+          transition: "77",
+          parts: { REPLY: { to: "kim@org.example", content: "FYI" }, RESOLUTION: { content: "Done", toNotifyContactForResolution: true } },
+        }),
+      ).code,
+    ).toBe("awaiting_approval");
+    expect(g.shown[0].recipients).toEqual([
+      { kind: "To", address: "kim@org.example", outside: false },
+      { kind: "Contact", address: "lee@client.example", outside: true },
+    ]);
+    expect(failed(await t.call({ action: "transition", ticket: "1001", transition: "77", parts: { REPLY: { to: "kim@org.example", cc: "Lee<lee@client.example>", content: "x" } } })).code).toBe("invalid_request");
+  });
+
+  it("shows a ticket's secondary contacts on the card", async () => {
+    const g = holdingGate();
+    const t = setup({ outside: g.gate });
+    expect(failed(await t.call({ action: "comment", kind: "tickets", id: "1003", content: "Update", public: true })).code).toBe("awaiting_approval");
+    expect(g.shown[0].recipients).toEqual([
+      { kind: "Contact", address: "kim@org.example", outside: false },
+      { kind: "Secondary contact", address: "cc@client.example", outside: true },
+    ]);
+  });
+
+  it("a chat visitor is always outside, and a chat can't be handed to a bot", async () => {
+    const g = holdingGate();
+    const t = setup({ outside: g.gate, routes: { "GET /api/v1/im/sessions/6001": () => ({ json: { id: "6001", actor: { email: "boss@org.example", type: "ENDUSER" } } }) } });
+    expect(failed(await t.call({ action: "chat_message", chat: "6001", message: "Hi" })).code).toBe("awaiting_approval");
+    expect(g.shown[0].recipients).toEqual([{ kind: "Chat", address: "boss@org.example", outside: true }]);
+    expect(failed(await setup({ level: "work" }).call({ action: "update", kind: "chats", id: "6001", fields: { botId: "9" } })).code).toBe("invalid_request");
+  });
+
+  it("follows a ticket as the person", async () => {
+    const t = setup({ level: "work" });
+    okResult(await t.call({ action: "follow", kind: "tickets", id: "1001" }));
+    expect(bodyOf(last(t.z.calls, "POST", "/api/v1/tickets/1001/addFollowers"))).toEqual({ followerIds: ["900"] });
+  });
+
+  it("a public attach that fails part way says what went, and keeps its place under the cap", async () => {
+    let n = 0;
+    const t = setup({
+      settings: { reply_cap: "1" },
+      routes: { "POST /api/v1/tickets/1001/attachments": () => (++n === 1 ? { json: { id: "a1" } } : { status: 422, json: { errorCode: "INVALID_DATA", message: "bad" } }) },
+    });
+    const r = okResult(await t.call({ action: "attach", kind: "tickets", id: "1001", public: true, files: slots("a.pdf", "b.pdf") }, sent(2)));
+    expect(r.result).toMatchObject({ partly: true, attachments: ["a1"], not_attached: ["b.pdf"] });
+    expect(failed(await t.call({ action: "comment", kind: "tickets", id: "1001", content: "x", public: true })).code).toBe("send_limit");
+  });
+
+  it("never replies on the community forum", async () => {
+    expect(failed(await setup().call({ action: "reply", ticket: "1001", content: "x", channel: "FORUMS" })).code).toBe("not_allowed");
   });
 });
