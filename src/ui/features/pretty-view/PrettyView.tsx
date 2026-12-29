@@ -4125,7 +4125,7 @@ export function PrettyView({
             flipToFailed(
               parsed.mqid,
               parsed.reason ?? "send_keys_error",
-              parsed.reason === "too_large" || parsed.reason === "dialog_open" ? parsed.message : undefined,
+              parsed.reason === "too_large" || parsed.reason === "dialog_open" || parsed.reason === "low_memory" ? parsed.message : undefined,
             );
           }
           break;

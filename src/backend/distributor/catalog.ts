@@ -583,6 +583,18 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     restartHook: null,
   },
 
+  // wake-room: is there memory on this machine to start one more agent? The
+  // one rule agent-supervisor asks before every start it makes and the app
+  // asks before waking a sleeping agent for a person (or creating one), so
+  // they agree. Run per call, so no restart hook.
+  {
+    slug: "wake-room",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/scripts/wake-room",
+    installPath: "~/.local/bin/wake-room",
+    restartHook: null,
+  },
+
   // fleet: list, read and message agents on this machine and on the owner's
   // other machines (~/fleet/machines.conf; none = this machine only). The
   // manager skill's tool. On-demand, no restart hook.

@@ -380,7 +380,7 @@ export function isLocalHostId(hostId: number | undefined): boolean {
  * process's perspective). Consumed by every `getLocal*Root` helper below.
  * Kept private — the specific-subpath getters are what callers use.
  */
-function getLocalHomeRoot(): string {
+export function getLocalHomeRoot(): string {
   return process.env.HOME_HOST_DIR || os.homedir();
 }
 

@@ -1,0 +1,75 @@
+#!/bin/bash
+# wake-room — is there memory on this machine to start one more agent?
+#
+# The one rule both the agent-supervisor (before every start it makes) and the app (before waking
+# a sleeping agent for a person, or creating a conversation for one) ask, so they always agree.
+#
+# Usage: wake-room person|agent
+#   person  a start a person asked for: room for one agent plus the buffer
+#   agent   any other start (another agent, a schedule, the inbox, a crash restart, a new agent
+#           made by a schedule or an agent): the same plus room for one more agent, so a person's
+#           start still fits once these stop
+#
+# Prints one line and exits:
+#   0  room     free=<MB> need=<MB> growing=<n>
+#   1  no-room  free=<MB> need=<MB> growing=<n>
+#   3  unknown  <why>    (free memory couldn't be read — callers start as if there were room)
+#   2  usage error
+#
+# "growing" is the agents started in the last few minutes, which haven't reached full size: one
+# started under a minute ago is counted as a whole agent still to come, one under five minutes
+# ago as half of one. The supervisor records each start it makes (one "<epoch> <name>" line in
+# $DORMANCY_STATE_DIR/recent-starts).
+#
+# Per-machine settings, in ~/.claude/agent-supervisor.conf (all optional):
+#   WAKE_AGENT_MB=350     memory one newly started agent takes
+#   WAKE_BUFFER_MB=500    kept free beyond that, for agents growing and the work they do
+set -uo pipefail
+
+CONF="${AGENT_SUPERVISOR_CONF:-$HOME/.claude/agent-supervisor.conf}"
+WAKE_AGENT_MB=350
+WAKE_BUFFER_MB=500
+# shellcheck disable=SC1090
+[ -f "$CONF" ] && . "$CONF" >/dev/null 2>&1
+DORMANCY_STATE_DIR="${DORMANCY_STATE_DIR:-$HOME/.claude/agent-supervisor-state}"
+MEMINFO="${WAKE_ROOM_MEMINFO:-/proc/meminfo}"
+NOW="${WAKE_ROOM_NOW:-$(date +%s)}"
+
+kind="${1:-}"
+case "$kind" in
+  person|agent) ;;
+  *) echo "usage: wake-room person|agent" >&2; exit 2 ;;
+esac
+
+case "$WAKE_AGENT_MB$WAKE_BUFFER_MB" in
+  *[!0-9]*) echo "unknown settings: WAKE_AGENT_MB and WAKE_BUFFER_MB must be whole numbers of MB"; exit 3 ;;
+esac
+
+free_kb="$(awk '/^MemAvailable:/ {print $2; exit}' "$MEMINFO" 2>/dev/null)"
+case "$free_kb" in
+  ''|*[!0-9]*) echo "unknown can't read free memory from $MEMINFO"; exit 3 ;;
+esac
+free_mb=$((free_kb / 1024))
+
+growing=0 owed=0
+if [ -f "$DORMANCY_STATE_DIR/recent-starts" ]; then
+  while read -r ts _; do
+    case "$ts" in ''|*[!0-9]*) continue ;; esac
+    age=$((NOW - ts))
+    if [ "$age" -ge 0 ] && [ "$age" -lt 60 ]; then
+      growing=$((growing + 1)); owed=$((owed + WAKE_AGENT_MB))
+    elif [ "$age" -ge 60 ] && [ "$age" -lt 300 ]; then
+      growing=$((growing + 1)); owed=$((owed + WAKE_AGENT_MB / 2))
+    fi
+  done < "$DORMANCY_STATE_DIR/recent-starts"
+fi
+
+need=$((WAKE_AGENT_MB + WAKE_BUFFER_MB + owed))
+[ "$kind" = agent ] && need=$((need + WAKE_AGENT_MB))
+
+if [ "$free_mb" -ge "$need" ]; then
+  echo "room free=${free_mb} need=${need} growing=${growing}"
+  exit 0
+fi
+echo "no-room free=${free_mb} need=${need} growing=${growing}"
+exit 1

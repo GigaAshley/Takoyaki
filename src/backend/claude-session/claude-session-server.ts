@@ -52,6 +52,7 @@ import {
   performDormantWakeGate,
   MARKER_FALLBACK_MS,
 } from "./dormant-wake-gate.js";
+import { LOW_MEMORY_SEND_MESSAGE, probeWakeRoomForPerson, type WakeRoomVerdict } from "./wake-room.js";
 import {
   createPaneStateEmitter,
   type PaneStateEmitter,
@@ -3317,6 +3318,12 @@ export async function __applyInputMessageForTests(deps: {
   // (the send then goes ahead).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   dialogProbe?: (conn: any, name: string) => Promise<boolean | null>;
+  // Waking a sleeping agent for this send: does its machine have memory for
+  // one more agent (wake-room.ts, the person line)? "no-room" refuses the send
+  // with the low-memory reason and wakes no one; null (the machine can't say)
+  // goes ahead as before.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  roomProbe?: (conn: any) => Promise<WakeRoomVerdict | null>;
 }): Promise<void> {
   const { sshConn, currentTmuxSession, currentHostId, execCommand: exec } = deps;
   // Diagnostic drop: pv-claude-session-ws-zombie-after-tmux-teardown — forensic drop log
@@ -3437,6 +3444,26 @@ export async function __applyInputMessageForTests(deps: {
         },
       );
       wasDormant = true;
+    }
+  }
+  if (wasDormant && deps.roomProbe) {
+    const room = await deps.roomProbe(sshConn);
+    if (room === "no-room") {
+      sshLogger.info("[pv-input] send refused — the agent's machine is low on memory", {
+        operation: "pv_input_low_memory_refused",
+        hostId: currentHostId,
+        tmuxSession: currentTmuxSession,
+        mqid: mqid || "none",
+      });
+      if (mqid !== "") {
+        deps.wsSend?.({
+          type: "send_keys_error",
+          mqid,
+          reason: "low_memory",
+          message: LOW_MEMORY_SEND_MESSAGE,
+        });
+      }
+      return;
     }
   }
   if (
@@ -7091,6 +7118,17 @@ wss.on("connection", async (ws: WebSocket, req) => {
             now: () => Date.now(),
             paneProbe: (conn: unknown, name: string) =>
               probePaneForSend(conn, name, execCommand as (c: unknown, cmd: string) => Promise<string>),
+            roomProbe: async (conn: unknown) => {
+              const r = await probeWakeRoomForPerson(conn, execCommand as (c: unknown, cmd: string) => Promise<string>);
+              if (r) {
+                sshLogger.info(`[pv-input] wake-room ${r.verdict} (${r.line})`, {
+                  operation: "pv_input_wake_room",
+                  verdict: r.verdict,
+                  line: r.line,
+                });
+              }
+              return r ? r.verdict : null;
+            },
             dialogProbe: async (conn: unknown, name: string) => {
               try {
                 const w = await captureWaitingScreen(conn, name, execCommand as (c: unknown, cmd: string) => Promise<string>);

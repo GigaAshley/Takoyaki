@@ -54,7 +54,15 @@ import {
   writeMarkdownFileAtomic,
   writeAvatarSiblingFile,
   listProjects,
+  getLocalHomeRoot,
+  execWithTimeout,
 } from "../../claude-session/identity-artifact-reader.js";
+import {
+  LOW_MEMORY_BIRTH_MESSAGE,
+  probeWakeRoomForPerson,
+  probeWakeRoomForPersonLocal,
+  type WakeRoomVerdict,
+} from "../../claude-session/wake-room.js";
 import pathModule from "node:path";
 import { getLocalArchivedIdentitiesRoot } from "../../claude-session/list-archived-identity-keys.js";
 import { resolveHostById } from "../../ssh/host-resolver.js";
@@ -158,6 +166,32 @@ function deliverFirstMessage(hostId: number, userId: string, identityName: strin
         error: err instanceof Error ? err.message : String(err),
       });
     });
+}
+
+/**
+ * Does the machine have memory for one more agent started for a person? The
+ * app's own machine is asked through its bind-mounted home, any other over
+ * SSH. Null when it can't be asked or can't say — the birth then goes ahead.
+ */
+async function birthWakeRoom(
+  hostId: number,
+  userId: string,
+): Promise<{ verdict: WakeRoomVerdict; line: string } | null> {
+  try {
+    if (isLocalHostId(hostId)) return await probeWakeRoomForPersonLocal(getLocalHomeRoot());
+    return await withHost(hostId, userId, (conn) =>
+      conn === null
+        ? Promise.resolve(null)
+        : probeWakeRoomForPerson(conn, (c, cmd) => execWithTimeout(c as import("ssh2").Client, cmd)),
+    );
+  } catch (err) {
+    sshLogger.warn("identity-birth: couldn't check the machine's memory — going ahead", {
+      operation: "identity_birth_wake_room_failed",
+      hostId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -773,6 +807,24 @@ router.post(
         error: "matrix_admin_foundation_not_ingested",
         detail: "matrix admin foundation not ingested — see deploy runbook",
       });
+      return;
+    }
+
+    // -----------------------------------------------------------------------
+    // Memory check (shape-wake-memory-gate): a conversation a person creates
+    // starts an agent at once, so it's refused before anything is made when
+    // the machine hasn't memory for one more (wake-room's person line). A
+    // machine that can't say goes ahead as before.
+    // -----------------------------------------------------------------------
+    const room = await birthWakeRoom(hostId, userId);
+    if (room?.verdict === "no-room") {
+      sshLogger.info("identity-birth: refused — the machine is low on memory", {
+        operation: "identity_birth_low_memory_refused",
+        hostId,
+        name: name.trim(),
+        line: room.line,
+      });
+      res.status(503).json({ error: LOW_MEMORY_BIRTH_MESSAGE });
       return;
     }
 

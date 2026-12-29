@@ -105,7 +105,7 @@ describe("performDormantWakeGate", () => {
     expect(setWakeTriggerTs).toHaveBeenCalledTimes(1);
     expect(setWakeTriggerTs).toHaveBeenCalledWith(triggerTs);
     expect(execCalls).toContain(
-      `rm -f ~/fleet/identities/'test-agent'/.dormant`,
+      `touch ~/fleet/identities/'test-agent'/.person-start 2>/dev/null; rm -f ~/fleet/identities/'test-agent'/.dormant`,
     );
     expect(markerCommand.mock.calls.length).toBe(3);
     expect(result.fellBack).toBe(false);

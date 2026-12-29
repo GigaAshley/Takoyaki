@@ -118,9 +118,12 @@ export async function performDormantWakeGate(
   deps.setWakeTriggerTs?.(triggerTs);
 
   try {
+    // .person-start first: it tells the machine's supervisor this start is a
+    // person's, already checked against the person memory line (wake-room.ts),
+    // so it goes ahead first and without the agent-start check.
     await deps.exec(
       deps.sshConn,
-      `rm -f ~/fleet/identities/'${deps.tmuxSession}'/.dormant`,
+      `touch ~/fleet/identities/'${deps.tmuxSession}'/.person-start 2>/dev/null; rm -f ~/fleet/identities/'${deps.tmuxSession}'/.dormant`,
     );
     sshLogger.info(
       `[diag-dormant-send] backend sentinel-dropped mqid=${mqidForLog} elapsedMs=${now() - triggerTs}`,

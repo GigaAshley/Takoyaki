@@ -5260,6 +5260,178 @@ sweep_skill_standins() {
   return 0
 }
 
+# ---- memory check before every start (shape-wake-memory-gate) ----
+# Every start of a sleeping or unstarted agent — a wake on a relay message, a schedule or the
+# inbox, a crash restart, an always-on agent coming back, a new agent — is lined up during the
+# pass (want_start) and made at its end (run_starts), only while wake-room says the machine has
+# memory for one more agent. A start that doesn't fit is skipped: what it was for is still where
+# it already lives (unread on the relay server, a due schedule, an inbox file, an unstarted
+# folder), so the next pass lines it up again. Waiting starts go longest-waiting first. A start
+# a person asked for (the app drops .person-start before waking for a person's send; a
+# conversation a person created carries {"user": …} in .created-by) was already checked by the
+# app against the person line, and goes ahead first without a check.
+WAKE_ROOM_BIN="${AGENT_WAKE_ROOM_BIN:-$HOME/.local/bin/wake-room}"
+WAKE_LATE_NOTE_SECONDS="${WAKE_LATE_NOTE_SECONDS:-120}"     # a start this late gets the late note
+PERSON_START_MAX_AGE="${PERSON_START_MAX_AGE:-600}"         # an older .person-start is stale
+WAKE_HELD_DIR="$DORMANCY_STATE_DIR/held"                    # <name>: when first held, why, schedule detail
+WAKE_RECENT_STARTS="$DORMANCY_STATE_DIR/recent-starts"      # "<epoch> <name>" per start, read by wake-room
+WAKE_ROOM_LINE=""
+WAKE_ROOM_WARNED_AT=0
+START_QUEUE=()
+
+# want_start <name> <session> <kind> <trigger>: line a start up for this pass's run_starts.
+# kind: wake (dormant, trigger matrix|schedule|inbox) | recover (claude dead in its session) |
+# fresh (no session yet).
+want_start() {
+  START_QUEUE+=("$1"$'\t'"$2"$'\t'"$3"$'\t'"$4")
+}
+
+# note_start <name>: record a start, for wake-room's count of agents not yet at full size.
+# Keeps only the last five minutes.
+note_start() {
+  local now; now=$(date +%s)
+  mkdir -p "$DORMANCY_STATE_DIR" 2>/dev/null
+  {
+    [ -f "$WAKE_RECENT_STARTS" ] && awk -v now="$now" '$1 ~ /^[0-9]+$/ && now - $1 < 300' "$WAKE_RECENT_STARTS"
+    printf '%s %s\n' "$now" "$1"
+  } > "$WAKE_RECENT_STARTS.tmp" && mv "$WAKE_RECENT_STARTS.tmp" "$WAKE_RECENT_STARTS"
+}
+
+# person_start_pending <name>: 0 if a person asked for this start — a fresh .person-start, or a
+# new conversation a person created. A stale marker is removed.
+person_start_pending() {
+  local dir="$IDENTITIES_DIR/$1" m age
+  m="$dir/.person-start"
+  if [ -f "$m" ]; then
+    age=$(( $(date +%s) - $(stat -c %Y "$m" 2>/dev/null || echo 0) ))
+    [ "$age" -le "$PERSON_START_MAX_AGE" ] && return 0
+    rm -f "$m"
+  fi
+  [ -f "$dir/.created-by" ] && grep -q '"user"' "$dir/.created-by" 2>/dev/null && return 0
+  return 1
+}
+
+# wake_room_check: 0 if there's memory for one more agent-caused start. When wake-room is missing
+# or can't read free memory, starts go ahead as they did before this check, with a warning
+# logged at most every ten minutes.
+wake_room_check() {
+  local rc=0
+  if [ -x "$WAKE_ROOM_BIN" ]; then
+    WAKE_ROOM_LINE="$("$WAKE_ROOM_BIN" agent 2>&1)" || rc=$?
+  else
+    WAKE_ROOM_LINE="unknown $WAKE_ROOM_BIN not installed"; rc=3
+  fi
+  [ "$rc" -eq 0 ] && return 0
+  [ "$rc" -eq 1 ] && return 1
+  local now; now=$(date +%s)
+  if [ $((now - WAKE_ROOM_WARNED_AT)) -ge 600 ]; then
+    WAKE_ROOM_WARNED_AT=$now
+    log "WARNING: memory check before starting agents isn't working ($WAKE_ROOM_LINE) — starting agents without it"
+  fi
+  return 0
+}
+
+# hold_start <name> <trigger>: this start doesn't fit. The first hold is logged and remembered
+# (when, why, and a schedule's detail for the late note); later passes stay quiet.
+hold_start() {
+  local name="$1" trig="$2" f="$WAKE_HELD_DIR/$1"
+  [ -f "$f" ] && return 0
+  mkdir -p "$WAKE_HELD_DIR" 2>/dev/null
+  printf '%s\n%s\n%s\n' "$(date +%s)" "$trig" "${SCHEDULE_PEEK_SNAPSHOT[$name]:-}" > "$f"
+  log "'$name' start held ($trig) — this machine is short on memory ($WAKE_ROOM_LINE); it starts when there's room"
+  metric event=start-held identity="$name" trigger="$trig" room="$WAKE_ROOM_LINE"
+}
+
+# late_start_event <name> <waited-seconds> <trigger> <schedule-detail>: the note an agent gets
+# when its start waited, so it knows what it was woken for may be out of date.
+late_start_event() {
+  local name="$1" waited="$2" trig="$3" detail="$4" what due late
+  case "$trig" in
+    matrix) what="Relay messages for you waited that long." ;;
+    inbox)  what="What was in your inbox waited that long." ;;
+    schedule)
+      due="$(printf '%s' "$detail" | sed -n 's/.*next_fire=\([0-9][0-9]*\).*/\1/p')"
+      if [ -n "$due" ] && [ "$(date +%s)" -gt "$due" ]; then
+        late=$(( $(date +%s) - due ))
+        what="Your scheduled wake-up $(printf '%s' "$detail" | sed -n 's/^spec=\([^ ]*\).*/\1/p') was due at $(date -d "@$due" '+%H:%M %Z') and is running now, $(_bg_duration "$late") late."
+      else
+        what="A scheduled wake-up of yours waited that long."
+      fi ;;
+    *) what="Your start waited that long." ;;
+  esac
+  printf '%s' "<task-notification>
+<summary>Started late ($name) — delivered by agent-supervisor</summary>
+<event>You started $(_bg_duration "$waited") later than you would have, because this machine was short on memory. $what Anything time-sensitive may be out of date: check before acting on it. This is not a message from the user.</event>
+</task-notification>"
+}
+
+# do_start <name> <session> <kind> <trigger>: make one start — the late note first if it waited,
+# then the wake or launch.
+do_start() {
+  local name="$1" sess="$2" kind="$3" trig="$4" f="$WAKE_HELD_DIR/$1" since waited heldtrig detail
+  if [ "${DRY_RUN:-0}" = 1 ]; then log "DRY_RUN would start '$name' ($kind${trig:+, $trig})"; return 0; fi
+  if [ -f "$f" ]; then
+    since="$(sed -n 1p "$f")"; heldtrig="$(sed -n 2p "$f")"; detail="$(sed -n 3p "$f")"
+    rm -f "$f"
+    case "$since" in ''|*[!0-9]*) since="$(date +%s)" ;; esac
+    waited=$(( $(date +%s) - since ))
+    log "'$name' starting after waiting $(_bg_duration "$waited") for memory (held for: ${heldtrig:-$trig})"
+    metric event=start-late identity="$name" trigger="${heldtrig:-$trig}" waited_s="$waited"
+    if [ "$waited" -ge "$WAKE_LATE_NOTE_SECONDS" ]; then
+      inbox_drop "$name" "$(late_start_event "$name" "$waited" "${heldtrig:-$trig}" "$detail")" \
+        || log "ERROR: '$name' late-start note: inbox drop failed"
+    fi
+  fi
+  # A newborn's "created" note is logged (and a person's turned into .person-start) before the
+  # marker is cleared, so launch() doesn't leave a fresh one behind.
+  [ -f "$IDENTITIES_DIR/$name/.created-by" ] && log_created_agents
+  rm -f "$IDENTITIES_DIR/$name/.person-start"
+  note_start "$name"
+  case "$kind" in
+    wake)    do_wake "$name" "$sess" "$trig" ;;
+    recover) launch "$name" recover "$sess" ;;
+    *)       launch "$name" fresh "$sess" ;;
+  esac
+}
+
+# run_starts: make this pass's lined-up starts. A person's go first, unchecked; the rest go
+# longest-waiting first while wake-room says there's room. Once one doesn't fit, the rest are
+# held too. Held entries no longer lined up (the agent was started some other way, or archived)
+# are forgotten.
+run_starts() {
+  local now e name sess kind trig pri since rows=() full=0 f
+  local -A queued=()
+  now=$(date +%s)
+  for e in "${START_QUEUE[@]}"; do
+    IFS=$'\t' read -r name sess kind trig <<<"$e"
+    queued["$name"]=1
+    pri=1; person_start_pending "$name" && pri=0
+    since="$now"
+    [ -f "$WAKE_HELD_DIR/$name" ] && since="$(sed -n 1p "$WAKE_HELD_DIR/$name")"
+    case "$since" in ''|*[!0-9]*) since="$now" ;; esac
+    rows+=("$pri"$'\t'"$since"$'\t'"$e")
+  done
+  START_QUEUE=()
+  for f in "$WAKE_HELD_DIR"/*; do
+    [ -f "$f" ] || continue
+    [ -n "${queued[${f##*/}]:-}" ] || rm -f "$f"
+  done
+  [ "${#rows[@]}" -eq 0 ] && return 0
+  while IFS=$'\t' read -r pri since name sess kind trig; do
+    [ -n "$name" ] || continue
+    if [ "$pri" = 1 ]; then
+      if [ "$full" = 1 ] || ! wake_room_check; then
+        full=1
+        hold_start "$name" "${trig:-$kind}"
+        continue
+      fi
+    fi
+    do_start "$name" "$sess" "$kind" "$trig"
+    [ "${DRY_RUN:-0}" = 1 ] || sleep "${STAGGER_SECONDS:-8}"
+  done < <(printf '%s\n' "${rows[@]}" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n)
+  return 0
+}
+
 reconcile() {
   rotate_if_big "$METRICS_LOG"                     # keep the append-only jsonl logs bounded
   rotate_if_big "$MEM_SAMPLES_LOG"
@@ -5326,8 +5498,8 @@ reconcile() {
         fi
         if [ -n "$_trig" ]; then
           if [ -n "$actual" ]; then
-            do_wake "$name" "$actual" "$_trig"
-            launched=$((launched+1)); sleep "${STAGGER_SECONDS:-8}"
+            want_start "$name" "$actual" wake "$_trig"     # made at the end of the pass, if memory allows
+            launched=$((launched+1))
           else
             log "'$name' dormancy WAKE ($_trig) but no tmux session — ABSENT branch will handle next cycle"
             rm -f "$dormant_sentinel"
@@ -5392,17 +5564,17 @@ reconcile() {
         [ "${VERBOSE:-0}" = 1 ] && log "'$name' alive on re-probe — skip"
         continue
       fi
-      log "'$name' (session '$actual') present but claude DEAD — recovering in place"
-      launch "$name" recover "$actual"
+      [ -f "$WAKE_HELD_DIR/$name" ] || log "'$name' (session '$actual') present but claude DEAD — recovering in place"
+      want_start "$name" "$actual" recover ""
     else
-      log "'$name' (session '$slugname') ABSENT — launching"
-      launch "$name" fresh "$slugname"
+      [ -f "$WAKE_HELD_DIR/$name" ] || log "'$name' (session '$slugname') ABSENT — launching"
+      want_start "$name" "$slugname" fresh ""
     fi
     launched=$((launched+1))
-    # stagger: the blind-drive already spaces launches ~SETTLE apart; add a small extra gap so a
-    # many-identity box never forks them all at once.
-    [ "${DRY_RUN:-0}" = 1 ] || sleep "${STAGGER_SECONDS:-8}"
   done
+  # Starts lined up above are made now, one at a time with the stagger between them, while the
+  # machine has memory for them (run_starts).
+  run_starts
   [ "$launched" -eq 0 ] && [ "${VERBOSE:-0}" = 1 ] && log "all supervised identities alive"
   return 0
 }
@@ -5441,6 +5613,10 @@ log_created_agents() {
   for note in "$IDENTITIES_DIR"/*/.created-by; do
     [ -f "$note" ] || continue
     name="$(basename "$(dirname "$note")")"
+    # A conversation a person created: its start was checked against the person line when they
+    # created it, so it goes ahead without the agent-start check (person_start_pending).
+    grep -q '"user"' "$note" 2>/dev/null && [ ! -e "$IDENTITIES_DIR/$name/.person-start" ] \
+      && touch "$IDENTITIES_DIR/$name/.person-start"
     FLEET_ACTIVITY_FLEET_DIR="$FLEET_DIR" timeout -k 5 15 python3 "$FLEET_ACTIVITY_BIN" created "$name" >/dev/null 2>&1 \
       || log "WARN: activity log: couldn't log '$name' as created — next pass"
   done
@@ -5479,8 +5655,16 @@ launch_newborns() {
     [ -e "$IDENTITIES_DIR/$name/.archiving" ] && continue
     sess="$(slug "$name")"
     timeout -k 5 10 tmux ls -F '#{session_name}' 2>/dev/null | tr '[:upper:]' '[:lower:]' | grep -qxF "$(_lower "$sess")" && continue
+    # Memory check, as for every start: a newborn that doesn't fit is left for the pass, which
+    # lines it up (and holds it) like any other unstarted agent.
+    if ! person_start_pending "$name" && ! wake_room_check; then
+      log "'$name' newborn — not launching ahead of reconcile: this machine is short on memory ($WAKE_ROOM_LINE)"
+      continue
+    fi
     [ "$n" -gt 0 ] && sleep "${STAGGER_SECONDS:-8}"
     log "'$name' (session '$sess') newborn — launching ahead of reconcile (fast path)"
+    rm -f "$IDENTITIES_DIR/$name/.person-start"
+    note_start "$name"
     launch "$name" fresh "$sess"
     n=$((n+1))
   done

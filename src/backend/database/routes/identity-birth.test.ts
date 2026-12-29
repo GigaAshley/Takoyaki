@@ -78,12 +78,22 @@ vi.mock("../../claude-session/identity-artifact-reader.js", () => ({
   IDENTITY_KEY_RE: /^[a-z0-9_-]{1,64}$/,
   // Born inside a limited project: the route reads the host's projects.
   listProjects: mockListProjects,
+  getLocalHomeRoot: () => "/tmp/test-home",
+  execWithTimeout: vi.fn(),
 }));
 
 // The first message is dropped in the newborn's inbox.
 const { mockDropInbox } = vi.hoisted(() => ({ mockDropInbox: vi.fn(async () => "20261122T190000000-abcdef12.msg") }));
 vi.mock("../../claude-session/per-identity-file.js", () => ({
   dropIdentityInboxMessage: mockDropInbox,
+}));
+
+// The machine's memory check before a person's new conversation (wake-room.ts).
+const { mockWakeRoomLocal } = vi.hoisted(() => ({ mockWakeRoomLocal: vi.fn(async () => null as unknown) }));
+vi.mock("../../claude-session/wake-room.js", async (orig) => ({
+  ...(await orig<typeof import("../../claude-session/wake-room.js")>()),
+  probeWakeRoomForPersonLocal: mockWakeRoomLocal,
+  probeWakeRoomForPerson: mockWakeRoomLocal,
 }));
 
 vi.mock("../../sharing/host-conn.js", () => ({
@@ -464,6 +474,29 @@ it("Test 2: missing required field 'name' → 400 JSON, no SSE frames", async ()
 
   // Orchestrator was NOT called
   expect(mockBirthIdentity).not.toHaveBeenCalled();
+});
+
+it("Test 2-mem: the machine is low on memory → 503 with the plain reason, nothing made", async () => {
+  const artifactReader = await import("../../claude-session/identity-artifact-reader.js");
+  (artifactReader.isLocalHostId as Mock).mockReturnValue(true);
+  mockWakeRoomLocal.mockResolvedValueOnce({ verdict: "no-room", line: "no-room free=700 need=850 growing=0" });
+  const result = await httpPost(port, "/identities/birth", VALID_BODY);
+  expect(result.status).toBe(503);
+  expect(JSON.parse(result.body).error).toBe(
+    "Couldn't start this conversation: the machine is low on memory right now. Try again in a few minutes.",
+  );
+  expect(mockBirthIdentity).not.toHaveBeenCalled();
+});
+
+it("Test 2-mem-b: room, or a machine that can't say → the birth goes ahead", async () => {
+  const artifactReader = await import("../../claude-session/identity-artifact-reader.js");
+  (artifactReader.isLocalHostId as Mock).mockReturnValue(true);
+  for (const answer of [{ verdict: "room", line: "room free=2000 need=850 growing=0" }, null]) {
+    mockBirthIdentity.mockClear();
+    mockWakeRoomLocal.mockResolvedValueOnce(answer);
+    await httpPost(port, "/identities/birth", VALID_BODY, { Accept: "text/event-stream" });
+    expect(mockBirthIdentity).toHaveBeenCalledTimes(1);
+  }
 });
 
 // ---------------------------------------------------------------------------

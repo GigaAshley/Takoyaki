@@ -53,7 +53,7 @@ import {
 } from "./claude-session-server.js";
 
 const fakeConn = {} as import("ssh2").Client;
-const SENTINEL_RM = "rm -f ~/fleet/identities/'test-agent'/.dormant";
+const SENTINEL_RM = "touch ~/fleet/identities/'test-agent'/.person-start 2>/dev/null; rm -f ~/fleet/identities/'test-agent'/.dormant";
 const BODY = "tmux send-keys -l -t 'test-agent' -- 'hello'";
 
 async function send(probe: PaneSendProbe | null | "unwired", data = "hello\r") {

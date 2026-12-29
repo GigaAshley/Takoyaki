@@ -156,7 +156,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // +1 shared-folder-check (after-action hook on shared roles/skills) — 97 → 98.
     // +2 long-term agents (long-term-context hook + the id skill's long-term.md) — 98 → 100.
     // +5 manager skill (SKILL.md, activity-log.md, log-watch, stand-in) + fleet — 100 → 105.
-    expect(FLEET_SUBSTRATE_CATALOG.length).toBe(105);
+    // +1 wake-room (is there memory to start one more agent) — 105 → 106.
+    expect(FLEET_SUBSTRATE_CATALOG.length).toBe(106);
   });
 
   it("Test 2: every bundled row's bundledPath starts with /app/fleet-substrate/skills/, /app/fleet-substrate/scripts/, or /app/fleet-substrate/user-onboarding/", () => {
@@ -362,7 +363,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // + shared-folder-check (after-action hook on shared roles/skills) — 27 → 28.
     // + long-term-context (long-term agents' instructions at load) — 28 → 29.
     // + fleet (the manager skill's agent-reading tool) — 29 → 30.
-    expect(scriptRows.length).toBe(30);
+    // + wake-room (is there memory to start one more agent) — 30 → 31.
+    expect(scriptRows.length).toBe(31);
     // user-onboarding files: agent-supervisor.service
     // + scheduled-agents-scheduler.service (this ship: move
     // scheduled-agents scheduler from in-process agent-supervisor child
@@ -536,7 +538,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // +1 for shared-folder-check — 96 → 97.
     // +2 for long-term agents (long-term-context + long-term.md) — 97 → 99.
     // +5 for the manager skill rows and fleet — 99 → 104.
-    expect(bundled.length).toBe(104);
+    // +1 for wake-room — 104 → 105.
+    expect(bundled.length).toBe(105);
     expect(runtime.length).toBe(1);
 
     // Every bundled row retains bundledPath under /app/fleet-substrate/

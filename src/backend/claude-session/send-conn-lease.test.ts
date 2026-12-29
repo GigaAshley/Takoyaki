@@ -161,7 +161,7 @@ describe("send connection lease", () => {
     }).finally(release);
     await delivery;
     expect(markerPolls).toBe(3);
-    expect(execCalls).toContain("rm -f ~/fleet/identities/'test-agent'/.dormant");
+    expect(execCalls).toContain("touch ~/fleet/identities/'test-agent'/.person-start 2>/dev/null; rm -f ~/fleet/identities/'test-agent'/.dormant");
     expect(execCalls).toContain("tmux send-keys -l -t 'test-agent' -- 'hello'");
     expect(execCalls).toContain("tmux send-keys -t 'test-agent' Enter");
     expect(end).toHaveBeenCalledTimes(1);
