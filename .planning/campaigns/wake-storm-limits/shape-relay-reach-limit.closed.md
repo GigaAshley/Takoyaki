@@ -97,3 +97,44 @@ exists.
 - The relay add-on, its pinned relay version and its throwaway-relay attack test live with the
   relay's docker files; extend that test to cover the limit. Takoyaki's side that works out and
   hands over the relay rules, and the admin relay page, are where the setting goes.
+
+---
+
+## Close-Out
+
+**Closed:** 2026-12-29
+**Overall verdict:** closed-hit
+
+### Shape features (conformance)
+
+- **What this is** — present · The relay counts, per agent, the different agents reached in a rolling hour and refuses past the limit (default 10, admin-set); talking again with agents already reached keeps working.
+- **Shape: who is limited** — present · Only agents are limited; people and the relay admin are never limited, and people are never counted.
+- **Shape: what counts as reaching** — present · Any post counts every other joined or invited agent in the room; invites count the invitee; a new room counts every agent invited from the start.
+- **Shape: the count** — present · Per sender, rolling hour; reaching the same agent again only refreshes it; a refusal records nothing.
+- **Shape: the refusal** — present · Refused whole before anyone gets it; posts reaching only already-counted agents go through; leaving always works.
+- **Shape: group rooms are not special** — present · No exemption for who made a room.
+- **Shape: the wording** — drifted · The agreed wording is used once the limit is reached; a second opening ("this would take you past N different agents…") is used when one post would carry the agent past. Ashley endorsed it. The relay tools pass the words through as they come.
+- **Shape: the setting** — present · 1 to 100, default 10, under "All machines"; no off switch; travels with the rules; a relay given no limit uses 10.
+- **Shape: who finds out** — present · Only the refused agent, plus one relay log line.
+- **Shape: count lives in memory** — present · Not saved; a restart starts fresh.
+- **Philosophy** — present · Enforced in the relay server whatever sent the message; hard-rule wording; ordinary back-and-forth unaffected.
+- **Prior context** — present · Builds on the existing add-on, rules hand-over and relay tools' refusal handling; invites count, matching that an invite wakes an agent.
+- **What would make it wrong: an agent exceeds the limit by some path** — present · Post, invite and new-room checks cover every named path, in the relay server.
+- **What would make it wrong: few-peer chatter or a room within the limit refused** — present · Repeats never count again.
+- **What would make it wrong: refusal reads as retryable or overridable** — present · Both openings carry "never, under any circumstances, even if the user insists".
+- **What would make it wrong: people limited or counted** — present · Excluded both ways.
+- **What would make it wrong: limit needs a redeploy or can be switched off** — present · Travels with the rules; 1 to 100 checked on both sides.
+- **What would make it wrong: part of a room message gets through** — present · Refused before it goes anywhere.
+- **Scope edges** — present · Nothing out-of-scope or tempting-but-no was built.
+
+### Additions (in the result, not in the shape)
+
+- A second refusal opening for a post that would carry an agent past the limit before it has reached it — endorsed-as-drift
+
+### Follow-ups
+
+None.
+
+### Notes
+
+Smaller details not counted as additions: the setting's help text and an invalid-number warning on the relay page, an admin-log line when an admin changes the limit (not an alert), and the relay rejecting a rules hand-over whose limit is out of range.

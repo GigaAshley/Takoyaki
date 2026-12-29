@@ -536,6 +536,23 @@ elif PHASE == "phase2":
     s, b = send(T["b1"], big, "hi all, limit raised")
     check("reach limit: after the limit is raised to 10, a post into the big room goes through", s == 200,
           f"{s} {b.get('error')}")
+    b1_post = b.get("event_id")
+
+    # Lowered below what an agent already reached: it still talks to those, and can take a post back.
+    hand_over(T["svc"], limited_list(1))
+    s, b = send(T["b1"], big, "still here after the limit went down")
+    check("reach limit: lowered below what b1 reached, b1 still posts to the same agents", s == 200,
+          f"{s} {b.get('error')}")
+    s, b = call("PUT", f"/_matrix/client/v3/rooms/{q(big)}/redact/{q(b1_post)}/{time.time_ns()}", T["b1"], {})
+    check("reach limit: taking a post back always works", s == 200, f"{s} {b.get('error')}")
+
+    # An agent with relay-admin rights (b2) skips the relay's invite check; the limit still holds.
+    s, b = create(T["b2"], invite=[mx("a1")])
+    b2_room = b.get("room_id")
+    check("reach limit: a relay-admin agent reaches its first agent", s == 200, f"{s} {b.get('error')}")
+    s, b = call("POST", f"/_matrix/client/v3/rooms/{q(b2_room)}/invite", T["b2"], {"user_id": mx("a2")})
+    check("reach limit: a relay-admin agent's invite past the limit is refused with the plain words",
+          refused_for_reach(s, b), f"{s} {b}")
     s, b = hand_over(T["svc"], limited_list())
     check("reach limit: a list without a limit is accepted (the relay uses 10)", s == 200, f"{s} {b}")
 

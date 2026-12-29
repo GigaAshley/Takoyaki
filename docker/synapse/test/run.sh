@@ -12,6 +12,7 @@ data=$(mktemp -d)
 cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; docker run --rm -v "$data:/data" --entrypoint rm "$image" -rf /data/* 2>/dev/null || true; rm -rf "$data"; }
 trap cleanup EXIT
 
+python3 -I "$here/unit_reach_limit.py"
 docker build -q -f "$repo/docker/Synapse.Dockerfile" -t "$image" "$repo" >/dev/null
 docker run --rm -v "$data:/data" -e SYNAPSE_SERVER_NAME=relay.test -e SYNAPSE_REPORT_STATS=no "$image" generate >/dev/null
 start() {

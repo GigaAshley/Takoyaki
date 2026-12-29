@@ -35,8 +35,11 @@ Reach limit (shape-relay-reach-limit): an agent may reach at most "reach_limit" 
 agents (default 10) in any hour. Posting in a room reaches every other agent in it, joined or
 invited; inviting an agent, or making a room with agents invited, reaches them. Reaching the
 same agent again doesn't count again. Past the limit the post or invite is refused whole.
-People and the relay admin are never limited or counted. The count lives in memory only, so a
-relay restart starts every agent's hour fresh.
+People and the relay admin are never limited or counted. A post or invite counts the moment it
+is checked, but is kept for the hour only once it actually goes out. The count lives in memory
+only, so a relay restart starts every agent's hour fresh. Taking a post back always works. A room
+upgrade's closing notice skips the post check; it wakes nobody (agents wake on messages and
+invites), so it isn't counted.
 """
 
 import functools
@@ -71,6 +74,9 @@ REACH_LIMIT_DEFAULT = 10
 REACH_LIMIT_MIN = 1
 REACH_LIMIT_MAX = 100
 REACH_WINDOW_SECONDS = 3600
+# A hold for a post or invite that hasn't gone out yet lapses after this long.
+REACH_HOLD_SECONDS = 60
+REACH_SWEEP_SECONDS = 600
 
 
 def reach_limit_message(limit, already):
@@ -241,9 +247,10 @@ class TakoyakiReach:
         self.machine_links = set()
         self.door_key_sha256 = None
         self.reach_limit = REACH_LIMIT_DEFAULT
-        # sender -> {agent reached: when it was last reached (seconds)}
+        # sender -> {agent: {"at": seconds, "confirmed": went out, "rooms": rooms held for}}
         self.reached = {}
         self.clock = time.monotonic
+        self._last_sweep = 0.0
         _switch_off_side_doors()
         _guard_doors()
         _owner = self
@@ -268,7 +275,10 @@ class TakoyakiReach:
             user_may_create_room_alias=self.user_may_create_room_alias,
             user_may_create_room=self.user_may_create_room,
         )
-        api.register_third_party_rules_callbacks(check_event_allowed=self.check_event_allowed)
+        api.register_third_party_rules_callbacks(
+            check_event_allowed=self.check_event_allowed,
+            on_new_event=self.on_new_event,
+        )
         api.register_web_resource(PATH, _ReachResource(self))
 
     @staticmethod
@@ -417,39 +427,71 @@ class TakoyakiReach:
     def _limited(self, mxid):
         return mxid in self.agents and mxid not in self.exempt and mxid not in self.people
 
-    def _over_reach_limit(self, sender, targets):
-        """Count the agents in targets as reached by sender, unless that takes sender past
-        the limit: then count nothing and return the refusal."""
+    def _over_reach_limit(self, sender, targets, room_id):
+        """Hold the agents in targets as reached by sender (from a post or invite in room_id,
+        or None for a room not made yet), unless that takes sender past the limit: then hold
+        nothing and return the refusal. A hold counts at once, so posts racing each other
+        can't get past the limit together, but it is kept for the hour only once a post or
+        invite in that room actually goes out (_confirm_reach); one that never does lapses."""
         if not self._limited(sender):
             return None
         agents = {t for t in targets if t != sender and t in self.agents and t not in self.people}
         if not agents:
             return None
         now = self.clock()
-        reached = {
-            a: at for a, at in self.reached.get(sender, {}).items() if now - at < REACH_WINDOW_SECONDS
-        }
-        total = len(reached.keys() | agents)
-        if total > self.reach_limit:
-            self.reached[sender] = reached
+        self._sweep(now)
+        reached = {a: e for a, e in self.reached.get(sender, {}).items() if self._live(e, now)}
+        self.reached[sender] = reached
+        new = agents - reached.keys()
+        # Agents already reached this hour never count again, even if the limit was lowered
+        # since.
+        if new and len(reached) + len(new) > self.reach_limit:
             logger.info(
                 "takoyaki_reach: refused %s: would reach %d different agents this hour (limit %d, already %d)",
-                sender, total, self.reach_limit, len(reached),
+                sender, len(reached) + len(new), self.reach_limit, len(reached),
             )
             return (
                 Codes.FORBIDDEN,
                 {"error": reach_limit_message(self.reach_limit, len(reached)), "takoyaki_reason": "reach_limit"},
             )
         for a in agents:
-            reached[a] = now
-        self.reached[sender] = reached
-        # Forget senders whose hour has run out, so the count stays small.
-        if len(self.reached) > 2 * len(self.agents) + 100:
-            self.reached = {
-                s: r for s, r in self.reached.items()
-                if any(now - at < REACH_WINDOW_SECONDS for at in r.values())
-            }
+            entry = reached.get(a)
+            if entry is None:
+                reached[a] = {"at": now, "confirmed": False, "rooms": {room_id}}
+            elif entry["confirmed"]:
+                entry["at"] = now
+            else:
+                entry["rooms"].add(room_id)
         return None
+
+    @staticmethod
+    def _live(entry, now):
+        age = now - entry["at"]
+        return age < (REACH_WINDOW_SECONDS if entry["confirmed"] else REACH_HOLD_SECONDS)
+
+    def _sweep(self, now):
+        # Forget senders whose hour has run out, so the count stays small.
+        if now - self._last_sweep < REACH_SWEEP_SECONDS:
+            return
+        self._last_sweep = now
+        self.reached = {
+            s: r for s, r in self.reached.items() if any(self._live(e, now) for e in r.values())
+        }
+
+    def _confirm_reach(self, sender, room_id):
+        """A post or invite by sender went out in room_id: keep its holds for the hour."""
+        now = self.clock()
+        # A new room's starting invites are held twice: when the room is asked for (no room
+        # yet) and when each invite is sent in it; the invite going out confirms it.
+        for entry in self.reached.get(sender, {}).values():
+            if not entry["confirmed"] and room_id in entry["rooms"]:
+                entry["confirmed"] = True
+                entry["at"] = now
+                entry["rooms"] = set()
+
+    async def on_new_event(self, event, state):
+        if self._local(event.sender) and self._limited(event.sender):
+            self._confirm_reach(event.sender, event.room_id)
 
     # -- rooms -------------------------------------------------------------------------
 
@@ -461,10 +503,11 @@ class TakoyakiReach:
             if ev.content.get("membership") in ("join", "invite")
         ]
 
-    async def _frozen(self, room_id):
+    async def _frozen(self, room_id, members=None):
         if room_id in self.directory_rooms:
             return False
-        members = await self._members(room_id)
+        if members is None:
+            members = await self._members(room_id)
         for i, a in enumerate(members):
             for b in members[i + 1:]:
                 if not self.can_reach(a, b):
@@ -488,11 +531,13 @@ class TakoyakiReach:
             if event.sender in self.exempt:
                 return NOT_SPAM
             return (Codes.FORBIDDEN, {"error": DIRECTORY_POST, "takoyaki_reason": "directory"})
-        if await self._frozen(event.room_id):
+        members = await self._members(event.room_id)
+        if await self._frozen(event.room_id, members):
             logger.info("takoyaki_reach: refused post by %s in frozen room %s", event.sender, event.room_id)
             return (Codes.FORBIDDEN, {"error": FROZEN, "takoyaki_reason": "frozen"})
-        if self._limited(event.sender):
-            refusal = self._over_reach_limit(event.sender, await self._members(event.room_id))
+        # Taking a post back wakes nobody, so it works even in a room past the limit.
+        if event.type != "m.room.redaction":
+            refusal = self._over_reach_limit(event.sender, members, event.room_id)
             if refusal is not None:
                 return refusal
         return NOT_SPAM
@@ -536,6 +581,13 @@ class TakoyakiReach:
                 if not self.can_reach(target, m):
                     logger.info("takoyaki_reach: refused %s of %s in %s", membership, target, event.room_id)
                     return False, None
+        if membership == "invite":
+            # Also here, not only in the invite check: the relay skips that one for relay
+            # admins, and an agent must never get past the limit that way.
+            refusal = self._over_reach_limit(event.sender, [target], event.room_id)
+            if refusal is not None:
+                code, fields = refusal
+                raise SynapseError(403, fields["error"], code, {"takoyaki_reason": "reach_limit"})
         return True, None
 
     async def user_may_invite(self, inviter, invitee, room_id):
@@ -548,7 +600,7 @@ class TakoyakiReach:
                 invitee, inviter, room_id, blocked,
             )
             return (Codes.FORBIDDEN, {"error": UNREACHABLE, "takoyaki_reason": "unreachable"})
-        refusal = self._over_reach_limit(inviter, [invitee])
+        refusal = self._over_reach_limit(inviter, [invitee], room_id)
         if refusal is not None:
             return refusal
         return NOT_SPAM
@@ -567,7 +619,7 @@ class TakoyakiReach:
                 if not self.can_reach(a, b):
                     logger.info("takoyaki_reach: refused room by %s (%s can't reach %s)", user_id, a, b)
                     return (Codes.FORBIDDEN, {"error": UNREACHABLE, "takoyaki_reason": "unreachable"})
-        refusal = self._over_reach_limit(user_id, everyone)
+        refusal = self._over_reach_limit(user_id, everyone, None)
         if refusal is not None:
             return refusal
         return NOT_SPAM
