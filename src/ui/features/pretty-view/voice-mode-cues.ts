@@ -13,6 +13,8 @@
  *   error    — the mic's error sound (voice mode bailed, a reply couldn't be
  *              spoken, etc.)
  *   off      — the auto-speak "off" chime, when voice mode ends
+ *   cancel   — the compose-box mic's cancel sound, when Skip throws away
+ *              what the user had said
  *   ticking  — synthesized soft wooden tick twice a second while the agent
  *              works (the tasted "soft ticking" variant)
  */
@@ -20,9 +22,10 @@
 import startUrl from "../../assets/sounds/mic/start.mp3?url";
 import stopUrl from "../../assets/sounds/mic/stop.mp3?url";
 import errorUrl from "../../assets/sounds/mic/error.mp3?url";
+import cancelUrl from "../../assets/sounds/mic/cancel.mp3?url";
 import offUrl from "../../assets/sounds/auto-speak/off.mp3?url";
 
-export type VoiceModeCue = "sent" | "yourTurn" | "error" | "off";
+export type VoiceModeCue = "sent" | "yourTurn" | "error" | "off" | "cancel";
 
 export interface VoiceModeCues {
   /** Play a cue; false when it couldn't be (sample not loaded, disposed, error). */
@@ -38,6 +41,7 @@ const SAMPLE_URLS: Record<VoiceModeCue, string> = {
   yourTurn: startUrl,
   error: errorUrl,
   off: offUrl,
+  cancel: cancelUrl,
 };
 
 /** Seconds between ticks, and how far ahead ticks are scheduled. */

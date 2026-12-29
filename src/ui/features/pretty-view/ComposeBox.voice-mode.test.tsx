@@ -192,6 +192,24 @@ describe("ComposeBox — hands-free voice mode (aux-row button)", () => {
     expect(skip.disabled).toBe(true);
   });
 
+  it("while the user talks, Skip is live as 'Discard what you've said' and goes back to listening when pressed", async () => {
+    render(<ComposeBox {...props()} />);
+    await startVoiceMode();
+    level = 0.2;
+    await flush(600);
+    const pill = screen.getByTestId("mic-pill");
+    const discard = within(pill).getByRole("button", { name: "Discard what you've said" }) as HTMLButtonElement;
+    expect(discard.disabled).toBe(false);
+    level = 0;
+    act(() => {
+      fireEvent.click(discard);
+    });
+    await flush();
+    expect(chipPhase()).toBe("listening");
+    const skip = within(screen.getByTestId("mic-pill")).getByRole("button", { name: "Skip what's being read" }) as HTMLButtonElement;
+    expect(skip.disabled).toBe(true);
+  });
+
   it("the pill's pause toggle pauses and resumes voice mode", async () => {
     render(<ComposeBox {...props()} />);
     await startVoiceMode();

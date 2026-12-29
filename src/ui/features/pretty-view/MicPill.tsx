@@ -9,7 +9,7 @@
 // paused. A spinner sits at the start of the trace while the mic is opening
 // or words are being sent. Every button keeps its place in every state, so
 // nothing moves under a finger — Skip is greyed out until there's a reply
-// to skip (being read, or frozen by a pause). The state in words is the composer's screen-reader status, not here.
+// to skip (being read, or frozen by a pause) or unsent words to discard. The state in words is the composer's screen-reader status, not here.
 
 import { useEffect, useRef } from "react";
 import { ArrowDownToLine, LoaderCircle, Pause, Play, SkipForward, X } from "lucide-react";
@@ -35,8 +35,10 @@ export interface MicPillProps {
   appendDisabled?: boolean;
   /** Voice mode: skip what is being read aloud. */
   onSkip?: () => void;
-  /** Voice mode: there's a reply to skip (defaults to `speaking`). */
+  /** Voice mode: there's a reply to skip or words to discard (defaults to `speaking`). */
   skipEnabled?: boolean;
+  /** Voice mode: Skip would discard the user's unsent words rather than a reply. */
+  skipDiscards?: boolean;
 }
 
 export function MicPill({
@@ -52,6 +54,7 @@ export function MicPill({
   appendDisabled,
   onSkip,
   skipEnabled = speaking,
+  skipDiscards = false,
 }: MicPillProps) {
   const dictate = kind === "dictate";
   // The button that opened the pill is gone; if focus went with it, it lands
@@ -121,7 +124,7 @@ export function MicPill({
           className="pv-mic-pill-btn pv-mic-pill-skip"
           onClick={onSkip}
           disabled={!skipEnabled}
-          aria-label="Skip what's being read"
+          aria-label={skipDiscards ? "Discard what you've said" : "Skip what's being read"}
           title="Skip"
           data-testid="mic-pill-skip"
         >

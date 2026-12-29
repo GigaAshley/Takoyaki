@@ -251,8 +251,10 @@ export interface UseVoiceModeReturn {
    * reply, if any, plays — once voice mode isn't paused.
    */
   skipSpeech: () => void;
-  /** There is a reply being read, or one frozen by a pause, for Skip to drop. */
+  /** There is a reply being read, one frozen by a pause, or unsent words, for Skip to drop. */
   canSkip: boolean;
+  /** What Skip drops now: a reply, the user's unsent words, or nothing. */
+  skipTarget: "reply" | "draft" | null;
   /**
    * Level (windowed RMS, 0–1) for the voice-mode trace: the reply's audio
    * while one is read aloud, otherwise the mic; 0 while paused; null when it
@@ -407,6 +409,8 @@ interface Piece {
   text: string;
   /** The turn ends after this piece (send it and everything before it). */
   endsTurn?: "timed" | "phrase";
+  /** The turn had ended here (send cue played) until talking again folded more in. */
+  foldedEnd?: "timed";
 }
 
 /** A live recorder plus the chunks it has produced. */
@@ -440,6 +444,8 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
   const [paused, setPaused] = useState(false);
   /** A pause froze a reply (or a speak button) mid-sentence: Skip can drop it. */
   const [heldReply, setHeldReply] = useState(false);
+  /** The user has unsent words: Skip can discard them. */
+  const [hasDraft, setHasDraft] = useState(false);
 
   // Latest args, read from async callbacks without re-binding them.
   const argsRef = useRef(args);
@@ -567,6 +573,7 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
   const setPhase = useCallback((p: VoiceModePhase) => {
     phaseRef.current = p;
     setPhaseState(p);
+    syncDraftRef.current();
   }, []);
 
   /** A speak button (not voice mode itself) is loading or playing. */
@@ -578,9 +585,25 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
   /** The user is mid-turn: speaking now, or holding an unsent draft. */
   const isComposing = () => pieceSpeechRef.current || piecesRef.current.length > 0;
   const turnHasEnded = () => piecesRef.current.some((p) => p.endsTurn !== undefined);
+  /** Index of the last piece a turn ended on (or had, before talking again folded more in); -1 if none. */
+  const lastTurnEndIndex = () => {
+    const pieces = piecesRef.current;
+    for (let i = pieces.length - 1; i >= 0; i -= 1) {
+      if (pieces[i].endsTurn !== undefined || pieces[i].foldedEnd !== undefined) return i;
+    }
+    return -1;
+  };
+  /** Words said since the last turn end: speaking now, or pieces not yet part of a sent turn. */
+  const hasUnsentDraft = () =>
+    activeRef.current &&
+    !failingRef.current &&
+    (pieceSpeechRef.current || piecesRef.current.length > lastTurnEndIndex() + 1);
+  const syncDraftRef = useRef<() => void>(() => {});
+  syncDraftRef.current = () => setHasDraft(hasUnsentDraft());
 
   /** While listening, show where the turn stands. */
   const refreshListeningPhase = () => {
+    syncDraftRef.current();
     if (!activeRef.current || vadTimerRef.current === null) return;
     const next: VoiceModePhase = turnHasEnded()
       ? "transcribing"
@@ -830,6 +853,7 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
             if (last?.endsTurn === "timed") {
               log(`turn-end-cancelled-by-speech pieceId=${last.id}`);
               last.endsTurn = undefined;
+              last.foldedEnd = "timed";
             }
             updateTickingRef.current();
             refreshListeningPhase();
@@ -1225,6 +1249,7 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
       stopListening();
       playCue("error");
       updateTickingRef.current();
+      syncDraftRef.current();
     }
     settleFailure();
   };
@@ -1312,6 +1337,11 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
   const onPieceResult = (piece: Piece, text: string | null | undefined, session: number) => {
     // Session over (stopped, or stopped and restarted) — ignore stale pieces.
     if (text === undefined || !activeRef.current || sessionRef.current !== session) return;
+    // Thrown away by Skip while it was being transcribed.
+    if (!piecesRef.current.includes(piece)) {
+      log(`piece-discarded-result-ignored pieceId=${piece.id}`);
+      return;
+    }
     if (text === null) {
       const why = goneMessageRef.current ? ` (${goneMessageRef.current.replace(/\.$/, "")})` : "";
       failDraft(
@@ -1384,6 +1414,10 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
     void (async () => {
       const blob = await clip;
       if (!activeRef.current || sessionRef.current !== session) return;
+      if (!piecesRef.current.includes(piece)) {
+        log(`piece-discarded-before-transcribe pieceId=${piece.id}`);
+        return;
+      }
       log(`piece-closed pieceId=${piece.id} bytes=${blob?.size ?? 0}`);
       // A closed piece always held detected speech — no audio means the
       // recorder lost it, not silence. Never send around the gap.
@@ -2059,10 +2093,53 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, [acquireWakeLock, log]);
 
+  /**
+   * Skip with no reply to drop: throw away the user's unsent words — speech
+   * being recorded and every piece since the last turn end, transcribed or
+   * not. A turn that has ended still goes. Voice mode carries on listening
+   * (or stays paused) with a clean slate.
+   */
+  const discardDraft = () => {
+    if (!hasUnsentDraft()) return;
+    const keep = lastTurnEndIndex() + 1;
+    const dropped = piecesRef.current.slice(keep);
+    piecesRef.current = piecesRef.current.slice(0, keep);
+    // The turn had ended here before talking again folded more in: it goes as it was.
+    const last = piecesRef.current[keep - 1];
+    let restored = false;
+    if (last && last.endsTurn === undefined && last.foldedEnd !== undefined) {
+      last.endsTurn = last.foldedEnd;
+      restored = true;
+    }
+    const midSpeech = pieceSpeechRef.current;
+    // Drop the live clip and start listening afresh (the mic stays open).
+    const listening = vadTimerRef.current !== null;
+    if (listening) {
+      stopListening();
+      beginListening();
+    }
+    log(
+      `discard-draft pieces=${dropped.length} pending=${dropped.filter((p) => p.status === "pending").length} ` +
+        `midSpeech=${midSpeech} kept=${keep} restoredTurnEnd=${restored} paused=${pausedRef.current} listening=${listening}`,
+    );
+    playCue("cancel");
+    tryFinishTurn();
+    refreshListeningPhase();
+    updateTickingRef.current();
+    pumpRef.current();
+  };
+  const discardDraftRef = useRef(discardDraft);
+  discardDraftRef.current = discardDraft;
+
   // A visible Skip button (the voice-mode pill) — never a tap on the status.
   // Skips only what is being read; replies waiting behind it still play.
   // While paused it drops the frozen reply: voice mode stays paused.
+  // With no reply to drop, it throws away the user's unsent words.
   const skipSpeech = useCallback(() => {
+    if (!heldRef.current && !buttonSpeaking() && !speakingRef.current) {
+      discardDraftRef.current();
+      return;
+    }
     const held = heldRef.current;
     heldRef.current = null;
     setHeldReply(false);
@@ -2113,5 +2190,6 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
     [teardown],
   );
 
-  return { active: phase !== "off", phase, errorMessage, start, stop, paused: paused && phase !== "off", togglePause, skipSpeech, canSkip: phase === "speaking" || (paused && heldReply), readLevel };
+  const skipTarget = phase === "speaking" || (paused && heldReply) ? "reply" : hasDraft && phase !== "off" ? "draft" : null;
+  return { active: phase !== "off", phase, errorMessage, start, stop, paused: paused && phase !== "off", togglePause, skipSpeech, canSkip: skipTarget !== null, skipTarget, readLevel };
 }

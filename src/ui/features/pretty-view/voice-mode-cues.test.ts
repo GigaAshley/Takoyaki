@@ -59,14 +59,15 @@ async function ready() {
 }
 
 describe("createVoiceModeCues", () => {
-  it("plays the sent / your-turn / error samples through the context", async () => {
+  it("plays the sent / your-turn / error / off / cancel samples through the context", async () => {
     const { ctx, cues } = await ready();
-    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(4);
+    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(5);
     cues.play("sent");
     cues.play("yourTurn");
     cues.play("error");
     cues.play("off");
-    expect(ctx.sources).toHaveLength(4);
+    cues.play("cancel");
+    expect(ctx.sources).toHaveLength(5);
     for (const s of ctx.sources) {
       expect(s.connect).toHaveBeenCalledWith(ctx.destination);
       expect(s.start).toHaveBeenCalled();

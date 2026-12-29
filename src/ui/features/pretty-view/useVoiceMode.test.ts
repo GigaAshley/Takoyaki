@@ -2123,6 +2123,169 @@ describe("keptDraftText", () => {
   });
 });
 
+describe("Skip discards what the user has said so far", () => {
+  it("has nothing to skip while just listening", async () => {
+    const { result } = await startVoiceMode();
+    expect(result.current.canSkip).toBe(false);
+    expect(result.current.skipTarget).toBeNull();
+  });
+
+  it("mid-sentence: drops the words, plays the cancel sound and listens afresh; the next words go alone", async () => {
+    const send = vi.fn(() => true);
+    const { result } = await startVoiceMode(baseArgs({ send }));
+    setLevel(0.2);
+    await flush(600);
+    expect(result.current.skipTarget).toBe("draft");
+    expect(result.current.canSkip).toBe(true);
+    const recorders = MockMediaRecorder.instances.length;
+    act(() => result.current.skipSpeech());
+    await flush();
+    expect(cuesPlayed).toEqual(["cancel"]);
+    expect(result.current.phase).toBe("listening");
+    expect(result.current.active).toBe(true);
+    expect(result.current.canSkip).toBe(false);
+    // The clip was thrown away, not transcribed; a fresh recorder is listening.
+    expect(MockMediaRecorder.instances.length).toBe(recorders + 1);
+    expect(MockMediaRecorder.instances[recorders].state).toBe("recording");
+    setLevel(0);
+    await flush(TIMED_END_MS * 2);
+    expect(stampedFetch).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    transcribeReturns("start over");
+    await sayUtterance();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith("start over", expect.any(String));
+  });
+
+  it("between pieces: drops pieces already transcribed and ones still being transcribed (their late words are ignored)", async () => {
+    const send = vi.fn(() => true);
+    const onUndelivered = vi.fn();
+    const { result } = await startVoiceMode(baseArgs({ send, onUndelivered }));
+    transcribeReturns("first thought");
+    await sayPiece();
+    const late = transcribeDeferred();
+    await sayPiece();
+    expect(result.current.phase).toBe("hearing");
+    expect(result.current.skipTarget).toBe("draft");
+    act(() => result.current.skipSpeech());
+    await flush();
+    expect(result.current.phase).toBe("listening");
+    late("never mind this");
+    await flush(TIMED_END_MS * 2);
+    expect(send).not.toHaveBeenCalled();
+    expect(onUndelivered).not.toHaveBeenCalled();
+    transcribeReturns("the real request");
+    await sayUtterance();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith("the real request", expect.any(String));
+  });
+
+  it("a discarded piece whose transcription fails doesn't end voice mode", async () => {
+    const { result } = await startVoiceMode();
+    let fail!: () => void;
+    stampedFetch.mockReturnValueOnce(
+      new Promise((r) => (fail = () => r({ ok: false, status: 500, json: async () => ({ error: "boom" }) }))),
+    );
+    await sayPiece();
+    act(() => result.current.skipSpeech());
+    await flush();
+    fail();
+    await flush(TRANSCRIBE_WAIT_MS + 1000);
+    expect(result.current.active).toBe(true);
+    expect(result.current.errorMessage).toBeNull();
+    expect(cuesPlayed).toEqual(["cancel"]);
+  });
+
+  it("a turn that has ended still goes: nothing to skip while it sends", async () => {
+    const send = vi.fn(() => true);
+    const { result } = await startVoiceMode(baseArgs({ send }));
+    const answer = transcribeDeferred();
+    await sayPiece();
+    await flush(TIMED_END_MS);
+    expect(result.current.phase).toBe("transcribing");
+    expect(result.current.canSkip).toBe(false);
+    act(() => result.current.skipSpeech());
+    answer("already on its way");
+    await flush();
+    expect(send).toHaveBeenCalledWith("already on its way", expect.any(String));
+    expect(cuesPlayed).toEqual(["sent"]);
+  });
+
+  it("talking again while a turn sends: Skip drops only the new words, and the ended turn still goes", async () => {
+    const send = vi.fn(() => true);
+    const { result } = await startVoiceMode(baseArgs({ send }));
+    const answer = transcribeDeferred();
+    await sayPiece();
+    await flush(TIMED_END_MS);
+    expect(cuesPlayed).toEqual(["sent"]);
+    // Talking again before it went folds into the same message in timed mode…
+    setLevel(0.2);
+    await flush(600);
+    expect(result.current.skipTarget).toBe("draft");
+    // …but Skip keeps the turn that was ended.
+    act(() => result.current.skipSpeech());
+    setLevel(0);
+    await flush();
+    answer("the first message");
+    await flush(TIMED_END_MS * 2);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith("the first message", expect.any(String));
+    expect(cuesPlayed).toEqual(["sent", "cancel"]);
+  });
+
+  it("send-phrase mode: drops the words since the last send, however long the think", async () => {
+    setVoiceModeSettings({ endOfTurn: "phrase", sendPhrase: "send it" });
+    const send = vi.fn(() => true);
+    const { result } = await startVoiceMode(baseArgs({ send }));
+    transcribeReturns("a long ramble");
+    await sayPiece();
+    await flush(2 * 60 * 1000);
+    act(() => result.current.skipSpeech());
+    await flush();
+    transcribeReturns("Ship it. Send it.");
+    await sayPiece();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith("Ship it.", expect.any(String));
+  });
+
+  it("while paused with words said: drops them and stays paused; after resume only new words go", async () => {
+    const send = vi.fn(() => true);
+    const { result } = await startVoiceMode(baseArgs({ send }));
+    transcribeReturns("scrap this");
+    setLevel(0.2);
+    await flush(600);
+    act(() => result.current.togglePause());
+    setLevel(0);
+    await flush();
+    expect(result.current.phase).toBe("paused");
+    expect(result.current.skipTarget).toBe("draft");
+    act(() => result.current.skipSpeech());
+    await flush();
+    expect(result.current.phase).toBe("paused");
+    expect(result.current.paused).toBe(true);
+    expect(result.current.canSkip).toBe(false);
+    expect(cuesPlayed).toEqual(["cancel"]);
+    act(() => result.current.togglePause());
+    await flush();
+    transcribeReturns("keep this");
+    await sayUtterance();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith("keep this", expect.any(String));
+  });
+
+  it("a reply being read is skipped as before, even with words waiting", async () => {
+    const { result, rerender } = await startVoiceMode();
+    rerender(baseArgs({ messages: [{ type: "message", role: "assistant", content: "a reply", eventId: "d1", ts: Date.now() }] }));
+    await flush();
+    expect(result.current.phase).toBe("speaking");
+    expect(result.current.skipTarget).toBe("reply");
+    act(() => result.current.skipSpeech());
+    await flush();
+    expect(players[0].stop).toHaveBeenCalled();
+    expect(cuesPlayed).not.toContain("cancel");
+  });
+});
+
 describe("Sending: send cue and ticks from the turn's end", () => {
   it("plays the send cue and ticks as soon as the turn ends, through a slow transcription and the send", async () => {
     const send = vi.fn(() => true);

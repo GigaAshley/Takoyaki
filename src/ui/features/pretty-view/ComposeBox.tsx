@@ -607,6 +607,7 @@ function VoiceModeControl({
   onTogglePause,
   onSkip,
   canSkip,
+  skipDiscards,
   readLevel,
 }: {
   phase: VoiceModePhase;
@@ -621,6 +622,8 @@ function VoiceModeControl({
   onTogglePause: () => void;
   onSkip: () => void;
   canSkip: boolean;
+  /** Skip would discard the user's unsent words. */
+  skipDiscards: boolean;
   readLevel: () => number | null;
 }) {
   if (phase === "off") {
@@ -651,6 +654,7 @@ function VoiceModeControl({
         speaking={phase === "speaking"}
         onSkip={onSkip}
         skipEnabled={canSkip}
+        skipDiscards={skipDiscards}
       />
     </div>
   );
@@ -2409,6 +2413,7 @@ export function ComposeBox({
             onTogglePause={voiceMode.togglePause}
             onSkip={voiceMode.skipSpeech}
             canSkip={voiceMode.canSkip}
+            skipDiscards={voiceMode.skipTarget === "draft"}
             readLevel={voiceMode.readLevel}
           />
         )}
