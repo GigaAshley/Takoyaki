@@ -113,7 +113,7 @@ exists.
 - **Shape: the count** — present · Per sender, rolling hour; reaching the same agent again only refreshes it; a refusal records nothing.
 - **Shape: the refusal** — present · Refused whole before anyone gets it; posts reaching only already-counted agents go through; leaving always works.
 - **Shape: group rooms are not special** — present · No exemption for who made a room.
-- **Shape: the wording** — drifted · The agreed wording is used once the limit is reached; a second opening ("this would take you past N different agents…") is used when one post would carry the agent past. Ashley endorsed it. The relay tools pass the words through as they come.
+- **Shape: the wording** — drifted · The agreed wording is used once the limit is reached; a second opening ("this would take you past N different agents…") is used when one post would carry the agent past. The user endorsed it. The relay tools pass the words through as they come.
 - **Shape: the setting** — present · 1 to 100, default 10, under "All machines"; no off switch; travels with the rules; a relay given no limit uses 10.
 - **Shape: who finds out** — present · Only the refused agent, plus one relay log line.
 - **Shape: count lives in memory** — present · Not saved; a restart starts fresh.
@@ -146,7 +146,7 @@ Smaller details not counted as additions: the setting's help text and an invalid
 **Date:** 2026-12-29
 
 The code review fixes changed built behavior in one way the shape didn't name: taking back your
-own post always works, even in a room past the limit (it wakes nobody). Ashley endorsed it
+own post always works, even in a room past the limit (it wakes nobody). The user endorsed it
 (thumbs up) — endorsed-as-drift. The other fixes bring the result closer to the shape: agents
 already reached never count again even after the limit is lowered; a post or invite the relay
 refuses for another reason adds nothing; an agent with relay-admin rights can't invite past the

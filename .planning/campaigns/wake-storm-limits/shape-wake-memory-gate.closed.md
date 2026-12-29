@@ -111,7 +111,7 @@ machine was 4 GB its free memory once fell to 125 MB.
 ## Close-Out
 
 **Closed:** 2026-12-29
-**Overall verdict:** closed-hit (the one divergence, the late note's two-minute floor, endorsed by Ashley)
+**Overall verdict:** closed-hit (the one divergence, the late note's two-minute floor, endorsed by the user)
 
 ### Shape features (conformance)
 
@@ -142,7 +142,7 @@ machine was 4 GB its free memory once fell to 125 MB.
 
 ### Additions (in the result, not in the shape)
 
-- The late note is only sent for waits of two minutes or more (adjustable) — endorsed-as-drift (Ashley, 2026-12-29)
+- The late note is only sent for waits of two minutes or more (adjustable) — endorsed-as-drift (the user, 2026-12-29)
 - The supervisor doesn't re-check a start the app already checked for a person; a person marker older than ten minutes stops counting — endorsed-as-drift
 - Once one agent-caused start doesn't fit in a pass, the rest of that pass's agent-caused starts are held without being checked again — endorsed-as-drift
 - Held and late starts are also recorded as metric events, and the "can't read memory" warning is sent at most once every ten minutes — endorsed-as-drift
@@ -181,7 +181,7 @@ Births requested by agents and by schedules carry their own marker, so the agent
 
 ### Additions (in the result, not in the shape)
 
-- A new agent made by another agent or a schedule, held for memory, is reported as made and waiting for memory, not as a timed-out failure — endorsed-as-drift (Ashley, 2026-12-29)
+- A new agent made by another agent or a schedule, held for memory, is reported as made and waiting for memory, not as a timed-out failure — endorsed-as-drift (the user, 2026-12-29)
 - A start the app approved for a person is made at once mid-pass, without a second check; the person marker counts for ten minutes — endorsed-as-drift
 - A held start not asked for again within ten minutes is forgotten, along with its waiting time — endorsed-as-drift
 - The per-machine setting sets the agent size and the buffer, not each line directly — endorsed-as-drift

@@ -199,10 +199,10 @@ echo no-room > "$SCRATCH/room"
 now=$(date +%s)
 held_since alpha "$((now - 600))" matrix
 touch "$IDENTITIES_DIR/bravo/.person-start"
-printf '{"user":"ashley"}' > "$IDENTITIES_DIR/charlie/.created-by"
+printf '{"user":"alex"}' > "$IDENTITIES_DIR/charlie/.created-by"
 touch -d '20 minutes ago' "$IDENTITIES_DIR/delta/.person-start"
 mkid echo
-printf '{"user":"ashley"}' > "$IDENTITIES_DIR/echo/.created-by"
+printf '{"user":"alex"}' > "$IDENTITIES_DIR/echo/.created-by"
 touch -d '20 minutes ago' "$IDENTITIES_DIR/echo/.created-by"     # a note the activity log never took
 want_start alpha alpha wake matrix
 want_start bravo bravo recover ""
@@ -290,7 +290,7 @@ CURRENT_TEST="WM-12 launch_newborns waits for room, except a person's"
 reset
 mkid agentmade; mkid personmade
 printf '{"agent":"someone"}' > "$IDENTITIES_DIR/agentmade/.created-by"
-printf '{"user":"ashley"}' > "$IDENTITIES_DIR/personmade/.created-by"
+printf '{"user":"alex"}' > "$IDENTITIES_DIR/personmade/.created-by"
 echo no-room > "$SCRATCH/room"
 EARLY_WAKE_NAMES="agentmade personmade"    # names no tmux session on this machine has
 DRY_RUN=0

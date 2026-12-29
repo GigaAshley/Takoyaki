@@ -57,7 +57,7 @@ ones sent around the relay tools, so the limit can't be dodged and doesn't depen
   (done at campaign close)
 
 - The relay instructions' fallback section for sending by hand with curl: still accurate, but rarely
-  needed. Ashley decided 2026-12-29 to keep it as is: it's the backup if the relay tools fail.
+  needed. The user decided 2026-12-29 to keep it as is: it's the backup if the relay tools fail.
   State: dropped
 
 ## Lingerers (explicitly approved)
