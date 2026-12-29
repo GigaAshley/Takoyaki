@@ -74,9 +74,7 @@ describe("local-drag-data", () => {
     fire("drop", EMPTY);
     document.body.removeEventListener("drop", onDrop);
     expect(seenDuringDrop).toBe("{}");
-    // The session sweep defers its drop end a tick, and the copy clears a
-    // tick after that.
-    await new Promise((r) => setTimeout(r, 0));
+    // The session sweep defers its drop end a tick.
     await new Promise((r) => setTimeout(r, 0));
     expect(dragPayload(EMPTY)).toBe(EMPTY);
   });
@@ -94,12 +92,18 @@ describe("local-drag-data", () => {
     expect(dragPayload(EMPTY)).toBe(EMPTY);
   });
 
-  it("keeps the copy through a mid-drag watchdog gap, clears on movement after it", () => {
+  it("clears when the drag goes quiet, so a later drag never drops as this one", () => {
     vi.useFakeTimers();
     startDrag({ [ROW]: "{}" });
-    vi.advanceTimersByTime(1500); // no dragover → watchdog end
-    expect(dragPayload(EMPTY)?.getData(ROW)).toBe("{}");
-    fire("pointermove", null);
+    vi.advanceTimersByTime(1500); // no dragover → the session watchdog ends it
+    expect(dragPayload(EMPTY)).toBe(EMPTY);
+  });
+
+  it("copies nothing from a cancelled dragstart", () => {
+    const evt = new Event("dragstart", { bubbles: true, cancelable: true });
+    Object.defineProperty(evt, "dataTransfer", { value: store({ [ROW]: "{}" }) });
+    evt.preventDefault();
+    document.body.dispatchEvent(evt);
     expect(dragPayload(EMPTY)).toBe(EMPTY);
   });
 });
