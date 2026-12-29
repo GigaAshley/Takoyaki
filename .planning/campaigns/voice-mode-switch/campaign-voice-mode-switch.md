@@ -15,11 +15,11 @@ Today, while voice mode is on in one conversation, the voice mode button in ever
 - It works on iPhone as well as desktop (the new conversation starts listening from that one tap).
 - It's obvious which conversation is listening after the switch.
 - A plain dictation recording still blocks voice mode from starting anywhere.
-- A what's-new note, approved by Ashley, tells users about it.
+- A what's-new note, approved by the owner, tells users about it.
 
 ## Shapes
 
-- **[declared] shape-voice-mode-switch** — the switch behaviour and its feedback (what's-new note dropped by Ashley) — closed
+- **[declared] shape-voice-mode-switch** — the switch behaviour and its feedback (what's-new note dropped by the owner) — closed
 
 ## Other work
 

@@ -34,7 +34,7 @@ Today, while voice mode is on anywhere in the window, every other voice mode but
 
 ## Scope edges
 
-- **In:** the switch between conversations in one window, its sound and look, and a what's-new note (text approved by Ashley before it's committed).
+- **In:** the switch between conversations in one window, its sound and look, and a what's-new note (text approved by the owner before it's committed).
 - **Out:** conversations open in separate browser tabs, relay rooms (they have no voice mode), and the other mics (dictation, question answers, document review), which stay locked while voice mode is on.
 - **Tempting, no:** keeping or carrying over the unsent words; reading the old conversation's reply aloud later.
 
@@ -66,7 +66,7 @@ Work is done by meadow-box-maintainer-5 in its own Takoyaki copy. The voice-mode
 - **What would make it wrong: old conversation keeps talking, or shows an error or leftover text** — present · Reading stops (including paused), no error, compose box empty.
 - **What would make it wrong: can't tell which conversation is listening** — present · Old shows off with its button back; new shows its pill.
 - **What would make it wrong: dictation stops blocking voice mode** — present · Dictation block unchanged.
-- **Scope edges** — drifted · Everything in/out/tempting-no respected; the what's-new note was dropped — Ashley chose "No note" on 2026-12-29.
+- **Scope edges** — drifted · Everything in/out/tempting-no respected; the what's-new note was dropped — the owner chose "No note" on 2026-12-29.
 
 ### Additions (in the result, not in the shape)
 
@@ -74,8 +74,8 @@ None.
 
 ### Follow-ups
 
-- What's-new note — accepted-as-drift (Ashley: no note)
+- What's-new note — accepted-as-drift (the owner: no note)
 
 ### Notes
 
-Only divergence was the omitted what's-new note, endorsed by Ashley as a change of mind.
+Only divergence was the omitted what's-new note, endorsed by the owner as a change of mind.
