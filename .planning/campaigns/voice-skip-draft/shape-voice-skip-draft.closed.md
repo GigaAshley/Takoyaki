@@ -41,3 +41,39 @@ Today Skip only works on a reply being read or a reply frozen by a pause. Voice 
 ## Handoff notes
 
 Voice mode's whole loop and the existing Skip live in the voice mode hook in the chat view's feature folder; the pill is drawn by the mic pill; the sounds are in the voice mode cues. A peer just landed "switch voice mode to another pane" in the same files, so pull before working. Implemented by rogue-box-maintainer-6.
+
+---
+
+## Close-Out
+
+**Closed:** 2026-12-29
+**Overall verdict:** closed-hit
+
+### Shape features (conformance)
+
+- **Unsent words** — present · Everything since the last turn end is dropped: the clip being recorded, closed pieces and ones still being turned into text. Late text from a discarded piece is ignored, and nothing goes to the agent or the compose box.
+- **After a discard** — present · Voice mode stays on and listens afresh, plays the dictation cancel sound, no undo.
+- **A turn that has ended is gone** — present · An ended turn still goes, even one that talking again had folded in; only the new words are dropped. The button is greyed out when only a sending turn is left.
+- **While paused** — present · The draft is dropped and voice mode stays paused; a frozen reply is dropped as before.
+- **The button** — present · It doesn't move, it's live only with a reply or a draft, and its spoken label changes between "Skip what's being read" and "Discard what you've said."
+- **Philosophy** — present · It never ends voice mode or recalls a sent turn; the ✕, typing and the other buttons are untouched.
+- **Scope edges: OUT and tempting-but-no** — present · None of the excluded items was built.
+- **Scope edges: what's-new note** — drifted · Ashley decided against a note.
+- **What would make it wrong: discarded words reaching the agent, the next turn or the compose box** — present
+- **What would make it wrong: Skip pulling back an ended turn** — present
+- **What would make it wrong: a discard ending voice mode or leaving it unable to listen** — present
+- **What would make it wrong: Skip on a reply behaving differently** — present
+- **What would make it wrong: the button moving, or live when it would do nothing** — present
+- **What would make it wrong: a discard making no sound** — present
+
+### Additions (in the result, not in the shape)
+
+None.
+
+### Follow-ups
+
+- What's-new note for this change — accepted-as-drift (no note)
+
+### Notes
+
+None.

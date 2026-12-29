@@ -18,7 +18,7 @@ In hands-free voice mode, the Skip button on the voice pill today only works whi
 
 ## Shapes
 
-- **[declared] shape-voice-skip-draft** — Skip drops the unsent draft in voice mode — in_progress
+- **[declared] shape-voice-skip-draft** — Skip drops the unsent draft in voice mode — closed
 
 ## Other work
 

@@ -125,7 +125,7 @@ export function MicPill({
           onClick={onSkip}
           disabled={!skipEnabled}
           aria-label={skipDiscards ? "Discard what you've said" : "Skip what's being read"}
-          title="Skip"
+          title={skipDiscards ? "Discard" : "Skip"}
           data-testid="mic-pill-skip"
         >
           <SkipForward aria-hidden="true" />

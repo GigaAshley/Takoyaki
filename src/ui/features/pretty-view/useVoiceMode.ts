@@ -987,7 +987,14 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
    * null when it finally gave up, or undefined when the session ended first.
    */
   const transcribeWithRetry = useCallback(
-    async (blob: Blob, pieceId: number, durationMs: number, withHost: boolean, session: number): Promise<string | null | undefined> => {
+    async (
+      blob: Blob,
+      pieceId: number,
+      durationMs: number,
+      withHost: boolean,
+      session: number,
+      wanted: () => boolean = () => true,
+    ): Promise<string | null | undefined> => {
       // One clock for the piece: a re-send gets what's left of it, not a fresh wait.
       const deadline = Date.now() + TRANSCRIBE_WAIT_MS;
       let delay = TRANSCRIBE_RESEND_FIRST_DELAY_MS;
@@ -995,6 +1002,8 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
         const result = await transcribeOnce(blob, withHost, durationMs, Math.max(1000, deadline - Date.now()));
         if (sessionRef.current !== session) return undefined;
         if (result.kind === "text") return result.text;
+        // Thrown away by Skip: no point sending it again.
+        if (!wanted()) return undefined;
         if (result.kind !== "unreached" || Date.now() + delay > deadline) {
           console.error(`[voice-mode] piece-transcribe-gave-up pieceId=${pieceId} attempts=${attempt} last=${result.kind} ${tagRef.current}`);
           return null;
@@ -1379,6 +1388,10 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
       if (piece.endsTurn && idx > 0) {
         const prev = piecesRef.current[idx - 1];
         if (!prev.endsTurn) prev.endsTurn = piece.endsTurn;
+      } else if (piece.foldedEnd && idx > 0) {
+        // Likewise a turn end that talking again folded in: Skip still keeps that turn.
+        const prev = piecesRef.current[idx - 1];
+        if (!prev.endsTurn && !prev.foldedEnd) prev.foldedEnd = piece.foldedEnd;
       }
       piecesRef.current = piecesRef.current.filter((p) => p !== piece);
     } else {
@@ -1425,7 +1438,7 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
         failDraft(`piece-audio-missing pieceId=${piece.id}`, "the recording of what you said was lost", "the recording of part of what you said was lost", piece);
         return;
       }
-      const text = await transcribeWithRetry(blob, piece.id, durationMs, withHost, session);
+      const text = await transcribeWithRetry(blob, piece.id, durationMs, withHost, session, () => piecesRef.current.includes(piece));
       onPieceResult(piece, text, session);
     })();
   };
@@ -2100,7 +2113,11 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
    * (or stays paused) with a clean slate.
    */
   const discardDraft = () => {
-    if (!hasUnsentDraft()) return;
+    if (!hasUnsentDraft()) {
+      // The turn ended (or failed) between the button showing live and the tap.
+      log(`discard-draft-nothing pieces=${piecesRef.current.length} failing=${failingRef.current !== null}`);
+      return;
+    }
     const keep = lastTurnEndIndex() + 1;
     const dropped = piecesRef.current.slice(keep);
     piecesRef.current = piecesRef.current.slice(0, keep);
@@ -2118,11 +2135,16 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
       stopListening();
       beginListening();
     }
+    const restarted = !listening || vadTimerRef.current !== null;
     log(
       `discard-draft pieces=${dropped.length} pending=${dropped.filter((p) => p.status === "pending").length} ` +
         `midSpeech=${midSpeech} kept=${keep} restoredTurnEnd=${restored} paused=${pausedRef.current} listening=${listening}`,
     );
-    playCue("cancel");
+    if (!playCue("cancel")) log("discard-cue-unplayed");
+    if (!restarted) {
+      bailRef.current("recorder-restart-failed-after-discard");
+      return;
+    }
     tryFinishTurn();
     refreshListeningPhase();
     updateTickingRef.current();

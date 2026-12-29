@@ -2233,6 +2233,26 @@ describe("Skip discards what the user has said so far", () => {
     expect(cuesPlayed).toEqual(["sent", "cancel"]);
   });
 
+  it("an ended turn whose last piece comes back empty after talking again folded it still goes on Skip", async () => {
+    const send = vi.fn(() => true);
+    const { result } = await startVoiceMode(baseArgs({ send }));
+    transcribeReturns("Hello there");
+    await sayPiece();
+    const um = transcribeDeferred();
+    await sayPiece();
+    await flush(TIMED_END_MS);
+    expect(cuesPlayed).toEqual(["sent"]);
+    setLevel(0.2);
+    await flush(600); // folds the ended turn back into the draft
+    um(" Um...");
+    await flush();
+    act(() => result.current.skipSpeech());
+    setLevel(0);
+    await flush(TIMED_END_MS * 2);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith("Hello there", expect.any(String));
+  });
+
   it("send-phrase mode: drops the words since the last send, however long the think", async () => {
     setVoiceModeSettings({ endOfTurn: "phrase", sendPhrase: "send it" });
     const send = vi.fn(() => true);
