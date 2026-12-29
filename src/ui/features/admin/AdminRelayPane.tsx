@@ -4,7 +4,9 @@
  * ways. Adding takes effect at once; removing asks first, since rooms where
  * the two sides talk freeze until it's reopened. The line at the top says
  * whether the relay has confirmed the latest rules. The machine running
- * Takoyaki is outside isolation, and the section says so.
+ * Takoyaki is outside isolation, and the section says so. Beside "All
+ * machines" is the reach limit: the most different agents one agent may
+ * message in an hour (shape-relay-reach-limit).
  *
  * Shape: shape-relay-openings-admin (campaign relay-isolation).
  */
@@ -15,6 +17,7 @@ import {
   KitButton,
   KitChip,
   KitEmpty,
+  KitInput,
   KitLoading,
   KitSelect,
   KitSettingsGroup,
@@ -26,6 +29,7 @@ import {
   addRelayOpening,
   getRelayOverview,
   removeRelayOpening,
+  setRelayReachLimit,
   type NewRelayOpening,
   type RelayOpening,
   type RelayOpeningEnd,
@@ -33,6 +37,86 @@ import {
   type RelayOverview,
 } from "@/api/relay-isolation-api";
 import { adminErrorMessage, formatAdminDate } from "./admin-ui";
+
+/** Mirrors the server's bounds (relay-isolation/store.ts). */
+const REACH_LIMIT_MIN = 1;
+const REACH_LIMIT_MAX = 100;
+
+function ReachLimitRow({
+  limit,
+  busy,
+  onSave,
+}: {
+  limit: number;
+  busy: boolean;
+  onSave: (n: number) => Promise<boolean>;
+}) {
+  const [draft, setDraft] = useState(String(limit));
+  const [editing, setEditing] = useState(false);
+  // Follow the saved value (polls, another admin) while not being edited.
+  useEffect(() => {
+    if (!editing) setDraft(String(limit));
+  }, [limit, editing]);
+  const parsed = Number(draft);
+  const valid = draft.trim() !== "" && Number.isInteger(parsed) && parsed >= REACH_LIMIT_MIN && parsed <= REACH_LIMIT_MAX;
+  const save = async () => {
+    if (busy) return;
+    if (!valid || parsed === limit) {
+      if (valid) setEditing(false);
+      return;
+    }
+    if (await onSave(parsed)) setEditing(false);
+  };
+  return (
+    <>
+      <KitSettingsRow
+        label="Agents one agent can message"
+        description={`The most different agents one agent can message in an hour, ${REACH_LIMIT_MIN} to ${REACH_LIMIT_MAX}. Past it the relay refuses the message: waking many agents at once crashes the machines they run on. A message into a room counts every agent in it. People are never limited.`}
+        control={
+          <form
+            className="flex items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void save();
+            }}
+          >
+            <KitInput
+              type="number"
+              size="sm"
+              min={REACH_LIMIT_MIN}
+              max={REACH_LIMIT_MAX}
+              step={1}
+              aria-label="Agents one agent can message in an hour"
+              data-testid="relay-reach-limit-input"
+              value={draft}
+              readOnly={busy}
+              invalid={!valid}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                setEditing(true);
+              }}
+              onBlur={() => void save()}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && editing) {
+                  e.preventDefault();
+                  setDraft(String(limit));
+                  setEditing(false);
+                }
+              }}
+              className="w-20 text-right"
+            />
+            <span className="text-[14px] text-[var(--k-t2)]">{busy ? "saving…" : "an hour"}</span>
+          </form>
+        }
+      />
+      {!valid ? (
+        <KitBanner tone="danger" data-testid="relay-reach-limit-invalid">
+          Enter a whole number from {REACH_LIMIT_MIN} to {REACH_LIMIT_MAX}.
+        </KitBanner>
+      ) : null}
+    </>
+  );
+}
 
 /** Polls faster while the relay hasn't confirmed the latest rules. */
 const POLL_MS = 15_000;
@@ -371,6 +455,11 @@ export function AdminRelayPane() {
               data-testid="relay-all-switch"
             />
           }
+        />
+        <ReachLimitRow
+          limit={overview.reachLimit}
+          busy={busy === "reach-limit"}
+          onSave={(n) => act("reach-limit", () => setRelayReachLimit(n), "Couldn't change the limit.")}
         />
       </KitSettingsGroup>
 

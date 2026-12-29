@@ -17,7 +17,9 @@ const server = vi.hoisted(() => ({
     all: { id: number; openedBy: string; openedAt: string } | null;
     openings: RelayOpening[];
     nextId: number;
+    reachLimit: number;
   },
+  limitsSet: [] as number[],
   added: [] as unknown[],
   removed: [] as number[],
   addError: null as Error | null,
@@ -50,7 +52,13 @@ vi.mock("@/api/relay-isolation-api", () => ({
     machines: MACHINES,
     agents: AGENTS,
     takoyakiMachine: MACHINES[0],
+    reachLimit: server.state.reachLimit,
   })),
+  setRelayReachLimit: vi.fn(async (n: number) => {
+    server.limitsSet.push(n);
+    server.state.reachLimit = n;
+    server.state.status = { inEffect: false, confirmedAt: 1, lastError: null, failingSince: null };
+  }),
   addRelayOpening: vi.fn(async (o: NewRelayOpening) => {
     if (server.addError) throw server.addError;
     server.added.push(o);
@@ -90,7 +98,9 @@ beforeEach(() => {
     all: null,
     openings: [],
     nextId: 1,
+    reachLimit: 10,
   };
+  server.limitsSet = [];
   server.added = [];
   server.removed = [];
   server.addError = null;
@@ -114,6 +124,35 @@ describe("AdminRelayPane", () => {
     const own = screen.getByTestId("relay-own-machine");
     expect(own.textContent).toMatch(/t1000/);
     expect(own.textContent).toMatch(/outside isolation/);
+  });
+
+  it("shows the reach limit beside all machines and changes it on Enter or leaving the box", async () => {
+    await ready();
+    const box = screen.getByTestId("relay-reach-limit-input") as HTMLInputElement;
+    expect(box.value).toBe("10");
+    expect(within(screen.getByTestId("relay-all")).getByText("Agents one agent can message")).toBeTruthy();
+    fireEvent.change(box, { target: { value: "25" } });
+    fireEvent.submit(box.closest("form")!);
+    await waitFor(() => expect(server.limitsSet).toEqual([25]));
+    await waitFor(() => expect(screen.getByTestId("relay-status").textContent).not.toMatch(/^In effect/));
+    fireEvent.change(box, { target: { value: "4" } });
+    fireEvent.blur(box);
+    await waitFor(() => expect(server.limitsSet).toEqual([25, 4]));
+    await waitFor(() => expect(box.value).toBe("4"));
+  });
+
+  it("reach limit: refuses anything but a whole number from 1 to 100, and Esc puts the saved one back", async () => {
+    await ready();
+    const box = screen.getByTestId("relay-reach-limit-input") as HTMLInputElement;
+    for (const bad of ["0", "101", "2.5", ""]) {
+      fireEvent.change(box, { target: { value: bad } });
+      fireEvent.submit(box.closest("form")!);
+      expect(screen.getByTestId("relay-reach-limit-invalid").textContent).toMatch(/whole number from 1 to 100/);
+    }
+    expect(server.limitsSet).toEqual([]);
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(box.value).toBe("10");
+    expect(screen.queryByTestId("relay-reach-limit-invalid")).toBeNull();
   });
 
   it("adds an opening between two machines and shows it as not yet in effect", async () => {
@@ -249,7 +288,7 @@ describe("AdminRelayPane", () => {
     let releaseStale: () => void = () => {};
     const stale: RelayOverview = {
       status: { inEffect: true, confirmedAt: 1, lastError: null, failingSince: null },
-      allMachines: null, openings: [row(7), row(8)], machines: MACHINES, agents: AGENTS, takoyakiMachine: MACHINES[0],
+      allMachines: null, openings: [row(7), row(8)], machines: MACHINES, agents: AGENTS, takoyakiMachine: MACHINES[0], reachLimit: 10,
     };
     vi.mocked(getRelayOverview).mockImplementationOnce(
       () => new Promise<RelayOverview>((resolve) => (releaseStale = () => resolve(stale))),

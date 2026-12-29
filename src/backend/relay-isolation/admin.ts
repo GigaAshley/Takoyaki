@@ -1,6 +1,6 @@
 /**
  * relay-isolation/admin.ts — what the admin panel's Relay section shows and
- * changes: the openings, whether the relay has the latest list, and the
+ * changes: the openings, the reach limit, whether the relay has the latest list, and the
  * machine that runs Takoyaki (outside isolation). Also settling a name the
  * one-time placement step flagged, which is a hidden admin request, not a
  * panel feature.
@@ -15,6 +15,7 @@ import type { Opening } from "./reach.js";
 import {
   addOpening,
   getAgentRecord,
+  getReachLimit,
   listAgentConflicts,
   listAgentRecords,
   listOpeningRows,
@@ -62,6 +63,8 @@ export interface RelayOverview {
   machines: AdminMachine[];
   agents: AdminAgent[];
   takoyakiMachine: AdminMachine | null;
+  /** The most different agents one agent may reach in an hour. */
+  reachLimit: number;
 }
 
 export interface AdminDeps {
@@ -144,7 +147,12 @@ async function liveAgents(deps: AdminDeps, machines: AdminMachine[]): Promise<Ad
 
 export async function relayOverview(deps: AdminDeps): Promise<RelayOverview> {
   const machines = await deps.machines();
-  const [agents, rows, withRows] = await Promise.all([liveAgents(deps, machines), listOpeningRows(), machinesWithHostRows()]);
+  const [agents, rows, withRows, reachLimit] = await Promise.all([
+    liveAgents(deps, machines),
+    listOpeningRows(),
+    machinesWithHostRows(),
+    getReachLimit(),
+  ]);
   const names = await usernames([...new Set(rows.map((r) => r.createdBy).filter((x): x is string => !!x))]);
   const byMachine = new Map(machines.map((m) => [m.machineId, m]));
   const byAgent = new Map(agents.map((a) => [a.mxid, a]));
@@ -195,6 +203,7 @@ export async function relayOverview(deps: AdminDeps): Promise<RelayOverview> {
     machines,
     agents,
     takoyakiMachine: machines.find((m) => m.local) ?? null,
+    reachLimit,
   };
 }
 

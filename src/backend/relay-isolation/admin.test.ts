@@ -34,6 +34,7 @@ import { listAgentMachinesForAdmin } from "./admin.js";
 
 const SCHEMA = `
   CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL);
+  CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE ssh_data (id INTEGER PRIMARY KEY, machine_id INTEGER, key_machine_id INTEGER, name TEXT, ip TEXT NOT NULL DEFAULT '',
     port INTEGER NOT NULL DEFAULT 22, runs_fleet_substrate INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE relay_agent_machines (mxid TEXT PRIMARY KEY, machine_id TEXT NOT NULL, identity_name TEXT NOT NULL,
@@ -93,6 +94,7 @@ describe("relay overview", () => {
       { mxid: "@boss:s", name: "boss", machineId: "30", machineName: "ceo-box" },
     ]);
     expect(o.takoyakiMachine?.name).toBe("t1000");
+    expect(o.reachLimit).toBe(10);
     expect(o.status?.inEffect).toBe(true);
   });
 

@@ -36,7 +36,7 @@ vi.mock("../host-trust/probe.js", () => probe);
 
 import { gatherReachInputs, peopleWithMachineAccess } from "./inputs.js";
 import { placeExistingAgents, type PlacementDeps } from "./initial-placement.js";
-import { listAgentConflicts, listAgentRecords, recordAgentMachine } from "./store.js";
+import { getReachLimit, listAgentConflicts, listAgentRecords, recordAgentMachine, setReachLimit } from "./store.js";
 import { recordAgentCreatedFor, recordedMachineOf } from "./index.js";
 import { computeReachList } from "./reach.js";
 
@@ -138,6 +138,20 @@ describe("recording where agents live", () => {
     expect(list.people).toEqual(expect.arrayContaining(["@ann_human:s", "@ben_human:s", "@ceo_human:s"]));
     expect(list.people).not.toContain("@ace:s");
     expect(list.door_key_sha256).toBe("sha256-of-door-key");
+    expect(list.reach_limit).toBe(10);
+  });
+
+  it("the reach limit an admin sets reaches the list; a bad stored one falls back to 10", async () => {
+    expect(await getReachLimit()).toBe(10);
+    await setReachLimit(25);
+    expect(await getReachLimit()).toBe(25);
+    expect(computeReachList(await gatherReachInputs(async () => new Set())).reach_limit).toBe(25);
+    await setReachLimit(3);
+    expect(computeReachList(await gatherReachInputs(async () => new Set())).reach_limit).toBe(3);
+    for (const bad of [0, 101, 2.5]) await expect(setReachLimit(bad)).rejects.toThrow(RangeError);
+    expect(await getReachLimit()).toBe(3);
+    sqlite.exec(`UPDATE settings SET value = 'lots' WHERE key = 'relay_reach_limit'`);
+    expect(await getReachLimit()).toBe(10);
   });
 
   it("openings stored by admins reach the list", async () => {

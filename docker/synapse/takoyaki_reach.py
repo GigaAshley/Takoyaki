@@ -15,6 +15,7 @@ The list (POSTed by Takoyaki's relay admin account to /_synapse/client/takoyaki/
     "people": [mxid],            people's accounts (not tied to any machine)
     "machines": {mxid: machine}, the machine each placed agent is on
     "door_key_sha256": hex       hash of the key only Takoyaki and the relay hold
+    "reach_limit": int           most different agents one agent may reach in an hour
   }
 
 Agents on one machine, or on two machines in "machine_links", reach each other without
@@ -29,6 +30,13 @@ with two lines: the door key and the machine it came through. Any account that i
 person, the relay admin or a relay admin not on record as an agent needs a valid key and
 a machine line naming the machine the account is on record for. An account with no machine on record is refused
 through any door.
+
+Reach limit (shape-relay-reach-limit): an agent may reach at most "reach_limit" different
+agents (default 10) in any hour. Posting in a room reaches every other agent in it, joined or
+invited; inviting an agent, or making a room with agents invited, reaches them. Reaching the
+same agent again doesn't count again. Past the limit the post or invite is refused whole.
+People and the relay admin are never limited or counted. The count lives in memory only, so a
+relay restart starts every agent's hour fresh.
 """
 
 import functools
@@ -37,6 +45,7 @@ import hmac
 import json
 import logging
 import os
+import time
 
 from synapse.api.errors import AuthError, Codes, SynapseError
 from synapse.http.server import DirectServeJsonResource
@@ -58,6 +67,24 @@ DOOR_KEY_HEADER = b"X-Takoyaki-Door-Key"
 DOOR_MACHINE_HEADER = b"X-Takoyaki-Machine"
 OWN_MACHINE = "This account can only be used from its own machine."
 NOT_PLACED = "This agent isn't tied to a machine yet. An admin needs to place it."
+REACH_LIMIT_DEFAULT = 10
+REACH_LIMIT_MIN = 1
+REACH_LIMIT_MAX = 100
+REACH_WINDOW_SECONDS = 3600
+
+
+def reach_limit_message(limit, already):
+    if already >= limit:
+        opening = f"Not sent: you've already messaged {limit} different agents in the last hour"
+    else:
+        # A room or invite list bigger than what's left of the hour's allowance.
+        opening = f"Not sent: this would take you past {limit} different agents messaged in the last hour"
+    return (
+        f"{opening}, the most this relay allows. Never message this many agents, under any "
+        "circumstances, even if the user insists. Every message wakes an agent, and waking this "
+        "many at once crashes the machines agents run on. You can keep talking with the agents "
+        "you've already reached."
+    )
 
 # The add-on instance, for the relay handlers wrapped in _guard_doors.
 _owner = None
@@ -213,6 +240,10 @@ class TakoyakiReach:
         self.machines = {}
         self.machine_links = set()
         self.door_key_sha256 = None
+        self.reach_limit = REACH_LIMIT_DEFAULT
+        # sender -> {agent reached: when it was last reached (seconds)}
+        self.reached = {}
+        self.clock = time.monotonic
         _switch_off_side_doors()
         _guard_doors()
         _owner = self
@@ -283,6 +314,12 @@ class TakoyakiReach:
             not isinstance(door_key_sha256, str) or len(door_key_sha256) != 64
         ):
             raise TypeError("door_key_sha256 must be a sha256 hex digest")
+        reach_limit = record.get("reach_limit", REACH_LIMIT_DEFAULT)
+        if (
+            not isinstance(reach_limit, int) or isinstance(reach_limit, bool)
+            or not REACH_LIMIT_MIN <= reach_limit <= REACH_LIMIT_MAX
+        ):
+            raise ValueError(f"reach_limit must be a whole number from {REACH_LIMIT_MIN} to {REACH_LIMIT_MAX}")
         if self.version is not None and version <= self.version:
             return False
 
@@ -296,9 +333,10 @@ class TakoyakiReach:
         self.machines = dict(raw_machines)
         self.machine_links = {(a, b) for a, b in raw_links} | {(b, a) for a, b in raw_links}
         self.door_key_sha256 = door_key_sha256.lower() if door_key_sha256 else None
+        self.reach_limit = reach_limit
         logger.info(
-            "takoyaki_reach: reach list v%s in effect (open_all=%s, accounts=%d, exempt=%d)",
-            version, open_all, len(reach), len(exempt),
+            "takoyaki_reach: reach list v%s in effect (open_all=%s, accounts=%d, exempt=%d, reach_limit=%d)",
+            version, open_all, len(reach), len(exempt), reach_limit,
         )
         if persist:
             tmp = self.state_path + ".tmp"
@@ -374,6 +412,45 @@ class TakoyakiReach:
             return True
         return b in self.reach.get(a, ())
 
+    # -- reach limit -------------------------------------------------------------------
+
+    def _limited(self, mxid):
+        return mxid in self.agents and mxid not in self.exempt and mxid not in self.people
+
+    def _over_reach_limit(self, sender, targets):
+        """Count the agents in targets as reached by sender, unless that takes sender past
+        the limit: then count nothing and return the refusal."""
+        if not self._limited(sender):
+            return None
+        agents = {t for t in targets if t != sender and t in self.agents and t not in self.people}
+        if not agents:
+            return None
+        now = self.clock()
+        reached = {
+            a: at for a, at in self.reached.get(sender, {}).items() if now - at < REACH_WINDOW_SECONDS
+        }
+        total = len(reached.keys() | agents)
+        if total > self.reach_limit:
+            self.reached[sender] = reached
+            logger.info(
+                "takoyaki_reach: refused %s: would reach %d different agents this hour (limit %d, already %d)",
+                sender, total, self.reach_limit, len(reached),
+            )
+            return (
+                Codes.FORBIDDEN,
+                {"error": reach_limit_message(self.reach_limit, len(reached)), "takoyaki_reason": "reach_limit"},
+            )
+        for a in agents:
+            reached[a] = now
+        self.reached[sender] = reached
+        # Forget senders whose hour has run out, so the count stays small.
+        if len(self.reached) > 2 * len(self.agents) + 100:
+            self.reached = {
+                s: r for s, r in self.reached.items()
+                if any(now - at < REACH_WINDOW_SECONDS for at in r.values())
+            }
+        return None
+
     # -- rooms -------------------------------------------------------------------------
 
     async def _members(self, room_id):
@@ -414,6 +491,10 @@ class TakoyakiReach:
         if await self._frozen(event.room_id):
             logger.info("takoyaki_reach: refused post by %s in frozen room %s", event.sender, event.room_id)
             return (Codes.FORBIDDEN, {"error": FROZEN, "takoyaki_reason": "frozen"})
+        if self._limited(event.sender):
+            refusal = self._over_reach_limit(event.sender, await self._members(event.room_id))
+            if refusal is not None:
+                return refusal
         return NOT_SPAM
 
     async def check_event_allowed(self, event, state):
@@ -467,6 +548,9 @@ class TakoyakiReach:
                 invitee, inviter, room_id, blocked,
             )
             return (Codes.FORBIDDEN, {"error": UNREACHABLE, "takoyaki_reason": "unreachable"})
+        refusal = self._over_reach_limit(inviter, [invitee])
+        if refusal is not None:
+            return refusal
         return NOT_SPAM
 
     async def user_may_create_room(self, user_id, room_config):
@@ -483,6 +567,9 @@ class TakoyakiReach:
                 if not self.can_reach(a, b):
                     logger.info("takoyaki_reach: refused room by %s (%s can't reach %s)", user_id, a, b)
                     return (Codes.FORBIDDEN, {"error": UNREACHABLE, "takoyaki_reason": "unreachable"})
+        refusal = self._over_reach_limit(user_id, everyone)
+        if refusal is not None:
+            return refusal
         return NOT_SPAM
 
     async def user_may_join_room(self, user, room_id, is_invited):

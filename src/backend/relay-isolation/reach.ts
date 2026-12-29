@@ -16,6 +16,8 @@
  *     machine pairs, and the add-on and frozen.ts check those.
  *     Openings never give a person reach to a machine they lack access to.
  *   - The relay admin account is exempt. Any account not listed reaches nobody.
+ *   - An agent reaches at most `reach_limit` different agents an hour; the
+ *     relay counts and refuses (shape-relay-reach-limit).
  *   - Agents' accounts work only through their own machine's door (doors/):
  *     the list names each placed agent's machine, which accounts are people's,
  *     and the hash of the door key the relay checks.
@@ -41,6 +43,8 @@ export interface ReachInputs {
   directoryRooms: readonly string[];
   /** sha256 (hex) of the door key, or null before there is one. */
   doorKeySha256: string | null;
+  /** The most different agents one agent may reach in an hour. */
+  reachLimit: number;
 }
 
 /** The list handed to the relay, minus the version stamped at hand-off. */
@@ -57,6 +61,8 @@ export interface ReachList {
   /** The machine each placed agent's requests must come through. */
   machines: Record<string, string>;
   door_key_sha256?: string;
+  /** The most different agents one agent may reach in an hour. */
+  reach_limit: number;
 }
 
 export function computeReachList(inputs: ReachInputs): ReachList {
@@ -135,5 +141,6 @@ export function computeReachList(inputs: ReachInputs): ReachList {
     people: people.map((p) => p.mxid).sort(),
     machines,
     ...(inputs.doorKeySha256 ? { door_key_sha256: inputs.doorKeySha256 } : {}),
+    reach_limit: inputs.reachLimit,
   };
 }

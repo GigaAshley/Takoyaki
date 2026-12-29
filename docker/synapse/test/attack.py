@@ -472,6 +472,73 @@ elif PHASE == "phase2":
     check("restart: doors still checked (a1 with no door refused)", call("GET", whoami, T["a1"], via=None)[0] == 403)
     check("restart: the door key is kept (a1 through M1's door works)", call("GET", whoami, T["a1"])[0] == 200)
 
+    # --- reach limit: an agent reaches at most reach_limit different agents an hour
+    def limited_list(limit=None):
+        rec = reach_list(open_all=True)
+        if limit is not None:
+            rec["reach_limit"] = limit
+        return rec
+
+    for bad in (0, 101, "2", True, 2.5):
+        s, b = hand_over(T["svc"], {**limited_list(), "reach_limit": bad})
+        check(f"reach limit: a bad limit ({bad!r}) is refused", s == 400, f"{s} {b.get('error')}")
+    s, b = hand_over(T["svc"], limited_list(2))
+    check("reach limit: a list with a limit of 2 is accepted", s == 200, f"{s} {b}")
+
+    def refused_for_reach(s, b):
+        return s == 403 and b.get("takoyaki_reason") == "reach_limit" and "Never message this many agents" in b.get("error", "")
+
+    s, b = create(T["a1"], invite=[mx("a2")], is_direct=True)
+    dm_a2 = b.get("room_id")
+    check("reach limit: a1 starts a DM with a2 (1 of 2)", s == 200, f"{s} {b.get('error')}")
+    ok = all(send(T["a1"], dm_a2, f"hello {i}")[0] == 200 for i in range(15))
+    check("reach limit: many messages to the same agent never count again", ok)
+    s, b = create(T["a1"], invite=[mx("b1")], is_direct=True)
+    check("reach limit: a1 starts a DM with b1 (2 of 2)", s == 200, f"{s} {b.get('error')}")
+    s, b = create(T["a1"], invite=[mx("c1")], is_direct=True)
+    check("reach limit: a third agent in a new room is refused with the plain words", refused_for_reach(s, b),
+          f"{s} {b}")
+    check("reach limit: the refusal says a1 has already messaged 2", "already messaged 2 different agents" in b.get("error", ""))
+    s, b = call("POST", f"/_matrix/client/v3/rooms/{q(dm_a2)}/invite", T["a1"], {"user_id": mx("c1")})
+    check("reach limit: inviting a third agent is refused", refused_for_reach(s, b), f"{s} {b}")
+    check("reach limit: c1 never got an invite", dm_a2 not in rooms_of(T["c1"]) and not any(
+        r == dm_a2 for r in (call("GET", "/_matrix/client/v3/sync?timeout=0", T["c1"])[1].get("rooms", {}).get("invite", {}))))
+    s, b = send(T["a1"], dm_a2, "still talking to a2")
+    check("reach limit: at the limit, a1 still talks to agents it already reached", s == 200, f"{s} {b.get('error')}")
+    s, b = call("PUT", f"/_matrix/client/v3/rooms/{q(dm_a2)}/send/m.reaction/{time.time_ns()}", T["a1"],
+                {"m.relates_to": {"rel_type": "m.annotation", "event_id": b.get("event_id"), "key": "+"}})
+    check("reach limit: a reaction to an already-reached agent goes through", s == 200, f"{s} {b.get('error')}")
+    s, b = create(T["a1"], invite=[mx("p")], is_direct=True)
+    check("reach limit: people don't count (a1 at the limit still reaches person p)", s == 200, f"{s} {b.get('error')}")
+
+    # A person is never limited.
+    s, b = create(T["p"], invite=[mx("a1"), mx("a2")])
+    check("reach limit: a person's room with agents is never limited", s == 200, f"{s} {b.get('error')}")
+
+    # A big room the relay admin made: posting reaches every other agent in it.
+    s, b = create(T["svc"], invite=[mx(a) for a in ("a1", "a2", "b1", "b2", "c1")])
+    big = b.get("room_id")
+    check("reach limit: the relay admin is never limited (room with 5 agents)", s == 200, f"{s} {b.get('error')}")
+    time.sleep(1)
+    s, b = send(T["c1"], big, "hi all")
+    check("reach limit: a post into a room of 5 agents is refused whole (would reach 4)", refused_for_reach(s, b),
+          f"{s} {b}")
+    check("reach limit: the refusal says this post would go past the limit", "would take you past 2" in b.get("error", ""))
+    s, b = call("PUT", f"/_matrix/client/v3/rooms/{q(big)}/state/m.room.topic/", T["c1"], {"topic": "smuggled"})
+    check("reach limit: a topic change in that room is refused too", s == 403, f"{s} {b.get('error')}")
+    _, msgs = call("GET", f"/_matrix/client/v3/rooms/{q(big)}/messages?dir=b&limit=50", T["a2"])
+    check("reach limit: nobody in the room got the refused post", "hi all" not in json.dumps(msgs))
+    s, b = call("POST", f"/_matrix/client/v3/rooms/{q(big)}/leave", T["c1"], {})
+    check("reach limit: leaving the room always works", s == 200, f"{s} {b.get('error')}")
+
+    # Raising the limit takes effect with the next list, no restart.
+    s, b = hand_over(T["svc"], limited_list(10))
+    s, b = send(T["b1"], big, "hi all, limit raised")
+    check("reach limit: after the limit is raised to 10, a post into the big room goes through", s == 200,
+          f"{s} {b.get('error')}")
+    s, b = hand_over(T["svc"], limited_list())
+    check("reach limit: a list without a limit is accepted (the relay uses 10)", s == 200, f"{s} {b}")
+
 print()
 print(f"{PHASE}: {sum(ok for _, ok in results)}/{len(results)} passed")
 sys.exit(0 if all(ok for _, ok in results) else 1)

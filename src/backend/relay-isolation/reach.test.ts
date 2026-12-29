@@ -33,6 +33,7 @@ function inputs(overrides: Partial<ReachInputs> = {}): ReachInputs {
     adminMxid: "@skynet-admin:s",
     directoryRooms: ["!agents:s", "!humans:s"],
     doorKeySha256: "ab".repeat(32),
+    reachLimit: 10,
     ...overrides,
   };
 }
@@ -177,6 +178,11 @@ describe("computeReachList — doors", () => {
     const list = computeReachList(inputs({ people: [...inputs().people, { mxid: a1, machineIds: ["m1"] }] }));
     expect(list.people).not.toContain(a1);
     expect(list.machines[a1]).toBe("m1");
+  });
+
+  it("carries the reach limit", () => {
+    expect(computeReachList(inputs()).reach_limit).toBe(10);
+    expect(computeReachList(inputs({ reachLimit: 4 })).reach_limit).toBe(4);
   });
 
   it("no door key yet: none is handed over", () => {

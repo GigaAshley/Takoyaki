@@ -48,7 +48,10 @@ export interface RelayOverview {
   machines: RelayMachine[];
   agents: RelayAgent[];
   takoyakiMachine: RelayMachine | null;
+  /** The most different agents one agent may reach in an hour. */
+  reachLimit: number;
 }
+
 
 export type NewRelayOpening =
   | { kind: "all" }
@@ -78,5 +81,13 @@ export async function removeRelayOpening(id: number): Promise<void> {
     await authApi.delete(`/relay-isolation/openings/${id}`);
   } catch (error) {
     handleApiError(error, "remove relay opening");
+  }
+}
+
+export async function setRelayReachLimit(limit: number): Promise<void> {
+  try {
+    await authApi.put("/relay-isolation/reach-limit", { limit });
+  } catch (error) {
+    handleApiError(error, "set the relay reach limit");
   }
 }

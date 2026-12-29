@@ -1,7 +1,8 @@
 /**
  * relay-isolation/inputs.ts — gathers what the reach rules need from
  * Takoyaki's own records: placed agents, people and the machines they can
- * use, openings, the relay admin account and the directory rooms.
+ * use, openings, the relay admin account, the directory rooms and the reach
+ * limit.
  *
  * A person has access to a machine when they own a host entry Takoyaki has
  * tied to it by its SSH key (host-trust/). Only admins create entries, so
@@ -16,7 +17,7 @@ import { getMatrixAdminCreds } from "../matrix/matrix-admin-creds-store.js";
 import { getAgentsRegistryRoomId, getHumansRegistryRoomId } from "../relay-sessions/registry-rooms.js";
 import { doorKeySha256, getDoorKey } from "../doors/door-key.js";
 import type { ReachInputs } from "./reach.js";
-import { listAgentRecords, listOpenings } from "./store.js";
+import { getReachLimit, listAgentRecords, listOpenings } from "./store.js";
 
 export async function peopleWithMachineAccess(): Promise<Array<{ mxid: string; machineIds: string[] }>> {
   const people = await db
@@ -117,7 +118,7 @@ export function __resetSwitchedOffForTests(): void {
 export async function gatherReachInputs(
   switchedOff: () => Promise<ReadonlySet<string>> = () => switchedOffAccounts(),
 ): Promise<ReachInputs> {
-  const [agents, people, openings, creds, agentsRoom, humansRoom, off, doorKey] = await Promise.all([
+  const [agents, people, openings, creds, agentsRoom, humansRoom, off, doorKey, reachLimit] = await Promise.all([
     listAgentRecords(),
     peopleWithMachineAccess(),
     listOpenings(),
@@ -126,6 +127,7 @@ export async function gatherReachInputs(
     getHumansRegistryRoomId(),
     switchedOff(),
     getDoorKey(),
+    getReachLimit(),
   ]);
   return {
     agents: agents.filter((a) => !off.has(a.mxid)).map((a) => ({ mxid: a.mxid, machineId: a.machineId })),
@@ -134,5 +136,6 @@ export async function gatherReachInputs(
     adminMxid: creds?.userId ?? null,
     directoryRooms: [agentsRoom, humansRoom].filter((r): r is string => typeof r === "string"),
     doorKeySha256: doorKeySha256(doorKey),
+    reachLimit,
   };
 }

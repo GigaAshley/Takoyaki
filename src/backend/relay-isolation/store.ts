@@ -6,6 +6,9 @@
  * The agent record is the only source of "where does this agent live". It is
  * written at birth, and once for agents that predate isolation by an admin
  * (initial-placement.ts). A machine reporting an agent never overrides it.
+ *
+ * Also the reach limit: the most different agents one agent may reach on the
+ * relay in an hour (shape-relay-reach-limit).
  */
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "../database/db/index.js";
@@ -14,6 +17,7 @@ import {
   relayAgentConflicts,
   relayAgentMachines,
   relayOpenings,
+  settings,
 } from "../database/db/schema.js";
 import { DatabaseSaveTrigger } from "../utils/database-save-trigger.js";
 import { databaseLogger } from "../utils/logger.js";
@@ -255,4 +259,29 @@ async function deleteOpening(id: number): Promise<OpeningRow | null> {
   await db.delete(relayOpenings).where(eq(relayOpenings.id, id));
   save("relay-isolation-opening-removed");
   return row;
+}
+
+export const REACH_LIMIT_DEFAULT = 10;
+export const REACH_LIMIT_MIN = 1;
+export const REACH_LIMIT_MAX = 100;
+const REACH_LIMIT_SETTING = "relay_reach_limit";
+
+export function isValidReachLimit(n: unknown): n is number {
+  return typeof n === "number" && Number.isInteger(n) && n >= REACH_LIMIT_MIN && n <= REACH_LIMIT_MAX;
+}
+
+/** The reach limit in effect; the default when none was set or the stored one is unusable. */
+export async function getReachLimit(): Promise<number> {
+  const row = (await db.select().from(settings).where(eq(settings.key, REACH_LIMIT_SETTING)))[0];
+  const n = row ? Number(row.value) : NaN;
+  return isValidReachLimit(n) ? n : REACH_LIMIT_DEFAULT;
+}
+
+export async function setReachLimit(n: number): Promise<void> {
+  if (!isValidReachLimit(n)) throw new RangeError(`reach limit must be a whole number from ${REACH_LIMIT_MIN} to ${REACH_LIMIT_MAX}`);
+  await db
+    .insert(settings)
+    .values({ key: REACH_LIMIT_SETTING, value: String(n) })
+    .onConflictDoUpdate({ target: settings.key, set: { value: String(n) } });
+  save("relay-isolation-reach-limit");
 }

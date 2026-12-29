@@ -114,9 +114,11 @@ vi.mock("@/api/relay-isolation-api", () => ({
     machines: [],
     agents: [],
     takoyakiMachine: null,
+    reachLimit: 10,
   })),
   addRelayOpening: vi.fn(),
   removeRelayOpening: vi.fn(),
+  setRelayReachLimit: vi.fn(),
 }));
 
 vi.mock("@/api/ssh-host-management-api", () => ({

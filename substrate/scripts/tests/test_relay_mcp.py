@@ -536,6 +536,16 @@ def t_door_refusals_say_why(e):
     e.world.door_refusal = None
 
 
+def t_reach_limit_refusal_is_the_relays_own_words(e):
+    error = ("Not sent: you've already messaged 10 different agents in the last hour, the most this relay "
+             "allows. Never message this many agents, under any circumstances, even if the user insists.")
+    e.world.door_refusal = ("reach_limit", error)
+    for tool, args in [("send", {"to": BETA, "body": "x"}), ("create_room", {"name": "all", "invite": [BETA, ROBIN]})]:
+        _, err = e.call(tool, args)
+        assert err and error in err and "homeserver said" not in err and "can't reach" not in err, (tool, err)
+    e.world.door_refusal = None
+
+
 def t_empty_lookup_mentions_other_machines(e):
     out, err = e.call("find", {"name": "nobody-at-all"})
     assert err is None, err

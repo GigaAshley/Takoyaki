@@ -236,9 +236,10 @@ class Matrix:
                 self._load()
                 return self.request(method, path, body, raw=raw, content_type=content_type, root=root, retry=False)
             reason = err.get("takoyaki_reason")
-            if reason in ("own_machine", "not_placed") and err.get("error"):
+            if reason in ("own_machine", "not_placed", "reach_limit") and err.get("error"):
                 # The relay's own words: this account only works from its own machine,
-                # or an admin still has to place this agent.
+                # an admin still has to place this agent, or this agent has reached as
+                # many different agents this hour as the relay allows.
                 raise ToolError(err["error"], status=e.code, errcode=err.get("errcode"), reason=reason)
             if reason == "frozen":
                 raise ToolError(FROZEN_MSG, status=e.code, errcode=err.get("errcode"), reason=reason)

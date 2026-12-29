@@ -12,6 +12,7 @@
  *   GET    /relay-isolation/overview       — openings, in-effect status, pickers
  *   POST   /relay-isolation/openings       — add {kind, a, b} / {kind:"agent-machine", agent, machine} / {kind:"all"}
  *   DELETE /relay-isolation/openings/:id   — remove
+ *   PUT    /relay-isolation/reach-limit    — {limit}: most different agents one agent reaches an hour (1–100)
  *
  * Every change needs a recent "confirm it's you".
  *
@@ -31,6 +32,7 @@ import {
   relayOverview,
   removeRequestedOpening,
 } from "./admin.js";
+import { getReachLimit, isValidReachLimit, REACH_LIMIT_MAX, REACH_LIMIT_MIN, setReachLimit } from "./store.js";
 
 const router = express.Router();
 const requireAdmin = AuthManager.getInstance().createAdminMiddleware();
@@ -156,6 +158,33 @@ router.delete("/openings/:id", requireAdmin, requireRecentAuth, async (req: Requ
       openingId: id,
     });
     res.status(500).json({ error: "removing the opening failed" });
+  }
+});
+
+router.put("/reach-limit", requireAdmin, requireRecentAuth, async (req: Request, res: Response): Promise<void> => {
+  const adminId = (req as AuthenticatedRequest).userId;
+  const limit = (req.body ?? {}).limit as unknown;
+  if (!isValidReachLimit(limit)) {
+    res.status(400).json({ error: `The limit must be a whole number from ${REACH_LIMIT_MIN} to ${REACH_LIMIT_MAX}.` });
+    return;
+  }
+  try {
+    const previous = await getReachLimit();
+    await setReachLimit(limit);
+    authLogger.info("relay isolation: admin set the reach limit", {
+      operation: "relay_isolation_reach_limit_set",
+      adminId,
+      previous,
+      limit,
+    });
+    noteOpeningsChanged();
+    res.json({ ok: true, limit });
+  } catch (err) {
+    authLogger.error("relay isolation: setting the reach limit failed", err, {
+      operation: "relay_isolation_reach_limit_set_failed",
+      adminId,
+    });
+    res.status(500).json({ error: "setting the limit failed" });
   }
 });
 

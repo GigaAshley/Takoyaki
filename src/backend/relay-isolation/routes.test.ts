@@ -35,6 +35,8 @@ const m = vi.hoisted(() => ({
   addRequestedOpening: vi.fn(),
   removeRequestedOpening: vi.fn(),
   placeFlaggedAgent: vi.fn(),
+  getReachLimit: vi.fn(),
+  setReachLimit: vi.fn(),
 }));
 vi.mock("./index.js", () => ({
   adminDeps: { marker: "deps" },
@@ -50,6 +52,11 @@ vi.mock("./admin.js", async (importOriginal) => {
     removeRequestedOpening: m.removeRequestedOpening,
     placeFlaggedAgent: m.placeFlaggedAgent,
   };
+});
+
+vi.mock("./store.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./store.js")>();
+  return { ...real, getReachLimit: m.getReachLimit, setReachLimit: m.setReachLimit };
 });
 
 import router from "./routes.js";
@@ -90,6 +97,7 @@ describe("relay-isolation admin routes", () => {
       ["DELETE", "/openings/1"],
       ["POST", "/place-flagged-agent"],
       ["POST", "/place-existing-agents"],
+      ["PUT", "/reach-limit"],
     ] as const) {
       expect((await call(method, path, method === "GET" || method === "DELETE" ? undefined : {})).status).toBe(403);
     }
@@ -98,6 +106,31 @@ describe("relay-isolation admin routes", () => {
     expect(m.removeRequestedOpening).not.toHaveBeenCalled();
     expect(m.placeFlaggedAgent).not.toHaveBeenCalled();
     expect(m.runInitialPlacement).not.toHaveBeenCalled();
+    expect(m.setReachLimit).not.toHaveBeenCalled();
+  });
+
+  it("reach limit: only a whole number from 1 to 100 is stored, and the relay is told", async () => {
+    for (const bad of [0, 101, 2.5, "10", null, true]) {
+      const r = await call("PUT", "/reach-limit", { limit: bad });
+      expect(r.status).toBe(400);
+      expect(r.body.error).toBe("The limit must be a whole number from 1 to 100.");
+    }
+    expect((await call("PUT", "/reach-limit", {})).status).toBe(400);
+    expect(m.setReachLimit).not.toHaveBeenCalled();
+    expect(m.noteOpeningsChanged).not.toHaveBeenCalled();
+    m.getReachLimit.mockResolvedValue(10);
+    for (const ok of [1, 25, 100]) {
+      expect(await call("PUT", "/reach-limit", { limit: ok })).toEqual({ status: 200, body: { ok: true, limit: ok } });
+      expect(m.setReachLimit).toHaveBeenLastCalledWith(ok);
+    }
+    expect(m.noteOpeningsChanged).toHaveBeenCalledTimes(3);
+  });
+
+  it("reach limit: a failed save is a 500 and the relay isn't told", async () => {
+    m.getReachLimit.mockResolvedValue(10);
+    m.setReachLimit.mockRejectedValue(new Error("disk"));
+    expect((await call("PUT", "/reach-limit", { limit: 20 })).status).toBe(500);
+    expect(m.noteOpeningsChanged).not.toHaveBeenCalled();
   });
 
   it("overview returns what the admin functions work out", async () => {
