@@ -4614,6 +4614,7 @@ export function PrettyConversationsPanel({
         const section = projectSections.find((s) => `${s.hostId ?? ""}::${s.slug}` === key);
         return (
           <ProjectModal
+            key={key}
             open={true}
             onOpenChange={(o) => {
               if (!o) setProjectModal(null);

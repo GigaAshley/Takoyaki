@@ -7,7 +7,9 @@
 // in it), what it holds sits in tabs underneath. Close X only.
 //
 // The name is edited in place: click it, Enter or clicking away saves (the
-// same rename as the sidebar menu's Rename project), Esc cancels.
+// same rename as the sidebar menu's Rename project), Esc cancels. A rename
+// rewrites project.md's displayName line, so it's held while the project
+// file editor is open, and the file is read again after one lands.
 //
 // Tabs:
 //   - Project file — formatted reading of project.md (frontmatter stripped),
@@ -122,14 +124,15 @@ export function ProjectModal({
   // The tab shown: Apps falls back to the project file if its last app moved away.
   const shownTab = activeTab === "apps" && projectApps.length === 0 ? "project" : activeTab;
 
-  // Name (edited in place). A saved name shows until the sidebar's own copy
-  // catches up and comes back through displayName.
+  // Name (edited in place). A saved name shows at once rather than waiting for
+  // the sidebar's copy; any later change to displayName replaces it.
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState(displayName);
   const [savingName, setSavingName] = useState(false);
   const [savedName, setSavedName] = useState<string | null>(null);
   // Esc sets this so a blur fired as the input goes away doesn't save.
   const nameCancelled = useRef(false);
+  const nameInputRef = useRef<HTMLInputElement>(null);
   useEffect(() => setSavedName(null), [displayName]);
   const shownName = savedName ?? displayName;
 
@@ -189,6 +192,8 @@ export function ProjectModal({
   const fileDirty = editing && fileReady && draft !== baseline;
   const fileDirtyRef = useRef(fileDirty);
   fileDirtyRef.current = fileDirty;
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
 
   const startEditing = useCallback(() => {
     const data = fileState.status === "ready" ? fileState.data : "";
@@ -303,8 +308,8 @@ export function ProjectModal({
   async function saveName(): Promise<void> {
     if (savingName || nameCancelled.current) return;
     const next = nameDraft.replace(/\s+/g, " ").trim();
-    // An empty name keeps the old one.
-    if (next === "" || next === shownName) {
+    // An empty or untouched name keeps the old one.
+    if (next === "" || nameDraft.trim() === shownName.trim()) {
       setEditingName(false);
       return;
     }
@@ -314,6 +319,11 @@ export function ProjectModal({
       setSavedName(next);
       console.info({ operation: "project_display_name_saved", hostId, slug });
       setEditingName(false);
+      // The rename rewrote project.md: read it again so a later save isn't
+      // made over a version that's gone. Renaming is held while editing; if
+      // Edit opened while this was in flight, the editor keeps the old
+      // version, so its save asks rather than undoing the rename.
+      if (!editingRef.current) setLoadAttempt((n) => n + 1);
     } catch (err) {
       console.warn({
         operation: "project_modal_rename_failed",
@@ -322,6 +332,9 @@ export function ProjectModal({
         reason: err instanceof Error ? err.message : String(err),
       });
       toast.error(err instanceof Error ? `Rename failed: ${err.message}` : "Rename failed");
+      // Disabling the input dropped its focus; give it back so Esc and
+      // clicking away still act on the edit.
+      setTimeout(() => nameInputRef.current?.focus(), 0);
     } finally {
       setSavingName(false);
     }
@@ -358,6 +371,7 @@ export function ProjectModal({
         )}
         {editingName ? (
           <KitInput
+            ref={nameInputRef}
             type="text"
             value={nameDraft}
             maxLength={PROJECT_NAME_MAX}
@@ -391,13 +405,14 @@ export function ProjectModal({
               setNameDraft(shownName);
               setEditingName(true);
             }}
-            title="Rename"
+            disabled={editing}
+            title={editing ? "Save or cancel your project file edits to rename" : "Rename"}
             aria-label={`Rename ${shownName}`}
-            className="group self-start max-w-full inline-flex items-center gap-2 text-left text-[24px] max-sm:text-[21px] font-bold tracking-[-0.025em] cursor-pointer bg-transparent border-0 p-0 text-inherit"
+            className="group self-start max-w-full inline-flex items-center gap-2 text-left text-[24px] max-sm:text-[21px] font-bold tracking-[-0.025em] cursor-pointer disabled:cursor-default bg-transparent border-0 p-0 text-inherit"
             data-testid="project-modal-name"
           >
             <span className="truncate">{shownName}</span>
-            <Pencil className="size-4 shrink-0 text-[var(--k-t3)] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 max-sm:opacity-100" aria-hidden="true" />
+            <Pencil className="size-4 shrink-0 text-[var(--k-t3)] opacity-0 group-enabled:group-hover:opacity-100 group-focus-visible:opacity-100 max-sm:group-enabled:opacity-100" aria-hidden="true" />
           </button>
         )}
         {countBits.length > 0 && (

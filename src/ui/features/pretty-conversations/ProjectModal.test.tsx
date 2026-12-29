@@ -4,9 +4,10 @@
  * Behavior surface:
  *   - open=false: nothing in the DOM, nothing fetched
  *   - top: folder tile, name, lineage for a sub-project, the count line;
- *   - the name renames in place: Enter / blur saves, Esc cancels, empty or
- *     unchanged keeps it, a failure keeps the old name
  *     tabs are Project file + Files; X only, no foot Close
+ *   - the name renames in place: Enter / blur saves, Esc cancels, empty or
+ *     unchanged keeps it, a failure keeps the edit open on the old name;
+ *     a rename re-reads the file, and is held while the file is being edited
  *   - Project file reads formatted (frontmatter stripped); Edit opens the
  *     editor with Cancel / Save; Save writes and returns to reading
  *   - nothing written → empty state whose "Write it" opens the editor
@@ -52,6 +53,9 @@ const getProjectFileSpy = vi.fn<
 const updateProjectFileSpy = vi.fn<
   (hostId: number, slug: string, contents: string, version?: string) => Promise<{ markdown: string; version?: string }>
 >(async () => ({ markdown: "", version: "v1" }));
+
+const toastErrorSpy = vi.fn();
+vi.mock("sonner", () => ({ toast: { error: (...a: unknown[]) => toastErrorSpy(...a) } }));
 
 const renameProjectSpy = vi.fn<
   (hostId: number, slug: string, displayName: string) => Promise<{ ok: true }>
@@ -197,7 +201,7 @@ describe("ProjectModal", () => {
     const input = screen.getByTestId("project-modal-name-input");
     fireEvent.change(input, { target: { value: "Beta" } });
     fireEvent.keyDown(input, { key: "Escape" });
-    fireEvent.blur(input);
+    expect(screen.queryByTestId("project-modal-name-input")).toBeNull();
     expect(screen.getByTestId("project-modal-name")).toHaveTextContent("Alpha");
     expect(renameProjectSpy).not.toHaveBeenCalled();
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
@@ -222,9 +226,47 @@ describe("ProjectModal", () => {
     const input = screen.getByTestId("project-modal-name-input") as HTMLInputElement;
     fireEvent.change(input, { target: { value: "Beta" } });
     fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(renameProjectSpy).toHaveBeenCalled());
-    await waitFor(() => expect(input).not.toBeDisabled());
-    expect(input.value).toBe("Beta");
+    await waitFor(() => expect(toastErrorSpy).toHaveBeenCalledWith("Rename failed: refused"));
+    const still = screen.getByTestId("project-modal-name-input") as HTMLInputElement;
+    expect(still).toBe(input);
+    await waitFor(() => expect(still).not.toBeDisabled());
+    expect(still.value).toBe("Beta");
+    await waitFor(() => expect(document.activeElement).toBe(still));
+    expect(screen.getByTestId("project-modal")).toHaveTextContent("Alpha");
+  });
+
+  it("only spacing at the ends counts as unchanged; inner spaces are tidied on a real rename", async () => {
+    renderModal({ displayName: "Foo  Bar" });
+    fireEvent.click(screen.getByTestId("project-modal-name"));
+    fireEvent.blur(screen.getByTestId("project-modal-name-input"));
+    await waitFor(() => expect(screen.queryByTestId("project-modal-name-input")).toBeNull());
+    expect(renameProjectSpy).not.toHaveBeenCalled();
+  });
+
+  it("a rename reads the project file again, so the next save is over the renamed file", async () => {
+    renderModal();
+    await screen.findByTestId("project-modal-file", {}, { timeout: 5000 });
+    expect(getProjectFileSpy).toHaveBeenCalledTimes(1);
+    getProjectFileSpy.mockResolvedValue({ markdown: WRITTEN.replace("Alpha", "Beta"), version: "v-renamed" });
+    fireEvent.click(screen.getByTestId("project-modal-name"));
+    const input = screen.getByTestId("project-modal-name-input");
+    fireEvent.change(input, { target: { value: "Beta" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(getProjectFileSpy).toHaveBeenCalledTimes(2));
+    await editTo("---\ndisplayName: Beta\n---\n\nNew text\n");
+    fireEvent.click(screen.getByTestId("project-modal-save"));
+    await waitFor(() =>
+      expect(updateProjectFileSpy).toHaveBeenCalledWith(1, "alpha", "---\ndisplayName: Beta\n---\n\nNew text\n", "v-renamed"),
+    );
+  });
+
+  it("the name can't be edited while the project file editor is open", async () => {
+    renderModal();
+    fireEvent.click(await screen.findByTestId("project-modal-edit", {}, { timeout: 5000 }));
+    await editor();
+    expect(screen.getByTestId("project-modal-name")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("project-modal-name"));
+    expect(screen.queryByTestId("project-modal-name-input")).toBeNull();
   });
 
   it("count drops the sub-project part when there are none; singular wording", () => {
