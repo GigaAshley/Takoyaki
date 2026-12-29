@@ -77,7 +77,11 @@ export function registerVoiceModeActive(token: symbol, handOver?: () => void): (
 export function handOverVoiceMode(): void {
   for (const [token, handOver] of [...handOvers]) {
     handOvers.delete(token);
-    handOver();
+    try {
+      handOver();
+    } catch (err) {
+      console.error(`[voice-mode] hand-over-failed errMessage="${err instanceof Error ? err.message : String(err)}"`);
+    }
   }
 }
 export const registerManualRecording = manualRecordingFlag.register;

@@ -352,6 +352,70 @@ describe("ComposeBox — hands-free voice mode (aux-row button)", () => {
     expect(pane("pane-a").getByRole("button", { name: "Start voice mode" }).title).toBe("Switch voice mode here");
   });
 
+  it("words still being transcribed when the switch comes are never sent", async () => {
+    let finishTranscribe: (() => void) | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: unknown) =>
+        String(url).includes("/voice/transcribe")
+          ? new Promise((resolve) => {
+              finishTranscribe = () => resolve({ ok: true, status: 200, json: () => Promise.resolve({ text: "late words" }) });
+            })
+          : Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) }),
+      ),
+    );
+    const onSendA = vi.fn((_text: string, _mqid?: string) => true);
+    const onSendB = vi.fn((_text: string, _mqid?: string) => true);
+    render(
+      <>
+        <div data-testid="pane-a"><ComposeBox {...props({ tmuxSession: "a", onSend: onSendA })} /></div>
+        <div data-testid="pane-b"><ComposeBox {...props({ tmuxSession: "b", onSend: onSendB })} /></div>
+      </>,
+    );
+    const pane = (id: string) => within(screen.getByTestId(id));
+    await act(async () => {
+      fireEvent.click(pane("pane-a").getByRole("button", { name: "Start voice mode" }));
+    });
+    await flush();
+    level = 0.2;
+    await flush(500);
+    level = 0;
+    // The turn ends; its words are on their way to be transcribed.
+    await flush(PIECE_GAP_MS + TIMED_END_MS + 200);
+    expect(finishTranscribe).not.toBeNull();
+
+    await act(async () => {
+      fireEvent.click(pane("pane-b").getByRole("button", { name: "Start voice mode" }));
+    });
+    await flush();
+    await act(async () => {
+      finishTranscribe?.();
+    });
+    await flush(1000);
+    expect(onSendA).not.toHaveBeenCalled();
+    expect(onSendB).not.toHaveBeenCalled();
+    expect((pane("pane-a").getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+    expect(pane("pane-a").getByTestId("voice-mode-button").getAttribute("data-phase")).toBe("off");
+    expect(pane("pane-b").getByTestId("voice-mode-button").getAttribute("data-phase")).toBe("listening");
+  });
+
+  it("a disabled voice-mode button doesn't offer to switch", async () => {
+    render(
+      <>
+        <div data-testid="pane-a"><ComposeBox {...props({ tmuxSession: "a" })} /></div>
+        <div data-testid="pane-b"><ComposeBox {...props({ tmuxSession: "b", asideActive: true })} /></div>
+      </>,
+    );
+    const pane = (id: string) => within(screen.getByTestId(id));
+    await act(async () => {
+      fireEvent.click(pane("pane-a").getByRole("button", { name: "Start voice mode" }));
+    });
+    await flush();
+    const other = pane("pane-b").getByRole("button", { name: "Start voice mode" }) as HTMLButtonElement;
+    expect(other.disabled).toBe(true);
+    expect(other.title).toBe("Start voice mode");
+  });
+
   it("a paused voice mode switches over too", async () => {
     render(
       <>

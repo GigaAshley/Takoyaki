@@ -19,7 +19,7 @@ Today, while voice mode is on in one conversation, the voice mode button in ever
 
 ## Shapes
 
-- **[declared] shape-voice-mode-switch** — the switch behaviour, its feedback and the what's-new note — in_progress
+- **[declared] shape-voice-mode-switch** — the switch behaviour and its feedback (what's-new note dropped by Ashley) — closed
 
 ## Other work
 

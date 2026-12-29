@@ -41,3 +41,41 @@ Today, while voice mode is on anywhere in the window, every other voice mode but
 ## Handoff notes
 
 Work is done by meadow-box-maintainer-5 in its own Takoyaki copy. The voice-mode lock currently only knows "on somewhere"; it will need to know which conversation holds voice mode so that one can be told to stop. Mobile Safari needs the old mic released and the new start made inside the same tap; verify on a real iPhone if possible.
+
+---
+
+## Close-Out
+
+**Closed:** 2026-12-29
+**Overall verdict:** closed-hit
+
+### Shape features (conformance)
+
+- **What this is** — present · Other conversations' voice mode buttons are no longer greyed out; pressing one stops the old voice mode and starts the new one in the same tap.
+- **Shape: The button elsewhere** — present · Buttons stay enabled; hover says "Switch voice mode here", and the normal wording returns once voice mode is off everywhere.
+- **Shape: The switch, in order** — present · Old conversation shuts down fully (unsent words dropped, reading stopped, mic released) before the new mic is asked for, within the same tap.
+- **Shape: Sound** — present · Old conversation shuts down silently; only the new one's "on" sound plays.
+- **Shape: What you see** — present · Old pill closes and button returns; no error, nothing put in the compose box.
+- **Shape: Replies still coming in the old conversation** — present · Same shutdown as stopping by hand, so a later reply shows as text and isn't read aloud.
+- **Shape: Dictation still blocks** — present · Voice mode buttons stay disabled with "A mic is recording" while dictation is recording or transcribing anywhere.
+- **Shape: Every state counts** — present · Shutdown doesn't depend on the old state, and also stops a reply paused mid-read.
+- **Philosophy** — present · A switch is a silent stop by hand followed by a start by hand; no other rules.
+- **Prior context** — present · The app-wide lock now knows how to shut down whichever conversation holds voice mode; other mics stay locked.
+- **What would make it wrong: words said before the switch get sent** — present · Unsent words cleared on shutdown; tests check neither conversation sends.
+- **What would make it wrong: both listening, or the new one never gets the mic (iPhone)** — present · Old mic released before the new one is requested, in the same tap; real-iPhone behaviour is a testing question.
+- **What would make it wrong: old conversation keeps talking, or shows an error or leftover text** — present · Reading stops (including paused), no error, compose box empty.
+- **What would make it wrong: can't tell which conversation is listening** — present · Old shows off with its button back; new shows its pill.
+- **What would make it wrong: dictation stops blocking voice mode** — present · Dictation block unchanged.
+- **Scope edges** — drifted · Everything in/out/tempting-no respected; the what's-new note was dropped — Ashley chose "No note" on 2026-12-29.
+
+### Additions (in the result, not in the shape)
+
+None.
+
+### Follow-ups
+
+- What's-new note — accepted-as-drift (Ashley: no note)
+
+### Notes
+
+Only divergence was the omitted what's-new note, endorsed by Ashley as a change of mind.

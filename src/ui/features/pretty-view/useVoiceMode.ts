@@ -1179,6 +1179,8 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
     }
     teardown();
     setPhase("off");
+    // Looks as if voice mode had never been on here: no leftover error.
+    setErrorMessage(null);
   }, [log, teardown, setPhase]);
   const handOverRef = useRef(handOver);
   handOverRef.current = handOver;

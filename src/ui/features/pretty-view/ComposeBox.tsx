@@ -613,7 +613,7 @@ function VoiceModeControl({
   disabled: boolean;
   /** Tooltip shown instead of `startTitle` when disabled. */
   disabledTitle?: string;
-  /** Tooltip while startable ("Start voice mode", or the switch wording). */
+  /** Tooltip while enabled ("Start voice mode", or the switch wording). */
   startTitle?: string;
   onStart: () => void;
   onStop: () => void;
@@ -631,7 +631,7 @@ function VoiceModeControl({
         onClick={onStart}
         disabled={disabled}
         aria-label="Start voice mode"
-        title={disabled && disabledTitle ? disabledTitle : startTitle}
+        title={disabled ? disabledTitle ?? "Start voice mode" : startTitle}
         data-testid="voice-mode-button"
         data-phase="off"
       >
