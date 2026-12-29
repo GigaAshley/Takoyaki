@@ -1,7 +1,7 @@
 # Campaign: Skip in voice mode throws away what I've said so far, instead of being greyed out while I talk
 
 **Opened:** 2026-12-22
-**Status:** in_progress
+**Status:** closed (2026-12-29)
 **Workspace:** .planning/campaigns/voice-skip-draft/
 
 ## Concept
