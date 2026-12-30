@@ -124,6 +124,7 @@ describe("DesktopPane", () => {
     const layer = await screen.findByTestId("desktop-click-to-take-control");
     fireEvent.pointerDown(layer, { pointerId: 1, pointerType: "mouse", button: 0, clientX: 10, clientY: 10 });
     fireEvent.pointerUp(layer, { pointerId: 1, clientX: 10, clientY: 10 });
+    fireEvent.click(layer);
     await waitFor(() =>
       expect(screen.getByTestId("desktop-pane-subtitle").textContent).toBe(
         "Desktop · You have control · agent control paused",

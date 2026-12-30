@@ -42,3 +42,39 @@ Watching is view-only today: clicks and taps on the desktop do nothing, and on a
 ## Handoff notes
 
 Implemented by ferret-box-maintainer-4 in its own Takoyaki tree. The connection layer shared by both desktop surfaces is the natural home, so both get it from one change. The approved prompt wording above is exact.
+
+---
+
+## Close-Out
+
+**Closed:** 2026-12-30
+**Overall verdict:** closed-hit
+
+### Shape features (conformance)
+
+- **When it appears** — present · Only while live and watched; a mouse click or a short, still tap asks; a long touch, movement past a small allowance, a second finger or the browser taking the touch over cancel it.
+- **The triggering click is used up** — present · A layer over the view-only desktop catches it; it's never replayed after taking control.
+- **The question** — present · Title, body and both buttons match the agreed wording exactly.
+- **Take control** — present · Same take as the toolbar button; skipped only if the person is no longer watching a live desktop when they answer.
+- **Not now** — present · Closes the question; nothing remembered, next click asks again.
+- **Where** — present · Built into the shared desktop display, so the Desktop tab, the pane and the phone full-screen view all have it.
+- **Rewording** — present · In-control label, "someone has control" note, pane title and Take control hover hints now say "agent control paused" / "the agent can't use the desktop until you hand back".
+- **Philosophy** — present · One fixed question, no memory, never takes control without asking.
+- **Scope edges** — present · No "you vs someone else" distinction, no change to who may take from whom, no cooldown.
+- **What would make it wrong: stray movement, scroll, pinch or drag asks** — present · Guarded against.
+- **What would make it wrong: the triggering click reaches the desktop** — present · Guarded against.
+- **What would make it wrong: taking control from the question differs from the button** — present · Same action.
+- **What would make it wrong: wording suggests the whole agent stops** — present · Reworded throughout.
+- **What would make it wrong: question shows while in control or not live** — present · Layer exists only while live and watching.
+
+### Additions (in the result, not in the shape)
+
+- Only a left click asked; right and middle clicks did nothing — Ashley wanted right click included; fixed (right click now asks and the browser's own menu is held back). Middle click still doesn't ask.
+
+### Follow-ups
+
+- What's-new note — deferred until Ashley approves the exact text.
+
+### Notes
+
+The question being shown and answered is logged (internal only).

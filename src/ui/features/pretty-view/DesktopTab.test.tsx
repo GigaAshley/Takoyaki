@@ -636,6 +636,9 @@ describe("DesktopTab", () => {
     function lift(el: HTMLElement, opts: { id?: number; x?: number; y?: number } = {}) {
       const { id = 1, x = 100, y = 100 } = opts;
       fireEvent.pointerUp(el, { pointerId: id, clientX: x, clientY: y });
+      // The browser's click follows the lift (a drag off the layer has none,
+      // but one landing back on it does — the checks must still hold).
+      fireEvent.click(el);
     }
     async function watched(): Promise<HTMLElement> {
       connectDesktop.mockResolvedValue(view);
@@ -677,13 +680,57 @@ describe("DesktopTab", () => {
       expect(screen.getByTestId("desktop-view-only")).toBeTruthy();
     });
 
-    it("a right click asks too, without the browser's menu", async () => {
+    it("a right click asks, without the browser's menu (menu event on the press)", async () => {
       const dialogs = autoAnswerKitDialogs({ confirm: false });
       const layer = await watched();
       press(layer, { button: 2 });
-      lift(layer);
+      expect(fireEvent.contextMenu(layer)).toBe(false);
+      fireEvent.pointerUp(layer, { pointerId: 1, clientX: 100, clientY: 100 });
+      await waitFor(() => expect(dialogs.calls).toHaveLength(1));
+    });
+
+    it("a right click asks, without the browser's menu (menu event after the release)", async () => {
+      const dialogs = autoAnswerKitDialogs({ confirm: false });
+      const layer = await watched();
+      press(layer, { button: 2 });
+      fireEvent.pointerUp(layer, { pointerId: 1, clientX: 100, clientY: 100 });
       expect(fireEvent.contextMenu(layer)).toBe(false);
       await waitFor(() => expect(dialogs.calls).toHaveLength(1));
+    });
+
+    it("a touch long-press's menu event doesn't ask", async () => {
+      const dialogs = autoAnswerKitDialogs({ confirm: true });
+      const layer = await watched();
+      press(layer, { type: "touch" });
+      expect(fireEvent.contextMenu(layer)).toBe(false);
+      await act(async () => {});
+      expect(dialogs.calls).toHaveLength(0);
+    });
+
+    it("an answer after the stream dropped takes nothing", async () => {
+      const layer = await watched();
+      press(layer);
+      lift(layer);
+      const confirm = await screen.findByTestId("kit-dialog-confirm");
+      // The stream drops while the question is still open.
+      act(() => lastDisplay().onDisconnect());
+      expect(screen.queryByTestId("desktop-click-to-take-control")).toBeNull();
+      fireEvent.click(confirm);
+      await act(async () => {});
+      expect(takeDesktopControl).not.toHaveBeenCalled();
+    });
+
+    it("an answer after the tab was hidden takes nothing", async () => {
+      connectDesktop.mockResolvedValue(view);
+      const { rerender } = render(<DesktopTab identityKey="alice" hostId={7} isVisible />);
+      const layer = await screen.findByTestId("desktop-click-to-take-control");
+      press(layer);
+      lift(layer);
+      const confirm = await screen.findByTestId("kit-dialog-confirm");
+      rerender(<DesktopTab identityKey="alice" hostId={7} isVisible={false} />);
+      fireEvent.click(confirm);
+      await act(async () => {});
+      expect(takeDesktopControl).not.toHaveBeenCalled();
     });
 
     it("a tap asks too", async () => {

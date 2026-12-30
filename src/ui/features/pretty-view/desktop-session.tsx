@@ -509,17 +509,31 @@ const TAP_MAX_MS = 500;
  * scrolling, pinching or dragging doesn't ask, and the page keeps its own
  * touch gestures. "Not now" just closes the question — the next click asks
  * again.
+ *
+ * The question opens on the browser's own click (or, for a right click, its
+ * menu event, which it holds back) once the press has passed the checks — so
+ * nothing from the same press lands on the question, and a Windows right
+ * click's late menu event is still the layer's to hold back.
+ *
+ * `canTake` reads the surface as it is now (DesktopStage outlives this
+ * layer): an answer that comes after the desktop dropped, hid or closed
+ * takes nothing.
  */
-function ClickToTakeControl({ session }: { session: DesktopSession }): ReactElement {
-  const sessionRef = useRef(session);
-  sessionRef.current = session;
-  const pointers = useRef(new Set<number>());
+function ClickToTakeControl({
+  canTake,
+  takeControl,
+}: {
+  canTake: () => boolean;
+  takeControl: () => Promise<void>;
+}): ReactElement {
+  const fingers = useRef(new Set<number>());
   const press = useRef<{ id: number; x: number; y: number; at: number; touch: boolean } | null>(null);
+  /** The last press passed the checks; its click (or menu event) asks. */
+  const passed = useRef(false);
   const asking = useRef(false);
 
   const ask = useCallback(async () => {
-    const s = sessionRef.current;
-    if (asking.current || s.taking) return;
+    if (asking.current || !canTake()) return;
     asking.current = true;
     systemLogger.info("[desktop-session] take-control prompt shown", {
       operation: "desktop_click_prompt_shown",
@@ -531,27 +545,39 @@ function ClickToTakeControl({ session }: { session: DesktopSession }): ReactElem
         confirmLabel: "Take control",
         cancelLabel: "Not now",
       });
-      const now = sessionRef.current;
-      const stillWatching = now.view.status === "live" && !now.view.control && !now.taking;
+      const stillWatching = canTake();
       systemLogger.info("[desktop-session] take-control prompt answered", {
         operation: "desktop_click_prompt_answered",
         yes,
         stillWatching,
       });
-      if (yes && stillWatching) await now.takeControl();
+      if (yes && stillWatching) await takeControl();
     } finally {
       asking.current = false;
     }
-  }, []);
+  }, [canTake, takeControl]);
+
+  const moved = (e: { clientX: number; clientY: number }, p: { x: number; y: number }) =>
+    Math.hypot(e.clientX - p.x, e.clientY - p.y) > TAP_SLOP_PX;
 
   return (
     <div
       className="absolute inset-0"
       data-testid="desktop-click-to-take-control"
       onPointerDown={(e) => {
-        pointers.current.add(e.pointerId);
-        // A second finger makes it a pinch, not a tap.
-        if (pointers.current.size > 1 || (e.button !== 0 && e.button !== 2)) {
+        passed.current = false;
+        if (e.pointerType === "touch") {
+          // The first finger of a gesture starts the count afresh, so a lift
+          // that never reached the layer can't wedge it.
+          if (e.isPrimary) fingers.current.clear();
+          fingers.current.add(e.pointerId);
+          // A second finger makes it a pinch, not a tap.
+          if (fingers.current.size > 1) {
+            press.current = null;
+            return;
+          }
+        }
+        if (e.button !== 0 && e.button !== 2) {
           press.current = null;
           return;
         }
@@ -565,24 +591,37 @@ function ClickToTakeControl({ session }: { session: DesktopSession }): ReactElem
       }}
       onPointerMove={(e) => {
         const p = press.current;
-        if (!p || p.id !== e.pointerId) return;
-        if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > TAP_SLOP_PX) press.current = null;
+        if (p && p.id === e.pointerId && moved(e, p)) press.current = null;
       }}
       onPointerUp={(e) => {
-        pointers.current.delete(e.pointerId);
+        fingers.current.delete(e.pointerId);
         const p = press.current;
         press.current = null;
-        if (!p || p.id !== e.pointerId) return;
-        if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > TAP_SLOP_PX) return;
+        if (!p || p.id !== e.pointerId || moved(e, p)) return;
         if (p.touch && Date.now() - p.at > TAP_MAX_MS) return;
-        void ask();
+        passed.current = true;
       }}
-      // A right click asks too, so the browser's own menu stays out of the way.
-      onContextMenu={(e) => e.preventDefault()}
       onPointerCancel={(e) => {
         // The browser took the touch over (a scroll or zoom).
-        pointers.current.delete(e.pointerId);
+        fingers.current.delete(e.pointerId);
         press.current = null;
+        passed.current = false;
+      }}
+      onClick={() => {
+        if (!passed.current) return;
+        passed.current = false;
+        void ask();
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        // A touch long-press raises this too; only a mouse right click asks.
+        // Mac and Linux send it on the press, Windows after the release.
+        const p = press.current;
+        if ((p !== null && !p.touch) || passed.current) {
+          passed.current = false;
+          press.current = null;
+          void ask();
+        }
       }}
     />
   );
@@ -624,6 +663,21 @@ export function DesktopStage({
   displayRef?: RefObject<GuacamoleDisplayHandle | null>;
 }): ReactElement {
   const { view, connect, start, onStreamLost } = session;
+  // The click layer's answer may come after this surface changed; it checks
+  // the surface as it is then.
+  const latest = useRef({ session, isVisible, mounted: true });
+  latest.current = { session, isVisible, mounted: true };
+  useEffect(() => {
+    latest.current.mounted = true;
+    return () => {
+      latest.current.mounted = false;
+    };
+  }, []);
+  const canTake = useCallback(() => {
+    const { session: s, isVisible: shown, mounted } = latest.current;
+    return mounted && shown && s.view.status === "live" && !s.view.control && !s.taking;
+  }, []);
+  const takeLatest = useCallback(() => latest.current.session.takeControl(), []);
   const [geoW, geoH] = desktopGeometry(view);
   const ownDisplayRef = useRef<GuacamoleDisplayHandle | null>(null);
   const displayRef = callerDisplayRef ?? ownDisplayRef;
@@ -696,7 +750,7 @@ export function DesktopStage({
         />
       )}
       {view.status === "live" && !view.control && (
-        <ClickToTakeControl session={session} />
+        <ClickToTakeControl canTake={canTake} takeControl={takeLatest} />
       )}
       {showKeyStrip && (
         <Toolbar
