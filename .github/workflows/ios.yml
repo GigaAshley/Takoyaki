@@ -1,0 +1,44 @@
+name: iOS app
+
+on:
+  push:
+    branches: [main, ios-app]
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build unsigned app
+        working-directory: ios
+        run: |
+          xcodebuild -project Takoyaki.xcodeproj -scheme Takoyaki \
+            -configuration Release -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      # An unsigned .ipa: sideloading tools (Sideloadly, AltStore) sign it
+      # with the installer's own Apple ID.
+      - name: Package IPA
+        working-directory: ios
+        run: |
+          mkdir -p out/Payload
+          cp -R build/Build/Products/Release-iphoneos/Takoyaki.app out/Payload/
+          (cd out && zip -qry Takoyaki-unsigned.ipa Payload)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Takoyaki-unsigned-ipa
+          path: ios/out/Takoyaki-unsigned.ipa
+          retention-days: 30
