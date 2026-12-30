@@ -80,9 +80,9 @@ export function DesktopPane({
   const live = view.status === "live";
 
   const subtitle = inControl
-    ? "Desktop · You have control · agent paused"
+    ? "Desktop · You have control · agent control paused"
     : live && view.agentPaused
-      ? "Desktop · View only · agent paused (someone has control)"
+      ? "Desktop · View only · agent control paused (someone has control)"
       : "Desktop · View only";
 
   const menuItems = useMemo<RowKebabMenuItem[]>(() => {
@@ -179,7 +179,7 @@ export function DesktopPane({
                 type="button"
                 data-testid="desktop-pane-take-control"
                 aria-label="Take control"
-                title="Take control — use your own mouse and keyboard on this desktop. The agent pauses until you hand back."
+                title="Take control — use your own mouse and keyboard on this desktop. The agent can't use the desktop until you hand back."
                 draggable={false}
                 disabled={!live || taking}
                 onClick={() => void takeControl()}

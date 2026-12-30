@@ -75,11 +75,11 @@ export default function DesktopTab({
         {inControl ? (
           <KitChip
             tone="warn"
-            title="Your mouse and keyboard go to the desktop. The agent's own input is paused until you hand back."
+            title="Your mouse and keyboard go to the desktop. The agent can't use the desktop until you hand back."
             data-testid="desktop-in-control"
             className="ml-1"
           >
-            <MousePointer2 size={13} aria-hidden="true" /> You have control · agent paused
+            <MousePointer2 size={13} aria-hidden="true" /> You have control · agent control paused
           </KitChip>
         ) : (
           <span
@@ -91,7 +91,7 @@ export default function DesktopTab({
             {live && view.agentPaused && (
               <span className="text-[var(--k-t3)]">
                 {" "}
-                · agent paused (someone has control)
+                · agent control paused (someone has control)
               </span>
             )}
           </span>
@@ -107,7 +107,7 @@ export default function DesktopTab({
             size="sm"
             onClick={() => void takeControl()}
             busy={taking}
-            title="Use your own mouse and keyboard on this desktop. The agent pauses until you hand back."
+            title="Use your own mouse and keyboard on this desktop. The agent can't use the desktop until you hand back."
             data-testid="desktop-take-control"
           >
             {taking ? null : <Hand size={13} aria-hidden="true" />}

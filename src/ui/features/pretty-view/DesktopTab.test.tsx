@@ -46,6 +46,7 @@ vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => mobileState.isMobile }
 import { StrictMode } from "react";
 import DesktopTab from "./DesktopTab";
 import { HANDOVER_MS, __resetDesktopHandoversForTest } from "./desktop-session";
+import { __resetKitDialogsForTests, autoAnswerKitDialogs } from "@/components/kit";
 
 function lastDisplay() {
   return displayProps[displayProps.length - 1] as {
@@ -75,6 +76,7 @@ beforeEach(() => {
   vi.spyOn(console, "info").mockImplementation(() => {});
   vi.unstubAllGlobals();
   __resetDesktopHandoversForTest();
+  __resetKitDialogsForTests();
 });
 
 describe("DesktopTab", () => {
@@ -342,7 +344,7 @@ describe("DesktopTab", () => {
       render(<DesktopTab identityKey="alice" hostId={7} isVisible />);
       await screen.findByTestId("guac-display");
       expect(screen.getByTestId("desktop-view-only").textContent).toContain(
-        "agent paused",
+        "agent control paused",
       );
     });
 
@@ -418,19 +420,19 @@ describe("DesktopTab", () => {
         render(<DesktopTab identityKey="alice" hostId={7} isVisible />);
         await screen.findByTestId("guac-display");
         const note = () => screen.getByTestId("desktop-view-only").textContent;
-        expect(note()).toContain("agent paused");
+        expect(note()).toContain("agent control paused");
 
         await act(async () => {
           await vi.advanceTimersByTimeAsync(16_000);
         });
         expect(getDesktopStatus).toHaveBeenCalledWith("alice", 7);
-        expect(note()).not.toContain("agent paused");
+        expect(note()).not.toContain("agent control paused");
 
         getDesktopStatus.mockResolvedValue({ ...status, userHasControl: true });
         await act(async () => {
           await vi.advanceTimersByTimeAsync(16_000);
         });
-        expect(note()).toContain("agent paused");
+        expect(note()).toContain("agent control paused");
         // Re-reading control never reconnects the stream.
         expect(connectDesktop).toHaveBeenCalledTimes(1);
       } finally {
@@ -617,6 +619,112 @@ describe("DesktopTab", () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  describe("clicking a watched desktop", () => {
+    const view = { token: "view", geometry: "1280x800", userHasControl: false };
+    const drive = { token: "drive", geometry: "1280x800", userHasControl: true };
+
+    function press(
+      el: HTMLElement,
+      opts: { id?: number; type?: string; button?: number; x?: number; y?: number } = {},
+    ) {
+      const { id = 1, type = "mouse", button = 0, x = 100, y = 100 } = opts;
+      fireEvent.pointerDown(el, { pointerId: id, pointerType: type, button, clientX: x, clientY: y });
+    }
+    function lift(el: HTMLElement, opts: { id?: number; x?: number; y?: number } = {}) {
+      const { id = 1, x = 100, y = 100 } = opts;
+      fireEvent.pointerUp(el, { pointerId: id, clientX: x, clientY: y });
+    }
+    async function watched(): Promise<HTMLElement> {
+      connectDesktop.mockResolvedValue(view);
+      takeDesktopControl.mockResolvedValue(drive);
+      render(<DesktopTab identityKey="alice" hostId={7} isVisible />);
+      return screen.findByTestId("desktop-click-to-take-control");
+    }
+
+    it("a click asks, and yes takes control the same way the button does", async () => {
+      const dialogs = autoAnswerKitDialogs({ confirm: true });
+      const layer = await watched();
+      press(layer);
+      lift(layer);
+      await screen.findByTestId("desktop-in-control");
+      expect(dialogs.calls).toHaveLength(1);
+      const opts = dialogs.calls[0].opts as { title: string; body: string; confirmLabel: string; cancelLabel: string };
+      expect(opts.title).toBe("Take control of this desktop?");
+      expect(opts.body).toBe(
+        "You'll be using its mouse and keyboard. The agent can't use the desktop until you hand it back, but it keeps working on everything else.",
+      );
+      expect(opts.confirmLabel).toBe("Take control");
+      expect(opts.cancelLabel).toBe("Not now");
+      expect(takeDesktopControl).toHaveBeenCalledWith("alice", 7);
+      expect(lastDisplay().viewOnly).toBe(false);
+      // In control, the desktop takes clicks itself — no more asking.
+      expect(screen.queryByTestId("desktop-click-to-take-control")).toBeNull();
+    });
+
+    it("not now changes nothing, and the next click asks again", async () => {
+      const dialogs = autoAnswerKitDialogs({ confirm: false });
+      const layer = await watched();
+      press(layer);
+      lift(layer);
+      await waitFor(() => expect(dialogs.calls).toHaveLength(1));
+      press(layer);
+      lift(layer);
+      await waitFor(() => expect(dialogs.calls).toHaveLength(2));
+      expect(takeDesktopControl).not.toHaveBeenCalled();
+      expect(screen.getByTestId("desktop-view-only")).toBeTruthy();
+    });
+
+    it("a tap asks too", async () => {
+      const dialogs = autoAnswerKitDialogs({ confirm: false });
+      const layer = await watched();
+      press(layer, { type: "touch" });
+      lift(layer);
+      await waitFor(() => expect(dialogs.calls).toHaveLength(1));
+    });
+
+    it("moving, dragging, pinching, a long press or a right click don't ask", async () => {
+      const dialogs = autoAnswerKitDialogs({ confirm: true });
+      const layer = await watched();
+      // Hovering.
+      fireEvent.pointerMove(layer, { pointerId: 1, clientX: 50, clientY: 50 });
+      // A drag.
+      press(layer);
+      fireEvent.pointerMove(layer, { pointerId: 1, clientX: 160, clientY: 100 });
+      lift(layer, { x: 160 });
+      // A pinch: a second finger lands.
+      press(layer, { id: 2, type: "touch" });
+      press(layer, { id: 3, type: "touch", x: 200 });
+      lift(layer, { id: 3, x: 200 });
+      lift(layer, { id: 2 });
+      // The browser takes a touch over for scrolling.
+      press(layer, { id: 4, type: "touch" });
+      fireEvent.pointerCancel(layer, { pointerId: 4 });
+      lift(layer, { id: 4 });
+      // A right click.
+      press(layer, { button: 2 });
+      lift(layer);
+      // A long touch press.
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        press(layer, { id: 5, type: "touch" });
+        vi.advanceTimersByTime(800);
+        lift(layer, { id: 5 });
+      } finally {
+        vi.useRealTimers();
+      }
+      await act(async () => {});
+      expect(dialogs.calls).toHaveLength(0);
+      expect(takeDesktopControl).not.toHaveBeenCalled();
+    });
+
+    it("isn't there before the desktop is live", async () => {
+      connectDesktop.mockReturnValue(new Promise(() => {}));
+      render(<DesktopTab identityKey="alice" hostId={7} isVisible />);
+      await screen.findByText("Connecting to the desktop…");
+      expect(screen.queryByTestId("desktop-click-to-take-control")).toBeNull();
     });
   });
 });

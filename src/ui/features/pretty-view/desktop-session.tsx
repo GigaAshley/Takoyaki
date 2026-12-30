@@ -17,7 +17,8 @@
  * session renews the lease every RENEW_MS; Hand back, the surface hiding or
  * unmounting, or the stream dropping releases it (hiding says so with a
  * toast). If none of that gets through (tab killed), the lease lapses on its
- * own 90s after the last renew.
+ * own 90s after the last renew. A click or tap on a watched desktop asks
+ * whether to take control (ClickToTakeControl); yes is the same take.
  *
  * The agent's screen size is the agent's: the display runs with
  * fixedRemoteSize, so neither watching nor control ever resizes it — the
@@ -56,7 +57,7 @@ import {
   startDesktop,
   takeDesktopControl,
 } from "@/api/workspace-desktop-api";
-import { KitButton, KitEmpty } from "@/components/kit";
+import { KitButton, KitEmpty, kitConfirm } from "@/components/kit";
 import {
   GuacamoleDisplay,
   type GuacamoleDisplayHandle,
@@ -497,6 +498,93 @@ export function desktopGeometry(view: DesktopView): [number, number] {
 }
 
 
+/** How far a press may wander and still count as a click or tap. */
+const TAP_SLOP_PX = 10;
+/** A touch held longer than this is a press, not a tap. */
+const TAP_MAX_MS = 500;
+
+/**
+ * Over a watched desktop: a click or tap asks whether to take control. The
+ * click itself never reaches the desktop. Moving, scrolling, pinching or
+ * dragging doesn't ask, and the page keeps its own touch gestures. "Not now"
+ * just closes the question — the next click asks again.
+ */
+function ClickToTakeControl({ session }: { session: DesktopSession }): ReactElement {
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const pointers = useRef(new Set<number>());
+  const press = useRef<{ id: number; x: number; y: number; at: number; touch: boolean } | null>(null);
+  const asking = useRef(false);
+
+  const ask = useCallback(async () => {
+    const s = sessionRef.current;
+    if (asking.current || s.taking) return;
+    asking.current = true;
+    systemLogger.info("[desktop-session] take-control prompt shown", {
+      operation: "desktop_click_prompt_shown",
+    });
+    try {
+      const yes = await kitConfirm({
+        title: "Take control of this desktop?",
+        body: "You'll be using its mouse and keyboard. The agent can't use the desktop until you hand it back, but it keeps working on everything else.",
+        confirmLabel: "Take control",
+        cancelLabel: "Not now",
+      });
+      const now = sessionRef.current;
+      const stillWatching = now.view.status === "live" && !now.view.control && !now.taking;
+      systemLogger.info("[desktop-session] take-control prompt answered", {
+        operation: "desktop_click_prompt_answered",
+        yes,
+        stillWatching,
+      });
+      if (yes && stillWatching) await now.takeControl();
+    } finally {
+      asking.current = false;
+    }
+  }, []);
+
+  return (
+    <div
+      className="absolute inset-0"
+      data-testid="desktop-click-to-take-control"
+      onPointerDown={(e) => {
+        pointers.current.add(e.pointerId);
+        // A second finger makes it a pinch, not a tap.
+        if (pointers.current.size > 1 || e.button !== 0) {
+          press.current = null;
+          return;
+        }
+        press.current = {
+          id: e.pointerId,
+          x: e.clientX,
+          y: e.clientY,
+          at: Date.now(),
+          touch: e.pointerType === "touch",
+        };
+      }}
+      onPointerMove={(e) => {
+        const p = press.current;
+        if (!p || p.id !== e.pointerId) return;
+        if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > TAP_SLOP_PX) press.current = null;
+      }}
+      onPointerUp={(e) => {
+        pointers.current.delete(e.pointerId);
+        const p = press.current;
+        press.current = null;
+        if (!p || p.id !== e.pointerId) return;
+        if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > TAP_SLOP_PX) return;
+        if (p.touch && Date.now() - p.at > TAP_MAX_MS) return;
+        void ask();
+      }}
+      onPointerCancel={(e) => {
+        // The browser took the touch over (a scroll or zoom).
+        pointers.current.delete(e.pointerId);
+        press.current = null;
+      }}
+    />
+  );
+}
+
 /** A desktop state in the box (connecting, stopped, problem). */
 function Notice({
   heading,
@@ -603,6 +691,9 @@ export function DesktopStage({
           onDisconnect={onStreamLost}
           onError={onStreamLost}
         />
+      )}
+      {view.status === "live" && !view.control && (
+        <ClickToTakeControl session={session} />
       )}
       {showKeyStrip && (
         <Toolbar

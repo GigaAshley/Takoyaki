@@ -47,6 +47,7 @@ vi.mock("@/features/guacamole/GuacamoleDisplay", () => ({
 }));
 
 import { DesktopPane } from "./DesktopPane";
+import { __resetKitDialogsForTests, autoAnswerKitDialogs } from "@/components/kit";
 import { DESKTOP_BACK_EVENT } from "./desktop-drag";
 
 const view = { token: "view", geometry: "1280x800", userHasControl: false };
@@ -85,6 +86,7 @@ beforeEach(() => {
   takeDesktopControl.mockReset().mockResolvedValue(drive);
   releaseDesktopControl.mockReset().mockResolvedValue({ ok: true });
   displayProps.length = 0;
+  __resetKitDialogsForTests();
   vi.spyOn(console, "info").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -114,6 +116,21 @@ describe("DesktopPane", () => {
       desktop: { hostId: 7, identityKey: "sahara" },
       label: "Dune survey",
     });
+  });
+
+  it("clicking the watched desktop asks, and yes takes control", async () => {
+    const dialogs = autoAnswerKitDialogs({ confirm: true });
+    renderPane();
+    const layer = await screen.findByTestId("desktop-click-to-take-control");
+    fireEvent.pointerDown(layer, { pointerId: 1, pointerType: "mouse", button: 0, clientX: 10, clientY: 10 });
+    fireEvent.pointerUp(layer, { pointerId: 1, clientX: 10, clientY: 10 });
+    await waitFor(() =>
+      expect(screen.getByTestId("desktop-pane-subtitle").textContent).toBe(
+        "Desktop · You have control · agent control paused",
+      ),
+    );
+    expect(dialogs.calls).toHaveLength(1);
+    expect(takeDesktopControl).toHaveBeenCalledWith("sahara", 7);
   });
 
   it("takes control from the bar, then hands back", async () => {
