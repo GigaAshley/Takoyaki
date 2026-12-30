@@ -32,7 +32,7 @@ keeps its existing resending.
 ## Shapes
 
 - **[declared] shape-keep-failed-recordings** — keep, show, retry and discard
-  failed dictation and voice-mode recordings — in_progress
+  failed dictation and voice-mode recordings — closed
 
 ## Other work
 

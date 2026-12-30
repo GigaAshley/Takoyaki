@@ -12,6 +12,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { __resetKeptRecordingsForTests } from "./kept-recordings";
 import { __resetKeptRecordingRetriesForTests } from "./useKeptRecordings";
+import { __resetSpokenNoticeForTests } from "./spoken-notice";
 import { render, screen, fireEvent, act, within } from "@testing-library/react";
 import type { ComposeBoxProps } from "./ComposeBox";
 import { KEPT_NOTICE_PART, LOST_PIECE_MARKER, PIECE_GAP_MS, TIMED_END_MS } from "./useVoiceMode";
@@ -148,6 +149,7 @@ beforeEach(() => {
 afterEach(() => {
   __resetKeptRecordingsForTests();
   __resetKeptRecordingRetriesForTests();
+  __resetSpokenNoticeForTests();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -647,8 +649,8 @@ describe("ComposeBox — hands-free voice mode (aux-row button)", () => {
     expect(screen.getByText("The speech service couldn't transcribe it")).toBeTruthy();
     // Said out loud once the mic is let go, in the device's own voice.
     await flush(1000);
-    expect(speak).toHaveBeenCalledTimes(1);
-    expect((speak.mock.calls[0][0] as { text: string }).text).toBe(KEPT_NOTICE_PART);
+    // The start tap primed the built-in voice with nothing; then the notice.
+    expect(speak.mock.calls.map(([u]) => (u as { text: string }).text)).toEqual(["", KEPT_NOTICE_PART]);
 
     // Try again: the same audio, and its words fill the gap. Nothing is sent.
     await act(async () => {
@@ -660,6 +662,40 @@ describe("ComposeBox — hands-free voice mode (aux-row button)", () => {
     expect(box.value).toBe("first part of my thought and the rest");
     expect(screen.queryByTestId("kept-recording")).toBeNull();
     expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("ending voice mode while it waits to give up still keeps the piece that couldn't be transcribed", async () => {
+    const answers: Array<Promise<unknown>> = [
+      // The first piece's failure comes back once the second piece is closed...
+      new Promise((r) => setTimeout(() => r({ ok: false, status: 502, json: () => Promise.resolve({ error: "STT error", status: 502 }) }), 2 * PIECE_GAP_MS + 3000)),
+      new Promise(() => {}), // ...which is still being transcribed.
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: unknown) =>
+        String(url).includes("/voice/transcribe") ? answers.shift() : Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) }),
+      ),
+    );
+    render(<ComposeBox {...props()} />);
+    await startVoiceMode();
+
+    level = 0.2;
+    await flush(500);
+    level = 0;
+    await flush(PIECE_GAP_MS + 100);
+    level = 0.2;
+    await flush(500);
+    level = 0;
+    await flush(PIECE_GAP_MS + 100);
+    expect(screen.queryByTestId("kept-recording")).toBeNull();
+    await flush(3000);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "End voice mode" }));
+    });
+    await flush();
+    expect(screen.getAllByTestId("kept-recording")).toHaveLength(1);
+    expect(screen.getByText("The speech service couldn't transcribe it")).toBeTruthy();
   });
 
   it("spoken words that aren't a command go out marked as text-area input", async () => {

@@ -85,7 +85,8 @@ import { askSpeech, lastAskBody, parseAskBlock } from "./ask/ask-format";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { stampedFetch } from "@/lib/stamped-fetch";
 import { forgetRecording, keepRecording, markRecordingFailed, type KeptGap } from "./kept-recordings";
-import { speakNotice } from "./spoken-notice";
+import { primeSpokenNotice, speakNotice } from "./spoken-notice";
+import { clipExtension } from "./transcribe-clip";
 import { postSpeakStream, speakResponseError } from "../../api/voice-api";
 import { ModelGoneError, modelGoneFrom, notifyModelGone, offerAdminModelFix } from "@/lib/model-gone";
 import { playAutoSpeakOff, playAutoSpeakOn } from "../../audio/auto-speak-cue";
@@ -240,6 +241,8 @@ export interface UseVoiceModeArgs {
   onUndelivered: (text: string, message?: string) => void;
   /** The conversation pieces that couldn't be transcribed are kept under (kept-recordings.ts). */
   keptConversation?: string;
+  /** How many gap markers the compose box holds now — a kept piece's marker is counted after them. */
+  countGapMarkers?: () => number;
 }
 
 export interface UseVoiceModeReturn {
@@ -951,9 +954,8 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
   const gaveUpReasonRef = useRef(new Map<number, string>());
   const transcribeOnce = useCallback(
     async (blob: Blob, withHost: boolean, durationMs: number, timeoutMs: number): Promise<TranscribeAttempt> => {
-      const ext = blob.type.includes("webm") ? "webm" : blob.type.includes("mp4") ? "mp4" : blob.type.includes("wav") ? "wav" : "bin";
       const fd = new FormData();
-      fd.append("file", blob, `clip.${ext}`);
+      fd.append("file", blob, `clip.${clipExtension(blob.type)}`);
       fd.append("durationMs", String(Math.round(durationMs)));
       const { hostId, tmuxSession } = argsRef.current;
       if (withHost) {
@@ -1172,9 +1174,17 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
       sessionRef.current += 1;
       queueRef.current = [];
       // Pieces thrown away with the session (stopped, unmounted) don't need
-      // their audio — except those a bail just kept for the user.
+      // their audio — except those a bail just kept for the user, and pieces
+      // that already couldn't be transcribed (stopped while the draft was
+      // failing): those are kept too.
       for (const p of piecesRef.current) {
-        if (p.keptId && !p.keptFailed) forgetRecording(p.keptId, "unneeded");
+        if (!p.keptId || p.keptFailed) continue;
+        if (p.status === "failed") {
+          p.keptFailed = true;
+          markRecordingFailed(p.keptId, gaveUpReasonRef.current.get(p.id) ?? "Couldn't be transcribed");
+        } else {
+          forgetRecording(p.keptId, "unneeded");
+        }
       }
       piecesRef.current = [];
       failingRef.current = null;
@@ -1255,29 +1265,28 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
   const handOverRef = useRef(handOver);
   handOverRef.current = handOver;
 
+  const lostPieceReason = (p: Piece): string =>
+    p.status === "pending" ? "Voice mode stopped before it was transcribed" : gaveUpReasonRef.current.get(p.id) ?? "Couldn't be transcribed";
+
   /**
    * Every piece of a failing draft that didn't come back and has its audio
    * becomes a kept recording the user can try again, tied to its gap marker
    * when the draft's words go into the compose box. Returns how many.
    */
   const keepLostPieces = (pieces: Piece[], intoBox: boolean): number => {
-    const draft = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-    const draftAt = Date.now();
-    let ordinal = 0;
-    let unfilledBefore = 0;
+    // The draft's words go after what the box holds now; each lost piece has
+    // its own marker among them.
+    let markerIndex = intoBox ? argsRef.current.countGapMarkers?.() ?? 0 : 0;
     let count = 0;
     for (const p of pieces) {
       if (p.status === "done") continue;
-      if (p.keptId) {
-        const gap: KeptGap | undefined = intoBox ? { draft, draftAt, ordinal, unfilledBefore } : undefined;
-        const why = p.status === "pending" ? "Voice mode stopped before it was transcribed" : gaveUpReasonRef.current.get(p.id) ?? "Couldn't be transcribed";
+      if (p.keptId && !p.keptFailed) {
+        const gap: KeptGap | undefined = intoBox ? { markerIndex } : undefined;
         p.keptFailed = true;
-        markRecordingFailed(p.keptId, why, gap);
+        markRecordingFailed(p.keptId, lostPieceReason(p), gap);
         count += 1;
-      } else {
-        unfilledBefore += 1;
       }
-      ordinal += 1;
+      markerIndex += 1;
     }
     return count;
   };
@@ -1302,7 +1311,7 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
         const notice = kept ? KEPT_NOTICE_PART : KEPT_NOTICE_ALL;
         setTimeout(() => {
           const spoken = speakNotice(notice);
-          console.info(`[voice-mode] kept-notice spoken=${spoken} part=${kept !== ""} ${tagRef.current}`);
+          console.info(`[voice-mode] kept-notice queued=${spoken} part=${kept !== ""} ${tagRef.current}`);
         }, cue ? ERROR_CUE_TAIL_MS : KEPT_NOTICE_DELAY_MS);
       }
       setPhase("off");
@@ -1919,6 +1928,8 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
     const streamPromise = navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
+    // Inside the tap: lets the built-in voice speak later (iOS).
+    primeSpokenNotice();
     activeRef.current = true;
     sessionRef.current += 1;
     goneNotifiedRef.current = false;

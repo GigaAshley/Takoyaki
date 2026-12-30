@@ -1,7 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   __resetKeptRecordingsForTests,
+  countMarkers,
   forgetRecording,
+  gapFilled,
+  isStillKept,
   keepRecording,
   keptConversationKey,
   KEEP_FOR_MS,
@@ -24,6 +27,7 @@ function memoryBackend(): KeptRecordingsBackend & { rows: Map<string, KeptRecord
   return {
     rows,
     getAll: async () => [...rows.values()],
+    get: async (id) => rows.get(id),
     put: async (rec) => void rows.set(rec.id, rec),
     delete: async (id) => void rows.delete(id),
   };
@@ -129,7 +133,7 @@ describe("kept recordings", () => {
   });
 
   it("works for the page's life when the device won't store anything", async () => {
-    __resetKeptRecordingsForTests({ getAll: async () => null, put: async () => null, delete: async () => null });
+    __resetKeptRecordingsForTests({ getAll: async () => null, get: async () => null, put: async () => null, delete: async () => null });
     const id = keep();
     markRecordingFailed(id, "x");
     await loadKeptRecordings();
@@ -138,34 +142,56 @@ describe("kept recordings", () => {
 });
 
 describe("placeRecoveredWords", () => {
-  const gap = (draft: string, draftAt: number, ordinal: number, unfilledBefore = 0) => ({ draft, draftAt, ordinal, unfilledBefore });
-
   it("adds dictation words at the end, after a space", () => {
-    expect(placeRecoveredWords("", "hello", { id: "a" }, [], MARK)).toBe("hello");
-    expect(placeRecoveredWords("typing", "hello", { id: "a" }, [], MARK)).toBe("typing hello");
-    expect(placeRecoveredWords("typing ", "hello", { id: "a" }, [], MARK)).toBe("typing hello");
+    expect(placeRecoveredWords("", "hello", undefined, MARK)).toEqual({ text: "hello", filled: false });
+    expect(placeRecoveredWords("typing", "hello", undefined, MARK).text).toBe("typing hello");
+    expect(placeRecoveredWords("typing ", "hello", undefined, MARK).text).toBe("typing hello");
   });
 
-  it("fills its own gap marker, counting the gaps still waiting before it", () => {
+  it("fills its own gap marker", () => {
     const body = `one ${MARK} two ${MARK} three`;
-    const first = { id: "a", gap: gap("d", 1, 0) };
-    const second = { id: "b", gap: gap("d", 1, 1) };
-    // The second recovered first: the first's gap is still waiting before it.
-    expect(placeRecoveredWords(body, "B", second, [first, second], MARK)).toBe(`one ${MARK} two B three`);
-    // In order: each takes the first marker left.
-    const afterFirst = placeRecoveredWords(body, "A", first, [first, second], MARK);
-    expect(afterFirst).toBe(`one A two ${MARK} three`);
-    expect(placeRecoveredWords(afterFirst, "B", second, [second], MARK)).toBe("one A two B three");
-  });
-
-  it("skips gaps no recording will fill, and orders gaps across drafts", () => {
-    const body = `${MARK} a ${MARK} b ${MARK}`;
-    const older = { id: "o", gap: gap("old", 1, 0) };
-    const mine = { id: "m", gap: gap("new", 2, 1, 1) };
-    expect(placeRecoveredWords(body, "X", mine, [older, mine], MARK)).toBe(`${MARK} a ${MARK} b X`);
+    expect(placeRecoveredWords(body, "B", { markerIndex: 1 }, MARK)).toEqual({ text: `one ${MARK} two B three`, filled: true });
+    expect(placeRecoveredWords(body, "A", { markerIndex: 0 }, MARK).text).toBe(`one A two ${MARK} three`);
   });
 
   it("goes at the end when its marker is gone", () => {
-    expect(placeRecoveredWords("edited it", "words", { id: "a", gap: gap("d", 1, 0) }, [], MARK)).toBe("edited it words");
+    expect(placeRecoveredWords("edited it", "words", { markerIndex: 0 }, MARK)).toEqual({ text: "edited it words", filled: false });
+    expect(placeRecoveredWords(`one ${MARK}`, "words", { markerIndex: 1 }, MARK).text).toBe(`one ${MARK} words`);
+  });
+
+  it("counts markers", () => {
+    expect(countMarkers(`${MARK} a ${MARK}${MARK}`, MARK)).toBe(3);
+    expect(countMarkers("none", MARK)).toBe(0);
+  });
+});
+
+describe("gaps and other tabs", () => {
+  it("a filled gap moves later gaps in the conversation down by one — a discarded one's marker stays put", () => {
+    const a = keep();
+    const b = keep();
+    const c = keep();
+    const elsewhere = keep(keptConversationKey(7, "agent-2"));
+    markRecordingFailed(a, "x", { markerIndex: 0 });
+    markRecordingFailed(b, "x", { markerIndex: 1 });
+    markRecordingFailed(c, "x", { markerIndex: 2 });
+    markRecordingFailed(elsewhere, "x", { markerIndex: 5 });
+    // b discarded: its marker stays in the box, so c keeps its place.
+    forgetRecording(b, "discarded");
+    expect(listKeptRecordings(CONV).find((r) => r.id === c)?.gap).toEqual({ markerIndex: 2 });
+    // a's words fill marker 0: c's marker is now the second.
+    gapFilled(CONV, 0);
+    forgetRecording(a, "recovered");
+    expect(listKeptRecordings(CONV).find((r) => r.id === c)?.gap).toEqual({ markerIndex: 1 });
+    expect(listKeptRecordings(keptConversationKey(7, "agent-2"))[0].gap).toEqual({ markerIndex: 5 });
+  });
+
+  it("a recording another tab recovered or discarded is no longer kept here", async () => {
+    const id = keep();
+    markRecordingFailed(id, "x");
+    await Promise.resolve();
+    expect(await isStillKept(id)).toBe(true);
+    device.rows.delete(id);
+    expect(await isStillKept(id)).toBe(false);
+    expect(listKeptRecordings(CONV)).toEqual([]);
   });
 });

@@ -5,30 +5,39 @@
  * reconnects (shape-keep-failed-recordings).
  *
  * Recovered words are handed to `onRecovered` for the compose box — never
- * sent. A failed try leaves the recording listed with the new reason.
+ * sent. A failed try leaves the recording listed with the new reason. Words
+ * that come back after the composer has moved to another conversation (or
+ * closed) aren't placed anywhere: the recording stays kept for later.
  */
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { kitConfirm } from "@/components/kit";
 import {
   forgetRecording,
+  isStillKept,
   keptRecordingsVersion,
   listKeptRecordings,
   loadKeptRecordings,
   markRecordingFailed,
+  refreshLivePages,
   subscribeKeptRecordings,
   type KeptRecording,
 } from "./kept-recordings";
 import { transcribeClip } from "./transcribe-clip";
 
+/** A retry gives up after the server's own limit, plus slack. */
+export const KEPT_RETRY_TIMEOUT_MS = 3.5 * 60 * 1000;
+
 export interface UseKeptRecordingsArgs {
   conversation: string;
   /** False while the conversation is between connections; true → false → true is a reconnect. */
   connected: boolean;
-  /** False until the compose box holds its stored draft — nothing is tried on its own before. */
+  /** False until the compose box holds this conversation's stored draft — nothing is tried on its own before. */
   ready: boolean;
-  /** Words came back: put them in the compose box. `waiting` = the conversation's kept recordings, this one included. */
-  onRecovered: (words: string, rec: KeptRecording, waiting: KeptRecording[]) => void;
+  /** True while tries on their own must wait (a dictation's words are on their way into a send). */
+  hold: boolean;
+  /** Words came back: put them in the compose box. */
+  onRecovered: (words: string, rec: KeptRecording) => void;
   /** It was transcribed, but no words came out of it. */
   onNoWords: () => void;
 }
@@ -54,7 +63,7 @@ export function __resetKeptRecordingRetriesForTests(): void {
 }
 
 export function useKeptRecordings(args: UseKeptRecordingsArgs): UseKeptRecordingsReturn {
-  const { conversation, connected, ready } = args;
+  const { conversation, connected, ready, hold } = args;
   const argsRef = useRef(args);
   argsRef.current = args;
 
@@ -67,6 +76,8 @@ export function useKeptRecordings(args: UseKeptRecordingsArgs): UseKeptRecording
   const wasConnectedRef = useRef(connected);
   const readyRef = useRef(ready);
   readyRef.current = ready;
+  const holdRef = useRef(hold);
+  holdRef.current = hold;
 
   const [retrying, setRetrying] = useState<ReadonlySet<string>>(() => new Set());
   const mountedRef = useRef(true);
@@ -83,35 +94,52 @@ export function useKeptRecordings(args: UseKeptRecordingsArgs): UseKeptRecording
     if (mountedRef.current) setRetrying(new Set(inFlight));
     console.info(`[kept-recording] retry-start id=${rec.id} source=${rec.source} how=${how} conversation=${rec.conversation}`);
     try {
-      const outcome = await transcribeClip(
-        rec.audio,
-        rec.withHost ? { hostId: rec.hostId, tmuxSession: rec.tmuxSession, durationMs: rec.durationMs } : { durationMs: rec.durationMs },
-      );
-      // Discarded while it was being tried: its words aren't wanted.
-      const waiting = listKeptRecordings(rec.conversation);
-      if (!waiting.some((w) => w.id === rec.id)) {
+      // Another tab may have recovered or discarded it.
+      if (!(await isStillKept(rec.id))) return;
+      const outcome = await transcribeClip(rec.audio, {
+        ...(rec.withHost ? { hostId: rec.hostId, tmuxSession: rec.tmuxSession } : {}),
+        durationMs: rec.durationMs,
+        timeoutMs: KEPT_RETRY_TIMEOUT_MS,
+      });
+      // Discarded (here or in another tab) while it was being tried: its words aren't wanted.
+      if (!(await isStillKept(rec.id))) {
         console.info(`[kept-recording] retry-result-ignored id=${rec.id} why=gone`);
         return;
       }
-      if (outcome.kind === "text") {
-        const words = outcome.text.trim();
-        console.info(`[kept-recording] retry-ok id=${rec.id} how=${how} textLen=${words.length}`);
-        if (words) argsRef.current.onRecovered(words, rec, waiting);
-        else argsRef.current.onNoWords();
-        forgetRecording(rec.id, words ? "recovered" : "unneeded");
-      } else {
+      if (outcome.kind !== "text") {
         console.warn(`[kept-recording] retry-failed id=${rec.id} how=${how} kind=${outcome.kind} reason="${outcome.reason}"`);
         markRecordingFailed(rec.id, outcome.reason, rec.gap);
+        return;
       }
+      const words = outcome.text.trim();
+      // The composer moved on (another conversation, or closed): keep it for
+      // when its own conversation is open again.
+      if (!mountedRef.current || argsRef.current.conversation !== rec.conversation) {
+        console.info(`[kept-recording] retry-result-held id=${rec.id} why=${mountedRef.current ? "conversation-changed" : "closed"}`);
+        return;
+      }
+      console.info(`[kept-recording] retry-ok id=${rec.id} how=${how} textLen=${words.length}`);
+      if (words) argsRef.current.onRecovered(words, rec);
+      else argsRef.current.onNoWords();
+      forgetRecording(rec.id, words ? "recovered" : "unneeded");
     } finally {
       inFlight.delete(rec.id);
       if (mountedRef.current) setRetrying(new Set(inFlight));
     }
   }, []);
 
+  /** A try on its own waiting for `hold` to end. */
+  const deferredRef = useRef<{ why: "load" | "reconnect"; madeBefore: number } | null>(null);
+
   /** Each listed recording not yet tried on its own since the last load or reconnect, oldest first. */
   const autoRetry = useCallback(
     async (why: "load" | "reconnect", madeBefore = Infinity) => {
+      if (holdRef.current) {
+        deferredRef.current = { why, madeBefore: Math.max(madeBefore, deferredRef.current?.madeBefore ?? -Infinity) };
+        console.info(`[kept-recording] auto-retry-held why=${why} conversation=${conversation}`);
+        return;
+      }
+      await refreshLivePages();
       let tried = autoTried.get(conversation);
       if (!tried) {
         tried = new Set();
@@ -121,6 +149,7 @@ export function useKeptRecordings(args: UseKeptRecordingsArgs): UseKeptRecording
       if (due.length === 0) return;
       console.info(`[kept-recording] auto-retry why=${why} count=${due.length} conversation=${conversation}`);
       for (const rec of due) {
+        if (holdRef.current || argsRef.current.conversation !== conversation) return;
         tried.add(rec.id);
         await runRetry(rec, "auto");
       }
@@ -129,9 +158,7 @@ export function useKeptRecordings(args: UseKeptRecordingsArgs): UseKeptRecording
   );
 
   // Page load (and opening the conversation): once loaded from the device
-  // and the box holds its draft. A recording already tried on its own since
-  // this page loaded waits for a reconnect or a tap.
-  // Once per conversation opened, for what was kept before it was opened: a
+  // and the box holds its draft, for what was kept before it was opened. A
   // recording that fails after that waits for a reconnect or a tap.
   const openedRef = useRef<{ conversation: string; at: number; tried: boolean } | null>(null);
   if (openedRef.current?.conversation !== conversation) openedRef.current = { conversation, at: Date.now(), tried: false };
@@ -153,6 +180,14 @@ export function useKeptRecordings(args: UseKeptRecordingsArgs): UseKeptRecording
     void loadKeptRecordings().then(() => autoRetry("reconnect"));
   }, [connected, conversation, autoRetry]);
 
+  // A held try goes once the hold ends.
+  useEffect(() => {
+    if (hold || !deferredRef.current) return;
+    const { why, madeBefore } = deferredRef.current;
+    deferredRef.current = null;
+    void autoRetry(why, madeBefore);
+  }, [hold, autoRetry]);
+
   const retry = useCallback(
     (id: string) => {
       const rec = listKeptRecordings(conversation).find((r) => r.id === id);
@@ -161,20 +196,17 @@ export function useKeptRecordings(args: UseKeptRecordingsArgs): UseKeptRecording
     [conversation, runRetry],
   );
 
-  const discard = useCallback(
-    async (id: string): Promise<boolean> => {
-      const ok = await kitConfirm({
-        title: "Discard this recording?",
-        body: "What you said will be gone.",
-        confirmLabel: "Discard",
-        destructive: true,
-      });
-      if (!ok) return false;
-      forgetRecording(id, "discarded");
-      return true;
-    },
-    [],
-  );
+  const discard = useCallback(async (id: string): Promise<boolean> => {
+    const ok = await kitConfirm({
+      title: "Discard this recording?",
+      body: "What you said will be gone.",
+      confirmLabel: "Discard",
+      destructive: true,
+    });
+    if (!ok) return false;
+    forgetRecording(id, "discarded");
+    return true;
+  }, []);
 
   return { recordings, retrying, retry, discard };
 }

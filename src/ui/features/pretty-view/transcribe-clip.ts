@@ -24,6 +24,8 @@ export interface ClipTarget {
   hostId?: number | null;
   tmuxSession?: string | null;
   durationMs?: number | null;
+  /** Give up (as not reaching the server) after this long; none = wait for the answer. */
+  timeoutMs?: number;
 }
 
 export function clipExtension(type: string): string {
@@ -37,11 +39,18 @@ export async function transcribeClip(audio: Blob, target: ClipTarget = {}): Prom
   if (target.tmuxSession != null) fd.append("tmuxSession", target.tmuxSession);
   if (target.durationMs != null) fd.append("durationMs", String(Math.round(target.durationMs)));
 
+  const controller = target.timeoutMs !== undefined ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), target.timeoutMs) : null;
   let res: Response;
   try {
-    res = await stampedFetch(TRANSCRIBE_URL, { method: "POST", body: fd });
+    res = await stampedFetch(TRANSCRIBE_URL, { method: "POST", body: fd, ...(controller ? { signal: controller.signal } : {}) });
   } catch (err) {
+    if (controller?.signal.aborted) {
+      return { kind: "unreached", reason: "The server took too long to answer", status: null, errMessage: "timeout" };
+    }
     return { kind: "unreached", reason: UNREACHED_REASON, status: null, errMessage: err instanceof Error ? err.message : String(err) };
+  } finally {
+    if (timer !== null) clearTimeout(timer);
   }
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { error?: unknown; message?: unknown } | null;

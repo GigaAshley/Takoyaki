@@ -31,14 +31,12 @@ const STORE = "recordings";
 
 /** Where a voice-mode piece's words belong in the compose box. */
 export interface KeptGap {
-  /** The voice-mode draft the piece was part of. */
-  draft: string;
-  /** When that draft gave up — orders gaps across drafts. */
-  draftAt: number;
-  /** Which of the draft's gap markers is this piece's (0-based, in spoken order). */
-  ordinal: number;
-  /** Gap markers before this one in the draft that no recording will fill. */
-  unfilledBefore: number;
+  /**
+   * Which gap marker in the compose box is this piece's (0-based, counting
+   * every marker in the box). Moves down by one each time an earlier marker
+   * is filled by its own recovered words.
+   */
+  markerIndex: number;
 }
 
 export interface KeptRecording {
@@ -88,6 +86,38 @@ function randomId(): string {
 /** This page load. */
 let PAGE_ID = randomId();
 
+// Each page holds a lock named after it for as long as it is open, so
+// another tab's recording still being transcribed isn't mistaken for one a
+// closed page left behind. Without Web Locks every other page counts as gone.
+const PAGE_LOCK_PREFIX = "kept-recordings-page:";
+function holdPageLock(): void {
+  try {
+    void navigator.locks?.request(`${PAGE_LOCK_PREFIX}${PAGE_ID}`, () => new Promise<void>(() => {}));
+  } catch {
+    // No Web Locks: nothing to hold.
+  }
+}
+if (typeof navigator !== "undefined") holdPageLock();
+
+/** Other pages open right now (refreshed on load and before automatic retries). */
+let livePages = new Set<string>();
+
+export async function refreshLivePages(): Promise<void> {
+  try {
+    const state = await navigator.locks?.query();
+    const next = new Set<string>();
+    for (const lock of state?.held ?? []) {
+      if (lock.name?.startsWith(PAGE_LOCK_PREFIX)) next.add(lock.name.slice(PAGE_LOCK_PREFIX.length));
+    }
+    next.delete(PAGE_ID);
+    const before = [...livePages].sort().join(",");
+    livePages = next;
+    if ([...next].sort().join(",") !== before) changed();
+  } catch {
+    livePages = new Set();
+  }
+}
+
 const memory = new Map<string, KeptRecording>();
 const listeners = new Set<() => void>();
 let version = 0;
@@ -112,6 +142,8 @@ export function keptRecordingsVersion(): number {
 /** Where kept recordings outlive the page. Every call settles; failures resolve null. */
 export interface KeptRecordingsBackend {
   getAll: () => Promise<KeptRecording[] | null>;
+  /** undefined: not stored (gone); null: storage unavailable. */
+  get: (id: string) => Promise<KeptRecording | undefined | null>;
   put: (rec: KeptRecording) => Promise<unknown>;
   delete: (id: string) => Promise<unknown>;
 }
@@ -135,7 +167,12 @@ function openDb(): Promise<IDBDatabase | null> {
         console.warn(`[kept-recording] db-open-failed errMessage="${req.error?.message ?? "unknown"}"`);
         resolve(null);
       };
-      req.onblocked = () => resolve(null);
+      req.onblocked = () => {
+        // Another tab is upgrading: memory only for now, try again next time.
+        console.warn(`[kept-recording] db-open-blocked`);
+        dbPromise = null;
+        resolve(null);
+      };
     } catch (err) {
       console.warn(`[kept-recording] db-open-threw errMessage="${err instanceof Error ? err.message : String(err)}"`);
       resolve(null);
@@ -169,6 +206,10 @@ function inStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => ID
 
 const indexedDbBackend: KeptRecordingsBackend = {
   getAll: () => inStore("readonly", (s) => s.getAll() as IDBRequest<KeptRecording[]>),
+  get: (id) =>
+    openDb().then((db) =>
+      db ? inStore("readonly", (s) => s.get(id) as IDBRequest<KeptRecording | undefined>).then((r) => (r === null ? undefined : r)) : null,
+    ),
   put: (rec) => inStore("readwrite", (s) => s.put(rec)),
   delete: (id) => inStore("readwrite", (s) => s.delete(id)),
 };
@@ -188,7 +229,7 @@ let loadPromise: Promise<void> | null = null;
 /** Bring in what earlier pages kept (once per page); drops expired ones. */
 export function loadKeptRecordings(): Promise<void> {
   if (loadPromise) return loadPromise;
-  loadPromise = backend.getAll().then((all) => {
+  loadPromise = refreshLivePages().then(() => backend.getAll()).then((all) => {
     if (!all) return;
     const now = Date.now();
     let added = 0;
@@ -235,7 +276,7 @@ export function markRecordingFailed(id: string, failure: string, gap?: KeptGap):
   const next: KeptRecording = { ...rec, failure, ...(gap ? { gap } : {}) };
   memory.set(id, next);
   persist(next);
-  console.warn(`[kept-recording] failed id=${id} source=${rec.source} reason="${failure}"${gap ? ` gapOrdinal=${gap.ordinal}` : ""}`);
+  console.warn(`[kept-recording] failed id=${id} source=${rec.source} reason="${failure}"${gap ? ` gapMarker=${gap.markerIndex}` : ""}`);
   changed();
 }
 
@@ -249,8 +290,35 @@ export function forgetRecording(id: string, why: "recovered" | "discarded" | "un
   if (listed(rec)) changed();
 }
 
+/**
+ * Still kept on the device? Another tab may have recovered or discarded it.
+ * One that's gone is dropped here too. True when the device stores nothing
+ * (memory is all there is).
+ */
+export async function isStillKept(id: string): Promise<boolean> {
+  if (!memory.has(id)) return false;
+  const stored = await backend.get(id);
+  if (stored !== undefined) return memory.has(id);
+  const rec = memory.get(id);
+  memory.delete(id);
+  console.info(`[kept-recording] gone-elsewhere id=${id} source=${rec?.source ?? "unknown"}`);
+  if (rec && listed(rec)) changed();
+  return false;
+}
+
+/** A gap marker at `markerIndex` in `conversation` was filled: later gaps move down by one. */
+export function gapFilled(conversation: string, markerIndex: number): void {
+  for (const rec of memory.values()) {
+    if (rec.conversation !== conversation || !rec.gap || rec.gap.markerIndex <= markerIndex) continue;
+    const next: KeptRecording = { ...rec, gap: { markerIndex: rec.gap.markerIndex - 1 } };
+    memory.set(rec.id, next);
+    persist(next);
+  }
+}
+
+/** Needs the user: failed, or left unfinished by a page that's gone. */
 function listed(rec: KeptRecording): boolean {
-  return rec.failure !== null || rec.page !== PAGE_ID;
+  return rec.failure !== null || (rec.page !== PAGE_ID && !livePages.has(rec.page));
 }
 
 /**
@@ -270,32 +338,32 @@ export function listKeptRecordings(conversation: string): KeptRecording[] {
 }
 
 /**
- * Where recovered words go in `body`: the gap marker the piece left, when it is
- * still there; otherwise the end, after a space. Gaps are counted in order
- * across every kept recording still waiting in the conversation, so filling
- * one never takes another's place.
+ * Where recovered words go in `body`: the piece's own gap marker, when it is
+ * still there; otherwise the end, after a space. `filled` says which.
  */
 export function placeRecoveredWords(
   body: string,
   words: string,
-  rec: Pick<KeptRecording, "gap" | "id">,
-  waiting: ReadonlyArray<Pick<KeptRecording, "gap" | "id">>,
+  gap: KeptGap | undefined,
   marker: string,
-): string {
-  const gap = rec.gap;
+): { text: string; filled: boolean } {
   if (gap) {
-    const before = (g: KeptGap) => g.draftAt < gap.draftAt || (g.draft === gap.draft && g.ordinal < gap.ordinal);
-    const earlier = waiting.filter((w) => w.id !== rec.id && w.gap && before(w.gap)).length;
-    const target = earlier + gap.unfilledBefore;
     let at = -1;
-    for (let i = 0; i <= target; i += 1) {
+    for (let i = 0; i <= gap.markerIndex; i += 1) {
       at = body.indexOf(marker, at + 1);
       if (at < 0) break;
     }
-    if (at >= 0) return body.slice(0, at) + words + body.slice(at + marker.length);
+    if (at >= 0) return { text: body.slice(0, at) + words + body.slice(at + marker.length), filled: true };
   }
-  if (!body) return words;
-  return /\s$/.test(body) ? body + words : `${body} ${words}`;
+  if (!body) return { text: words, filled: false };
+  return { text: /\s$/.test(body) ? body + words : `${body} ${words}`, filled: false };
+}
+
+/** How many gap markers `body` holds. */
+export function countMarkers(body: string, marker: string): number {
+  let n = 0;
+  for (let at = body.indexOf(marker); at >= 0; at = body.indexOf(marker, at + marker.length)) n += 1;
+  return n;
 }
 
 /** Tests only: forget everything in memory (a fresh page's view) and use `next` as the device's storage. */
@@ -307,4 +375,5 @@ export function __resetKeptRecordingsForTests(next: KeptRecordingsBackend | null
   version = 0;
   backend = next ?? indexedDbBackend;
   PAGE_ID = randomId();
+  livePages = new Set();
 }

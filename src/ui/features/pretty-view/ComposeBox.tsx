@@ -129,7 +129,7 @@ const tapDedup = createLogDedup({ N: 5, W: 3000 });
 // debounce cannot write an un-ownerable key.
 import { getCurrentUser } from "@/state/user-scoped-cache";
 import { KitButton } from "@/components/kit";
-import { keptConversationKey, placeRecoveredWords } from "./kept-recordings";
+import { countMarkers, gapFilled, keptConversationKey, placeRecoveredWords } from "./kept-recordings";
 import { useKeptRecordings } from "./useKeptRecordings";
 import { KeptRecordingsList } from "./KeptRecordingsList";
 
@@ -1036,9 +1036,14 @@ export function ComposeBox({
   // can read the latest value without stale-closure surprises.
   const latestBodyRef = useRef<string>("");
   latestBodyRef.current = text;
-  // The stored draft is in the box (or there is none to wait for): recovered
-  // words can go in without the draft landing on top of them.
-  const [draftReady, setDraftReady] = useState(false);
+  // Which conversation's stored draft is in the box (or has none to wait
+  // for): recovered words can go in without the draft landing on top of them.
+  const [draftReadyFor, setDraftReadyFor] = useState<string | null>(null);
+  const keptConversationRef = useRef(keptConversation);
+  keptConversationRef.current = keptConversation;
+  useEffect(() => {
+    if (!keepsDraft) setDraftReadyFor(keptConversation);
+  }, [keepsDraft, keptConversation]);
 
   // Normalize the nullable prop for storage-boundary calls.
   const tmuxSessionKey: string | null = tmuxSession ?? null;
@@ -1160,7 +1165,8 @@ export function ComposeBox({
     clearDebounce();
     dirtyBodyRef.current = null;
     quotesBeforeLoadRef.current = keepsDraft ? [] : null;
-    setDraftReady(!keepsDraft);
+    const loadingFor = keptConversationRef.current;
+    if (keepsDraft) setDraftReadyFor(null);
 
     // Phase 97 UAT follow-up (2026-09-10): relay-source panes have no
     // hostId + no tmuxSession, so a compose-drafts fetch always 400s with
@@ -1243,10 +1249,10 @@ export function ComposeBox({
         if (restoreFromLs || rawSlots.length > 0 || loadedBody !== hydratedBody) {
           scheduleAutosave(loadedBody);
         }
-        setDraftReady(true);
+        setDraftReadyFor(loadingFor);
       })
       .catch(() => {
-        if (!cancelled) setDraftReady(true);
+        if (!cancelled) setDraftReadyFor(loadingFor);
         quotesBeforeLoadRef.current = null;
         // Silent — the empty seed is a safe default; the 10s retry
         // loop won't fire until the user actually types (dirtyBodyRef
@@ -2135,6 +2141,7 @@ export function ComposeBox({
     hostId,
     tmuxSession,
     keptConversation,
+    countGapMarkers: () => countMarkers(latestBodyRef.current, LOST_PIECE_MARKER),
     voices: voiceModeFeed?.voices ?? EMPTY_VOICE_MODE_VOICES,
     isWorking: voiceModeFeed?.isWorking ?? false,
     messages: voiceModeFeed?.messages ?? EMPTY_VOICE_MODE_MESSAGES,
@@ -2175,10 +2182,14 @@ export function ComposeBox({
   const kept = useKeptRecordings({
     conversation: keptConversation,
     connected: reconnectingProp !== true,
-    ready: draftReady,
-    onRecovered: (words, rec, waiting) => {
-      const next = placeRecoveredWords(latestBodyRef.current, words, rec, waiting, LOST_PIECE_MARKER);
-      console.info(`[compose] kept-recording-recovered id=${rec.id} source=${rec.source} gap=${rec.gap ? "yes" : "no"} wordsLen=${words.length} hostId=${hostId} tmuxSession=${tmuxSession ?? "null"}`);
+    ready: draftReadyFor === keptConversation,
+    // A dictation's words on their way into a send would take recovered
+    // words along with them.
+    hold: voice.state === "transcribing",
+    onRecovered: (words, rec) => {
+      const { text: next, filled } = placeRecoveredWords(latestBodyRef.current, words, rec.gap, LOST_PIECE_MARKER);
+      if (filled && rec.gap) gapFilled(rec.conversation, rec.gap.markerIndex);
+      console.info(`[compose] kept-recording-recovered id=${rec.id} source=${rec.source} gap=${rec.gap ? "yes" : "no"} filled=${filled} wordsLen=${words.length} hostId=${hostId} tmuxSession=${tmuxSession ?? "null"}`);
       latestBodyRef.current = next;
       setTextProgrammatic(next);
       scheduleAutosave(next);

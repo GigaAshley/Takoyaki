@@ -24,7 +24,7 @@
 // ComposeBox.aside-props.test.tsx — this file is the additive voice test suite.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { __resetKeptRecordingsForTests, keepRecording, keptConversationKey, listKeptRecordings, type KeptRecording, type KeptRecordingsBackend } from "./kept-recordings";
+import { __resetKeptRecordingsForTests, keepRecording, keptConversationKey, listKeptRecordings, markRecordingFailed, type KeptRecording, type KeptRecordingsBackend } from "./kept-recordings";
 import { __resetKeptRecordingRetriesForTests } from "./useKeptRecordings";
 import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
 import { autoAnswerKitDialogs, __resetKitDialogsForTests } from "@/components/kit";
@@ -779,6 +779,7 @@ describe("ComposeBox — recordings that couldn't be transcribed", () => {
     const rows = new Map<string, KeptRecording>();
     const device: KeptRecordingsBackend = {
       getAll: async () => [...rows.values()],
+      get: async (id) => rows.get(id),
       put: async (rec) => void rows.set(rec.id, rec),
       delete: async (id) => void rows.delete(id),
     };
@@ -799,6 +800,72 @@ describe("ComposeBox — recordings that couldn't be transcribed", () => {
     render(<ComposeBox {...baseProps()} />);
     await waitFor(() => expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("said before the reload"));
     expect(rows.size).toBe(0);
+  });
+
+  it("words that come back after switching conversations stay kept for their own conversation", async () => {
+    const props = baseProps();
+    const { rerender } = render(<ComposeBox {...props} />);
+    await dictateAndFail();
+    let answer!: (v: unknown) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise((r) => (answer = r))));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await act(async () => {});
+    rerender(<ComposeBox {...props} tmuxSession="s2" />);
+    await act(async () => {
+      answer(ok("meant for s1"));
+    });
+    await act(async () => {});
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+    expect(listKeptRecordings(keptConversationKey(1, "s1"))).toHaveLength(1);
+  });
+
+  it("a try on its own waits while a dictation's words are on their way into a send", async () => {
+    const props = baseProps();
+    const { rerender } = render(<ComposeBox {...props} />);
+    await act(async () => {});
+    // A recording kept earlier in this conversation.
+    const keptId = keepRecording({
+      conversation: keptConversationKey(1, "s1"),
+      source: "dictation",
+      audio: new Blob(["old"], { type: "audio/webm" }),
+      durationMs: 2000,
+      withHost: true,
+      hostId: 1,
+      tmuxSession: "s1",
+    });
+    markRecordingFailed(keptId, "Couldn't reach the server");
+    const calls: string[] = [];
+    let answerDictation!: (v: unknown) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: unknown) => {
+        if (!String(url).includes("/voice/transcribe")) return Promise.resolve(ok(""));
+        calls.push("transcribe");
+        return calls.length === 1 ? new Promise((r) => (answerDictation = r)) : Promise.resolve(ok("kept words"));
+      }),
+    );
+    // A dictation, ended with Send, is being transcribed...
+    fireEvent.click(screen.getByRole("button", { name: "Record voice" }));
+    const send = await screen.findByRole("button", { name: "Send" });
+    act(() => {
+      MockMediaRecorder.instances[0].emitData(new Blob(["audio"], { type: "audio/webm" }));
+    });
+    fireEvent.click(send);
+    await act(async () => {});
+    expect(calls).toHaveLength(1);
+    // ...when the conversation reconnects: the kept one waits.
+    rerender(<ComposeBox {...props} reconnectingActive />);
+    rerender(<ComposeBox {...props} reconnectingActive={false} />);
+    await act(async () => {});
+    expect(calls).toHaveLength(1);
+    await act(async () => {
+      answerDictation(ok("new message"));
+    });
+    await waitFor(() => expect(props.onSend).toHaveBeenCalled());
+    expect(String((props.onSend as ReturnType<typeof vi.fn>).mock.calls[0][0])).toBe("new message");
+    // Then it gets its try, into the box — not into the send.
+    await waitFor(() => expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("kept words"));
+    expect(props.onSend).toHaveBeenCalledTimes(1);
   });
 
   it("shows only in the conversation it was said in", async () => {

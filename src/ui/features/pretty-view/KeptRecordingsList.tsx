@@ -44,7 +44,7 @@ export function KeptRecordingsList({ recordings, retrying, onRetry, onDiscard }:
               <KitButton size="sm" variant="secondary" busy={busy} onClick={() => onRetry(rec.id)}>
                 Try again
               </KitButton>
-              <KitButton size="sm" variant="danger-quiet" disabled={busy} onClick={() => onDiscard(rec.id)}>
+              <KitButton size="sm" variant="danger-quiet" onClick={() => onDiscard(rec.id)}>
                 Discard
               </KitButton>
             </span>

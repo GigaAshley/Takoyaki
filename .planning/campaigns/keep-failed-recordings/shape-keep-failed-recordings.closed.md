@@ -130,3 +130,47 @@ boundary (saved, retried, recovered, discarded, expired, spoken notice). The
 spoken notice must play after voice mode has let go of the mic (iOS shares one
 audio session between recording and playback). No what's-new note without the
 user's yes on the exact text.
+
+---
+
+## Close-Out
+
+**Closed:** 2026-12-30
+**Overall verdict:** closed-hit
+
+### Shape features (conformance)
+
+- **What this is** — present · Failed dictations and voice-mode pieces are kept per conversation and listed under the composer with Try again and Discard; recovered words go into the box unsent; dictation retries quietly once; voice mode speaks a notice.
+- **Shape: A kept recording** — present · Saved when recording stops; removed when words come back, on discard, or after 14 days; one an earlier page never finished is listed as "The page reloaded before it was transcribed"; memory-only when the device won't store it.
+- **Shape: Under the composer** — present · One line each with when, length, reason, Try again, Discard; oldest first; each acts on itself; own conversation only; the old error line is cleared.
+- **Shape: Try again** — present · Same audio; success → words in the box unsent, line gone; failure → line stays with the new reason.
+- **Shape: Discard** — present · Asks first with the agreed words.
+- **Shape: On its own, once** — present · Once after a page load (after the draft is back) and once per reconnect; then waits for a tap.
+- **Shape: Where recovered words go** — present · End with a space, or the piece's own gap marker when it's still there.
+- **Shape: Dictation's quiet retry** — present · Sent once more at once; success finishes the original Send or append.
+- **Shape: Voice mode** — present · Existing resending and give-up behavior kept; failed audio kept; error sound then the spoken sentence in the built-in voice, after the mic is let go; error sound alone when there's no built-in voice.
+- **Philosophy** — present · Best effort, no storage special cases, nothing recovered auto-sent, voice mode not redesigned.
+- **Prior context** — present · Relies on the draft surviving reloads; no use of the server's copies.
+- **Scope edges** — present · All In items present; no Out item appears.
+- **Handoff notes** — present · Shared store and list; logs at every boundary; no what's-new note.
+- **What would make it wrong: words lost after a single failed attempt** — present · Audio kept from stop until words come back.
+- **What would make it wrong: anything recovered sent without Send** — present · Recovered words only go into the box.
+- **What would make it wrong: kept recording in another conversation** — present · Keyed by relay room or host and session.
+- **What would make it wrong: recovered words mid-typing or overwriting** — present · End of the box, or its own gap marker only.
+- **What would make it wrong: voice-mode failure sounds like turning off** — present · Error sound plus spoken notice whenever something was kept.
+- **What would make it wrong: pile up forever, or discarded comes back** — present · 14-day expiry; discard deletes everywhere; a late retry result after discard is ignored.
+- **What would make it wrong: special-case storage machinery** — present · Failures are logged and fall back to memory.
+
+### Additions (in the result, not in the shape)
+
+- One gap marker per lost voice-mode piece (before: one per run), so each kept piece fills its own — endorsed-as-drift
+- Kept recordings show only to the signed-in person who said them — endorsed-as-drift
+- A retry that finds no words drops the recording with "Couldn't make out any words in that recording" — endorsed-as-drift
+
+### Follow-ups
+
+None.
+
+### Notes
+
+The full-failure spoken sentence adds "you can try again from the screen" — within the agreed sentence's spirit. Automatic retry on page load runs per conversation as it's opened. A voice-mode piece still pending when voice mode gives up is also kept ("Voice mode stopped before it was transcribed").
