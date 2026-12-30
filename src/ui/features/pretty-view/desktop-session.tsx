@@ -504,10 +504,11 @@ const TAP_SLOP_PX = 10;
 const TAP_MAX_MS = 500;
 
 /**
- * Over a watched desktop: a click or tap asks whether to take control. The
- * click itself never reaches the desktop. Moving, scrolling, pinching or
- * dragging doesn't ask, and the page keeps its own touch gestures. "Not now"
- * just closes the question — the next click asks again.
+ * Over a watched desktop: a left or right click, or a tap, asks whether to
+ * take control. The click itself never reaches the desktop. Moving,
+ * scrolling, pinching or dragging doesn't ask, and the page keeps its own
+ * touch gestures. "Not now" just closes the question — the next click asks
+ * again.
  */
 function ClickToTakeControl({ session }: { session: DesktopSession }): ReactElement {
   const sessionRef = useRef(session);
@@ -550,7 +551,7 @@ function ClickToTakeControl({ session }: { session: DesktopSession }): ReactElem
       onPointerDown={(e) => {
         pointers.current.add(e.pointerId);
         // A second finger makes it a pinch, not a tap.
-        if (pointers.current.size > 1 || e.button !== 0) {
+        if (pointers.current.size > 1 || (e.button !== 0 && e.button !== 2)) {
           press.current = null;
           return;
         }
@@ -576,6 +577,8 @@ function ClickToTakeControl({ session }: { session: DesktopSession }): ReactElem
         if (p.touch && Date.now() - p.at > TAP_MAX_MS) return;
         void ask();
       }}
+      // A right click asks too, so the browser's own menu stays out of the way.
+      onContextMenu={(e) => e.preventDefault()}
       onPointerCancel={(e) => {
         // The browser took the touch over (a scroll or zoom).
         pointers.current.delete(e.pointerId);

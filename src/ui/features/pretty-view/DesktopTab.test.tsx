@@ -677,6 +677,15 @@ describe("DesktopTab", () => {
       expect(screen.getByTestId("desktop-view-only")).toBeTruthy();
     });
 
+    it("a right click asks too, without the browser's menu", async () => {
+      const dialogs = autoAnswerKitDialogs({ confirm: false });
+      const layer = await watched();
+      press(layer, { button: 2 });
+      lift(layer);
+      expect(fireEvent.contextMenu(layer)).toBe(false);
+      await waitFor(() => expect(dialogs.calls).toHaveLength(1));
+    });
+
     it("a tap asks too", async () => {
       const dialogs = autoAnswerKitDialogs({ confirm: false });
       const layer = await watched();
@@ -685,7 +694,7 @@ describe("DesktopTab", () => {
       await waitFor(() => expect(dialogs.calls).toHaveLength(1));
     });
 
-    it("moving, dragging, pinching, a long press or a right click don't ask", async () => {
+    it("moving, dragging, pinching, a long press or a middle click don't ask", async () => {
       const dialogs = autoAnswerKitDialogs({ confirm: true });
       const layer = await watched();
       // Hovering.
@@ -703,8 +712,8 @@ describe("DesktopTab", () => {
       press(layer, { id: 4, type: "touch" });
       fireEvent.pointerCancel(layer, { pointerId: 4 });
       lift(layer, { id: 4 });
-      // A right click.
-      press(layer, { button: 2 });
+      // A middle click.
+      press(layer, { button: 1 });
       lift(layer);
       // A long touch press.
       vi.useFakeTimers({ shouldAdvanceTime: true });
