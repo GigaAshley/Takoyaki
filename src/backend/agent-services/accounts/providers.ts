@@ -76,6 +76,12 @@ export interface ProviderDefinition {
    * empty answer could be anything, unless the provider documents it as its yes.
    */
   revoked(status: number, body: Record<string, unknown>): boolean;
+  /**
+   * Whether cancelling one token ends the person's whole grant to the app, so
+   * every token of theirs stops working (Google), rather than that token only
+   * (Zoho).
+   */
+  cancelEndsWholeGrant: boolean;
   /** Token-endpoint error codes that mean the refresh token is gone (cancelled, expired). */
   goneErrors: readonly string[];
   /**
@@ -136,6 +142,7 @@ export const zoho: ProviderDefinition = {
   revokePaths: ["/oauth/v2/token/revoke", "/oauth/v2/revoke/token"],
   revokeTokenIn: "query",
   revoked: (status, body) => status >= 200 && status < 300 && body.status === "success",
+  cancelEndsWholeGrant: false,
   goneErrors: ["invalid_code", "invalid_grant"],
   apiDomainAllowed(url) {
     try {
@@ -190,6 +197,8 @@ export const google: ProviderDefinition = {
   revokeTokenIn: "body",
   // Google answers a cancel with an empty 200.
   revoked: (status) => status === 200,
+  // Cancelling any token ends the person's whole grant to the app.
+  cancelEndsWholeGrant: true,
   // invalid_grant: cancelled or expired; invalid_token: a cancel of one already gone.
   goneErrors: ["invalid_grant", "invalid_token"],
   // Each Google service has its own fixed address; Google names none.

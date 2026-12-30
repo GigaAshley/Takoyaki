@@ -196,6 +196,19 @@ function headerMap(list: Part["headers"]): Record<string, string> {
   return out;
 }
 
+/** Text in its own character set (Gmail gives bodies as they were written), UTF-8 when unnamed or unknown. */
+export function decodeText(bytes: Buffer, contentType: string | undefined): string {
+  const charset = /charset\s*=\s*"?([A-Za-z0-9._:-]+)"?/i.exec(contentType ?? "")?.[1]?.toLowerCase();
+  if (charset && charset !== "utf-8" && charset !== "utf8" && charset !== "us-ascii") {
+    try {
+      return new TextDecoder(charset).decode(bytes);
+    } catch {
+      // A character set Node doesn't know: read it as UTF-8.
+    }
+  }
+  return bytes.toString("utf8");
+}
+
 /** Everything about one message, from Gmail's full form. */
 export function messageFacts(raw: Raw): MessageFacts {
   const payload = (raw.payload ?? {}) as Part;
@@ -223,7 +236,7 @@ export function messageFacts(raw: Raw): MessageFacts {
       });
       return;
     }
-    const data = p.body?.data ? fromB64url(p.body.data).toString("utf8") : null;
+    const data = p.body?.data ? decodeText(fromB64url(p.body.data), h["content-type"]) : null;
     if (data === null) return;
     if (type === "text/plain" && text === null) text = data;
     else if (type === "text/html" && html === null) html = data;

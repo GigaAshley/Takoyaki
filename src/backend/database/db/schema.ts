@@ -1189,4 +1189,7 @@ export const agentServicePendingRevokes = sqliteTable("agent_service_pending_rev
   createdAt: text("created_at").notNull(),
   attempts: integer("attempts").notNull().default(0),
   lastError: text("last_error"),
+  /** Whose token, and which of their provider accounts: for providers whose cancel ends the person's whole grant. */
+  userId: text("user_id"),
+  accountId: text("account_id"),
 });

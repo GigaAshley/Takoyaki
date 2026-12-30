@@ -93,9 +93,10 @@ Labels and settings:
 | `text` or `html` | the message (one of them). Replies quote the earlier message below it; forwards include it. |
 | `from` | one of the person's send-as addresses (see below) |
 | `include_attachments` | forward: carry the original's attachments (default true) |
-| `draft` | `draft` only: replace this saved draft instead of making a new one |
 
-`send_draft` (Send levels) sends a saved draft as it is: `draft` (its id from `drafts`). It's checked exactly like a send, and exactly the version checked is what goes out.
+`send_draft` (Send levels) sends a saved draft as it is: `draft` (its id from `drafts`). It's checked exactly like a send, and exactly the version checked goes out, to exactly the addresses checked. Then it leaves Drafts, as when Gmail sends one; if the person changed it meanwhile, it stays and the answer says so (`draft_kept`).
+
+`draft` always saves a new draft; it never overwrites one. To start over, `trash` the old draft's message (its `id` from `drafts`) and write a new one.
 
 ```
 gmail draft '{"kind":"reply","message":"18c2f…","text":"Thanks, I will look today."}'

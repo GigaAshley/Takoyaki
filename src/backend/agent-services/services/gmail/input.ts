@@ -162,7 +162,7 @@ export const gmailInput = z.discriminatedUnion("action", [
     text: z.string().max(10_000).optional(),
     html: z.string().max(10_000).optional(),
   }),
-  z.strictObject({ action: z.literal("draft"), ...compose, /** Replace this draft. */ draft: token.optional() }),
+  z.strictObject({ action: z.literal("draft"), ...compose }),
 
   // ── send ──
   z.strictObject({ action: z.literal("send"), ...compose }),

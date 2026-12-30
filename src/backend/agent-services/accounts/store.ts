@@ -237,14 +237,19 @@ export interface PendingRevoke {
   createdAt: string;
   attempts: number;
   lastError: string | null;
+  userId: string | null;
+  accountId: string | null;
 }
 
 /** Queue a token for cancelling; saved before returning. The queue id. */
-export async function addPendingRevoke(p: { provider: string; accountsServer: string; token: string; reason: string }, now: number): Promise<number> {
+export async function addPendingRevoke(
+  p: { provider: string; accountsServer: string; token: string; reason: string; userId?: string | null; accountId?: string | null },
+  now: number,
+): Promise<number> {
   const token = FieldCrypto.encryptField(p.token, await systemKey(), REVOKE_RECORD_ID, TOKEN_FIELD);
   const rows = await getDb()
     .insert(agentServicePendingRevokes)
-    .values({ provider: p.provider, accountsServer: p.accountsServer, token, reason: p.reason, createdAt: iso(now) })
+    .values({ provider: p.provider, accountsServer: p.accountsServer, token, reason: p.reason, createdAt: iso(now), userId: p.userId ?? null, accountId: p.accountId ?? null })
     .returning({ id: agentServicePendingRevokes.id });
   await persist("agent_service_pending_revoke_added");
   return rows[0].id;
@@ -277,6 +282,8 @@ export async function getPendingRevoke(id: number): Promise<(PendingRevoke & { t
     createdAt: r.createdAt,
     attempts: r.attempts,
     lastError: r.lastError,
+    userId: r.userId ?? null,
+    accountId: r.accountId ?? null,
     token,
   };
 }

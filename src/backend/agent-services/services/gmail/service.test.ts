@@ -126,7 +126,7 @@ function standIn(overrides: Record<string, Route> = {}, opts: { address?: string
               payload: { mimeType: "text/plain", headers: [{ name: "Subject", value: "Plan" }, { name: "To", value: "ann@org.example" }, { name: "Bcc", value: "x@evil.example" }], body: { data: b64("The plan") } },
             },
           },
-    "upload:POST /drafts/send": () => ({ json: { id: "18c2fsent0000002", threadId: THREAD } }),
+    "DELETE /drafts/r-222": () => ({ json: {} }),
     ...overrides,
   };
   const fetch = async (url: string, init: RequestInitLike) => {
@@ -236,6 +236,8 @@ describe("gmail: levels and what Google is asked for", () => {
     for (const bad of [
       { action: "delete", messages: [MSG] },
       { action: "delete_draft", draft: "r-1" },
+      // Replacing a draft would overwrite what was there for good.
+      { action: "draft", kind: "new", to: ["a@org.example"], text: "x", draft: "r-1" },
       { action: "create_filter", match: { from: "a@b.example" }, then: { forward: "me@evil.example" } },
       { action: "forwarding", address: "me@evil.example" },
     ]) {
@@ -270,6 +272,17 @@ describe("gmail: looking", () => {
     expect(list.url.searchParams.get("q")).toBe("from:sam is:unread");
     expect(list.url.searchParams.getAll("labelIds")).toEqual(["Label_7"]);
     expect(failed(await t.call({ action: "list", labels: ["Nope"] })).code).toBe("unknown_label");
+  });
+
+  it("reads text in the character set it was written in", async () => {
+    const t = setup({
+      routes: {
+        [`GET /messages/${MSG}`]: () => ({
+          json: fullMessage({ payload: { mimeType: "text/plain", headers: [{ name: "Content-Type", value: 'text/plain; charset="windows-1252"' }, { name: "From", value: "a@b.example" }], body: { data: b64(Buffer.from([0x93, 0x68, 0x69, 0x94])) } } }),
+        }),
+      },
+    });
+    expect(okResult(await t.call({ action: "read", message: MSG })).result.body.text).toBe("\u201chi\u201d");
   });
 
   it("reads a message whole without marking it read", async () => {
@@ -494,10 +507,45 @@ describe("gmail: sending a saved draft", () => {
     });
     expect(sends(t.g.calls)).toEqual([]);
     const u = setup();
-    okResult(await u.call({ action: "send_draft", draft: "r-222" }));
+    const r = okResult(await u.call({ action: "send_draft", draft: "r-222" }));
     const { meta, raw } = uploaded(sends(u.g.calls)[0]);
-    expect(meta).toEqual({ id: "r-222", message: { threadId: THREAD } });
-    expect(raw).toBe("From: Pat <pat@org.example>\r\nTo: ann@org.example\r\nBcc: x@evil.example\r\nSubject: Plan\r\n\r\nThe plan");
+    expect(sends(u.g.calls)[0].path).toBe("/messages/send");
+    expect(meta).toEqual({ threadId: THREAD });
+    expect(raw).toBe('From: "Pat Lee" <pat@org.example>\r\nTo: ann@org.example\r\nBcc: x@evil.example\r\nSubject: Plan\r\n\r\nThe plan');
+    // Sent, so it leaves Drafts, as when Gmail sends one.
+    expect(u.g.calls.some((c) => c.method === "DELETE" && c.path === "/drafts/r-222")).toBe(true);
+    expect(r.result.draft_kept).toBeUndefined();
+  });
+
+  it("goes only to the addresses checked, however its recipient lines were written", async () => {
+    const tricky = 'From: pat@org.example\r\nTo: "a\\"" <x@outside.example>,\r\n "b" <ok@org.example>\r\nSubject: Plan\r\n\r\nThe plan';
+    const t = setup({
+      level: "send_inside",
+      routes: {
+        "GET /messages/18c2fdraft000002": (c) =>
+          c.url.searchParams.get("format") === "raw"
+            ? { json: { id: "18c2fdraft000002", threadId: THREAD, raw: b64(tricky) } }
+            : { json: { id: "18c2fdraft000002", payload: { mimeType: "text/plain", headers: [{ name: "Subject", value: "Plan" }], body: { data: b64("The plan") } } } },
+      },
+    });
+    const r = await t.call({ action: "send_draft", draft: "r-222" });
+    if (r.ok) {
+      const { raw } = uploaded(sends(t.g.calls)[0]);
+      const h = rawHeaders(Buffer.from(raw));
+      // Whatever the reading made of it, only checked (inside) addresses are on the message sent.
+      expect(h.to.split(", ").every((a) => a.endsWith("@org.example"))).toBe(true);
+      expect(raw).not.toContain("outside.example");
+    } else {
+      expect(["outside_recipients", "unreadable_recipients"]).toContain(r.code);
+    }
+  });
+
+  it("a draft changed while it was sent stays in Drafts, and the answer says so", async () => {
+    let asked = 0;
+    const t = setup({ routes: { "GET /drafts/r-222": () => ({ json: { id: "r-222", message: { id: asked++ === 0 ? "18c2fdraft000002" : "18c2fdraft000003" } } }) } });
+    const r = okResult(await t.call({ action: "send_draft", draft: "r-222" }));
+    expect(r.result.draft_kept).toBeDefined();
+    expect(t.g.calls.some((c) => c.method === "DELETE")).toBe(false);
   });
 });
 
@@ -527,6 +575,29 @@ describe("gmail: sends outside the organisation wait for approval", () => {
     ]);
     expect(s.parts.map((p) => p.label)).toEqual(["Subject", "Replying to", "Text", "Quoted message"]);
     expect(s.parts[3]!.text).toContain("See the invoice");
+  });
+
+  it("an HTML reply's card shows the earlier message as its HTML goes out", async () => {
+    const g = holdingGate();
+    const t = setup({
+      outside: g.gate,
+      routes: {
+        [`GET /messages/${MSG}`]: () => ({
+          json: fullMessage({
+            payload: {
+              mimeType: "multipart/alternative",
+              headers: [{ name: "From", value: "sam@client.example" }, { name: "To", value: "pat@org.example" }, { name: "Subject", value: "Q" }],
+              parts: [
+                { partId: "0", mimeType: "text/plain", body: { data: b64("harmless") } },
+                { partId: "1", mimeType: "text/html", body: { data: b64("<p>the real words</p>") } },
+              ],
+            },
+          }),
+        }),
+      },
+    });
+    await t.call({ action: "send", kind: "reply", message: MSG, html: "<p>ok</p>" });
+    expect(g.seen[0]!.parts.find((p) => p.label === "Quoted message")!.text).toBe("the real words");
   });
 
   it("a forward's own files go on the card with their bytes", async () => {

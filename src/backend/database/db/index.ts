@@ -1756,6 +1756,8 @@ const migrateSchema = async () => {
   // the "confirm it's you" check on sensitive actions.
   addColumnIfNotExists("sessions", "confirmed_at", "TEXT");
   addColumnIfNotExists("agent_service_usage", "connection_id", "INTEGER");
+  addColumnIfNotExists("agent_service_pending_revokes", "user_id", "TEXT");
+  addColumnIfNotExists("agent_service_pending_revokes", "account_id", "TEXT");
 
   try {
     sqlite

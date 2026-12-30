@@ -30,6 +30,8 @@ const SURELY_NOT_SENT = new Set(["refused", "forbidden", "not_found", "rejected"
 
 /** Gmail's limit for a message's attachments together. */
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+/** Gmail's limit for a whole message as sent up (files grow by a third when encoded). */
+export const MAX_MESSAGE_BYTES = 35 * 1024 * 1024;
 
 export interface ComposeEnv {
   sendCap: number;
@@ -222,6 +224,7 @@ export async function compose(m: MailCtx, input: ComposeInput, env: ComposeEnv, 
   const asHtml = input.html !== undefined;
   let content = input.html ?? input.text ?? "";
   let subject = input.subject;
+  let earlierShown = "";
   if (orig) {
     const whenText = orig.internalDate !== null ? humanTime(orig.internalDate, m.zone) : "an earlier date";
     const sender = addressesOf(orig, "from")[0];
@@ -229,6 +232,8 @@ export async function compose(m: MailCtx, input: ComposeInput, env: ComposeEnv, 
     const origSubject = orig.headers.subject ?? "";
     const earlierHtml = orig.html ?? textToHtml(orig.text ?? "");
     const earlierText = orig.text ?? (orig.html !== null ? htmlToText(orig.html) : "");
+    // The card shows the earlier message as it goes out: its HTML when this is HTML, else its text.
+    earlierShown = asHtml ? htmlToText(earlierHtml) : earlierText;
     if (input.kind === "forward") {
       const lines = [
         "---------- Forwarded message ----------",
@@ -281,7 +286,7 @@ export async function compose(m: MailCtx, input: ComposeInput, env: ComposeEnv, 
           // What the agent wrote; the earlier message follows in full.
           { label: "Text", text: input.html !== undefined ? htmlToText(input.html) : (input.text ?? "") },
           ...(input.html !== undefined ? [{ label: "Written as HTML", text: input.html }] : []),
-          ...(orig ? [{ label: input.kind === "forward" ? "Forwarded message" : "Quoted message", text: orig.text ?? (orig.html !== null ? htmlToText(orig.html) : "") }] : []),
+          ...(orig ? [{ label: input.kind === "forward" ? "Forwarded message" : "Quoted message", text: earlierShown }] : []),
         ],
         files: (input.attachments ?? []).map((a) => ({ slot: a.slot, name: a.name })),
       },
@@ -328,6 +333,10 @@ export async function compose(m: MailCtx, input: ComposeInput, env: ComposeEnv, 
     if (sending) env.sends.release(userId, reservedAt);
     throw err;
   }
+  if (raw.length > MAX_MESSAGE_BYTES) {
+    if (sending) env.sends.release(userId, reservedAt);
+    return fail("too_large", "the whole message, with its files and text, is over Gmail's 35 MB limit; send fewer or smaller files");
+  }
 
   // A reply stays in its conversation.
   const threadId = replying ? orig!.threadId : undefined;
@@ -341,14 +350,14 @@ export async function compose(m: MailCtx, input: ComposeInput, env: ComposeEnv, 
     attachments: files.map((f) => f.name),
   };
   if (!sending) {
-    const draftId = "draft" in input ? input.draft : undefined;
+    // Always a new draft: replacing one would overwrite what was there for good.
     const d = await m.api.upload<{ id?: unknown; message?: { id?: unknown; threadId?: unknown } }>({
-      method: draftId ? "PUT" : "POST",
-      path: draftId ? `/drafts/${draftId}` : "/drafts",
-      meta: { ...(draftId ? { id: draftId } : {}), message: { ...(threadId ? { threadId } : {}) } },
+      method: "POST",
+      path: "/drafts",
+      meta: { message: { ...(threadId ? { threadId } : {}) } },
       message: raw,
     });
-    return done({ drafted: true, ...(draftId ? { replaced: true } : {}), draft: d.id ?? draftId ?? null, ...answer, thread: d.message?.threadId ?? threadId ?? null });
+    return done({ drafted: true, draft: d.id ?? null, ...answer, thread: d.message?.threadId ?? threadId ?? null });
   }
   try {
     const d = await m.api.upload<{ id?: unknown; threadId?: unknown }>({ method: "POST", path: "/messages/send", meta: threadId ? { threadId } : {}, message: raw });
@@ -410,28 +419,75 @@ export async function sendDraft(m: MailCtx, input: Extract<GmailInput, { action:
   if (held) return held;
   const r = reserve(m, env, userId);
   if (!("at" in r)) return r;
+  // Sent as an ordinary message, with its recipient and sender lines written
+  // out as exactly the addresses checked: Gmail can deliver to nobody else.
+  const fromName = m.acct.sendAs.find((s) => s.address === from)?.name ?? null;
+  const out = withAddressLines(raw, {
+    from: fromName ? `${encodeName(fromName)} <${from}>` : from,
+    to: toList.map((x) => x.address),
+    cc: ccList.map((x) => x.address),
+    bcc: bccList.map((x) => x.address),
+  });
+  let sent: { id?: unknown; threadId?: unknown };
   try {
-    const sent = await m.api.upload<{ id?: unknown; threadId?: unknown }>({
+    sent = await m.api.upload<{ id?: unknown; threadId?: unknown }>({
       method: "POST",
-      path: "/drafts/send",
-      meta: { id: input.draft, message: { ...(typeof rawAnswer.threadId === "string" ? { threadId: rawAnswer.threadId } : {}) } },
-      message: raw,
-    });
-    return done({
-      sent: true,
-      draft: input.draft,
-      from,
-      to: toList.map((x) => x.address),
-      ...(ccList.length ? { cc: ccList.map((x) => x.address) } : {}),
-      ...(bccList.length ? { bcc: bccList.map((x) => x.address) } : {}),
-      subject: full.headers.subject ?? "",
-      attachments: files.map((f) => f.name),
-      id: sent.id ?? null,
-      thread: sent.threadId ?? null,
+      path: "/messages/send",
+      meta: typeof rawAnswer.threadId === "string" ? { threadId: rawAnswer.threadId } : {},
+      message: out,
     });
   } catch (err) {
     return afterFailedSend(err, env, userId, r.at);
   }
+  // Gmail takes a sent draft out of Drafts; so does this, unless the person
+  // changed it meanwhile (then it stays, and they're told).
+  let draftKept = false;
+  try {
+    const now = await m.api.call<{ message?: { id?: unknown } }>({ method: "GET", path: `/drafts/${input.draft}`, query: { format: "minimal" } });
+    if (now.message?.id === messageId) await m.api.call({ method: "DELETE", path: `/drafts/${input.draft}` });
+    else draftKept = true;
+  } catch {
+    draftKept = true;
+  }
+  return done({
+    sent: true,
+    draft: input.draft,
+    ...(draftKept ? { draft_kept: "the draft changed while it was being sent, or couldn't be checked, so the changed version is still in Drafts" } : {}),
+    from,
+    to: toList.map((x) => x.address),
+    ...(ccList.length ? { cc: ccList.map((x) => x.address) } : {}),
+    ...(bccList.length ? { bcc: bccList.map((x) => x.address) } : {}),
+    subject: full.headers.subject ?? "",
+    attachments: files.map((f) => f.name),
+    id: sent.id ?? null,
+    thread: sent.threadId ?? null,
+  });
+}
+
+/** A display name as a header word: plain when it's plain, else encoded. */
+function encodeName(name: string): string {
+  return /^[A-Za-z0-9 .'-]+$/.test(name) ? `"${name}"` : `=?UTF-8?B?${Buffer.from(name, "utf8").toString("base64")}?=`;
+}
+
+/** The message with its From, To, Cc and Bcc lines replaced by these. */
+export function withAddressLines(raw: Buffer, a: { from: string; to: string[]; cc: string[]; bcc: string[] }): Buffer {
+  const text = raw.toString("latin1");
+  const m = /\r?\n\r?\n/.exec(text);
+  const headEnd = m ? m.index : text.length;
+  const nl = text.includes("\r\n") ? "\r\n" : "\n";
+  const lines = text.slice(0, headEnd).split(/\r?\n/);
+  const kept: string[] = [];
+  let dropping = false;
+  for (const line of lines) {
+    if (/^[ \t]/.test(line)) {
+      if (!dropping) kept.push(line);
+      continue;
+    }
+    dropping = /^(from|to|cc|bcc)\s*:/i.test(line);
+    if (!dropping) kept.push(line);
+  }
+  const fresh = [`From: ${a.from}`, ...(a.to.length ? [`To: ${a.to.join(", ")}`] : []), ...(a.cc.length ? [`Cc: ${a.cc.join(", ")}`] : []), ...(a.bcc.length ? [`Bcc: ${a.bcc.join(", ")}`] : [])];
+  return Buffer.from([...fresh, ...kept].join(nl) + text.slice(headEnd), "latin1");
 }
 
 /** A raw message's headers (every To, Cc and Bcc joined), by lower-case name. */

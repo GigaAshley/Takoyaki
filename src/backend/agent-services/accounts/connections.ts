@@ -364,7 +364,7 @@ export async function finishConnect(
     appNow?.clientId !== app.clientId
   ) {
     const id = await store.addPendingRevoke(
-      { provider: provider.name, accountsServer: region.accountsServer, token: grant.refreshToken, reason: "level changed while connecting" },
+      { provider: provider.name, accountsServer: region.accountsServer, token: grant.refreshToken, reason: "level changed while connecting", userId: who.userId, accountId: info.accountId },
       deps.now(),
     );
     await tryRevoke(id);
@@ -379,7 +379,7 @@ export async function finishConnect(
   const earlierId =
     earlier && earlierToken
       ? await store.addPendingRevoke(
-          { provider: provider.name, accountsServer: earlier.accountsServer, token: earlierToken, reason: "replaced by a reconnect" },
+          { provider: provider.name, accountsServer: earlier.accountsServer, token: earlierToken, reason: "replaced by a reconnect", userId: who.userId, accountId: earlier.accountId },
           deps.now(),
         )
       : null;
@@ -425,6 +425,14 @@ async function tryRevoke(id: number): Promise<boolean> {
   if (!p) return true;
   const provider = getProvider(p.provider);
   if (!provider) return false;
+  if (provider.cancelEndsWholeGrant && (await grantStillUsed(p))) {
+    // Sending it would also end the connection the person has now (a
+    // reconnect, or a cancel retried after they connected again); the token
+    // itself is no longer kept anywhere.
+    log("queued cancellation dropped: the person's grant is in use by a live connection", { provider: p.provider, reason: p.reason });
+    await store.finishPendingRevoke(id);
+    return true;
+  }
   const r = await revokeToken(deps.fetch, provider, p.accountsServer, p.token);
   if (r.ok === true) {
     // Make sure the yes was true: a cancelled token must no longer renew.
@@ -444,6 +452,16 @@ async function tryRevoke(id: number): Promise<boolean> {
   return false;
 }
 
+/**
+ * Whether the person a queued token belonged to still has a live connection
+ * at its provider on the same account (an unknown account counts as the same).
+ */
+async function grantStillUsed(p: { provider: string; userId: string | null; accountId: string | null }): Promise<boolean> {
+  if (!p.userId) return false;
+  const live = (await store.listConnections({ userId: p.userId, provider: p.provider })).filter((c) => c.status === "connected");
+  return live.some((c) => !p.accountId || !c.accountId || c.accountId === p.accountId);
+}
+
 /** Make a connection unusable now and queue its token. The queue id, or null when there's no token to cancel. */
 async function cutOff(conn: ConnectionView, how: "delete" | "needs_reconnect" | "revoked", reason: string): Promise<number | null> {
   let token: string | null = null;
@@ -455,7 +473,7 @@ async function cutOff(conn: ConnectionView, how: "delete" | "needs_reconnect" | 
   // "revoked": the provider already said the token is gone.
   const id =
     token && how !== "revoked"
-      ? await store.addPendingRevoke({ provider: conn.provider, accountsServer: conn.accountsServer, token, reason }, deps.now())
+      ? await store.addPendingRevoke({ provider: conn.provider, accountsServer: conn.accountsServer, token, reason, userId: conn.userId, accountId: conn.accountId }, deps.now())
       : null;
   if (how === "delete") await store.deleteConnection(conn.userId, conn.service);
   else await store.markConnection(conn.userId, conn.service, how, deps.now());

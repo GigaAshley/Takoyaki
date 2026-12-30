@@ -104,7 +104,7 @@ const DDL = `
   CREATE TABLE agent_service_pending_revokes (
     id INTEGER PRIMARY KEY AUTOINCREMENT, provider TEXT NOT NULL, accounts_server TEXT NOT NULL,
     token TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL,
-    attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT
+    attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, user_id TEXT, account_id TEXT
   );
 `;
 
@@ -809,6 +809,7 @@ function standInGoogle() {
   const access = new Map<string, string>();
   const calls: Array<{ method: string; url: string; body?: string }> = [];
   let n = 0;
+  let down = false;
   const json = (status: number, body: unknown) => ({ status, ok: status < 400, text: async () => JSON.stringify(body) });
   const fetch: FetchLike = async (url, init) => {
     calls.push({ method: init.method, url, body: init.body });
@@ -836,10 +837,12 @@ function standInGoogle() {
     }
     if (u.pathname === "/revoke") {
       // Google takes the token in the form body, and answers an empty 200.
+      if (down) throw Object.assign(new Error("connect ECONNREFUSED"), { name: "TypeError" });
       const token = new URLSearchParams(init.body ?? "").get("token") ?? "";
       const r = refresh.get(token);
       if (!r || !r.live) return json(400, { error: "invalid_token" });
-      r.live = false;
+      // Google ends the person's whole grant to the app: every token of theirs.
+      for (const other of refresh.values()) other.live = false;
       return { status: 200, ok: true, text: async () => "" };
     }
     if (u.pathname === "/v1/userinfo") {
@@ -864,7 +867,7 @@ function standInGoogle() {
     });
     return `${p.get("redirect_uri")}?${new URLSearchParams({ state: p.get("state")!, code, scope: p.get("scope")!, authuser: "0", prompt: "consent" })}`;
   }
-  return { fetch, approve, apps, calls, live: () => [...refresh.values()].filter((r) => r.live) };
+  return { fetch, approve, apps, calls, setDown: (d: boolean) => (down = d), live: () => [...refresh.values()].filter((r) => r.live) };
 }
 
 describe("Google accounts", () => {
@@ -925,6 +928,34 @@ describe("Google accounts", () => {
     expect(cancel.url).toBe("https://oauth2.googleapis.com/revoke");
     expect(new URLSearchParams(cancel.body).get("token")).toMatch(/^1\/\/rt-/);
     expect(sqlite.prepare("SELECT COUNT(*) AS n FROM agent_service_pending_revokes").get()).toEqual({ n: 0 });
+  });
+
+  it("a reconnect keeps the new connection: the replaced token isn't cancelled, which would end the whole grant", async () => {
+    await call("PUT", "/users/admin/services/gmail/people/u-alice/level", { level: "read" });
+    await comeBack(google.approve(await connectGmail()), "u-alice");
+    await call("PUT", "/users/admin/services/gmail/people/u-alice/level", { level: "organize" });
+    await comeBack(google.approve(await connectGmail()), "u-alice");
+    expect(google.calls.some((c) => c.url.startsWith("https://oauth2.googleapis.com/revoke"))).toBe(false);
+    __resetAccounts();
+    const opened = await openGmail();
+    if (opened.ok !== true) throw new Error(opened.message);
+    expect(opened.account.level).toBe("organize");
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM agent_service_pending_revokes").get()).toEqual({ n: 0 });
+  });
+
+  it("a cancel that couldn't reach Google is dropped, not sent, once the person has connected again", async () => {
+    await call("PUT", "/users/admin/services/gmail/people/u-alice/level", { level: "read" });
+    await comeBack(google.approve(await connectGmail()), "u-alice");
+    google.setDown(true);
+    await call("PUT", "/users/admin/services/gmail/people/u-alice/level", { level: "none" });
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM agent_service_pending_revokes").get()).toEqual({ n: 1 });
+    google.setDown(false);
+    await call("PUT", "/users/admin/services/gmail/people/u-alice/level", { level: "read" });
+    await comeBack(google.approve(await connectGmail()), "u-alice");
+    await sweep();
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM agent_service_pending_revokes").get()).toEqual({ n: 0 });
+    __resetAccounts();
+    expect((await openGmail()).ok).toBe(true);
   });
 
   it("a token Google already cancelled (a password change) shows as needing a reconnect", async () => {
