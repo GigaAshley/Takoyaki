@@ -1,7 +1,7 @@
 # Campaign: clicking a desktop you don't control asks whether you want to take control
 
 **Opened:** 2026-12-30
-**Status:** in_progress
+**Status:** closed — 2026-12-30
 **Workspace:** ~/fleet/identities/ferret-box-maintainer-4/workspace/takoyaki/.planning/campaigns/desktop-click-to-take-control/
 
 ## Concept
@@ -16,7 +16,7 @@ When someone is watching an agent's desktop and clicks or taps on it, nothing ha
 
 ## Shapes
 
-- **[declared] shape-desktop-click-to-take-control** — the prompt plus the "agent control paused" rewording — in_progress
+- **[declared] shape-desktop-click-to-take-control** — the prompt plus the "agent control paused" rewording — closed
 
 ## Other work
 
