@@ -206,6 +206,13 @@ import { useSidebarPeek, PEEK_SLIDE_MS, PEEK_EDGE_PX, EDGE_STRIP_ATTR } from "@/
 import { readSidebarOpenPref, writeSidebarOpenPref } from "@/shell/sidebar-open-pref";
 import { useSwipeToList } from "@/shell/use-swipe-to-list";
 import { isSplittableActiveTab, resolveOuterDrop } from "@/shell/outer-drop-resolve";
+import {
+  OPEN_IN_SPLIT_VIEW_EVENT,
+  decideSplitViewOpen,
+  findAppTab,
+  findFileTab,
+  type OpenInSplitViewDetail,
+} from "@/lib/split-view-open";
 import { dragPayload } from "@/shell/local-drag-data";
 // Phase 56 Plan 02 — split-tree state (retires the prior mode-enum + slot-
 // array state and their localStorage effects). URL is the single source of
@@ -4370,6 +4377,124 @@ export function AppShell({
     return () => window.removeEventListener(OPEN_DESKTOP_PANE_EVENT, handle);
   }, []);
 
+  // A search result's conversation tab — the view-only archived one for an
+  // archived result — reusing an open copy instead of opening a second.
+  const resolveSearchResultTab = (result: ConversationSearchResult): { tabId: string; existing: boolean } | null => {
+    const host = hostsById.get(result.hostId);
+    if (!host) return null;
+    if (result.isArchived) {
+      const key = result.identityKey.toLowerCase();
+      const existing = findOpenResultTab(tabsRef.current, host.id, key, true);
+      if (existing) return { tabId: existing.id, existing: true };
+      const tabId = openTab(host, "terminal", undefined, {
+        targetTmuxSession: key,
+        label: result.displayName || key,
+        sessionKind: "archived",
+        allowCreateTmux: false,
+      });
+      return { tabId, existing: false };
+    }
+    const sessionName = result.tmuxSessionName;
+    if (!sessionName) return null;
+    const existing = findOpenResultTab(tabsRef.current, host.id, sessionName, false);
+    if (existing) return { tabId: existing.id, existing: true };
+    const tabId = openTab(host, "terminal", undefined, {
+      targetTmuxSession: sessionName,
+      label: result.aiTitle || sessionName,
+      allowCreateTmux: false,
+    });
+    return { tabId, existing: false };
+  };
+
+  // "Open in split view" on anything that can be dragged into the split view
+  // (lib/split-view-open.ts). Resolves the item to a tab — an open one when
+  // there is one — then focuses it if it's already on screen, else places it
+  // beside the pane you're in. The pencil's item always opens a fresh pane.
+  const openInSplitViewRef = useRef<(detail: OpenInSplitViewDetail) => void>(() => {});
+  openInSplitViewRef.current = (detail: OpenInSplitViewDetail) => {
+    if (isMobile) {
+      systemLogger.info("[split-view-open] ignored on phone layout", { operation: "split_view_open_mobile", kind: detail.kind });
+      return;
+    }
+    let tabId: string | null = null;
+    let existing = false;
+    const logCtx: Record<string, unknown> = { kind: detail.kind };
+    switch (detail.kind) {
+      case "row": {
+        existing = tabs.some((t) => t.id === detail.row.id);
+        tabId = resolveRowPayloadTabId(detail.row);
+        logCtx.rowId = detail.row.id;
+        break;
+      }
+      case "app": {
+        const open = findAppTab(tabsRef.current, detail.hostId, detail.slug);
+        existing = open !== undefined;
+        tabId =
+          open?.id ??
+          openTab(null, "app", undefined, {
+            app: { hostId: detail.hostId, slug: detail.slug },
+            label: detail.title,
+            allowCreateTmux: false,
+          });
+        logCtx.hostId = detail.hostId;
+        logCtx.slug = detail.slug;
+        break;
+      }
+      case "file": {
+        const open = findFileTab(tabsRef.current, detail.file.host, detail.file.path);
+        existing = open !== undefined;
+        tabId = open?.id ?? openFileTab(detail.file);
+        logCtx.host = detail.file.host;
+        logCtx.filename = detail.file.filename;
+        break;
+      }
+      case "new-conversation": {
+        tabId = openNewConversationTab({});
+        break;
+      }
+      case "search-result": {
+        const resolved = resolveSearchResultTab(detail.result);
+        tabId = resolved?.tabId ?? null;
+        existing = resolved?.existing ?? false;
+        logCtx.hostId = detail.result.hostId;
+        logCtx.identityKey = detail.result.identityKey;
+        logCtx.archived = detail.result.isArchived;
+        break;
+      }
+    }
+    if (tabId === null) {
+      systemLogger.warn("[split-view-open] item could not be resolved to a tab", { operation: "split_view_open_unresolved", ...logCtx });
+      return;
+    }
+    const decision = decideSplitViewOpen({ tabId, splitTree, shownTabId: activeTabId });
+    if (decision.kind === "focus") {
+      systemLogger.info("[split-view-open] already on screen — focused", {
+        operation: "split_view_open_focus",
+        ...logCtx,
+        tabId,
+        hadSplitTree: splitTree !== null,
+      });
+      setFocusedTabId(tabId);
+      selectConversationDeferred(tabId);
+    } else {
+      placePaneBeside(tabId, undefined, "[split-view-open] open in split view", "split_view_open_beside", {
+        ...logCtx,
+        tabId,
+        existing,
+      });
+    }
+    sidebarPeek.close("item-opened");
+  };
+  useEffect(() => {
+    const handle = (e: Event) => {
+      const detail = (e as CustomEvent<OpenInSplitViewDetail | null>).detail;
+      if (detail == null || typeof detail !== "object") return;
+      openInSplitViewRef.current(detail);
+    };
+    window.addEventListener(OPEN_IN_SPLIT_VIEW_EVENT, handle);
+    return () => window.removeEventListener(OPEN_IN_SPLIT_VIEW_EVENT, handle);
+  }, []);
+
   // ─── Sidebar ─────────────────────────────────────────────────────────────
   // Phase 11 Plan 03: handleRailClick + editHostInManager RETIRED — the rail
   // is gone, HostsPanel is gone, no consumers remain.
@@ -4640,23 +4765,12 @@ export function AppShell({
             // identityKey by fleet convention (see backend
             // conversation-search.ts docblock and Task 1 forward-patch
             // commit cf4ced1b).
-            const host = hostsById.get(result.hostId);
-            if (!host) return;
+            const resolved = resolveSearchResultTab(result);
+            if (resolved === null) return;
             if (result.isArchived) {
-              // A view-only archived conversation tab; an open copy is
-              // brought forward instead of opening a second.
-              const key = result.identityKey.toLowerCase();
-              const existing = findOpenResultTab(tabsRef.current, host.id, key, true);
-              const tabId =
-                existing?.id ??
-                openTab(host, "terminal", undefined, {
-                  targetTmuxSession: key,
-                  label: result.displayName || key,
-                  sessionKind: "archived",
-                  allowCreateTmux: false,
-                });
+              const tabId = resolved.tabId;
               const placement = placeInOpenSplit(tabId);
-              console.info(`[archived-view] open hostId=${result.hostId} identity=${key} tabId=${tabId} existing=${!!existing} placement=${placement}`);
+              console.info(`[archived-view] open hostId=${result.hostId} identity=${result.identityKey.toLowerCase()} tabId=${tabId} existing=${resolved.existing} placement=${placement}`);
               setActiveTabId(tabId);
               selectConversationDeferred(tabId);
               if (isTouchDevice) navigateToView();
@@ -4664,27 +4778,14 @@ export function AppShell({
               sidebarPeek.close("item-opened");
               return;
             }
-            const sessionName = result.tmuxSessionName;
-            if (!sessionName) return;
-            // An open copy is brought forward instead of opening a second.
-            const existing = findOpenResultTab(tabsRef.current, host.id, sessionName, false);
-            const newTabId =
-              existing?.id ??
-              openTab(host, "terminal", undefined, {
-                targetTmuxSession: sessionName,
-                // Use aiTitle when available (Wave-1 backend deferral: always
-                // null today, but the piggyback follow-up per 122-02-SUMMARY
-                // will populate it — this handler already handles both cases).
-                label: result.aiTitle || sessionName,
-                allowCreateTmux: false,
-              });
+            const newTabId = resolved.tabId;
             const placement = placeInOpenSplit(newTabId);
             systemLogger.info("[conversation-search] open", {
               operation: "conversation_search_open",
               hostId: result.hostId,
               identityKey: result.identityKey,
               tabId: newTabId,
-              existing: !!existing,
+              existing: resolved.existing,
               placement,
             });
             selectConversationDeferred(newTabId);

@@ -9,7 +9,7 @@
  * tab is active, its height following the body's desktop-shaped aspect ratio.
  * Hiding the tab or closing the modal drops the stream and hands back control.
  *
- * "Open beside the conversation" (desktop only) hands the desktop to a split
+ * "Open in split view" (desktop only) hands the desktop to a split
  * pane next to the conversation and closes the agent window. On a phone the
  * same button is "Open full screen": the desktop opens on its own screen, and
  * control, if held, is handed over to it rather than back to the agent.
@@ -149,7 +149,7 @@ export default function DesktopTab({
             title="Show this desktop in its own pane beside the conversation"
             data-testid="desktop-pop-out"
           >
-            <PanelRightOpen size={13} aria-hidden="true" /> Open beside conversation
+            <PanelRightOpen size={13} aria-hidden="true" /> Open in split view
           </KitButton>
         )}
         {(live || view.status === "disconnected" || view.status === "error") && (

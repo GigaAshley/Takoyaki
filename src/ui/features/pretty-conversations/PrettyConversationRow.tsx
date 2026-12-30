@@ -95,6 +95,7 @@
 // identity-tinted rows keep the same "which session is this" reading after
 // the sidebar is retired.
 
+import { requestOpenInSplitView } from "@/lib/split-view-open";
 import {
   memo,
   useCallback,
@@ -610,6 +611,25 @@ function PrettyConversationRowImpl({
           testId: "pv-row-kebab-item-open-new-window",
         });
       }
+      // Open in split view — what dragging the row into the split does,
+      // for anyone who can't or doesn't drag (lib/split-view-open.ts).
+      items.push({
+        label: "Open in split view",
+        onClick: () =>
+          requestOpenInSplitView({
+            kind: "row",
+            row: {
+              id: row.id,
+              host: row.host ?? null,
+              targetTmuxSession: row.targetTmuxSession ?? null,
+              fleetOnly: row.fleetOnly === true,
+              rdpHostRow: row.rdpHostRow === true,
+              matrixRoomId: row.roomId ?? null,
+              roomTitle: row.roomTitle ?? null,
+            },
+          }),
+        testId: "pv-row-kebab-item-open-split-view",
+      });
     }
     // Rename… — sets the identity's `task:`, the row's title line. Identity
     // rows only: relay rooms, RDP hosts and bare tmux sessions have no

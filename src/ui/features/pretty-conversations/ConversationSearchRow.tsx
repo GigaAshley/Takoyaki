@@ -32,7 +32,7 @@
  * passage, speaker, hit, more) for tests.
  */
 
-import type { CSSProperties } from "react";
+import type { CSSProperties, KeyboardEvent } from "react";
 import type {
   ConversationSearchPassage,
   ConversationSearchResult,
@@ -58,12 +58,16 @@ import {
   type RelayRoomMember,
 } from "@/features/pretty-view/relay-room-members";
 import { KitChip, KitListRow } from "@/components/kit";
+import { useRowKebabContextMenu, type RowKebabMenuItem } from "./RowKebabMenu";
 
 const FALLBACK_HUE = 190;
 
 export interface ConversationSearchRowProps {
   result: ConversationSearchResult;
   onClick: () => void;
+  /** Desktop layout only: the row's menu (right-click, press-and-hold)
+   *  offers "Open in split view". */
+  onOpenInSplitView?: () => void;
   /** The fired query — every occurrence is highlighted in the passages. */
   query?: string;
   /** Injected in tests; falls back to Date.now() so relative-time rendering
@@ -190,9 +194,27 @@ function PassageSpeaker({
 export function ConversationSearchRow({
   result,
   onClick,
+  onOpenInSplitView,
   query = "",
   now,
 }: ConversationSearchRowProps): JSX.Element {
+  const menuItems: RowKebabMenuItem[] = onOpenInSplitView
+    ? [
+        {
+          label: "Open in split view",
+          onClick: onOpenInSplitView,
+          testId: "conversation-search-row-menu-open-split-view",
+        },
+      ]
+    : [];
+  const contextMenu = useRowKebabContextMenu(menuItems);
+  const onMenuKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (menuItems.length > 0 && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) {
+      e.preventDefault();
+      const r = e.currentTarget.getBoundingClientRect();
+      contextMenu.openAt(r.left + 12, r.top + 24);
+    }
+  };
   const name = result.displayName ?? result.identityKey;
   const title = result.aiTitle ?? result.task ?? name;
   const roles = result.roles ?? [];
@@ -262,8 +284,12 @@ export function ConversationSearchRow({
   }
 
   return (
+    <>
     <KitListRow
       onActivate={onClick}
+      onContextMenu={contextMenu.onContextMenu}
+      onKeyDown={onMenuKey}
+      {...contextMenu.holdProps}
       data-testid={`conversation-search-row-${result.transcriptPath}`}
       data-archived={result.isArchived ? "true" : "false"}
       data-hue={hue}
@@ -307,5 +333,7 @@ export function ConversationSearchRow({
         </>
       }
     />
+    {contextMenu.menu}
+    </>
   );
 }

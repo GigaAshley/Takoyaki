@@ -39,6 +39,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import type { Host, HostFolder } from "@/types/ui-types";
 import { NEW_CONVERSATION_DRAG_MIME } from "@/shell/new-conversation-drag";
+import { OPEN_IN_SPLIT_VIEW_EVENT } from "@/lib/split-view-open";
 import {
   autoAnswerKitDialogs,
   __resetKitDialogsForTests,
@@ -1636,6 +1637,45 @@ describe("PrettyConversationsPanel: RDP sentinel at bottom", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("PrettyConversationsPanel: header New conversation button", () => {
+  it("right-click on the pencil offers just New conversation in split view, which asks for a fresh pane beside the pane you're in", async () => {
+    const onNewConversation = vi.fn();
+    const asked: unknown[] = [];
+    const onAsk = (e: Event) => asked.push((e as CustomEvent).detail);
+    window.addEventListener(OPEN_IN_SPLIT_VIEW_EVENT, onAsk);
+    try {
+      const { getByTestId } = render(
+        <PrettyConversationsPanel isAdmin
+          variant="desktop"
+          hostTree={ONE_HOST_TREE}
+          onNewConversation={onNewConversation}
+          onDeactivateRow={() => {}}
+        />,
+      );
+      const browserMenuAllowed = fireEvent.contextMenu(getByTestId("pv-header-new-agent-button"), { clientX: 10, clientY: 10 });
+      expect(browserMenuAllowed).toBe(false);
+      const item = await screen.findByRole("menuitem", { name: "New conversation in split view" });
+      expect(screen.getAllByRole("menuitem").map((el) => el.textContent)).toEqual(["New conversation in split view"]);
+      await userEvent.setup().click(item);
+      expect(asked).toEqual([{ kind: "new-conversation" }]);
+      expect(onNewConversation).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(OPEN_IN_SPLIT_VIEW_EVENT, onAsk);
+    }
+  });
+
+  it("the phone layout's pencil has no menu", () => {
+    const { getByTestId } = render(
+      <PrettyConversationsPanel isAdmin
+        variant="mobile"
+        hostTree={ONE_HOST_TREE}
+        onNewConversation={vi.fn()}
+        onDeactivateRow={() => {}}
+      />,
+    );
+    expect(fireEvent.contextMenu(getByTestId("pv-header-new-agent-button"))).toBe(true);
+    expect(screen.queryByRole("menuitem")).toBeNull();
+  });
+
   it("Test 5: clicking pv-header-new-agent-button calls onNewConversation(null, 'pencil') and opens no dialog; button carries pv-pencil class, aria-label and title 'New conversation'", () => {
     const onNewConversation = vi.fn();
     const { getByTestId } = render(

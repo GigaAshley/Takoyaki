@@ -74,7 +74,12 @@ export function ProjectAppRow({ app, onOpenApp, onArchiveApp, variant }: Project
   );
 
   const items: RowKebabMenuItem[] = [
-    ...(isMobile ? [] : [{ ...menu.openInNewWindow, testId: "pv-project-app-kebab-item-open-new-window" }]),
+    ...(isMobile
+      ? []
+      : [
+          { ...menu.openInNewWindow, testId: "pv-project-app-kebab-item-open-new-window" },
+          { ...menu.openInSplitView, testId: "pv-project-app-kebab-item-open-split-view" },
+        ]),
     { ...menu.openStandalone, testId: "pv-project-app-kebab-item-open-standalone" },
     { ...menu.rename, testId: "pv-project-app-kebab-item-rename" },
     { ...buildAppMoveToItem(app, moveProjects), testId: "pv-project-app-kebab-item-move-to" },

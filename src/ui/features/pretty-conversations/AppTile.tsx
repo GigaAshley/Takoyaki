@@ -214,7 +214,10 @@ export function AppTile({ app, onOpenApp, onArchive, variant = "desktop" }: AppT
     // Desktop-only — a phone has no multi-window story.
     ...(isMobile
       ? []
-      : [{ ...menu.openInNewWindow, testId: "pv-app-tile-kebab-item-open-new-window" }]),
+      : [
+          { ...menu.openInNewWindow, testId: "pv-app-tile-kebab-item-open-new-window" },
+          { ...menu.openInSplitView, testId: "pv-app-tile-kebab-item-open-split-view" },
+        ]),
     { ...menu.openStandalone, testId: "pv-app-tile-kebab-item-open-standalone" },
     ...(shareable ? [{ ...menu.share, testId: "pv-app-tile-kebab-item-share" }] : []),
     { ...menu.rename, testId: "pv-app-tile-kebab-item-rename" },

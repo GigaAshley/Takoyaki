@@ -75,13 +75,13 @@ describe("ProjectAppRow", () => {
     expect(onOpenApp).toHaveBeenCalledWith(6, "beds", "Beds");
   });
 
-  it("menu: Open in new tab, Open standalone, Rename…, Move to, Archive — no Share", async () => {
+  it("menu: Open in new tab, Open in split view, Open standalone, Rename…, Move to, Archive — no Share", async () => {
     render(<ProjectAppRow app={app} variant="desktop" />);
     await userEvent.setup().click(screen.getByTestId("pv-project-app-kebab-trigger"));
     const labels = within(screen.getByRole("menu"))
       .getAllByRole("menuitem")
       .map((el) => el.textContent?.trim());
-    expect(labels).toEqual(["Open in new tab", "Open standalone", "Rename…", "Move to", "Archive"]);
+    expect(labels).toEqual(["Open in new tab", "Open in split view", "Open standalone", "Rename…", "Move to", "Archive"]);
   });
 
   it("Archive, both confirms accepted: says it leaves its project, closes its panes, archives it", async () => {

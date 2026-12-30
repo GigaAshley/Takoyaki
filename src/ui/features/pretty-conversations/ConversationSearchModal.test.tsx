@@ -68,6 +68,7 @@ if (typeof window !== "undefined" && !window.ResizeObserver) {
 // Import store + component AFTER the mock
 import { _resetForTests, removeResultByIdentity, useSearchState } from "@/state/search-store";
 import { ConversationSearchModal } from "./ConversationSearchModal";
+import { OPEN_IN_SPLIT_VIEW_EVENT } from "@/lib/split-view-open";
 import {
   upsertFleetSession,
   __getFleetOnlyRowsForTest,
@@ -642,7 +643,7 @@ describe("ConversationSearchModal: D-03 no global keyboard shortcut", () => {
   });
 });
 
-// ─── Archived rows: no menu — un-archiving happens in the archived conversation pane ───
+// ─── Archived rows: no Un-archive in search — un-archiving happens in the archived conversation pane ───
 describe("ConversationSearchModal: archived rows", () => {
   // Helper to seed the store with search results via the search API mock,
   // then fire the Enter search.
@@ -661,7 +662,7 @@ describe("ConversationSearchModal: archived rows", () => {
     }
   }
 
-  it("an archived row has no menu — no ⋮, and right-click offers no Un-archive", async () => {
+  it("an archived row has no ⋮, and its right-click menu offers no Un-archive", async () => {
     const archivedRow = makeRow({
       transcriptPath: "/archived.jsonl",
       identityKey: "bob",
@@ -715,6 +716,59 @@ describe("ConversationSearchModal: archived rows", () => {
     expect(alertSpy.calls).toHaveLength(0);
     // The tab paints with the result's name and colour before the server answers.
     expect(seededArchivedLook(1, "leo")).toMatchObject({ displayName: "Leo", colorHue: 140 });
+  });
+});
+
+// ─── Open in split view: the result's menu (right-click), desktop layout ───
+describe("ConversationSearchModal: Open in split view", () => {
+  const asked: unknown[] = [];
+  const onAsk = (e: Event) => asked.push((e as CustomEvent).detail);
+  beforeEach(() => {
+    asked.length = 0;
+    window.addEventListener(OPEN_IN_SPLIT_VIEW_EVENT, onAsk);
+  });
+  afterEach(() => window.removeEventListener(OPEN_IN_SPLIT_VIEW_EVENT, onAsk));
+
+  async function search(results: ConversationSearchResult[]): Promise<void> {
+    searchConversationsMock.mockResolvedValueOnce({ results, hasMore: false });
+    const user = userEvent.setup();
+    await user.type(screen.getByTestId("conversation-search-input"), "bob");
+    await user.keyboard("{Enter}");
+    await screen.findByTestId(`conversation-search-row-${results[0].transcriptPath}`);
+  }
+
+  it("right-click offers just Open in split view; picking it asks for the result beside the pane you're in and closes search", async () => {
+    const result = makeRow({ transcriptPath: "/live.jsonl", identityKey: "bob", hostId: 1, isArchived: false });
+    const onOpenChange = vi.fn();
+    const onOpenActive = vi.fn();
+    render(
+      <ConversationSearchModal open={true} onOpenChange={onOpenChange} onOpenActiveConversation={onOpenActive} />,
+    );
+    await search([result]);
+    fireEvent.contextMenu(screen.getByTestId("conversation-search-row-/live.jsonl"), { clientX: 30, clientY: 40 });
+    const item = await screen.findByRole("menuitem", { name: "Open in split view" });
+    expect(screen.getAllByRole("menuitem").map((el) => el.textContent)).toEqual(["Open in split view"]);
+    await userEvent.setup().click(item);
+    expect(asked).toEqual([{ kind: "search-result", result }]);
+    expect(onOpenActive).not.toHaveBeenCalled();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("an archived result gets it too, its look handed over like a click", async () => {
+    const result = makeRow({
+      transcriptPath: "/old.jsonl",
+      identityKey: "mira",
+      hostId: 1,
+      isArchived: true,
+      displayName: "Mira",
+      colorHue: 200,
+    });
+    render(<ConversationSearchModal open={true} onOpenChange={vi.fn()} onOpenActiveConversation={vi.fn()} />);
+    await search([result]);
+    fireEvent.contextMenu(screen.getByTestId("conversation-search-row-/old.jsonl"), { clientX: 30, clientY: 40 });
+    await userEvent.setup().click(await screen.findByRole("menuitem", { name: "Open in split view" }));
+    expect(asked).toEqual([{ kind: "search-result", result }]);
+    expect(seededArchivedLook(1, "mira")).toMatchObject({ displayName: "Mira", colorHue: 200 });
   });
 });
 

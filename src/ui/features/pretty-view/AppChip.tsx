@@ -105,6 +105,11 @@ export function AppChip({ url, address, className }: AppChipProps) {
             "app_chip_open_new_tab",
             "app-chip-menu-open-new-tab",
           ),
+          logPick(
+            menuItems.openInSplitView,
+            "app_chip_open_split_view",
+            "app-chip-menu-open-split-view",
+          ),
         ]),
     logPick(
       menuItems.openStandalone,

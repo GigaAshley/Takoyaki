@@ -75,6 +75,8 @@ import {
 } from "@/state/search-store";
 import { archivedLookFromSearchResult, seedArchivedLook } from "@/features/archived-view/archived-identity";
 import { ConversationSearchRow } from "./ConversationSearchRow";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { requestOpenInSplitView } from "@/lib/split-view-open";
 
 const PAGE_SIZE = 20; // D-12: 20 results per fetch
 
@@ -97,6 +99,7 @@ export function ConversationSearchModal({
   onOpenActiveConversation,
 }: ConversationSearchModalProps): JSX.Element {
   const state = useSearchState();
+  const isMobile = useIsMobile();
   // Local controlled input value — separate from state.query so typing
   // doesn't fire the network (D-01) and so the input remains responsive
   // even when the store's query is stale (e.g. user typed "foo" but hasn't
@@ -188,6 +191,20 @@ export function ConversationSearchModal({
       tmuxSessionName: result.tmuxSessionName,
     });
     onOpenActiveConversation(result);
+    onOpenChange(false);
+  }
+
+  // The row menu's "Open in split view" (desktop layout only): the result's
+  // conversation beside the pane you're in (lib/split-view-open.ts).
+  function handleOpenInSplitView(result: ConversationSearchResult): void {
+    console.info({
+      operation: "conversation_search_open_split_view",
+      identityKey: result.identityKey,
+      hostId: result.hostId,
+      archived: result.isArchived,
+    });
+    if (result.isArchived) seedArchivedLook(archivedLookFromSearchResult(result));
+    requestOpenInSplitView({ kind: "search-result", result });
     onOpenChange(false);
   }
 
@@ -306,6 +323,7 @@ export function ConversationSearchModal({
                 result={r}
                 query={state.query}
                 onClick={() => handleRowClick(r)}
+                onOpenInSplitView={isMobile ? undefined : () => handleOpenInSplitView(r)}
               />
             ))}
           </KitList>

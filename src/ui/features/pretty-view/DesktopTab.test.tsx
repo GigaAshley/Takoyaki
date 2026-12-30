@@ -376,7 +376,7 @@ describe("DesktopTab", () => {
       );
       fireEvent.click(await screen.findByTestId("desktop-take-control"));
       await screen.findByTestId("desktop-in-control");
-      // "Open beside conversation": this one hides, a pane opens.
+      // "Open in split view": this one hides, a pane opens.
       rerender(<DesktopTab identityKey="alice" hostId={7} isVisible={false} />);
       render(<DesktopTab identityKey="alice" hostId={7} isVisible />);
       await waitFor(() => expect(releaseDesktopControl).toHaveBeenCalled());
@@ -488,7 +488,7 @@ describe("DesktopTab", () => {
       vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("coarse"), media: q, addEventListener: () => {}, removeEventListener: () => {} }));
     };
 
-    it("offers Open full screen instead of Open beside conversation, held either way", async () => {
+    it("offers Open full screen instead of Open in split view, held either way", async () => {
       connectDesktop.mockResolvedValue(view);
       phone(390, 844);
       mobileState.isMobile = true;
@@ -515,7 +515,7 @@ describe("DesktopTab", () => {
       expect(screen.queryByTestId("desktop-full-screen")).toBeNull();
     });
 
-    it("a tablet keeps Open beside conversation", async () => {
+    it("a tablet keeps Open in split view", async () => {
       connectDesktop.mockResolvedValue(view);
       phone(820, 1180);
       render(<DesktopTab identityKey="alice" hostId={7} isVisible onPopOut={vi.fn()} />);

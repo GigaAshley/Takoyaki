@@ -80,6 +80,7 @@ import AdminModal from "@/features/admin/AdminModal";
 import { RolesWindow, type RolesWindowStart } from "@/features/pretty-view/roles-window/RolesWindow";
 import { useTranslation } from "react-i18next";
 import { isCoarsePointer } from "./row-touch-gestures";
+import { requestOpenInSplitView } from "@/lib/split-view-open";
 import { useDragPreviewClaim } from "@/shell/drag-preview-session";
 import { dragPayload } from "@/shell/local-drag-data";
 import {
@@ -1558,6 +1559,26 @@ export function PrettyConversationsPanel({
   // ContextMenu; there is no row open-state to coordinate.
 
   const showPencilButton = typeof onNewConversation === "function";
+  // The pencil's menu (right-click, press-and-hold) — one item, a fresh
+  // new-conversation pane beside the pane you're in, what dragging the
+  // pencil into the split does. Desktop layout only.
+  const pencilMenuItems = useMemo<RowKebabMenuItem[]>(
+    () =>
+      variant === "mobile"
+        ? []
+        : [
+            {
+              label: "New conversation in split view",
+              onClick: () => {
+                console.info("[new-conversation] pencil menu: new conversation in split view");
+                requestOpenInSplitView({ kind: "new-conversation" });
+              },
+              testId: "pv-pencil-menu-new-split-view",
+            },
+          ],
+    [variant],
+  );
+  const pencilContextMenu = useRowKebabContextMenu(pencilMenuItems);
   // Project sections the sidebar actually renders: during an active search,
   // searchProjectSections already dropped the ones with nothing to show.
   const visibleProjectSections = searchedProjectSections;
@@ -3561,10 +3582,13 @@ export function PrettyConversationsPanel({
                     console.info("[new-conversation-drag] pencil drag start");
                   }}
                   onClick={() => onNewConversation?.(null, "pencil")}
+                  onContextMenu={pencilContextMenu.onContextMenu}
+                  {...pencilContextMenu.holdProps}
                 >
                   <SquarePen size={18} />
                 </button>
             )}
+            {pencilContextMenu.menu}
           </div>
         </div>
       </div>

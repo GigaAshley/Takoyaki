@@ -12,6 +12,7 @@ import userEvent from "@testing-library/user-event";
 import { ChatMessage } from "./ChatMessage";
 import { publishAppSnapshot, __resetForTest as resetAppTiles } from "@/state/app-tiles-store";
 import { APP_TILE_MIME, OPEN_APP_EVENT, parseSkynetAppUrl, type OpenAppDetail } from "../apps/app-link";
+import { OPEN_IN_SPLIT_VIEW_EVENT, type OpenInSplitViewDetail } from "@/lib/split-view-open";
 import type { AppState } from "@/api/fleet-status-types";
 
 vi.mock("@/api/voice-api", () => ({
@@ -234,12 +235,12 @@ describe("ChatMessage — app chip menu", () => {
     return screen.getAllByRole("menuitem").map((el) => el.textContent ?? "");
   }
 
-  it("right-click opens a menu with just the two opens, instead of the browser's", async () => {
+  it("right-click opens a menu with just the opens, instead of the browser's", async () => {
     const { container } = renderMessage(`[board](${ORIGIN}/apps/6/tally/pane/)`);
     const browserMenuAllowed = fireEvent.contextMenu(chipOf(container), { clientX: 50, clientY: 60 });
     expect(browserMenuAllowed).toBe(false);
     await screen.findByRole("menuitem", { name: "Open standalone" });
-    expect(menuLabels()).toEqual(["Open in new tab", "Open standalone"]);
+    expect(menuLabels()).toEqual(["Open in new tab", "Open in split view", "Open standalone"]);
   });
 
   it("Open standalone opens the app alone in a new tab, without also opening it here", async () => {
@@ -261,6 +262,23 @@ describe("ChatMessage — app chip menu", () => {
     expect(appOpens).toEqual([]);
   });
 
+  it("Open in split view asks the shell to put the app beside the pane you're in", async () => {
+    publishAppSnapshot([{ ...tally, hostId: "22", machineId: "6" }]);
+    const asked: OpenInSplitViewDetail[] = [];
+    const onAsk = (e: Event) => asked.push((e as CustomEvent<OpenInSplitViewDetail>).detail);
+    window.addEventListener(OPEN_IN_SPLIT_VIEW_EVENT, onAsk);
+    try {
+      const { container } = renderMessage(`[board](${ORIGIN}/apps/6/tally/pane/)`);
+      fireEvent.contextMenu(chipOf(container), { clientX: 50, clientY: 60 });
+      await userEvent.setup().click(await screen.findByRole("menuitem", { name: "Open in split view" }));
+      expect(asked).toEqual([{ kind: "app", hostId: 22, slug: "tally", title: tally.title }]);
+      expect(opened).toEqual([]);
+      expect(appOpens).toEqual([]);
+    } finally {
+      window.removeEventListener(OPEN_IN_SPLIT_VIEW_EVENT, onAsk);
+    }
+  });
+
   it("opens through the viewer's own host row, like a click does", async () => {
     publishAppSnapshot([{ ...tally, hostId: "22", machineId: "3" }]);
     const { container } = renderMessage(`[board](${ORIGIN}/apps/3/tally/pane/)`);
@@ -273,7 +291,7 @@ describe("ChatMessage — app chip menu", () => {
     const { container } = renderMessage(`[old](${ORIGIN}/apps/6/gone-app/pane/)`);
     fireEvent.contextMenu(chipOf(container), { clientX: 50, clientY: 60 });
     await screen.findByRole("menuitem", { name: "Open standalone" });
-    expect(menuLabels()).toEqual(["Open in new tab", "Open standalone"]);
+    expect(menuLabels()).toEqual(["Open in new tab", "Open in split view", "Open standalone"]);
   });
 
   it("the menu key opens it", async () => {

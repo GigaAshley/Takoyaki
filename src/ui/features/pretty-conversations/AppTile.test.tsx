@@ -37,6 +37,7 @@
 // Menu items call window.open synchronously in onClick, so no timer advance
 // is needed.
 
+import { OPEN_IN_SPLIT_VIEW_EVENT } from "@/lib/split-view-open";
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
 import { act, createEvent, render, fireEvent, screen, cleanup, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -275,12 +276,13 @@ describe("AppTile — kebab menu: Open in new tab + Open standalone", () => {
     // menu placement); app-rename shape slots "Rename…" in before it, and
     // project-scoped apps "Move to" after that.
     const items = menu.querySelectorAll('[role="menuitem"]');
-    expect(items.length).toBe(5);
+    expect(items.length).toBe(6);
     expect(items[0].textContent).toBe("Open in new tab");
-    expect(items[1].textContent).toBe("Open standalone");
-    expect(items[2].textContent).toBe("Rename…");
-    expect(items[3].textContent).toBe("Move to");
-    expect(items[4].textContent).toBe("Archive");
+    expect(items[1].textContent).toBe("Open in split view");
+    expect(items[2].textContent).toBe("Open standalone");
+    expect(items[3].textContent).toBe("Rename…");
+    expect(items[4].textContent).toBe("Move to");
+    expect(items[5].textContent).toBe("Archive");
   });
 
   it("H1: on a machine several people use, 'Share…' follows 'Open standalone' and opens the app's Share window", async () => {
@@ -291,7 +293,7 @@ describe("AppTile — kebab menu: Open in new tab + Open standalone", () => {
     await act(async () => {});
     await openTileKebab(tile);
     const labels = Array.from(screen.getByRole("menu").querySelectorAll('[role="menuitem"]')).map((el) => el.textContent);
-    expect(labels).toEqual(["Open in new tab", "Open standalone", "Share…", "Rename…", "Move to", "Archive"]);
+    expect(labels).toEqual(["Open in new tab", "Open in split view", "Open standalone", "Share…", "Rename…", "Move to", "Archive"]);
     fireEvent.click(screen.getByText("Share…"));
     await waitFor(() => expect(openAppShareWindow).toHaveBeenCalledWith({ hostId: Number(makeApp().hostId), slug: makeApp().slug, title: "Scratch" }));
   });
@@ -319,6 +321,24 @@ describe("AppTile — kebab menu: Open in new tab + Open standalone", () => {
     expect(url.startsWith("#")).toBe(true);
     expect(target).toBe("_blank");
     expect(onOpenApp).not.toHaveBeenCalled();
+  });
+
+  it("H4: 'Open in split view' asks the shell to put the app beside the pane you're in, and doesn't open it here", async () => {
+    const onOpenApp = vi.fn();
+    const asked: unknown[] = [];
+    const onAsk = (e: Event) => asked.push((e as CustomEvent).detail);
+    window.addEventListener(OPEN_IN_SPLIT_VIEW_EVENT, onAsk);
+    try {
+      render(<AppTile app={makeApp({ hostId: "1", slug: "scratch" })} onOpenApp={onOpenApp} />);
+      const tile = screen.getByRole("button", { name: /App tile: Scratch/ });
+      await openTileKebab(tile);
+      fireEvent.click(screen.getByRole("menuitem", { name: "Open in split view" }));
+      expect(asked).toEqual([{ kind: "app", hostId: 1, slug: "scratch", title: "Scratch" }]);
+      expect(onOpenApp).not.toHaveBeenCalled();
+      expect(openSpy).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(OPEN_IN_SPLIT_VIEW_EVENT, onAsk);
+    }
   });
 
   it("I: clicking 'Open standalone' calls window.open with (url, '_blank', 'noopener,noreferrer')", async () => {

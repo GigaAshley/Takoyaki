@@ -31,6 +31,7 @@ vi.mock("./relay-room-row-actions", () => ({
 
 import { PrettyConversationRow } from "./PrettyConversationRow";
 import { encodeWorkspaceSpec } from "@/lib/tab-url";
+import { OPEN_IN_SPLIT_VIEW_EVENT } from "@/lib/split-view-open";
 
 const AGENT: RelayRoomFace = { mxid: "@finch:hs", kind: "agent", name: "finch" };
 const PERSON: RelayRoomFace = {
@@ -131,6 +132,33 @@ describe("relay-room row menu", () => {
       expect(url).toBe("#" + encodeWorkspaceSpec({ tabs: [{ protocol: "relay", roomId: "!room:hs" }], activeIndex: 0, only: true }));
     } finally {
       window.open = original;
+    }
+  });
+
+  it("Open in split view asks the shell to put the room beside the pane you're in", async () => {
+    const asked: unknown[] = [];
+    const onAsk = (e: Event) => asked.push((e as CustomEvent).detail);
+    window.addEventListener(OPEN_IN_SPLIT_VIEW_EVENT, onAsk);
+    try {
+      const { container } = renderRow(roomRow());
+      const menu = await openMenu(container);
+      fireEvent.click(within(menu).getByRole("menuitem", { name: "Open in split view" }));
+      expect(asked).toEqual([
+        {
+          kind: "row",
+          row: {
+            id: "room-1",
+            host: null,
+            targetTmuxSession: null,
+            fleetOnly: false,
+            rdpHostRow: false,
+            matrixRoomId: "!room:hs",
+            roomTitle: "Launch plans",
+          },
+        },
+      ]);
+    } finally {
+      window.removeEventListener(OPEN_IN_SPLIT_VIEW_EVENT, onAsk);
     }
   });
 

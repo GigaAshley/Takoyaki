@@ -1,4 +1,4 @@
-import { useState, type DragEvent, type MouseEvent } from "react";
+import { useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { Download } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatHumanSize } from "@/api/pretty-view-upload-protocol";
@@ -13,6 +13,8 @@ import {
 } from "./file-url";
 import { saveFile } from "@/lib/save-file";
 import { SPEAK_SKIP_ATTR } from "./speakable-text";
+import { requestOpenInSplitView } from "@/lib/split-view-open";
+import { useRowKebabContextMenu, type RowKebabMenuItem } from "../pretty-conversations/RowKebabMenu";
 
 /**
  * Interactive file chip — one canonical rendering for every file URL the
@@ -170,6 +172,44 @@ export function FileChip({
     address === null
       ? {}
       : { draggable: true, onDragStart: handleDragStart, "data-file-chip-draggable": "" };
+
+  // The chip's menu — just "Open in split view", what dragging the chip into
+  // the split does (lib/split-view-open.ts). Desktop layout only, like the drag.
+  const menuItems: RowKebabMenuItem[] =
+    address === null
+      ? []
+      : [
+          {
+            label: "Open in split view",
+            testId: "file-chip-menu-open-split-view",
+            onClick: () => {
+              systemLogger.info("[file-chip] menu: Open in split view", {
+                operation: "file_chip_open_split_view",
+                host: address.host,
+                filename,
+              });
+              requestOpenInSplitView({
+                kind: "file",
+                file: { host: address.host, path: address.path, filename, origin: dragOrigin ?? null },
+              });
+            },
+          },
+        ];
+  const contextMenu = useRowKebabContextMenu(menuItems);
+  const menuProps =
+    address === null
+      ? {}
+      : {
+          ...contextMenu.holdProps,
+          onContextMenu: contextMenu.onContextMenu,
+          onKeyDown: (e: KeyboardEvent<HTMLAnchorElement>) => {
+            if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+              e.preventDefault();
+              const r = e.currentTarget.getBoundingClientRect();
+              contextMenu.openAt(r.left + 12, r.bottom);
+            }
+          },
+        };
   const noImgDrag = "[&_img]:[-webkit-user-drag:none]";
 
   const sizeLabel = typeof size === "number" ? formatHumanSize(size) : null;
@@ -177,10 +217,12 @@ export function FileChip({
   // Plain variant — types without an inline preview, or a preview that failed.
   if (kind === "plain" || !Preview) {
     return (
+      <>
       <a
         href={url}
         onClick={handleOpen}
         {...dragProps}
+        {...menuProps}
         className={cn(
           "inline-flex max-w-full items-center gap-2 px-2.5 py-1.5",
           "rounded-lg border text-xs no-underline",
@@ -210,6 +252,8 @@ export function FileChip({
           <DownloadButton onClick={handleDownload} label={`Download ${filename}`} />
         </span>
       </a>
+      {contextMenu.menu}
+      </>
     );
   }
 
@@ -262,26 +306,32 @@ export function FileChip({
           href={url}
           onClick={handleOpen}
           {...dragProps}
+          {...menuProps}
           className={cn(captionClassName, "no-underline text-inherit cursor-pointer")}
         >
           {caption}
         </a>
+        {contextMenu.menu}
       </div>
     );
   }
 
   return (
-    <a
-      href={url}
-      onClick={handleOpen}
-      {...dragProps}
-      className={cn(frameClassName, noImgDrag, "cursor-pointer")}
-      title={title}
-      data-file-chip-kind={kind}
-    >
-      {preview}
-      <div className={captionClassName}>{caption}</div>
-    </a>
+    <>
+      <a
+        href={url}
+        onClick={handleOpen}
+        {...dragProps}
+        {...menuProps}
+        className={cn(frameClassName, noImgDrag, "cursor-pointer")}
+        title={title}
+        data-file-chip-kind={kind}
+      >
+        {preview}
+        <div className={captionClassName}>{caption}</div>
+      </a>
+      {contextMenu.menu}
+    </>
   );
 }
 

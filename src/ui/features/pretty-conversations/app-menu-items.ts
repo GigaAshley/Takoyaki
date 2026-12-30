@@ -1,3 +1,4 @@
+import { requestOpenInSplitView } from "@/lib/split-view-open";
 import { archiveApp } from "../../api/apps-archive-api";
 import { encodeWorkspaceSpec, specForTab } from "../../lib/tab-url";
 import { renameApp, validateAppTitle } from "../../api/apps-rename-api";
@@ -66,6 +67,9 @@ export interface AppMenuItems {
    *  Leaves any panes already showing the app alone: an app can back
    *  several panes at once. */
   openInNewWindow: RowKebabMenuItem;
+  /** Desktop-only, like openInNewWindow — callers gate on isMobile. Focuses
+   *  a pane already showing the app, else opens it beside the pane you're in. */
+  openInSplitView: RowKebabMenuItem;
   openStandalone: RowKebabMenuItem;
   /** Sidebar apps on a machine more than one person uses — callers gate on
    *  both (useMultiUserMachine, !app.owner). Opens the Share window. */
@@ -186,6 +190,13 @@ export function buildAppMenuItems(
       testId: "app-menu-item-open-new-window",
       onClick: () => {
         openAppInNewWindow(Number(app.hostId), app.slug);
+      },
+    },
+    openInSplitView: {
+      label: "Open in split view",
+      testId: "app-menu-item-open-split-view",
+      onClick: () => {
+        requestOpenInSplitView({ kind: "app", hostId: Number(app.hostId), slug: app.slug, title: app.title });
       },
     },
     // The app on its own in a browser tab — no Skynet around it.
