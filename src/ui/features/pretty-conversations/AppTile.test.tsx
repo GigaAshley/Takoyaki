@@ -607,10 +607,11 @@ describe("AppTile — app-archive shape: Archive menu item", () => {
     const c = confirms(dialogs);
     expect(c).toHaveLength(2);
     expect(kitText(c[0])).toContain("Scratch");
-    expect(kitText(c[0])).toMatch(/can't undo/i);
+    expect(kitText(c[0])).toMatch(/bring it back from Archived apps/);
     expect(c[0].destructive).toBe(true);
     expect(String(c[1].title)).toMatch(/are you sure/i);
-    expect(kitText(c[1])).toMatch(/can't undo/i);
+    expect(kitText(c[1])).toContain('"Scratch" will be archived.');
+    expect(kitText(c[1])).not.toMatch(/can't undo/i);
     expect(c[1].destructive).toBe(true);
 
     expect(archiveApp).toHaveBeenCalledWith(7, "scratch", expect.any(Function));

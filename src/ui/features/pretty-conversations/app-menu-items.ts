@@ -259,8 +259,8 @@ export function buildAppMenuItems(
           !(await kitConfirm({
             title: `Archive "${app.title}"?`,
             body: app.project
-              ? "It leaves its project and stops being served. You can't undo this here."
-              : "It leaves the sidebar and stops being served. You can't undo this here.",
+              ? "It leaves its project and stops being served. You can bring it back from Archived apps."
+              : "It leaves the sidebar and stops being served. You can bring it back from Archived apps.",
             confirmLabel: "Archive",
             destructive: true,
           }))
@@ -269,7 +269,7 @@ export function buildAppMenuItems(
         if (
           !(await kitConfirm({
             title: "Are you sure?",
-            body: `"${app.title}" will be archived. You can't undo this here.`,
+            body: `"${app.title}" will be archived.`,
             confirmLabel: "Archive",
             destructive: true,
           }))

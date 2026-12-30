@@ -76,7 +76,7 @@ export function writeBadgeDragData(dt: DataTransfer, src: BadgeDragSource): stri
 
 export function hasBadgeMime(dt: DataTransfer | null | undefined): boolean {
   const d = dragPayload(dt);
-  return !!d && d.types.includes(BADGE_MIME);
+  return !!d && (d.types?.includes(BADGE_MIME) ?? false);
 }
 
 /** Parses the badge MIME payload IdentityBadge writes at dragstart. */

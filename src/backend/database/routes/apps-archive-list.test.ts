@@ -111,6 +111,7 @@ vi.mock("../../claude-session/identity-artifact-reader.js", () => ({
   isLocalHostId: vi.fn().mockReturnValue(false),
   APP_SLUG_RE: /^[a-z0-9-]{1,64}$/,
   IDENTITY_KEY_RE: /^[a-z0-9_-]{1,64}$/,
+  readArchivedAppIconFile: vi.fn(),
 }));
 
 // ---------------------------------------------------------------------------
@@ -134,11 +135,14 @@ import { connectOneShot } from "../../ssh/ssh-one-shot.js";
 import { resolveHostById } from "../../ssh/host-resolver.js";
 import { listArchivedAppsOnHost } from "../../claude-session/list-archived-apps.js";
 import { execCommand } from "../../ssh/tmux-helper.js";
-import { isLocalHostId } from "../../claude-session/identity-artifact-reader.js";
+import {
+  isLocalHostId,
+  readArchivedAppIconFile,
+} from "../../claude-session/identity-artifact-reader.js";
 
-/** One remote record line: `<slug>\t<base64(app.json)>` (empty b64 = no manifest). */
-function rec(slug: string, manifest?: string): string {
-  return `${slug}\t${manifest === undefined ? "" : Buffer.from(manifest).toString("base64")}`;
+/** One remote record line: `<slug>\t<base64(app.json)>\t<1 = has icon>` (empty b64 = no manifest). */
+function rec(slug: string, manifest?: string, icon = false): string {
+  return `${slug}\t${manifest === undefined ? "" : Buffer.from(manifest).toString("base64")}\t${icon ? "1" : ""}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -152,7 +156,7 @@ function httpRequest(
     path: string;
     headers?: Record<string, string>;
   },
-): Promise<{ status: number; body: unknown }> {
+): Promise<{ status: number; body: unknown; headers: http.IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
     const { port } = server.address() as AddressInfo;
     const req = http.request(
@@ -173,7 +177,7 @@ function httpRequest(
           } catch {
             body = data;
           }
-          resolve({ status: res.statusCode ?? 0, body });
+          resolve({ status: res.statusCode ?? 0, body, headers: res.headers });
         });
       },
     );
@@ -328,6 +332,73 @@ describe("GET /apps-archive", () => {
     expect(res.body).toEqual([]);
     expect(stubConn.end).toHaveBeenCalledTimes(1);
   });
+
+  it("Test 6: an archived folder holding icon.webp gets an iconUrl; others don't", async () => {
+    mockDbSelectResult.length = 0;
+    mockDbSelectResult.push({ id: 2 });
+    (execCommand as Mock).mockResolvedValue(
+      [rec("timer", JSON.stringify({ title: "Timer" }), true), rec("notes-app")].join("\n"),
+    );
+    const res = await httpRequest(server, { method: "GET", path: "/apps-archive" });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual([
+      { hostId: 2, slug: "notes-app" },
+      { hostId: 2, slug: "timer", title: "Timer", iconUrl: "/apps-archive/2/timer/icon" },
+    ]);
+  });
+});
+
+describe("GET /apps-archive/:hostId/:slug/icon", () => {
+  const bytes = Buffer.from("RIFF0000WEBP");
+
+  it("unauthenticated → 401", async () => {
+    mockUserId = null;
+    const res = await httpRequest(server, { method: "GET", path: "/apps-archive/2/timer/icon" });
+    expect(res.status).toBe(401);
+  });
+
+  it("bad slug or hostId → 400, no host work", async () => {
+    for (const p of ["/apps-archive/2/Bad_Slug/icon", "/apps-archive/0/timer/icon", "/apps-archive/x/timer/icon"]) {
+      const res = await httpRequest(server, { method: "GET", path: p });
+      expect(res.status).toBe(400);
+    }
+    expect(resolveHostById).not.toHaveBeenCalled();
+  });
+
+  it("REMOTE: serves the icon bytes and ends the connection", async () => {
+    (readArchivedAppIconFile as Mock).mockResolvedValue({ bytes, mime: "image/webp" });
+    const res = await httpRequest(server, { method: "GET", path: "/apps-archive/2/timer/icon" });
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toBe("image/webp");
+    expect(res.body).toBe(bytes.toString());
+    expect(resolveHostById).toHaveBeenCalledWith(2, "1");
+    expect((readArchivedAppIconFile as Mock).mock.calls[0][1]).toBe("timer");
+    expect(stubConn.end).toHaveBeenCalledTimes(1);
+  });
+
+  it("LOCAL: reads without SSH", async () => {
+    (isLocalHostId as Mock).mockReturnValue(true);
+    (readArchivedAppIconFile as Mock).mockResolvedValue({ bytes, mime: "image/webp" });
+    const res = await httpRequest(server, { method: "GET", path: "/apps-archive/1/timer/icon" });
+    expect(res.status).toBe(200);
+    expect(readArchivedAppIconFile).toHaveBeenCalledWith(null, "timer");
+    expect(connectOneShot).not.toHaveBeenCalled();
+  });
+
+  it("no icon on disk → 404", async () => {
+    (readArchivedAppIconFile as Mock).mockResolvedValue(null);
+    const res = await httpRequest(server, { method: "GET", path: "/apps-archive/2/timer/icon" });
+    expect(res.status).toBe(404);
+  });
+
+  it("host not the caller's, or read failure → 502", async () => {
+    (resolveHostById as Mock).mockResolvedValue(null);
+    expect((await httpRequest(server, { method: "GET", path: "/apps-archive/2/timer/icon" })).status).toBe(502);
+    (resolveHostById as Mock).mockResolvedValue({ id: 2 });
+    (readArchivedAppIconFile as Mock).mockRejectedValue(new Error("sftp"));
+    expect((await httpRequest(server, { method: "GET", path: "/apps-archive/2/timer/icon" })).status).toBe(502);
+    expect(stubConn.end).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("parseRemoteArchivedAppsWithTitles", () => {
@@ -345,10 +416,45 @@ describe("parseRemoteArchivedAppsWithTitles", () => {
       ].join("\n"),
     );
     expect(out).toEqual([
-      { slug: "bare-slug" },
-      { slug: "garbage" },
-      { slug: "ok", title: "OK" },
+      { slug: "bare-slug", hasIcon: false },
+      { slug: "garbage", hasIcon: false },
+      { slug: "ok", title: "OK", hasIcon: false },
     ]);
+  });
+
+  it("reads the icon flag; an old two-field line means no icon", () => {
+    expect(
+      parseRemoteArchivedAppsWithTitles([rec("a", undefined, true), "b\t"].join("\n")),
+    ).toEqual([
+      { slug: "a", hasIcon: true },
+      { slug: "b", hasIcon: false },
+    ]);
+  });
+
+  it("the remote command's real output parses (titles + icon flag)", async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { execFileSync } = await import("node:child_process");
+    const home = mkdtempSync(join(tmpdir(), "apps-archive-cmd-"));
+    try {
+      const root = join(home, "fleet", "apps-archive");
+      mkdirSync(join(root, "with-icon"), { recursive: true });
+      mkdirSync(join(root, "plain"), { recursive: true });
+      writeFileSync(join(root, "with-icon", "app.json"), JSON.stringify({ title: "With Icon" }));
+      writeFileSync(join(root, "with-icon", "icon.webp"), "x");
+      mkdirSync(join(root, "plain", "icon.webp")); // a directory, not an icon
+      const stdout = execFileSync("bash", ["-c", REMOTE_ARCHIVED_APPS_WITH_TITLES_CMD], {
+        env: { ...process.env, HOME: home },
+        encoding: "utf8",
+      });
+      expect(parseRemoteArchivedAppsWithTitles(stdout)).toEqual([
+        { slug: "plain", hasIcon: false },
+        { slug: "with-icon", title: "With Icon", hasIcon: true },
+      ]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it("empty stdout (missing archive root) → []", () => {

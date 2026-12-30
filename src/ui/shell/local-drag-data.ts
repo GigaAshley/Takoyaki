@@ -58,7 +58,8 @@ function onDragStartBubble(e: DragEvent): void {
   if (dt === null || e.defaultPrevented) return;
   // OS files never start in this window's DOM; a copy of them would be
   // meaningless anyway.
-  const types = Array.from(dt.types).filter((t) => t !== "Files");
+  // `?? []`: a hand-built DataTransfer (tests, synthetic events) may carry no types.
+  const types = Array.from(dt.types ?? []).filter((t) => t !== "Files");
   if (types.length === 0) {
     // The fallback rests on the source's data being readable at its own
     // dragstart; this line says when even that came up empty.
@@ -97,7 +98,7 @@ export function dragPayload(dt: DataTransfer): DragPayload;
 export function dragPayload(dt: DataTransfer | null | undefined): DragPayload | null;
 export function dragPayload(dt: DataTransfer | null | undefined): DragPayload | null {
   if (dt == null) return null;
-  if (dt.types.length > 0 || current === null) return dt;
+  if ((dt.types?.length ?? 0) > 0 || current === null) return dt;
   if (!current.fallbackLogged) {
     current.fallbackLogged = true;
     console.info(

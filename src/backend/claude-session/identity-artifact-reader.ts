@@ -53,6 +53,7 @@ import yaml from "js-yaml";
 import { parseDocument as yamlParseDocument } from "yaml";
 import { sshLogger, systemLogger } from "../utils/logger.js";
 import { execCommand } from "../ssh/tmux-helper.js";
+import { getLocalArchivedAppsRoot } from "./per-app-archive-file.js";
 import { computeNextFireAt, scheduleError, SENSOR_TYPE } from "./schedule-next-fire.js";
 import {
   deriveSensorStatus,
@@ -3247,7 +3248,40 @@ export async function readAppIconFile(
 ): Promise<{ bytes: Buffer; mime: "image/webp" } | null> {
   // Throws "invalid slug" / "invalid owner" / "invalid project".
   const rel = appFolderRelPath(slug, { owner, project });
+  return readIconWebpAt(
+    conn,
+    path.join(localAppFolderPath(slug, { owner, project }), "icon.webp"),
+    `${rel}/icon.webp`,
+  );
+}
 
+/**
+ * Read an archived app's icon (~/fleet/apps-archive/<slug>/icon.webp) —
+ * same contract as readAppIconFile. Every app, whatever its scope, archives
+ * to ~/fleet/apps-archive/<slug>/.
+ */
+export async function readArchivedAppIconFile(
+  conn: SSHClientType | null,
+  slug: string,
+): Promise<{ bytes: Buffer; mime: "image/webp" } | null> {
+  if (!APP_SLUG_RE.test(slug)) throw new Error("invalid slug");
+  return readIconWebpAt(
+    conn,
+    path.join(getLocalArchivedAppsRoot(), slug, "icon.webp"),
+    `apps-archive/${slug}/icon.webp`,
+  );
+}
+
+/**
+ * Shared body of the app-icon readers. `localFile` is the bind-mounted path;
+ * `remoteRel` is the same file relative to the remote ~/fleet, already
+ * shell-safe (built from regex-gated parts).
+ */
+async function readIconWebpAt(
+  conn: SSHClientType | null,
+  localFile: string,
+  remoteRel: string,
+): Promise<{ bytes: Buffer; mime: "image/webp" } | null> {
   if (conn === null) {
     // ─── LOCAL branch ────────────────────────────────────────────────
     // Rooted at <apps-root>/<slug>/icon.webp. Uses getLocalAppsRoot() so
@@ -3256,7 +3290,7 @@ export async function readAppIconFile(
     // (/root inside Skynet). Every other local fleet-subpath reader in
     // this file routes through the getLocal*Root helpers for the same
     // reason — see the docblock above getLocalHomeRoot.
-    const filePath = path.join(localAppFolderPath(slug, { owner, project }), "icon.webp");
+    const filePath = localFile;
     try {
       const bytes = await fs.readFile(filePath);
       if (bytes.byteLength > IDMEDIT_MAX_AVATAR_BYTES) {
@@ -3278,10 +3312,10 @@ export async function readAppIconFile(
   // ─── REMOTE branch ─────────────────────────────────────────────────
   // Mirror the readAvatarSiblingFile REMOTE-branch shape: probe with `ls`
   // first (short round-trip, distinguishes ENOENT cleanly from SSH errors),
-  // then read via SFTP. Interpolating ${slug} directly is shell-safe because
+  // then read via SFTP. Interpolating ${remoteRel} directly is shell-safe because
   // APP_SLUG_RE has already gated the value.
   const remoteHome = (await execWithTimeout(conn, "echo $HOME")).trim();
-  const targetPath = `${remoteHome}/fleet/${rel}/icon.webp`;
+  const targetPath = `${remoteHome}/fleet/${remoteRel}`;
   const lsCmd = `ls "${targetPath}" 2>/dev/null || true`;
   const lsOut = (await execWithTimeout(conn, lsCmd)).trim();
   if (lsOut === "") return null;

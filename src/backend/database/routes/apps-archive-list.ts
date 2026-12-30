@@ -10,13 +10,15 @@
  * REQUEST: GET / (no body, no query params)
  *
  * RESPONSE:
- *   200 { hostId: number; slug: string; title?: string }[]
+ *   200 { hostId: number; slug: string; title?: string; iconUrl?: string }[]
  *   Sorted by (hostId ASC, slug ASC) for deterministic ordering.
  *   `title` is populated from the archived app's `app.json` on LOCAL hosts
  *   so the frontend can render the pretty display name instead of the slug.
  *   For REMOTE hosts, `title` is left undefined and the frontend falls back
  *   to the slug (reading remote app.json would require an extra SSH read
  *   per app; not needed for the common same-box archive case).
+ *   `iconUrl` is set when the archived folder still holds `icon.webp`; it
+ *   points at GET /apps-archive/:hostId/:slug/icon below.
  *
  * FAN-OUT PATTERN (mirrors identities-archive-list.ts):
  *   Promise.all over caller's hosts → per-host try/catch → silent-drop on
@@ -44,6 +46,7 @@ import { execCommand } from "../../ssh/tmux-helper.js";
 import {
   isLocalHostId,
   APP_SLUG_RE,
+  readArchivedAppIconFile,
 } from "../../claude-session/identity-artifact-reader.js";
 import { listArchivedAppsOnHost } from "../../claude-session/list-archived-apps.js";
 import { getLocalArchivedAppsRoot } from "../../claude-session/per-app-archive-file.js";
@@ -98,13 +101,30 @@ function titleFromManifestText(raw: string): string | undefined {
   return undefined;
 }
 
+/** True when a LOCAL archived app's folder holds a regular `icon.webp`. */
+async function localArchivedAppHasIcon(slug: string): Promise<boolean> {
+  try {
+    const st = await fs.stat(path.join(getLocalArchivedAppsRoot(), slug, "icon.webp"));
+    return st.isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** URL of GET /apps-archive/:hostId/:slug/icon. */
+export function archivedAppIconUrl(hostId: number, slug: string): string {
+  return `/apps-archive/${encodeURIComponent(String(hostId))}/${encodeURIComponent(slug)}/icon`;
+}
+
+type ArchivedAppRow = { slug: string; title?: string; hasIcon: boolean };
+
 /** Hard ceiling on the single REMOTE list+titles exec (matches list-archived-apps.ts). */
 const REMOTE_LIST_TIMEOUT_MS = 15_000;
 
 /**
  * REMOTE: one exec that enumerates archived app folders AND emits each
  * folder's app.json, so titles cost no extra channels. Output is one record
- * per line: `<slug>\t<base64(app.json) or empty>`. base64 (newlines stripped)
+ * per line: `<slug>\t<base64(app.json) or empty>\t<1 if icon.webp is a file, else empty>`. base64 (newlines stripped)
  * keeps arbitrary manifest bytes — newlines, tabs, quotes — from breaking
  * the framing. Folder selection mirrors listArchivedAppsOnHost's
  * `find -type d` (real directories only, symlinks skipped); manifests are
@@ -116,13 +136,14 @@ export const REMOTE_ARCHIVED_APPS_WITH_TITLES_CMD =
   `for d in */; do d="\${d%/}"; [ -d "$d" ] && [ ! -L "$d" ] || continue; ` +
   `printf '%s\\t' "$d"; ` +
   `if [ -f "$d/app.json" ]; then head -c 1048576 "$d/app.json" | base64 | tr -d '\\n'; fi; ` +
+  `printf '\\t'; [ -f "$d/icon.webp" ] && printf 1; ` +
   `printf '\\n'; done`;
 
 /** Parse REMOTE_ARCHIVED_APPS_WITH_TITLES_CMD output. Exported for tests. */
 export function parseRemoteArchivedAppsWithTitles(
   stdout: string,
-): Array<{ slug: string; title?: string }> {
-  const out: Array<{ slug: string; title?: string }> = [];
+): ArchivedAppRow[] {
+  const out: ArchivedAppRow[] = [];
   const seen = new Set<string>();
   for (const rawLine of stdout.split("\n")) {
     const line = rawLine.replace(/\r$/, "");
@@ -131,25 +152,39 @@ export function parseRemoteArchivedAppsWithTitles(
     const slug = (tab === -1 ? line : line.slice(0, tab)).trim();
     if (!APP_SLUG_RE.test(slug) || seen.has(slug)) continue;
     seen.add(slug);
-    const b64 = tab === -1 ? "" : line.slice(tab + 1).trim();
+    const fields = tab === -1 ? [] : line.slice(tab + 1).split("\t");
+    const b64 = (fields[0] ?? "").trim();
     let title: string | undefined;
     if (b64.length > 0) {
       title = titleFromManifestText(Buffer.from(b64, "base64").toString("utf8"));
     }
-    out.push(title === undefined ? { slug } : { slug, title });
+    const hasIcon = (fields[1] ?? "").trim() === "1";
+    out.push(title === undefined ? { slug, hasIcon } : { slug, title, hasIcon });
   }
   return out.sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
 }
 
 async function listRemoteArchivedAppsWithTitles(
   conn: Awaited<ReturnType<typeof connectOneShot>>,
-): Promise<Array<{ slug: string; title?: string }>> {
+): Promise<ArchivedAppRow[]> {
   const stdout = await execCommand(
     conn as unknown as Parameters<typeof execCommand>[0],
     REMOTE_ARCHIVED_APPS_WITH_TITLES_CMD,
     { timeoutMs: REMOTE_LIST_TIMEOUT_MS },
   );
   return parseRemoteArchivedAppsWithTitles(stdout);
+}
+
+function toEntry(
+  hostId: number,
+  r: { slug: string; title?: string; hasIcon: boolean },
+): { hostId: number; slug: string; title?: string; iconUrl?: string } {
+  return {
+    hostId,
+    slug: r.slug,
+    ...(r.title === undefined ? {} : { title: r.title }),
+    ...(r.hasIcon ? { iconUrl: archivedAppIconUrl(hostId, r.slug) } : {}),
+  };
 }
 
 /**
@@ -182,7 +217,7 @@ router.get(
 
     // --- Fleet-wide fan-out (mirrors identities-archive-list.ts) ----------
     const perHost = await Promise.all(
-      candidateRows.map(async (h): Promise<Array<{ hostId: number; slug: string; title?: string }>> => {
+      candidateRows.map(async (h): Promise<Array<{ hostId: number; slug: string; title?: string; iconUrl?: string }>> => {
         const hostId = h.id;
         try {
           if (isLocalHostId(hostId)) {
@@ -192,10 +227,11 @@ router.get(
             const slugs = await listArchivedAppsOnHost(null);
             const entries = await Promise.all(
               slugs.map(async (slug) => {
-                const title = await readLocalArchivedAppTitle(slug);
-                return title === undefined
-                  ? { hostId, slug }
-                  : { hostId, slug, title };
+                const [title, hasIcon] = await Promise.all([
+                  readLocalArchivedAppTitle(slug),
+                  localArchivedAppHasIcon(slug),
+                ]);
+                return toEntry(hostId, { slug, title, hasIcon });
               }),
             );
             return entries;
@@ -214,11 +250,7 @@ router.get(
             try {
               // Slugs AND titles in one exec (same title semantics as LOCAL).
               const rows = await listRemoteArchivedAppsWithTitles(conn);
-              return rows.map((r) =>
-                r.title === undefined
-                  ? { hostId, slug: r.slug }
-                  : { hostId, slug: r.slug, title: r.title },
-              );
+              return rows.map((r) => toEntry(hostId, r));
             } finally {
               try {
                 (conn as { end?: () => void }).end?.();
@@ -248,6 +280,80 @@ router.get(
     });
 
     return res.json(flat);
+  },
+);
+
+/**
+ * GET /apps-archive/:hostId/:slug/icon — an archived app's `icon.webp`.
+ * `hostId` is the caller's own host row (as in the list above); a host the
+ * caller doesn't own and an unreachable one get the same canned 502. Absent
+ * icon → 404. Short private cache: archived icons rarely change, and the
+ * list re-fetches on every open.
+ */
+router.get(
+  "/:hostId/:slug/icon",
+  authenticateJWT,
+  async (req: Request, res: Response) => {
+    const userId = (req as AuthenticatedRequest).userId;
+    const slug = String(req.params.slug);
+    if (!APP_SLUG_RE.test(slug)) {
+      return res.status(400).json({ error: "slug must match [a-z0-9-]{1,64}" });
+    }
+    const hostId = Number(req.params.hostId);
+    if (!Number.isInteger(hostId) || hostId <= 0) {
+      return res.status(400).json({ error: "hostId must be a positive integer" });
+    }
+
+    let icon: Awaited<ReturnType<typeof readArchivedAppIconFile>>;
+    try {
+      if (isLocalHostId(hostId)) {
+        icon = await readArchivedAppIconFile(null, slug);
+      } else {
+        const resolved = await resolveHostById(hostId, userId);
+        if (!resolved) {
+          databaseLogger.warn("apps-archive icon: host unresolvable / no access", {
+            operation: "apps_archive_icon_host_unresolvable",
+            hostId,
+            slug,
+          });
+          return res.status(502).json({ error: "app home host unreachable" });
+        }
+        icon = await getHostSemaphore(hostId).run(async () => {
+          const conn = await connectOneShot(
+            resolved as unknown as Parameters<typeof connectOneShot>[0],
+            SSH_CONNECT_TIMEOUT_MS,
+          );
+          try {
+            return await readArchivedAppIconFile(
+              conn as unknown as Parameters<typeof readArchivedAppIconFile>[0],
+              slug,
+            );
+          } finally {
+            try {
+              (conn as { end?: () => void }).end?.();
+            } catch {
+              /* ignore */
+            }
+          }
+        }, { acquireTimeoutMs: REMOTE_LIST_TIMEOUT_MS });
+      }
+    } catch (e) {
+      databaseLogger.warn("apps-archive icon: read failed", {
+        operation: "apps_archive_icon_read_failed",
+        hostId,
+        slug,
+        error: e instanceof Error ? e.message : "unknown",
+      });
+      return res.status(502).json({ error: "app home host unreachable" });
+    }
+
+    if (icon === null) {
+      return res.status(404).json({ error: "no icon on disk for this app" });
+    }
+    res.setHeader("Content-Type", icon.mime);
+    res.setHeader("Content-Length", String(icon.bytes.byteLength));
+    res.setHeader("Cache-Control", "private, max-age=300");
+    return res.send(icon.bytes);
   },
 );
 
