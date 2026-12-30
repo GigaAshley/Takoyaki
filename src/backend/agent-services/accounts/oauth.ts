@@ -127,9 +127,14 @@ export async function revokeToken(
   let last = "no cancel path";
   for (const path of provider.revokePaths) {
     try {
-      const res = await fetch(`${accountsServer}${path}?${new URLSearchParams({ token: refreshToken })}`, {
+      const form = new URLSearchParams({ token: refreshToken }).toString();
+      const res = await fetch(provider.revokeTokenIn === "query" ? `${accountsServer}${path}?${form}` : `${accountsServer}${path}`, {
         method: "POST",
-        headers: { Accept: "application/json" },
+        headers: {
+          Accept: "application/json",
+          ...(provider.revokeTokenIn === "body" ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
+        },
+        ...(provider.revokeTokenIn === "body" ? { body: form } : {}),
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
       const text = await res.text();
@@ -139,8 +144,7 @@ export async function revokeToken(
       } catch {
         // Some answer with an empty body.
       }
-      // Only an explicit yes counts: a page or an empty answer could be anything.
-      if (res.ok && body.status === "success") return { ok: true };
+      if (provider.revoked(res.status, body)) return { ok: true };
       if (typeof body.error === "string" && provider.goneErrors.includes(body.error)) return { ok: true };
       last = typeof body.error === "string" ? body.error : `http_${res.status}`;
     } catch (err) {

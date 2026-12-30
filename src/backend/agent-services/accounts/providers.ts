@@ -65,10 +65,17 @@ export interface ProviderDefinition {
   /** Path on the region's server for exchanging a code and renewing access. */
   tokenPath: string;
   /**
-   * Paths on the region's server that cancel a refresh token (`?token=`),
-   * tried in order until one works.
+   * Paths on the region's server that cancel a refresh token, tried in order
+   * until one works.
    */
   revokePaths: readonly string[];
+  /** Where the token goes on a cancel: the address (`?token=`) or a form body. */
+  revokeTokenIn: "query" | "body";
+  /**
+   * Whether a cancel answer is an explicit yes. Only that counts: a page or an
+   * empty answer could be anything, unless the provider documents it as its yes.
+   */
+  revoked(status: number, body: Record<string, unknown>): boolean;
   /** Token-endpoint error codes that mean the refresh token is gone (cancelled, expired). */
   goneErrors: readonly string[];
   /**
@@ -127,6 +134,8 @@ export const zoho: ProviderDefinition = {
   tokenPath: "/oauth/v2/token",
   // Zoho documents both; whichever answers is used.
   revokePaths: ["/oauth/v2/token/revoke", "/oauth/v2/revoke/token"],
+  revokeTokenIn: "query",
+  revoked: (status, body) => status >= 200 && status < 300 && body.status === "success",
   goneErrors: ["invalid_code", "invalid_grant"],
   apiDomainAllowed(url) {
     try {
@@ -151,7 +160,56 @@ export const zoho: ProviderDefinition = {
   },
 };
 
-const ALL: readonly ProviderDefinition[] = [zoho];
+const GOOGLE_REGION: ProviderRegion = { code: "global", label: "Google", accountsServer: "https://oauth2.googleapis.com" };
+
+/**
+ * Google. One OAuth web client in the instance's own Google Cloud project;
+ * Google has one sign-in service for everyone, so there are no regions. Its
+ * approval screen lets the person untick permissions, which the shared
+ * machinery handles (the level drops to what was granted). A refresh token
+ * lasts until cancelled, unused for six months, or (with Gmail permissions)
+ * the person changes their password; an app left in Testing gets 7-day ones.
+ * A person can hold 100 per client; more silently cancels the oldest.
+ */
+export const google: ProviderDefinition = {
+  name: "google",
+  title: "Google",
+  setupHint:
+    "In Google Cloud's console (console.cloud.google.com), make a project, switch on the API of each Google service you use (for Gmail, the Gmail API), set up the OAuth consent screen, and add an OAuth client of type Web application with the return address below as an authorised redirect address. Put the app In production: an app left in Testing disconnects everyone every 7 days. Google's review isn't needed for a few people: up to 100 can connect an unreviewed app, each seeing a one-time \"unverified app\" warning; beyond that Google requires its review and, for mail, a yearly security assessment. A Google Workspace organisation can choose Internal instead, so only its own people can connect, with no warning or review. Changing a Google password disconnects that person from Gmail until they reconnect.",
+  authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth",
+  // A refresh token, and the approval screen every time (so a reconnect gets one too).
+  authorizeParams: { access_type: "offline", prompt: "consent" },
+  scopeSeparator: " ",
+  // Google reports "email" back under its full name, so it's asked for by that.
+  identityScopes: ["openid", "https://www.googleapis.com/auth/userinfo.email"],
+  regions: [GOOGLE_REGION],
+  // Google's return carries no region.
+  returnRegion: () => GOOGLE_REGION,
+  tokenPath: "/token",
+  revokePaths: ["/revoke"],
+  revokeTokenIn: "body",
+  // Google answers a cancel with an empty 200.
+  revoked: (status) => status === 200,
+  // invalid_grant: cancelled or expired; invalid_token: a cancel of one already gone.
+  goneErrors: ["invalid_grant", "invalid_token"],
+  // Each Google service has its own fixed address; Google names none.
+  apiDomainAllowed: () => false,
+  async accountInfo(accessToken, _region, fetch) {
+    const res = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) return { address: null, accountId: null };
+    const body = JSON.parse(await res.text()) as { email?: unknown; email_verified?: unknown; sub?: unknown };
+    return {
+      address: typeof body.email === "string" && body.email_verified !== false ? body.email : null,
+      accountId: typeof body.sub === "string" ? body.sub : null,
+    };
+  },
+};
+
+const ALL: readonly ProviderDefinition[] = [zoho, google];
 let providers = new Map(ALL.map((p) => [p.name, p]));
 
 export function getProvider(name: string): ProviderDefinition | null {

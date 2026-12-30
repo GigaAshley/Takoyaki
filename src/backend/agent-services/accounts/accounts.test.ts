@@ -778,3 +778,162 @@ describe("races and doubtful answers", () => {
     expect(opened.ok === true && opened.account.apiDomain).toBeNull();
   });
 });
+
+// ── Google, the second provider ─────────────────────────────────────────
+
+const G_READ = "https://www.googleapis.com/auth/gmail.readonly";
+const G_MODIFY = "https://www.googleapis.com/auth/gmail.modify";
+const G_EMAIL = "https://www.googleapis.com/auth/userinfo.email";
+
+const gmail = defineService({
+  name: "gmail",
+  title: "Gmail",
+  description: "Read and send mail",
+  input: z.strictObject({}),
+  account: {
+    provider: "google",
+    levels: [
+      { value: "read", label: "Read", scopes: [G_READ] },
+      { value: "organize", label: "Organize", scopes: [G_READ, G_MODIFY] },
+    ],
+  },
+  ttlMs: 1000,
+  handle: async () => ok({}),
+});
+
+/** A stand-in Google: one sign-in server, granular approval, an empty 200 for a cancel. */
+function standInGoogle() {
+  const apps = new Map<string, string>();
+  const codes = new Map<string, { clientId: string; challenge: string; scopes: string[]; redirect: string; used: boolean }>();
+  const refresh = new Map<string, { scopes: string[]; live: boolean }>();
+  const access = new Map<string, string>();
+  const calls: Array<{ method: string; url: string; body?: string }> = [];
+  let n = 0;
+  const json = (status: number, body: unknown) => ({ status, ok: status < 400, text: async () => JSON.stringify(body) });
+  const fetch: FetchLike = async (url, init) => {
+    calls.push({ method: init.method, url, body: init.body });
+    const u = new URL(url);
+    if (u.origin !== "https://oauth2.googleapis.com" && u.origin !== "https://openidconnect.googleapis.com") return json(404, {});
+    if (u.pathname === "/token") {
+      const form = Object.fromEntries(new URLSearchParams(init.body ?? ""));
+      if (apps.get(form.client_id) !== form.client_secret) return json(401, { error: "invalid_client" });
+      if (form.grant_type === "authorization_code") {
+        const c = codes.get(form.code);
+        if (!c || c.used || c.redirect !== form.redirect_uri) return json(400, { error: "invalid_grant" });
+        if (crypto.createHash("sha256").update(form.code_verifier ?? "").digest("base64url") !== c.challenge) return json(400, { error: "invalid_grant" });
+        c.used = true;
+        const rt = `1//rt-${++n}`;
+        const at = `ya29.at-${++n}`;
+        refresh.set(rt, { scopes: c.scopes, live: true });
+        access.set(at, "alice@gmail.com");
+        return json(200, { access_token: at, refresh_token: rt, expires_in: 3599, scope: c.scopes.join(" "), token_type: "Bearer" });
+      }
+      const r = refresh.get(form.refresh_token);
+      if (!r || !r.live) return json(400, { error: "invalid_grant", error_description: "Token has been expired or revoked." });
+      const at = `ya29.at-${++n}`;
+      access.set(at, "alice@gmail.com");
+      return json(200, { access_token: at, expires_in: 3599, scope: r.scopes.join(" "), token_type: "Bearer" });
+    }
+    if (u.pathname === "/revoke") {
+      // Google takes the token in the form body, and answers an empty 200.
+      const token = new URLSearchParams(init.body ?? "").get("token") ?? "";
+      const r = refresh.get(token);
+      if (!r || !r.live) return json(400, { error: "invalid_token" });
+      r.live = false;
+      return { status: 200, ok: true, text: async () => "" };
+    }
+    if (u.pathname === "/v1/userinfo") {
+      const email = access.get((init.headers?.Authorization ?? "").replace("Bearer ", ""));
+      return email ? json(200, { sub: "1098", email, email_verified: true }) : json(401, { error: "invalid_token" });
+    }
+    return json(404, {});
+  };
+  /** The person approves on Google's page, perhaps unticking some permissions. */
+  function approve(authorizeUrl: string, untick: string[] = []) {
+    const u = new URL(authorizeUrl);
+    expect(u.origin + u.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+    const p = u.searchParams;
+    const code = `4/code-${++n}`;
+    codes.set(code, {
+      clientId: p.get("client_id")!,
+      challenge: p.get("code_challenge")!,
+      // Google reports the scopes it granted, "email" under its full name.
+      scopes: p.get("scope")!.split(" ").filter((s) => !untick.includes(s)),
+      redirect: p.get("redirect_uri")!,
+      used: false,
+    });
+    return `${p.get("redirect_uri")}?${new URLSearchParams({ state: p.get("state")!, code, scope: p.get("scope")!, authuser: "0", prompt: "consent" })}`;
+  }
+  return { fetch, approve, apps, calls, live: () => [...refresh.values()].filter((r) => r.live) };
+}
+
+describe("Google accounts", () => {
+  let google: ReturnType<typeof standInGoogle>;
+  beforeEach(async () => {
+    google = standInGoogle();
+    mailService.current = gmail;
+    setAccountsDeps({ fetch: google.fetch });
+    google.apps.set("123.apps.googleusercontent.com", "GOCSPX-secret");
+    expect((await call("PUT", "/users/admin/services/providers/google/keys/CLIENT_ID", { value: "123.apps.googleusercontent.com" })).status).toBe(200);
+    expect((await call("PUT", "/users/admin/services/providers/google/keys/CLIENT_SECRET", { value: "GOCSPX-secret" })).status).toBe(200);
+  });
+  afterEach(() => {
+    mailService.current = mail;
+  });
+  const connectGmail = async () => {
+    const r = await call("POST", "/users/me/services/gmail/connect", undefined, "u-alice");
+    expect(r.status).toBe(200);
+    return r.body.url as string;
+  };
+  const openGmail = () => openAccount(alice, gmail);
+
+  it("connects through Google's own sign-in, asking for the level's permissions and a long-lived token", async () => {
+    await call("PUT", "/users/admin/services/gmail/people/u-alice/level", { level: "organize" });
+    const url = await connectGmail();
+    const p = new URL(url).searchParams;
+    expect(p.get("scope")).toBe(`${G_READ} ${G_MODIFY} openid ${G_EMAIL}`);
+    expect(p.get("access_type")).toBe("offline");
+    expect(p.get("prompt")).toBe("consent");
+    expect(p.get("code_challenge_method")).toBe("S256");
+    const back = await comeBack(google.approve(url), "u-alice");
+    expect(back.location).toBe("/users/services/connect/done?result=connected&service=gmail");
+    expect(google.calls.some((c) => c.method === "POST" && c.url === "https://oauth2.googleapis.com/token")).toBe(true);
+    const opened = await openGmail();
+    if (opened.ok !== true) throw new Error(opened.message);
+    expect(opened.account).toMatchObject({ level: "organize", address: "alice@gmail.com", apiDomain: null, accountsServer: "https://oauth2.googleapis.com" });
+    expect(opened.account.accessToken).toMatch(/^ya29\./);
+    expect(await myServices()).toEqual([expect.objectContaining({ state: "connected", address: "alice@gmail.com" })]);
+  });
+
+  it("a person who unticks a permission gets only the level their ticks cover", async () => {
+    await call("PUT", "/users/admin/services/gmail/people/u-alice/level", { level: "organize" });
+    await comeBack(google.approve(await connectGmail(), [G_MODIFY]), "u-alice");
+    const opened = await openGmail();
+    if (opened.ok !== true) throw new Error(opened.message);
+    expect(opened.account.level).toBe("read");
+    expect(opened.account.require("organize")).toMatchObject({ ok: false });
+  });
+
+  it("disconnecting cancels the token at Google, which answers with an empty yes", async () => {
+    await call("PUT", "/users/admin/services/gmail/people/u-alice/level", { level: "read" });
+    await comeBack(google.approve(await connectGmail()), "u-alice");
+    expect(google.live()).toHaveLength(1);
+    await call("PUT", "/users/admin/services/gmail/people/u-alice/level", { level: "none" });
+    expect(google.live()).toHaveLength(0);
+    const cancel = google.calls.find((c) => c.url.startsWith("https://oauth2.googleapis.com/revoke"))!;
+    // The token goes in the body, never the address.
+    expect(cancel.url).toBe("https://oauth2.googleapis.com/revoke");
+    expect(new URLSearchParams(cancel.body).get("token")).toMatch(/^1\/\/rt-/);
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM agent_service_pending_revokes").get()).toEqual({ n: 0 });
+  });
+
+  it("a token Google already cancelled (a password change) shows as needing a reconnect", async () => {
+    await call("PUT", "/users/admin/services/gmail/people/u-alice/level", { level: "read" });
+    await comeBack(google.approve(await connectGmail()), "u-alice");
+    for (const r of google.live()) r.live = false;
+    __resetAccounts();
+    const opened = await openGmail();
+    expect(opened.ok).toBe(false);
+    expect(await myServices()).toEqual([expect.objectContaining({ state: expect.not.stringMatching(/^connected$/) })]);
+  });
+});

@@ -24,7 +24,9 @@ is chosen under Admin → Models), `stt` (speech to text, with its own provider)
 `postgres-query` (read-only SQL against one Postgres database), `zoho-mail`
 (the person's own Zoho mailbox, by level), `zoho-workdrive` (the person's own
 Zoho WorkDrive, by level), `zoho-cliq` (the person's own Zoho Cliq, by level),
-`zoho-calendar` (the person's own Zoho Calendar, by level). Admins run
+`zoho-calendar`, `zoho-crm`, `zoho-connect` and `zoho-desk` (the person's own
+Zoho Calendar, CRM, Connect and Desk, by level), `gmail` (the person's own
+Gmail, through their Google account, by level). Admins run
 them from **Admin → Services**: keys, settings, which machines may use each
 one, usage and errors (`admin/`).
 
@@ -329,7 +331,10 @@ in front of the instance (Caddy) logs it unless told not to; filter the
 `code` query parameter from that log for the return path.
 
 A new provider is a description in `accounts/providers.ts`: its addresses,
-regions, cancel paths, how to read which account a connection is, and quirks.
+regions, cancel paths and what its yes to a cancel looks like, how to read
+which account a connection is, and quirks. Two today: Zoho (regions, each
+with its own sign-in server) and Google (one server; its approval page lets
+people untick permissions, which drops them to the level their ticks cover).
 
 ### Whose request is it?
 
