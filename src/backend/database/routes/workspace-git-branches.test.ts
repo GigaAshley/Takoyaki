@@ -118,7 +118,8 @@ beforeAll(() => {
   commit(big, "unpushed work");
   for (let i = 1; i < 205; i++) git(big, "branch", `zz-work-${String(i).padStart(3, "0")}`);
   git(big, "checkout", "-q", "main");
-});
+  // Over two hundred git runs: on a busy machine they take longer than the default 10 s.
+}, 60_000);
 
 afterAll(() => {
   fs.rmSync(home, { recursive: true, force: true });
