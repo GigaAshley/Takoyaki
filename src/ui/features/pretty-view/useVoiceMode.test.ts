@@ -6,6 +6,8 @@
 // fake timers.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { __resetKeptRecordingsForTests } from "./kept-recordings";
+import { __resetKeptRecordingRetriesForTests } from "./useKeptRecordings";
 import { renderHook, act } from "@testing-library/react";
 
 const stampedFetch = vi.fn();
@@ -252,6 +254,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  __resetKeptRecordingsForTests();
+  __resetKeptRecordingRetriesForTests();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -2106,7 +2110,7 @@ describe("heard note", () => {
 });
 
 describe("keptDraftText", () => {
-  it("keeps transcribed pieces in order and marks each run of lost pieces once", () => {
+  it("keeps transcribed pieces in order and marks each lost piece", () => {
     expect(
       keptDraftText([
         { status: "done", text: "one" },
@@ -2115,7 +2119,7 @@ describe("keptDraftText", () => {
         { status: "done", text: "two" },
         { status: "pending", text: "" },
       ]),
-    ).toBe(`one ${LOST_PIECE_MARKER} two ${LOST_PIECE_MARKER}`);
+    ).toBe(`one ${LOST_PIECE_MARKER} ${LOST_PIECE_MARKER} two ${LOST_PIECE_MARKER}`);
   });
   it("is empty when nothing was transcribed", () => {
     expect(keptDraftText([{ status: "pending", text: "" }])).toBe("");

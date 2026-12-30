@@ -5637,6 +5637,8 @@ export function PrettyView({
             // the full instrument bar. ChatSurfaceSource.kind is exactly
             // `"harness" | "relay"` which matches ComposeBox's mode prop.
             mode={source.kind}
+            // Kept recordings are per conversation; relay panes all have hostId 0.
+            relayRoomId={source.kind === "relay" ? source.roomId : null}
             onSend={handleComposeSend}
             // Hands-free voice mode — harness only; relay rooms have no
             // working signal (they still dictate with the mic).

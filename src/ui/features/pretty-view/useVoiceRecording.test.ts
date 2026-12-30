@@ -19,6 +19,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { useVoiceRecording } from "./useVoiceRecording";
+import { __resetKeptRecordingsForTests, keptConversationKey, listKeptRecordings } from "./kept-recordings";
 
 // ---------------------------------------------------------------------------
 // Mock infrastructure
@@ -1277,5 +1278,76 @@ describe("useVoiceRecording — pause", () => {
     const { result } = renderHook(() => useVoiceRecording());
     act(() => result.current.togglePause());
     expect(result.current.paused).toBe(false);
+  });
+});
+
+// shape-keep-failed-recordings: with `keep`, a recording is kept until its
+// words come back; one that didn't reach the server is sent once more first.
+describe("useVoiceRecording — keeping recordings that fail", () => {
+  const CONV = keptConversationKey(3, "agent-x");
+  const ok = (text: string) => ({ ok: true, status: 200, json: () => Promise.resolve({ text }) });
+  const serverError = () => ({ ok: false, status: 503, json: () => Promise.resolve({ error: "voice STT unavailable", status: 503 }) });
+
+  beforeEach(() => __resetKeptRecordingsForTests());
+  afterEach(() => __resetKeptRecordingsForTests());
+
+  async function dictate(fetchMock: Mock, how: "append" | "send" = "append") {
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useVoiceRecording({ hostId: 3, sessionId: "agent-x" }, { conversation: CONV }));
+    act(() => { result.current.start(); });
+    await waitFor(() => expect(result.current.state).toBe("recording"));
+    act(() => { MockMediaRecorder.instances[0].emitData(new Blob(["audio"], { type: "audio/webm" })); });
+    let out: Awaited<ReturnType<typeof result.current.endAppend>> = null;
+    await act(async () => {
+      out = how === "append" ? await result.current.endAppend("") : await result.current.endSend("");
+    });
+    return { result, out: out as Awaited<ReturnType<typeof result.current.endAppend>> };
+  }
+
+  it("a blip fixes itself: sent once more, and the words come back as usual", async () => {
+    const fetchMock = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce(ok("hello again"));
+    const { result, out } = await dictate(fetchMock, "send");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(out).toEqual({ transcript: "hello again", glued: "hello again" });
+    expect(result.current.errorMessage).toBeNull();
+    expect(listKeptRecordings(CONV)).toEqual([]);
+  });
+
+  it("still failing after the quiet retry: kept and listed with the reason, no error line", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    const { result, out } = await dictate(fetchMock);
+    expect(out).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current.errorMessage).toBeNull();
+    const kept = listKeptRecordings(CONV);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatchObject({ source: "dictation", failure: "Couldn't reach the server", withHost: true, hostId: 3, tmuxSession: "agent-x" });
+    expect(getAudioBySrc("error.mp3")?.play).toHaveBeenCalled();
+  });
+
+  it("a proxy error page (the server restarting) counts as not reaching it", async () => {
+    const proxyPage = { ok: false, status: 502, json: () => Promise.reject(new SyntaxError("not json")) };
+    const fetchMock = vi.fn().mockResolvedValueOnce(proxyPage).mockResolvedValueOnce(ok("back"));
+    const { out } = await dictate(fetchMock);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(out?.transcript).toBe("back");
+  });
+
+  it("the server answering that it can't: no second try, kept with the reason", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(serverError());
+    const { out } = await dictate(fetchMock);
+    expect(out).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(listKeptRecordings(CONV)[0].failure).toBe("The speech service couldn't transcribe it (503)");
+  });
+
+  it("without keep, a failure still shows the error line (nothing kept)", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    const { result } = renderHook(() => useVoiceRecording());
+    act(() => { result.current.start(); });
+    await waitFor(() => expect(result.current.state).toBe("recording"));
+    await act(async () => { await result.current.endAppend(""); });
+    expect(result.current.errorMessage).toBe("STT error: Failed to fetch");
+    expect(listKeptRecordings(CONV)).toEqual([]);
   });
 });

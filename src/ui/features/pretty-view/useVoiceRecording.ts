@@ -19,7 +19,10 @@
  * Does NOT own:
  *   - The textarea value (caller manages and passes currentText to endAppend/endSend)
  *   - The send action (endSend returns transcript+glued so caller can invoke send)
- *   - Persistence (blob is transient; only transcript enters the textarea)
+ *   - Persistence beyond kept-recordings.ts: with `keep`, each recording is
+ *     kept on the device from the moment it stops until its words come back;
+ *     one that can't be transcribed stays kept (listed under the composer)
+ *     instead of setting errorMessage.
  *
  * CRITICAL iOS Safari constraint (D-16-02, Nelly warning):
  *   `start()` is a PLAIN FUNCTION (NOT async). Its first non-conditional statement
@@ -41,7 +44,9 @@
  *
  * endAppend and endSend both return Promise<{transcript, glued} | null>.
  *   - On success: { transcript: "<STT text>", glued: "<currentText + glue + transcript>" }
- *   - On STT error or fetch failure: null (errorMessage is set on the hook)
+ *   - On STT error or fetch failure: null (errorMessage is set on the hook,
+ *     or, with `keep`, the recording is kept as failed instead)
+ * A recording that didn't reach the server is sent once more before failing.
  * The caller decides what to do with glued: endAppend → set textarea value;
  * endSend → set textarea value AND call the existing send handler.
  */
@@ -51,7 +56,6 @@ import startUrl from "../../assets/sounds/mic/start.mp3?url";
 import stopUrl from "../../assets/sounds/mic/stop.mp3?url";
 import cancelUrl from "../../assets/sounds/mic/cancel.mp3?url";
 import errorUrl from "../../assets/sounds/mic/error.mp3?url";
-import { stampedFetch } from "@/lib/stamped-fetch";
 import { appSoundsSince, noteAppSound } from "@/audio/app-sound-log";
 import {
   closeLevelContext,
@@ -63,6 +67,8 @@ import {
   type MicLevelSummary,
 } from "./mic-level-monitor";
 import { modelGoneFrom, offerAdminModelFix } from "@/lib/model-gone";
+import { forgetRecording, keepRecording, markRecordingFailed } from "./kept-recordings";
+import { transcribeClip, type ClipOutcome } from "./transcribe-clip";
 
 /** Mic constraints for dictation — see start(). */
 export const DICTATION_AUDIO: MediaStreamConstraints = { audio: { echoCancellation: false } };
@@ -72,6 +78,11 @@ export const DICTATION_AUDIO: MediaStreamConstraints = { audio: { echoCancellati
 // ---------------------------------------------------------------------------
 
 const TRANSCRIBE_URL = "/voice/transcribe";
+
+/** Keep each recording on the device until its words come back (kept-recordings.ts). */
+export interface VoiceKeepOptions {
+  conversation: string;
+}
 
 const MIC_SILENT_RESULT_MESSAGE = "Mic was silent — nothing was recorded. Check your input device or mute";
 const NO_SPEECH_MESSAGE = "Couldn't make out any words";
@@ -130,7 +141,12 @@ export interface UseVoiceRecordingReturn {
 
 export function useVoiceRecording(
   logContext?: VoiceLogContext,
+  keep?: VoiceKeepOptions | null,
 ): UseVoiceRecordingReturn {
+  const keepRef = useRef(keep ?? null);
+  keepRef.current = keep ?? null;
+  /** When the live recording started — its length for a kept recording. */
+  const recordStartRef = useRef<number | null>(null);
   const [state, setState] = useState<VoiceRecordingState>("idle");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
@@ -300,79 +316,80 @@ export function useVoiceRecording(
 
   // ---------------------------------------------------------------------------
   // Internal: transcribeBlob — POSTs blob to /voice/transcribe, returns text.
-  // Returns null on error (also sets errorMessage).
+  // A recording that didn't reach the server is sent once more at once. With
+  // `keep`, the recording is kept on the device until its words come back,
+  // and one that still can't be transcribed stays kept (listed under the
+  // composer with Try again) instead of setting errorMessage. Returns null on
+  // error.
   // ---------------------------------------------------------------------------
 
-  async function transcribeBlob(blob: Blob): Promise<string | null> {
-    // Pick filename extension from blob.type (mirrors prototype ext-picking logic).
-    const ext = blob.type.includes("webm")
-      ? "webm"
-      : blob.type.includes("mp4")
-        ? "mp4"
-        : blob.type.includes("wav")
-          ? "wav"
-          : "bin";
-
-    const fd = new FormData();
-    fd.append("file", blob, `clip.${ext}`);
-    // Phase 34: pass target-pane context so the backend can SSH-fetch the
-    // skill catalog and apply the server-side slash-command transform when
-    // the transcript begins with the "slash <content>" wake-word. Server
-    // fail-opens (returns raw transcript) if either field is absent.
-    if (logContext?.hostId !== undefined) {
-      fd.append("hostId", String(logContext.hostId));
-    }
-    if (logContext?.sessionId !== undefined) {
-      fd.append("tmuxSession", logContext.sessionId);
-    }
-
-    console.info(`[voice] transcribe-post url=${TRANSCRIBE_URL} blobSize=${blob.size} ext=${ext} ${ctxSuffix}`);
-
-    let res: Response;
-    try {
-      // Phase 111 SKEW-04: stamped-fetch lane (STT upload).
-      res = await stampedFetch(TRANSCRIBE_URL, { method: "POST", body: fd });
-    } catch (err) {
-      const errName = err instanceof Error ? err.name : "unknown";
-      const errMessage = err instanceof Error ? err.message : String(err);
-      console.error(`[voice] transcribe-fetch-threw errName="${errName}" errMessage="${errMessage}" ${ctxSuffix}`);
-      playSound(errorAudioRef.current);
-      setErrorMessage(`STT error: ${errMessage}`);
-      return null;
-    }
-
-    if (res.ok) {
-      console.info(`[voice] transcribe-fetch-resolved status=${res.status} ok=${res.ok} ${ctxSuffix}`);
-    } else {
-      console.warn(`[voice] transcribe-fetch-not-ok status=${res.status} ok=${res.ok} ${ctxSuffix}`);
-      playSound(errorAudioRef.current);
-      // Prefer the server's human-readable message (e.g. quota exhausted)
-      // over the bare status code.
-      let serverMessage: string | undefined;
-      try {
-        const body = (await res.json()) as { message?: unknown };
-        if (typeof body.message === "string" && body.message) serverMessage = body.message;
-        const gone = modelGoneFrom(body);
-        if (gone) offerAdminModelFix("Couldn't turn your speech into text", gone);
-      } catch {
-        // Non-JSON error body — fall back to the status code.
+  function attemptLine(outcome: ClipOutcome, attempt: number): void {
+    if (outcome.kind === "text") {
+      console.info(`[voice] transcribe-json-parsed textLen=${outcome.text.length} attempt=${attempt} ${ctxSuffix}`);
+    } else if (outcome.kind === "unreached") {
+      if (outcome.status === null) {
+        console.error(`[voice] transcribe-fetch-threw errMessage="${outcome.errMessage}" attempt=${attempt} ${ctxSuffix}`);
+      } else {
+        console.warn(`[voice] transcribe-fetch-not-ok status=${outcome.status} fromServer=false attempt=${attempt} ${ctxSuffix}`);
       }
-      setErrorMessage(serverMessage ?? `STT error: ${res.status}`);
-      return null;
+    } else {
+      console.warn(`[voice] transcribe-fetch-not-ok status=${outcome.status} fromServer=true attempt=${attempt} ${ctxSuffix}`);
+    }
+  }
+
+  /** The line shown when nothing is kept — the pre-kept-recordings wording. */
+  function legacyMessage(outcome: Exclude<ClipOutcome, { kind: "text" }>): string {
+    if (outcome.kind === "unreached") return outcome.status === null ? `STT error: ${outcome.errMessage}` : `STT error: ${outcome.status}`;
+    if (outcome.status >= 200 && outcome.status < 300) return "STT error: invalid response";
+    const body = outcome.body as { message?: unknown } | null;
+    return body && typeof body.message === "string" && body.message ? body.message : `STT error: ${outcome.status}`;
+  }
+
+  async function transcribeBlob(blob: Blob): Promise<string | null> {
+    const target = {
+      hostId: logContext?.hostId ?? null,
+      tmuxSession: logContext?.sessionId ?? null,
+    };
+    const startedAt = recordStartRef.current;
+    const keepOpts = keepRef.current;
+    const keptId = keepOpts
+      ? keepRecording({
+          conversation: keepOpts.conversation,
+          source: "dictation",
+          audio: blob,
+          durationMs: startedAt !== null ? Date.now() - startedAt : null,
+          withHost: true,
+          hostId: target.hostId,
+          tmuxSession: target.tmuxSession,
+        })
+      : null;
+
+    console.info(`[voice] transcribe-post url=${TRANSCRIBE_URL} blobSize=${blob.size} type=${blob.type} kept=${keptId ?? "no"} ${ctxSuffix}`);
+    let outcome = await transcribeClip(blob, target);
+    attemptLine(outcome, 1);
+    if (outcome.kind === "unreached") {
+      console.warn(`[voice] transcribe-quiet-retry reason="${outcome.reason}" ${ctxSuffix}`);
+      outcome = await transcribeClip(blob, target);
+      attemptLine(outcome, 2);
     }
 
-    try {
-      const json = (await res.json()) as { text?: string };
-      console.info(`[voice] transcribe-json-parsed textLen=${(json.text ?? "").length} ${ctxSuffix}`);
-      return json.text ?? "";
-    } catch (err) {
-      const errName = err instanceof Error ? err.name : "unknown";
-      const errMessage = err instanceof Error ? err.message : String(err);
-      console.error(`[voice] transcribe-json-parse-threw errName="${errName}" errMessage="${errMessage}" ${ctxSuffix}`);
-      playSound(errorAudioRef.current);
-      setErrorMessage("STT error: invalid response");
-      return null;
+    if (outcome.kind === "text") {
+      if (keptId) forgetRecording(keptId, "recovered");
+      return outcome.text;
     }
+
+    playSound(errorAudioRef.current);
+    if (outcome.kind === "failed") {
+      const gone = modelGoneFrom(outcome.body);
+      if (gone) offerAdminModelFix("Couldn't turn your speech into text", gone);
+    }
+    if (keptId) {
+      markRecordingFailed(keptId, outcome.reason);
+      setErrorMessage(null);
+    } else {
+      setErrorMessage(legacyMessage(outcome));
+    }
+    return null;
   }
 
   // ---------------------------------------------------------------------------
@@ -499,6 +516,7 @@ export function useVoiceRecording(
         };
 
         recorder.start();
+        recordStartRef.current = Date.now();
         console.info(`[voice] recording-started ${ctxSuffix}`);
 
         // Post-recorder.start() orphan guard: a cancel() that landed after

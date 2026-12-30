@@ -24,6 +24,8 @@
 // ComposeBox.aside-props.test.tsx — this file is the additive voice test suite.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { __resetKeptRecordingsForTests, keepRecording, keptConversationKey, listKeptRecordings, type KeptRecording, type KeptRecordingsBackend } from "./kept-recordings";
+import { __resetKeptRecordingRetriesForTests } from "./useKeptRecordings";
 import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
 import { autoAnswerKitDialogs, __resetKitDialogsForTests } from "@/components/kit";
 import type { ComposeBoxProps } from "./ComposeBox";
@@ -158,6 +160,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  __resetKeptRecordingsForTests();
+  __resetKeptRecordingRetriesForTests();
   __resetKitDialogsForTests();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -453,7 +457,7 @@ describe("ComposeBox — Phase 16 voice flow", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it("Test 9: When fetch returns HTTP 500, state returns to idle and an error message is visible", async () => {
+  it("Test 9: When fetch returns HTTP 500, state returns to idle and the recording is kept with the reason", async () => {
     // Override fetch mock to return a 500 error.
     vi.stubGlobal(
       "fetch",
@@ -479,12 +483,12 @@ describe("ComposeBox — Phase 16 voice flow", () => {
 
     fireEvent.click(appendBtn);
 
-    // After the 500, state returns to idle and the voice.errorMessage is shown.
-    // The hook sets errorMessage = "STT error: 500" on non-2xx responses.
+    // After the 500 the recording is kept (shape-keep-failed-recordings): its
+    // line says why, with Try again.
     await waitFor(() => {
-      const errorEl = screen.queryByText(/STT error/i);
-      expect(errorEl).toBeTruthy();
+      expect(screen.getByText(/couldn't transcribe it \(500\)/i)).toBeTruthy();
     });
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
   it("Test 10: mic + main button coexist regardless of text length (260729-3y1 lock)", async () => {
@@ -686,5 +690,124 @@ describe("ComposeBox — Phase 16 voice flow", () => {
     await screen.findByText("That command can't be used here.");
     expect(onSend).not.toHaveBeenCalled();
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// shape-keep-failed-recordings — a dictation that couldn't be transcribed is
+// kept under the box; its words come back into the box, never sent.
+// ---------------------------------------------------------------------------
+
+describe("ComposeBox — recordings that couldn't be transcribed", () => {
+  const ok = (text: string) => ({ ok: true, status: 200, json: () => Promise.resolve({ text }) });
+
+  async function dictateAndFail(how: "Add to text" | "Send" = "Add to text") {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", fetchMock);
+    fireEvent.click(screen.getByRole("button", { name: "Record voice" }));
+    const end = await screen.findByRole("button", { name: how === "Send" ? "Send" : "Add to text" });
+    act(() => {
+      MockMediaRecorder.instances[0].emitData(new Blob(["audio"], { type: "audio/webm" }));
+    });
+    fireEvent.click(end);
+    await screen.findByTestId("kept-recording");
+    // The quiet retry already ran.
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/voice/transcribe"))).toHaveLength(2);
+    return fetchMock;
+  }
+
+  it("lists it with why, and Try again puts the words in the box without sending — even after Send", async () => {
+    const props = baseProps();
+    render(<ComposeBox {...props} />);
+    await dictateAndFail("Send");
+    expect(screen.getByText("Couldn't reach the server")).toBeTruthy();
+    expect(screen.queryByText(/STT error/)).toBeNull();
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ok("what I said")));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("what I said"));
+    expect(screen.queryByTestId("kept-recording")).toBeNull();
+    expect(props.onSend).not.toHaveBeenCalled();
+  });
+
+  it("puts recovered words after what's being typed", async () => {
+    render(<ComposeBox {...baseProps()} />);
+    await dictateAndFail();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "typing this" } });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ok("recovered")));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("typing this recovered"));
+  });
+
+  it("a Try again that fails again keeps it, with the new reason", async () => {
+    render(<ComposeBox {...baseProps()} />);
+    await dictateAndFail();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503, json: () => Promise.resolve({ error: "voice STT unavailable", message: "transcription quota exhausted — your audio was saved" }) }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("Transcription quota exhausted — your audio was saved");
+    expect(screen.getAllByTestId("kept-recording")).toHaveLength(1);
+  });
+
+  it("Discard asks first, and only a yes throws it away", async () => {
+    render(<ComposeBox {...baseProps()} />);
+    await dictateAndFail();
+    autoAnswerKitDialogs({ confirm: false });
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    await act(async () => {});
+    expect(screen.getAllByTestId("kept-recording")).toHaveLength(1);
+    autoAnswerKitDialogs({ confirm: true });
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(screen.queryByTestId("kept-recording")).toBeNull());
+    expect(listKeptRecordings(keptConversationKey(1, "s1"))).toEqual([]);
+  });
+
+  it("tries it again by itself once the conversation reconnects", async () => {
+    const props = baseProps();
+    const { rerender } = render(<ComposeBox {...props} />);
+    await dictateAndFail();
+    const fetchMock = vi.fn().mockResolvedValue(ok("back online"));
+    vi.stubGlobal("fetch", fetchMock);
+    rerender(<ComposeBox {...props} reconnectingActive />);
+    await act(async () => {});
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/voice/transcribe"))).toHaveLength(0);
+    rerender(<ComposeBox {...props} reconnectingActive={false} />);
+    await waitFor(() => expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("back online"));
+    expect(props.onSend).not.toHaveBeenCalled();
+  });
+
+  it("after a reload, a recording an earlier page never finished is tried again by itself", async () => {
+    const rows = new Map<string, KeptRecording>();
+    const device: KeptRecordingsBackend = {
+      getAll: async () => [...rows.values()],
+      put: async (rec) => void rows.set(rec.id, rec),
+      delete: async (id) => void rows.delete(id),
+    };
+    __resetKeptRecordingsForTests(device);
+    keepRecording({
+      conversation: keptConversationKey(1, "s1"),
+      source: "dictation",
+      audio: new Blob(["audio"], { type: "audio/webm" }),
+      durationMs: 3000,
+      withHost: true,
+      hostId: 1,
+      tmuxSession: "s1",
+    });
+    await act(async () => {});
+    // The page reloads.
+    __resetKeptRecordingsForTests(device);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ok("said before the reload")));
+    render(<ComposeBox {...baseProps()} />);
+    await waitFor(() => expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("said before the reload"));
+    expect(rows.size).toBe(0);
+  });
+
+  it("shows only in the conversation it was said in", async () => {
+    const { unmount } = render(<ComposeBox {...baseProps()} />);
+    await dictateAndFail();
+    unmount();
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    render(<ComposeBox {...baseProps({ tmuxSession: "s2" })} />);
+    await act(async () => {});
+    expect(screen.queryByTestId("kept-recording")).toBeNull();
   });
 });

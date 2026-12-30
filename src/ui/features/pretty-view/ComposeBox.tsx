@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createLogDedup } from "@/lib/log-dedup";
 import { AudioLines, Paperclip, RefreshCw, ThumbsUp, X } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -17,7 +17,7 @@ import { AttachmentTileRow } from "./AttachmentTileRow";
 // compose textarea + attachment-chip clear on a genuine success signal.
 import type { BatchOutcome } from "./use-pretty-view-uploads";
 import { useVoiceRecording } from "./useVoiceRecording";
-import { useVoiceMode, type VoiceModeMessage, type VoiceModePhase } from "./useVoiceMode";
+import { LOST_PIECE_MARKER, useVoiceMode, type VoiceModeMessage, type VoiceModePhase } from "./useVoiceMode";
 import {
   registerManualRecording,
   useManualRecordingAnywhere,
@@ -129,6 +129,9 @@ const tapDedup = createLogDedup({ N: 5, W: 3000 });
 // debounce cannot write an un-ownerable key.
 import { getCurrentUser } from "@/state/user-scoped-cache";
 import { KitButton } from "@/components/kit";
+import { keptConversationKey, placeRecoveredWords } from "./kept-recordings";
+import { useKeptRecordings } from "./useKeptRecordings";
+import { KeptRecordingsList } from "./KeptRecordingsList";
 
 function composeDraftLsKey(
   hostId: number,
@@ -298,6 +301,12 @@ export interface ComposeBoxProps {
    * per D-12. Default "harness" preserves today's behavior at every call site.
    */
   mode?: "harness" | "relay";
+  /**
+   * The relay room this composer writes to (relay mode): recordings that
+   * couldn't be transcribed are kept per conversation, and every relay pane
+   * shares hostId 0.
+   */
+  relayRoomId?: string | null;
   /**
    * Relay rooms that can take files: shows the paperclip in relay mode too.
    * A staged file that can't go (status "error" — e.g. too big for the
@@ -679,6 +688,7 @@ export function ComposeBox({
   showPaperclip,
   relayFiles = false,
   mode = "harness",
+  relayRoomId = null,
   isTouchDevice,
   onAttachFiles,
   onSendWithAttachments,
@@ -751,7 +761,11 @@ export function ComposeBox({
   // Phase 16 — voice recording state machine. Owns MediaRecorder lifecycle,
   // fetch to /voice/transcribe, and transcript-to-text glue rule.
   // Pass logContext so voice log lines carry hostId/sessionId per D-12.
-  const voice = useVoiceRecording({ hostId: hostId ?? undefined, sessionId: tmuxSession ?? undefined });
+  // shape-keep-failed-recordings: a recording that couldn't be transcribed is
+  // kept for this conversation and listed under the box.
+  const keptConversation = keptConversationKey(hostId, tmuxSession, mode === "relay" ? relayRoomId : null);
+  const voiceKeep = useMemo(() => ({ conversation: keptConversation }), [keptConversation]);
+  const voice = useVoiceRecording({ hostId: hostId ?? undefined, sessionId: tmuxSession ?? undefined }, voiceKeep);
 
   // Phase 05 — derived state for the Send-routing decision + Retry button.
   const hasAttachments = (stagedAttachments?.length ?? 0) > 0;
@@ -1022,6 +1036,9 @@ export function ComposeBox({
   // can read the latest value without stale-closure surprises.
   const latestBodyRef = useRef<string>("");
   latestBodyRef.current = text;
+  // The stored draft is in the box (or there is none to wait for): recovered
+  // words can go in without the draft landing on top of them.
+  const [draftReady, setDraftReady] = useState(false);
 
   // Normalize the nullable prop for storage-boundary calls.
   const tmuxSessionKey: string | null = tmuxSession ?? null;
@@ -1143,6 +1160,7 @@ export function ComposeBox({
     clearDebounce();
     dirtyBodyRef.current = null;
     quotesBeforeLoadRef.current = keepsDraft ? [] : null;
+    setDraftReady(!keepsDraft);
 
     // Phase 97 UAT follow-up (2026-09-10): relay-source panes have no
     // hostId + no tmuxSession, so a compose-drafts fetch always 400s with
@@ -1225,8 +1243,10 @@ export function ComposeBox({
         if (restoreFromLs || rawSlots.length > 0 || loadedBody !== hydratedBody) {
           scheduleAutosave(loadedBody);
         }
+        setDraftReady(true);
       })
       .catch(() => {
+        if (!cancelled) setDraftReady(true);
         quotesBeforeLoadRef.current = null;
         // Silent — the empty seed is a safe default; the 10s retry
         // loop won't fire until the user actually types (dirtyBodyRef
@@ -2114,6 +2134,7 @@ export function ComposeBox({
   const voiceMode = useVoiceMode({
     hostId,
     tmuxSession,
+    keptConversation,
     voices: voiceModeFeed?.voices ?? EMPTY_VOICE_MODE_VOICES,
     isWorking: voiceModeFeed?.isWorking ?? false,
     messages: voiceModeFeed?.messages ?? EMPTY_VOICE_MODE_MESSAGES,
@@ -2146,6 +2167,23 @@ export function ComposeBox({
       scheduleAutosave(next);
       setErrorMessage(message ?? "Voice mode couldn't send — your words are in the compose box");
     },
+  });
+
+  // Recordings that couldn't be transcribed: listed under the box; recovered
+  // words go into it (filling a voice-mode gap where its marker still is),
+  // never sent.
+  const kept = useKeptRecordings({
+    conversation: keptConversation,
+    connected: reconnectingProp !== true,
+    ready: draftReady,
+    onRecovered: (words, rec, waiting) => {
+      const next = placeRecoveredWords(latestBodyRef.current, words, rec, waiting, LOST_PIECE_MARKER);
+      console.info(`[compose] kept-recording-recovered id=${rec.id} source=${rec.source} gap=${rec.gap ? "yes" : "no"} wordsLen=${words.length} hostId=${hostId} tmuxSession=${tmuxSession ?? "null"}`);
+      latestBodyRef.current = next;
+      setTextProgrammatic(next);
+      scheduleAutosave(next);
+    },
+    onNoWords: () => setErrorMessage("Couldn't make out any words in that recording"),
   });
 
   // 2026-10-10: one voice mode at a time. While it is on in ANY pane (this one
@@ -2508,6 +2546,12 @@ export function ComposeBox({
           Sending is paused while the agent has a dialog open.
         </div>
       )}
+      <KeptRecordingsList
+        recordings={kept.recordings}
+        retrying={kept.retrying}
+        onRetry={kept.retry}
+        onDiscard={(id) => void kept.discard(id)}
+      />
       {displayError && <div className="pv-compose-error">{displayError}</div>}
     </div>
     </>

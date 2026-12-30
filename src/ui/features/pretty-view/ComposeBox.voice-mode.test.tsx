@@ -10,9 +10,11 @@
 // AudioContext/AnalyserNode whose level the test drives for VAD.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { __resetKeptRecordingsForTests } from "./kept-recordings";
+import { __resetKeptRecordingRetriesForTests } from "./useKeptRecordings";
 import { render, screen, fireEvent, act, within } from "@testing-library/react";
 import type { ComposeBoxProps } from "./ComposeBox";
-import { LOST_PIECE_MARKER, PIECE_GAP_MS, TIMED_END_MS } from "./useVoiceMode";
+import { KEPT_NOTICE_PART, LOST_PIECE_MARKER, PIECE_GAP_MS, TIMED_END_MS } from "./useVoiceMode";
 import { appendVoiceLabel } from "./voice-label";
 import { __resetVoiceModeRegistryForTests } from "./voice-mode-registry";
 import { textAreaSendKind } from "./text-area-sends";
@@ -144,6 +146,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  __resetKeptRecordingsForTests();
+  __resetKeptRecordingRetriesForTests();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -598,6 +602,64 @@ describe("ComposeBox — hands-free voice mode (aux-row button)", () => {
       screen.getByText("Voice mode stopped: couldn't transcribe part of what you said — the rest is in the compose box, not sent"),
     ).toBeTruthy();
     expect(chipPhase()).toBe("off");
+  });
+
+  it("a piece that couldn't be transcribed is kept, said out loud, and Try again fills its gap — unsent", async () => {
+    const answers = [
+      { ok: true, status: 200, json: () => Promise.resolve({ text: "first part of my thought" }) },
+      { ok: false, status: 502, json: () => Promise.resolve({ error: "STT error", status: 502 }) },
+      { ok: true, status: 200, json: () => Promise.resolve({ text: "and the rest" }) },
+    ];
+    const transcribes: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: unknown, init?: { body?: unknown }) => {
+        if (!String(url).includes("/voice/transcribe")) return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
+        transcribes.push(init?.body);
+        return Promise.resolve(answers.shift());
+      }),
+    );
+    const speak = vi.fn();
+    vi.stubGlobal("speechSynthesis", { speak });
+    vi.stubGlobal(
+      "SpeechSynthesisUtterance",
+      class {
+        onerror: unknown = null;
+        constructor(public text: string) {}
+      },
+    );
+    const onSend = vi.fn((_text: string, _mqid?: string) => true);
+    render(<ComposeBox {...props({ onSend })} />);
+    await startVoiceMode();
+
+    level = 0.2;
+    await flush(500);
+    level = 0;
+    await flush(PIECE_GAP_MS + 100);
+    level = 0.2;
+    await flush(500);
+    level = 0;
+    await flush(PIECE_GAP_MS + 100);
+
+    const box = screen.getByRole("textbox") as HTMLTextAreaElement;
+    expect(box.value).toBe(`first part of my thought ${LOST_PIECE_MARKER}`);
+    // Kept, listed under the box with why.
+    expect(screen.getByText("The speech service couldn't transcribe it")).toBeTruthy();
+    // Said out loud once the mic is let go, in the device's own voice.
+    await flush(1000);
+    expect(speak).toHaveBeenCalledTimes(1);
+    expect((speak.mock.calls[0][0] as { text: string }).text).toBe(KEPT_NOTICE_PART);
+
+    // Try again: the same audio, and its words fill the gap. Nothing is sent.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    });
+    await flush();
+    expect(transcribes).toHaveLength(3);
+    expect((transcribes[2] as FormData).get("file")).toEqual((transcribes[1] as FormData).get("file"));
+    expect(box.value).toBe("first part of my thought and the rest");
+    expect(screen.queryByTestId("kept-recording")).toBeNull();
+    expect(onSend).not.toHaveBeenCalled();
   });
 
   it("spoken words that aren't a command go out marked as text-area input", async () => {

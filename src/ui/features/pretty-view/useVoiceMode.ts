@@ -26,7 +26,11 @@
  *     when it never reached the server. If it still can't be transcribed,
  *     voice mode bails: off, error cue, and every piece that WAS transcribed
  *     goes into the compose box (unsent) with the gap marked. Nothing
- *     half-finished ever reaches the agent.
+ *     half-finished ever reaches the agent. Each piece's audio is kept on the
+ *     device from the moment it closes (kept-recordings.ts) until its words
+ *     come back; a piece that couldn't be transcribed stays kept, listed under
+ *     the composer with Try again, and voice mode says so out loud in the
+ *     device's own voice (it may not be looked at).
  *   - The moment the turn ends (chip: Sending) the send cue plays and the
  *     working ticks start, carrying on through transcription and the agent's
  *     work.
@@ -80,6 +84,8 @@
 import { askSpeech, lastAskBody, parseAskBlock } from "./ask/ask-format";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { stampedFetch } from "@/lib/stamped-fetch";
+import { forgetRecording, keepRecording, markRecordingFailed, type KeptGap } from "./kept-recordings";
+import { speakNotice } from "./spoken-notice";
 import { postSpeakStream, speakResponseError } from "../../api/voice-api";
 import { ModelGoneError, modelGoneFrom, notifyModelGone, offerAdminModelFix } from "@/lib/model-gone";
 import { playAutoSpeakOff, playAutoSpeakOn } from "../../audio/auto-speak-cue";
@@ -181,6 +187,8 @@ const RUN_KEEP = 40;
 const ERROR_CUE_TAIL_MS = 1500;
 /** Let the "off" chime finish before the AudioContext is closed. */
 const OFF_TAIL_MS = 1000;
+/** The spoken notice after a bail whose error cue already played. */
+const KEPT_NOTICE_DELAY_MS = 300;
 
 const TRANSCRIBE_URL = "/voice/transcribe";
 
@@ -230,6 +238,8 @@ export interface UseVoiceModeArgs {
    * `message` (bail) replaces the default note under it.
    */
   onUndelivered: (text: string, message?: string) => void;
+  /** The conversation pieces that couldn't be transcribed are kept under (kept-recordings.ts). */
+  keptConversation?: string;
 }
 
 export interface UseVoiceModeReturn {
@@ -385,7 +395,9 @@ type TranscribeAttempt = { kind: "text"; text: string } | { kind: "failed" } | {
 
 /**
  * The words of an unsent draft, in spoken order, with LOST_PIECE_MARKER where
- * a piece was lost (or never came back). "" when no piece was transcribed.
+ * each piece was lost (or never came back) — one marker per piece, so a kept
+ * recording's recovered words can fill its own. "" when no piece was
+ * transcribed.
  */
 export function keptDraftText(pieces: ReadonlyArray<{ status: PieceStatus; text: string }>): string {
   const parts: string[] = [];
@@ -396,17 +408,27 @@ export function keptDraftText(pieces: ReadonlyArray<{ status: PieceStatus; text:
         parts.push(p.text);
         anyWords = true;
       }
-    } else if (parts[parts.length - 1] !== LOST_PIECE_MARKER) {
+    } else {
       parts.push(LOST_PIECE_MARKER);
     }
   }
   return anyWords ? parts.join(" ").trim() : "";
 }
 
+/** Spoken when voice mode gives up with recordings kept — in the device's own voice. */
+export const KEPT_NOTICE_ALL =
+  "Voice mode stopped. What you said couldn't be turned into text. It's saved — you can try again from the screen. Nothing was sent.";
+export const KEPT_NOTICE_PART =
+  "Voice mode stopped. Part of what you said couldn't be turned into text. It's saved, and the rest is in the compose box. Nothing was sent.";
+
 interface Piece {
   id: number;
   status: PieceStatus;
   text: string;
+  /** Its audio, kept on the device until its words come back. */
+  keptId?: string;
+  /** Kept for the user to try again: its late result mustn't forget it. */
+  keptFailed?: boolean;
   /** The turn ends after this piece (send it and everything before it). */
   endsTurn?: "timed" | "phrase";
   /** The turn had ended here (send cue played) until talking again folded more in. */
@@ -925,6 +947,8 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
   // message itself goes in the "voice mode stopped" line.
   const goneNotifiedRef = useRef(false);
   const goneMessageRef = useRef<string | null>(null);
+  /** Why each piece that couldn't be transcribed gave up — the kept recording's reason. */
+  const gaveUpReasonRef = useRef(new Map<number, string>());
   const transcribeOnce = useCallback(
     async (blob: Blob, withHost: boolean, durationMs: number, timeoutMs: number): Promise<TranscribeAttempt> => {
       const ext = blob.type.includes("webm") ? "webm" : blob.type.includes("mp4") ? "mp4" : blob.type.includes("wav") ? "wav" : "bin";
@@ -1006,6 +1030,14 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
         if (!wanted()) return undefined;
         if (result.kind !== "unreached" || Date.now() + delay > deadline) {
           console.error(`[voice-mode] piece-transcribe-gave-up pieceId=${pieceId} attempts=${attempt} last=${result.kind} ${tagRef.current}`);
+          gaveUpReasonRef.current.set(
+            pieceId,
+            result.kind === "failed"
+              ? goneMessageRef.current ?? "The speech service couldn't transcribe it"
+              : result.kind === "timeout"
+                ? "The server took too long to answer"
+                : "Couldn't reach the server",
+          );
           return null;
         }
         log(`piece-transcribe-resend pieceId=${pieceId} attempt=${attempt} delayMs=${delay}`);
@@ -1139,6 +1171,11 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
       activeRef.current = false;
       sessionRef.current += 1;
       queueRef.current = [];
+      // Pieces thrown away with the session (stopped, unmounted) don't need
+      // their audio — except those a bail just kept for the user.
+      for (const p of piecesRef.current) {
+        if (p.keptId && !p.keptFailed) forgetRecording(p.keptId, "unneeded");
+      }
       piecesRef.current = [];
       failingRef.current = null;
       pieceSpeechRef.current = false;
@@ -1219,6 +1256,33 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
   handOverRef.current = handOver;
 
   /**
+   * Every piece of a failing draft that didn't come back and has its audio
+   * becomes a kept recording the user can try again, tied to its gap marker
+   * when the draft's words go into the compose box. Returns how many.
+   */
+  const keepLostPieces = (pieces: Piece[], intoBox: boolean): number => {
+    const draft = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const draftAt = Date.now();
+    let ordinal = 0;
+    let unfilledBefore = 0;
+    let count = 0;
+    for (const p of pieces) {
+      if (p.status === "done") continue;
+      if (p.keptId) {
+        const gap: KeptGap | undefined = intoBox ? { draft, draftAt, ordinal, unfilledBefore } : undefined;
+        const why = p.status === "pending" ? "Voice mode stopped before it was transcribed" : gaveUpReasonRef.current.get(p.id) ?? "Couldn't be transcribed";
+        p.keptFailed = true;
+        markRecordingFailed(p.keptId, why, gap);
+        count += 1;
+      } else {
+        unfilledBefore += 1;
+      }
+      ordinal += 1;
+    }
+    return count;
+  };
+
+  /**
    * Something went badly wrong mid-turn: off, error cue. Whatever of the
    * draft was transcribed goes into the compose box, unsent, with the gap
    * marked; `partWhat` describes the failure then.
@@ -1227,10 +1291,20 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
     (reason: string, what = "couldn't transcribe what you said", partWhat = "couldn't transcribe part of what you said", cue = true) => {
       if (!activeRef.current) return;
       const kept = keptDraftText(piecesRef.current);
-      console.error(`[voice-mode] bail reason=${reason} draftPieces=${piecesRef.current.length} keptLen=${kept.length} ${tagRef.current}`);
+      const keptCount = keepLostPieces(piecesRef.current, kept !== "");
+      console.error(`[voice-mode] bail reason=${reason} draftPieces=${piecesRef.current.length} keptLen=${kept.length} keptRecordings=${keptCount} ${tagRef.current}`);
       failingRef.current = null;
       if (cue) playCue("error");
       teardown(cue ? ERROR_CUE_TAIL_MS : 0);
+      if (keptCount > 0) {
+        // After the mic is let go (iOS shares one audio session) and the
+        // error cue has played.
+        const notice = kept ? KEPT_NOTICE_PART : KEPT_NOTICE_ALL;
+        setTimeout(() => {
+          const spoken = speakNotice(notice);
+          console.info(`[voice-mode] kept-notice spoken=${spoken} part=${kept !== ""} ${tagRef.current}`);
+        }, cue ? ERROR_CUE_TAIL_MS : KEPT_NOTICE_DELAY_MS);
+      }
       setPhase("off");
       if (kept) {
         const message = `Voice mode stopped: ${partWhat} — the rest is in the compose box, not sent`;
@@ -1438,7 +1512,24 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
         failDraft(`piece-audio-missing pieceId=${piece.id}`, "the recording of what you said was lost", "the recording of part of what you said was lost", piece);
         return;
       }
+      const { hostId, tmuxSession, keptConversation } = argsRef.current;
+      if (keptConversation) {
+        piece.keptId = keepRecording({
+          conversation: keptConversation,
+          source: "voice-mode",
+          audio: blob,
+          durationMs,
+          withHost,
+          hostId,
+          tmuxSession: tmuxSession ?? null,
+        });
+      }
       const text = await transcribeWithRetry(blob, piece.id, durationMs, withHost, session, () => piecesRef.current.includes(piece));
+      // Words back, or not wanted any more (stopped, skipped): no need to keep
+      // the audio — unless the bail already kept it for the user.
+      if (piece.keptId && text !== null && !piece.keptFailed) {
+        forgetRecording(piece.keptId, text === undefined ? "unneeded" : "recovered");
+      }
       onPieceResult(piece, text, session);
     })();
   };
@@ -1832,6 +1923,7 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
     sessionRef.current += 1;
     goneNotifiedRef.current = false;
     goneMessageRef.current = null;
+    gaveUpReasonRef.current.clear();
     piecesRef.current = [];
     failingRef.current = null;
     pieceSpeechRef.current = false;
