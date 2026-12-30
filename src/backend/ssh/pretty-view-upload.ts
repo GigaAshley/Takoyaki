@@ -180,6 +180,13 @@ function emitFailed(
     message,
   };
   if (tempId) evt.tempId = tempId;
+  sshLogger.warn("pretty-view-upload: upload failed", {
+    operation: "pv_upload_failed_emit",
+    messageQueueItemId,
+    tempId,
+    reason,
+    message,
+  });
   emitEvent(ws, evt);
 }
 
@@ -305,6 +312,11 @@ function suffixCandidate(finalPath: string, n: number): string {
   return `${dir}${base.slice(0, dot)}-${n}${base.slice(dot)}`;
 }
 
+// A batch holds up to 32 files, and phone photos often all arrive as
+// `image.jpg`, so the suffix range must cover a full batch of identical
+// names plus earlier uploads landing in the same second.
+const MAX_COLLISION_SUFFIX = 99;
+
 async function resolveNonCollidingFinal(
   sftp: SftpLike,
   candidate: string,
@@ -312,7 +324,7 @@ async function resolveNonCollidingFinal(
 ): Promise<string | null> {
   const first = await sftpStat(sftp, candidate);
   if (!first.exists && !reserved.has(candidate)) return candidate;
-  for (let n = 2; n <= 10; n++) {
+  for (let n = 2; n <= MAX_COLLISION_SUFFIX; n++) {
     const c = suffixCandidate(candidate, n);
     const s = await sftpStat(sftp, c);
     if (!s.exists && !reserved.has(c)) return c;
@@ -498,7 +510,7 @@ export async function handleUploadStart(
         ws,
         mqid,
         "collision_max_retries",
-        `filename collides after 10 suffix retries`,
+        `filename collides after ${MAX_COLLISION_SUFFIX - 1} suffix retries`,
         f.tempId,
       );
       await teardownBatch(batch);

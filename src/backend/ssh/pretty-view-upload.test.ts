@@ -585,6 +585,53 @@ describe("Test 8c: batch-local collision — three same-named files → X, X-2, 
   });
 });
 
+describe("Test 8d: batch-local collision — eleven same-named phone photos all land", () => {
+  it("resolves eleven identically-named files to X, X-2 … X-11", async () => {
+    const sftp = makeMockSftp();
+    const ws = makeMockWs();
+    const deps = makeDeps(sftp, ws);
+    const bodyBytes = Buffer.from("x", "utf8");
+    const ids = Array.from({ length: 11 }, (_, i) => `t${i + 1}`);
+
+    await handleUploadStart(
+      deps,
+      startPayload(
+        ids.map((tempId) => ({
+          tempId,
+          filename: "image.jpg",
+          size: bodyBytes.length,
+          mimetype: "image/jpeg",
+        })),
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(
+      ws.__sentEvents.find((e) => (e as { type?: string }).type === "upload_failed"),
+    ).toBeUndefined();
+
+    for (const tempId of ids) {
+      handleUploadChunk(deps, {
+        type: "upload_chunk",
+        messageQueueItemId: "mqid-test",
+        tempId,
+        offset: 0,
+        bytes: bodyBytes.toString("base64"),
+      });
+    }
+
+    await waitFor(ws, (e) => (e as { type?: string }).type === "upload_ready_to_inject");
+
+    const dir = "/home/ash/pretty-view-uploads/2026-07-20/";
+    const expected = [
+      `${dir}143211-image.jpg`,
+      ...Array.from({ length: 10 }, (_, i) => `${dir}143211-image-${i + 2}.jpg`),
+    ];
+    const renameTos = sftp.rename.mock.calls.map((c: [string, string]) => c[1]);
+    expect(new Set(renameTos)).toEqual(new Set(expected));
+  });
+});
+
 describe("Test 9: upload_abort — no tempId (batch-wide)", () => {
   it("tears down all in-flight streams and unlinks all temp files", async () => {
     const sftp = makeMockSftp();
