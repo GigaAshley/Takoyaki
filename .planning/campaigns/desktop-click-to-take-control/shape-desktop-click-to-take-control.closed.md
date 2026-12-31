@@ -37,7 +37,7 @@ Watching is view-only today: clicks and taps on the desktop do nothing, and on a
 - **In:** the question on both desktop surfaces; the rewording of "agent paused" across the desktop views.
 - **Out:** telling apart "you in another window" from "someone else" having control; any change to who may take control from whom.
 - **No:** a cooldown or remembering "Not now"; taking control without asking.
-- **Separately approved:** a What's-new note (exact text needs Ashley's yes before it's committed).
+- **Separately approved:** a What's-new note (exact text needs the owner's yes before it's committed).
 
 ## Handoff notes
 
@@ -69,11 +69,11 @@ Implemented by ferret-box-maintainer-4 in its own Takoyaki tree. The connection 
 
 ### Additions (in the result, not in the shape)
 
-- Only a left click asked; right and middle clicks did nothing — Ashley wanted right click included; fixed (right click now asks and the browser's own menu is held back). Middle click still doesn't ask.
+- Only a left click asked; right and middle clicks did nothing — the owner wanted right click included; fixed (right click now asks and the browser's own menu is held back). Middle click still doesn't ask.
 
 ### Follow-ups
 
-- What's-new note — deferred until Ashley approves the exact text.
+- What's-new note — deferred until the owner approves the exact text.
 
 ### Notes
 

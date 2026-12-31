@@ -47,7 +47,9 @@ describe("AppShell — sidebar clicks join an open split", () => {
     const body = handler("const placeInOpenSplit = (tabId: string)", 800);
     expect(body).toMatch(/placement\.kind === "replace"\)\s*\{[\s\S]*?setSplitTree\(null\)/);
     // Search results — archived ones included — go through the same placement.
-    expect(handler("if (result.isArchived) {", 900)).toContain("placeInOpenSplit(tabId)");
+    const search = handler("const resolved = resolveSearchResultTab(result);", 1200);
+    expect(search).toContain("placeInOpenSplit(tabId)");
+    expect(search).toContain("placeInOpenSplit(newTabId)");
   });
 
   it("an RDP machine row is placed", () => {
