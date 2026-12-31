@@ -42,7 +42,7 @@ interface HttpProviderSpec {
   authHeaders(apiKey: string): Record<string, string>;
   /** Provider-specific form fields besides the file. */
   formFields(model: string, language: string | undefined): Record<string, string>;
-  /** Whisper-based: take out the lines Whisper makes up on quiet audio. */
+  /** Every model is Whisper: take out the lines Whisper makes up on quiet audio (any model named whisper gets this too). */
   inventsLines?: boolean;
 }
 
@@ -107,7 +107,7 @@ async function transcribeOverHttp(spec: HttpProviderSpec, input: SttInput, model
     throw new Error(`${spec.id} STT response missing "text" field`);
   }
   const text = json.text.trim();
-  if (!spec.inventsLines) return text;
+  if (!spec.inventsLines && !/whisper/i.test(model)) return text;
   const cleaned = removeInventedLines(text);
   if (cleaned.removed > 0) {
     databaseLogger.info(

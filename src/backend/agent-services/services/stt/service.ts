@@ -3,7 +3,7 @@
  * transcript back.
  *
  * It has its own setup, set in Admin → Services (setup.ts): a provider
- * (Amazon, ElevenLabs, Mistral or Groq), an optional backup tried when it
+ * (Amazon, ElevenLabs, Mistral, Groq or OpenAI), an optional backup tried when it
  * fails or is slow, a language, and the keys those providers need. It runs
  * through the voice STT code (src/backend/voice/stt-provider.ts) but never
  * uses voice's provider or keys. agent-phone transcribes replies with this

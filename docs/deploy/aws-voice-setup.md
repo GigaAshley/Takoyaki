@@ -9,7 +9,7 @@ and `/voice/speak-stream`) — this is intentional and IS the cost gate.
 > **Speech-to-text provider is now selectable.** `/voice/transcribe` defaults
 > to Amazon Nova 2 Sonic on Bedrock (`STT_PROVIDER` unset or `bedrock`), which
 > keeps audio inside AWS for BAA-covered instances. Instances without that
-> requirement can set `STT_PROVIDER=elevenlabs|mistral|groq` plus the
+> requirement can set `STT_PROVIDER=elevenlabs|mistral|groq|openai` plus the
 > matching API key in `skynet.env` (see `docker/skynet.env.example`) and skip
 > the STT half of this guide.
 >

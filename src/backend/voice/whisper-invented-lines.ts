@@ -6,7 +6,8 @@
  * that a speaker could really have said.
  */
 const INVENTED_LINES: readonly RegExp[] = [
-  /Продолжение следует\s*(?:\.{2,}|…)?/giu,
+  // A real sentence can start "Продолжение следует…", so only the line on its own.
+  /Продолжение следует(?:\s*[.!…]+|\s*$)/giu,
   /Смотрите продолжение в следующей серии[.!…]*/giu,
   /Субтитры\s+(?:сделал|делал|создавал|подготовил[аи]?|подогнал)\s+\S+/giu,
   /Редактор субтитров\s+\S+(?:\s+Корректор\s+\S+)?/giu,
@@ -27,5 +28,10 @@ export function removeInventedLines(text: string): { text: string; removed: numb
     });
   }
   if (removed === 0) return { text, removed };
-  return { text: out.replace(/\s{2,}/g, " ").replace(/^[\s.,;:!?…]+/u, "").trim(), removed };
+  // Punctuation left standing on its own where a line was ("Okay. ." → "Okay.").
+  const tidied = out
+    .replace(/(^|\s)[.,;:!?…]+(?=\s|$)/gu, "$1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return { text: tidied, removed };
 }

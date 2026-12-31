@@ -305,11 +305,15 @@ const STRAY_TAIL_WORD = /^(?:yeah|okay|ok|so|you|thank|thanks|bye|all|right|alri
 /** Most made-up words allowed after the send phrase. */
 const MAX_STRAY_TAIL_WORDS = 3;
 
+/** The word ends a sentence ("over.", "now!", "it?"). */
+const endsSentence = (word: string) => /[.!?…]["')\]]*$/u.test(word);
+
 /**
  * If `transcript` ends with `phrase` (ignoring capitals and punctuation),
  * return the transcript with the phrase removed; otherwise null. The phrase
- * still counts when speech-to-text repeated it ("Over. Over." — every copy
- * goes) or made up a stray word or two after it (dropped too).
+ * also counts when speech-to-text repeated it as a sentence of its own
+ * ("…now. Over. Over." — the extra copies go too) or made up a stray word
+ * or two after a full stop ("…over. Yeah." — dropped too).
  */
 export function stripSendPhrase(transcript: string, phrase: string): string | null {
   const norm = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
@@ -326,17 +330,31 @@ export function stripSendPhrase(transcript: string, phrase: string): string | nu
     }
     return i;
   };
+  /** The last word at or before `end` that has letters or digits. */
+  const lastWordAt = (end: number) => {
+    let i = end;
+    while (i >= 0 && norm(words[i]) === "") i -= 1;
+    return i;
+  };
   let end = words.length - 1;
   let before: number | null = null;
   for (let stray = 0; ; stray += 1) {
     before = phraseBefore(end);
-    if (before !== null) break;
-    while (end >= 0 && norm(words[end]) === "") end -= 1;
+    // After stray words the phrase must have closed its sentence: "come
+    // over? Thank you." is still being said, "…out over. Yeah." is done.
+    if (before !== null && (stray === 0 || /[.!]["')\]]*$/u.test(words[lastWordAt(end)]))) break;
+    before = null;
+    end = lastWordAt(end);
     const w = end >= 0 ? norm(words[end]) : "";
     if (stray >= MAX_STRAY_TAIL_WORDS || !(STRAY_TAIL_WORD.test(w) || isFillerOnly(w))) return null;
     end -= 1;
   }
-  for (let again = phraseBefore(before); again !== null; again = phraseBefore(before)) before = again;
+  // An earlier copy goes only when both copies stand as sentences of their
+  // own; "the game is over. Over." keeps the speaker's own "over".
+  for (let again = phraseBefore(before); again !== null; again = phraseBefore(before)) {
+    if (!endsSentence(words[lastWordAt(before)]) || (again >= 0 && !endsSentence(words[lastWordAt(again)]))) break;
+    before = again;
+  }
   return words
     .slice(0, before + 1)
     .join(" ")

@@ -288,9 +288,11 @@ describe("stripSendPhrase", () => {
     // Speech-to-text repeating the phrase, or making words up after it.
     ["I'm not sure there's much point in doing it now. Over. Over.", "over", "I'm not sure there's much point in doing it now."],
     ["we could filter them out over. Yeah.", "over", "we could filter them out"],
-    ["filter them out over um", "over", "filter them out"],
     ["That's all. Over. Thank you.", "over", "That's all."],
-    ["Done, send it. Send it. Okay, so.", "send it", "Done"],
+    ["Done. Send it. Send it. Okay, so.", "send it", "Done."],
+    ["I think the game is over. Over.", "over", "I think the game is over."],
+    ["Just send it, send it", "send it", "Just send it"],
+    ["Over. Over.", "over", ""],
     ["Over.", "over", ""],
   ])("strips %j with phrase %j", (text, phrase, expected) => {
     expect(stripSendPhrase(text, phrase)).toBe(expected);
@@ -304,6 +306,11 @@ describe("stripSendPhrase", () => {
     ["turn it over and check the bottom", "over"],
     ["over. Okay, so yeah, thanks", "over"],
     ["Okay.", "over"],
+    ["Can you come over? Thank you.", "over"],
+    ["Is it over? Yeah.", "over"],
+    ["it's over, all right", "over"],
+    ["Is it all over? Oh.", "over"],
+    ["filter them out over um", "over"],
   ])("returns null for %j / %j", (text, phrase) => {
     expect(stripSendPhrase(text, phrase)).toBeNull();
   });

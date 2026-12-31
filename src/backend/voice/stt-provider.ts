@@ -14,6 +14,7 @@
  *   elevenlabs  ElevenLabs Scribe v2.            Needs ELEVENLABS_API_KEY.
  *   mistral     Mistral Voxtral Mini Transcribe. Needs MISTRAL_API_KEY.
  *   groq        Whisper Large v3 Turbo on Groq.  Needs GROQ_API_KEY.
+ *   openai      OpenAI gpt-transcribe.           Needs OPENAI_API_KEY.
  *
  * Optional backup, `STT_FALLBACK_PROVIDER` (same values, or `none`): when the
  * selected provider can't transcribe a recording, or is slow to answer, the
