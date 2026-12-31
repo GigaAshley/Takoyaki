@@ -86,7 +86,7 @@ describe("an agent message with a planted outside picture", () => {
   it("still draws a picture from the app's own address", () => {
     const own = `${ORIGIN}/file/box/home/u/chart.png`;
     const { container } = render(<ChatMessage role="assistant" eventId="e1" content={`![chart](${own})`} onOpenEditor={vi.fn()} />);
-    expect(container.querySelector("img")?.getAttribute("src")).toBe(own);
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(`${own}?v=e1`);
   });
 });
 

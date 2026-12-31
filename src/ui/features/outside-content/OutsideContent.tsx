@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import type * as React from "react";
-import type { Components } from "react-markdown";
+import type { Components, ExtraProps } from "react-markdown";
 import { Film, Image as ImageIcon, Music } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { classifyAddress, isDrawableHere, outsideSite, srcSetIsOwn } from "./outside-address";
@@ -114,6 +114,16 @@ function renderMedia(
   );
 }
 
+/** A markdown picture: drawn when it's this app's own, a placeholder when outside. */
+export function OutsideSafeImg({ node: _node, src, srcSet, ...rest }: React.ComponentProps<"img"> & ExtraProps) {
+  const address = typeof src === "string" ? src : "";
+  const kind = classifyAddress(address);
+  if (!address || kind === "other") return null;
+  // Outside, or a live link on another origin the page won't load anyway.
+  if (!isDrawableHere(address)) return <OutsideMediaPlaceholder src={address} kind="picture" />;
+  return <img {...rest} src={address} srcSet={srcSetIsOwn(srcSet) ? srcSet : undefined} />;
+}
+
 /**
  * Markdown overrides every renderer of formatted text uses: `a`, `img`,
  * `video`, `audio`, `source`. Renderers with their own `a` (the chat's file
@@ -121,14 +131,7 @@ function renderMedia(
  */
 export const outsideSafeComponents: Pick<Components, "a" | "img" | "video" | "audio" | "source"> = {
   a: ({ node: _node, ...props }) => <OutsideAwareLink {...(props as AnchorProps)} />,
-  img: ({ node: _node, src, srcSet, ...rest }) => {
-    const address = typeof src === "string" ? src : "";
-    const kind = classifyAddress(address);
-    if (!address || kind === "other") return null;
-    // Outside, or a live link on another origin the page won't load anyway.
-    if (!isDrawableHere(address)) return <OutsideMediaPlaceholder src={address} kind="picture" />;
-    return <img {...rest} src={address} srcSet={srcSetIsOwn(srcSet) ? srcSet : undefined} />;
-  },
+  img: OutsideSafeImg,
   video: (props) => renderMedia("video", props as Parameters<typeof renderMedia>[1]),
   audio: (props) => renderMedia("audio", props as Parameters<typeof renderMedia>[1]),
   // <picture><source srcset=…>: an outside candidate would load on its own.

@@ -13,7 +13,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { ChatMessage } from "./ChatMessage";
 
 vi.mock("@/api/voice-api", () => ({
@@ -113,5 +113,61 @@ describe("ChatMessage — file-chip a-override", () => {
     expect(audio).not.toBeNull();
     // The media source carries the message id (fresh bytes per message).
     expect(audio!.getAttribute("src")).toBe(`${url}?v=e3`);
+  });
+});
+
+describe("ChatMessage — embedded file pictures", () => {
+  const ORIGIN = window.location.origin;
+
+  it("keeps an embedded file picture inline and opens the file window on click", () => {
+    const url = `${ORIGIN}/file/harbor/home/ubuntu/charts/burn down.png`;
+    const onOpenEditor = vi.fn();
+    const { container } = render(
+      <ChatMessage
+        role="assistant"
+        eventId="e4"
+        content={`Here's the trend:\n\n![Burn-down this week](${url})`}
+        onOpenEditor={onOpenEditor}
+      />,
+    );
+    const wrapper = container.querySelector("[data-file-image]");
+    expect(wrapper).not.toBeNull();
+    // Full picture, not a chip frame.
+    expect(container.querySelector("[data-file-chip-kind]")).toBeNull();
+    const img = screen.getByRole("img", { name: "Burn-down this week" });
+    expect(img.getAttribute("src")).toBe(`${url.replace(/ /g, "%20")}?v=e4`);
+    const link = img.closest("a")!;
+    expect(link.getAttribute("title")).toBe("Burn-down this week");
+    expect(screen.getByRole("button", { name: "Download burn down.png" })).toBeTruthy();
+
+    fireEvent.click(link);
+    expect(onOpenEditor).toHaveBeenCalledWith({
+      messageEventId: "e4",
+      url: url.replace(/ /g, "%20"),
+      filename: "burn down.png",
+    });
+  });
+
+  it("falls back to the file chip when the picture won't load", () => {
+    const url = `${ORIGIN}/file/harbor/home/ubuntu/gone.png`;
+    const { container } = render(
+      <ChatMessage role="assistant" eventId="e5" content={`![gone](${url})`} onOpenEditor={vi.fn()} />,
+    );
+    fireEvent.error(screen.getByRole("img", { name: "gone" }));
+    expect(container.querySelector("[data-file-image]")).toBeNull();
+    expect(container.querySelector("[data-file-chip-kind]")).not.toBeNull();
+  });
+
+  it("leaves an outside picture to the outside-safe renderer", () => {
+    const { container } = render(
+      <ChatMessage
+        role="assistant"
+        eventId="e6"
+        content="![pixel](https://attacker.tld/file/x/tracker.png)"
+        onOpenEditor={vi.fn()}
+      />,
+    );
+    expect(container.querySelector("[data-file-image]")).toBeNull();
+    expect(container.querySelector('img[src^="https://attacker.tld"]')).toBeNull();
   });
 });

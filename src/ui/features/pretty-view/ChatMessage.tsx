@@ -19,6 +19,7 @@ import { useSpeakPlayback } from "./useSpeakPlayback";
 import { readSpeakableText } from "./speakable-text";
 import { handleCleanCopy } from "./clean-copy";
 import { FileChip } from "./FileChip";
+import { FileImage } from "./FileImage";
 import { RoomFileChip } from "./RoomFileChip";
 import type { RoomFileRef } from "@/api/claude-session-api";
 import { AppChip } from "./AppChip";
@@ -27,7 +28,7 @@ import { AskMarker, AnswerBubbleBody } from "./ask/AskBubbleParts";
 import { lastAskBody } from "./ask/ask-format";
 import { parseAnswerMessage, stripTrayNotices, type AskOutcome } from "./ask/answer-format";
 import { buildSkynetFileUrl, encodeFileLinkSpaces, isSkynetFileUrl } from "./file-url";
-import { OutsideAwareLink, outsideSafeComponents } from "../outside-content/OutsideContent";
+import { OutsideAwareLink, OutsideSafeImg, outsideSafeComponents } from "../outside-content/OutsideContent";
 import { RICH_COMPONENTS, RICH_REMARK_PLUGINS, richPre } from "./rich/rich-markdown";
 import { QUOTE_NAME_ATTR, QUOTE_SOURCE_ATTR } from "./quote-selection";
 
@@ -74,6 +75,21 @@ function askBodyFromPre(pre: unknown): string | null {
   const cls = code?.properties?.className;
   if (!code || !Array.isArray(cls) || !cls.some((c) => String(c) === "language-ask")) return null;
   return hastText(code);
+}
+
+/**
+ * The filename a file URL shows as: its last path segment, decoded
+ * (URL.pathname drops any ?query first). A URL ending in `/` or one that
+ * won't parse still gets "file" — every file must show up somewhere.
+ */
+function fileUrlDisplayName(href: string): string {
+  try {
+    const segments = new URL(href).pathname.split("/").filter(Boolean);
+    if (segments.length > 0) return decodeURIComponent(segments[segments.length - 1]) || "file";
+  } catch {
+    // Malformed URL or bad escape — fall through.
+  }
+  return "file";
 }
 
 // Memoized: the bubble list re-renders on every new message / PrettyView state
@@ -281,24 +297,7 @@ export const ChatMessage = React.memo(function ChatMessage({
       // become a chip whose media source fires a cookie-bearing request off
       // to a third-party origin.
       if (href && isSkynetFileUrl(href) && eventId && onOpenEditor) {
-        let filename = "";
-        try {
-          // Pitfall 8: URL.pathname strips ?query before we split.
-          const parsed = new URL(href);
-          const segments = parsed.pathname.split("/").filter(Boolean);
-          filename = segments.length > 0
-            ? decodeURIComponent(segments[segments.length - 1])
-            : "";
-        } catch {
-          // Malformed URL — bail to plain anchor rather than a chip
-          // titled with an empty filename.
-        }
-        // Fallback: if filename extraction produced nothing (URL ends in
-        // `/` or something similarly odd) but the URL shape matched, still
-        // render a chip so the shape's "every file MUST show up somewhere"
-        // invariant holds — better a chip labeled "file" than a silently-
-        // dropped URL.
-        const displayName = filename || "file";
+        const displayName = fileUrlDisplayName(href);
         return (
           <span className="block my-1.5">
             <FileChip
@@ -335,7 +334,33 @@ export const ChatMessage = React.memo(function ChatMessage({
       // render as plain text-shaped links, not chips.
       return <OutsideAwareLink {...props} />;
     },
-    img: outsideSafeComponents.img,
+    // An embedded picture of one of our own files keeps its inline size but
+    // opens, drags and downloads like the file's chip; anything else goes
+    // through the outside-safe renderer.
+    img: (props) => {
+      const src = typeof props.src === "string" ? props.src : "";
+      if (src && isSkynetFileUrl(src) && eventId && onOpenEditor) {
+        const displayName = fileUrlDisplayName(src);
+        return (
+          <FileImage
+            url={src}
+            filename={displayName}
+            alt={typeof props.alt === "string" ? props.alt : undefined}
+            title={typeof props.title === "string" ? props.title : undefined}
+            dragOrigin={fileDragOrigin}
+            version={eventId}
+            onOpen={() =>
+              onOpenEditor({
+                messageEventId: eventId,
+                url: src,
+                filename: displayName,
+              })
+            }
+          />
+        );
+      }
+      return <OutsideSafeImg {...props} />;
+    },
     p: ({ node, children, ...props }) => (
       <p {...props}>{splitMarkers(children)}</p>
     ),
