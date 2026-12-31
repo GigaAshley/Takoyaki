@@ -20,6 +20,8 @@ import { SttHttpError, SttNetworkError, SttNotConfiguredError } from "./stt-erro
 import type { SttInput, SttProvider, SttProviderId } from "./stt-provider.js";
 import { modelFor } from "../models/choices.js";
 import { ModelGoneError, isModelGoneResponse } from "../models/gone.js";
+import { databaseLogger } from "../utils/logger.js";
+import { removeInventedLines } from "./whisper-invented-lines.js";
 
 /**
  * Default per-request timeout. The longest dictated clip is ~2 min and batch
@@ -39,6 +41,8 @@ interface HttpProviderSpec {
   authHeaders(apiKey: string): Record<string, string>;
   /** Provider-specific form fields besides the file. */
   formFields(model: string, language: string | undefined): Record<string, string>;
+  /** Whisper-based: take out the lines Whisper makes up on quiet audio. */
+  inventsLines?: boolean;
 }
 
 function readApiKey(spec: HttpProviderSpec, env: NodeJS.ProcessEnv): string {
@@ -101,7 +105,16 @@ async function transcribeOverHttp(spec: HttpProviderSpec, input: SttInput, model
   if (typeof json.text !== "string") {
     throw new Error(`${spec.id} STT response missing "text" field`);
   }
-  return json.text.trim();
+  const text = json.text.trim();
+  if (!spec.inventsLines) return text;
+  const cleaned = removeInventedLines(text);
+  if (cleaned.removed > 0) {
+    databaseLogger.info(
+      `[voice-server] stt-invented-lines-removed provider=${spec.id} removed=${cleaned.removed} textLen=${text.length} keptLen=${cleaned.text.length}`,
+      { operation: "voice_stt_invented_lines_removed", provider: spec.id, removed: cleaned.removed },
+    );
+  }
+  return cleaned.text;
 }
 
 /**
@@ -176,6 +189,7 @@ const groqSpec: HttpProviderSpec = {
     temperature: "0",
     ...(language ? { language } : {}),
   }),
+  inventsLines: true,
 };
 export const groqSttProvider = makeHttpProvider(groqSpec);
 

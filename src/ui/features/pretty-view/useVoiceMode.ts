@@ -297,22 +297,48 @@ export function endsWithExitPhrase(transcript: string): boolean {
 }
 
 /**
+ * Words speech-to-text (Whisper especially) makes up in the quiet at the end
+ * of a clip, right after the last thing said ("…over. Yeah.", "…over um").
+ * A few of these after the send phrase don't stop it counting.
+ */
+const STRAY_TAIL_WORD = /^(?:yeah|okay|ok|so|you|thank|thanks|bye|all|right|alright)$/;
+/** Most made-up words allowed after the send phrase. */
+const MAX_STRAY_TAIL_WORDS = 3;
+
+/**
  * If `transcript` ends with `phrase` (ignoring capitals and punctuation),
- * return the transcript with the phrase removed; otherwise null.
+ * return the transcript with the phrase removed; otherwise null. The phrase
+ * still counts when speech-to-text repeated it ("Over. Over." — every copy
+ * goes) or made up a stray word or two after it (dropped too).
  */
 export function stripSendPhrase(transcript: string, phrase: string): string | null {
   const norm = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
   const target = phrase.split(/\s+/).map(norm).filter(Boolean);
   if (target.length === 0) return null;
   const words = transcript.trim().split(/\s+/).filter(Boolean);
-  let i = words.length - 1;
-  for (let k = target.length - 1; k >= 0; k -= 1) {
-    while (i >= 0 && norm(words[i]) === "") i -= 1; // stray punctuation
-    if (i < 0 || norm(words[i]) !== target[k]) return null;
-    i -= 1;
+  /** Index of the word before the phrase ending at `end`, or null when it doesn't end there. */
+  const phraseBefore = (end: number): number | null => {
+    let i = end;
+    for (let k = target.length - 1; k >= 0; k -= 1) {
+      while (i >= 0 && norm(words[i]) === "") i -= 1; // stray punctuation
+      if (i < 0 || norm(words[i]) !== target[k]) return null;
+      i -= 1;
+    }
+    return i;
+  };
+  let end = words.length - 1;
+  let before: number | null = null;
+  for (let stray = 0; ; stray += 1) {
+    before = phraseBefore(end);
+    if (before !== null) break;
+    while (end >= 0 && norm(words[end]) === "") end -= 1;
+    const w = end >= 0 ? norm(words[end]) : "";
+    if (stray >= MAX_STRAY_TAIL_WORDS || !(STRAY_TAIL_WORD.test(w) || isFillerOnly(w))) return null;
+    end -= 1;
   }
+  for (let again = phraseBefore(before); again !== null; again = phraseBefore(before)) before = again;
   return words
-    .slice(0, i + 1)
+    .slice(0, before + 1)
     .join(" ")
     .replace(/[\s,;:–—-]+$/u, "")
     .trim();
@@ -839,13 +865,28 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
     let pieceStartAt = performance.now();
     let zeroMs = 0;
     pieceSpeechRef.current = false;
+    // The last reading, to spot an analyser handing back the same samples
+    // (audio processing stalled): a live mic never repeats a frame exactly.
+    const prevBuf = buf ? new Float32Array(buf.length) : null;
+    // What the VAD saw during the current piece, logged when it closes so a
+    // piece that stayed open through a quiet stretch can be explained.
+    let stats = { ticks: 0, loudTicks: 0, frozenTicks: 0, maxTickGapMs: 0, maxRms: 0, lastTickAt: performance.now() };
+    const resetStats = (at: number) => {
+      stats = { ticks: 0, loudTicks: 0, frozenTicks: 0, maxTickGapMs: 0, maxRms: 0, lastTickAt: at };
+    };
 
     stopVad();
     vadTimerRef.current = setInterval(() => {
-      if (!activeRef.current || !analyser || !buf) return;
+      if (!activeRef.current || !analyser || !buf || !prevBuf) return;
       analyser.getFloatTimeDomainData(buf);
       let sum = 0;
-      for (let i = 0; i < buf.length; i += 1) sum += buf[i] * buf[i];
+      let same = true;
+      for (let i = 0; i < buf.length; i += 1) {
+        sum += buf[i] * buf[i];
+        if (same && buf[i] !== prevBuf[i]) same = false;
+      }
+      prevBuf.set(buf);
+      const frozen = same && sum > 0;
       // A mic that has never given any sound, only exact zeros, is dead (a
       // gated desktop mic going to zero between words had sound first).
       if (sum === 0) {
@@ -862,6 +903,14 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
       const rms = Math.sqrt(sum / buf.length);
       const now = performance.now();
       const threshold = Math.max(MIN_SPEECH_RMS, noiseFloor * NOISE_MULTIPLIER);
+      if (pieceSpeechRef.current) {
+        stats.ticks += 1;
+        stats.maxTickGapMs = Math.max(stats.maxTickGapMs, now - stats.lastTickAt);
+        stats.maxRms = Math.max(stats.maxRms, rms);
+        if (frozen) stats.frozenTicks += 1;
+        if (rms > threshold) stats.loudTicks += 1;
+      }
+      stats.lastTickAt = now;
 
       if (rms > threshold) {
         lastVoiceAtRef.current = now;
@@ -871,6 +920,7 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
           if (voicedMs >= SPEECH_START_MS) {
             pieceSpeechRef.current = true;
             speechStartAt = now;
+            resetStats(now);
             lastSpeechAtRef.current = now;
             // Timed mode: talking again before the draft went out means the
             // turn isn't over after all — fold this into the same message.
@@ -894,6 +944,11 @@ export function useVoiceMode(args: UseVoiceModeArgs): UseVoiceModeReturn {
         const paused = now - lastVoiceAtRef.current >= PIECE_GAP_MS;
         if (paused || now - speechStartAt >= MAX_PIECE_MS) {
           if (!paused) log("piece-max-length");
+          log(
+            `vad-piece-end speechMs=${Math.round(now - speechStartAt)} ticks=${stats.ticks} loudTicks=${stats.loudTicks} ` +
+              `frozenTicks=${stats.frozenTicks} maxTickGapMs=${Math.round(stats.maxTickGapMs)} maxRms=${stats.maxRms.toFixed(4)} ` +
+              `threshold=${threshold.toFixed(4)} noiseFloor=${noiseFloor.toFixed(4)} ctx=${ctxRef.current?.state ?? "none"}`,
+          );
           pieceSpeechRef.current = false;
           voicedMs = 0;
           pieceStartAt = now;
