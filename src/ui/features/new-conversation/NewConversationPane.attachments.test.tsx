@@ -258,7 +258,7 @@ describe("NewConversationPane: starting with files", () => {
     expect(parseInjectedUserTurn(first)).toMatchObject({ caption: "", files: [{ filename: "shot.png" }] });
   });
 
-  it("while it's being made: the bubble shows the words and the files, the files can't be removed, no paperclip", async () => {
+  it("while it's being made: the bubble shows the words and the files, the box is empty, no paperclip", async () => {
     const birth = hangingStream();
     mockOpenBirthStream.mockReturnValueOnce(birth.stream);
     await ready("Look");
@@ -269,6 +269,7 @@ describe("NewConversationPane: starting with files", () => {
     const sent = screen.getByTestId("new-conversation-sent");
     expect(sent.textContent).toContain("Look");
     expect(sent.textContent).toContain("shot.png");
+    expect(chips()).toHaveLength(0);
     expect(screen.queryByRole("button", { name: "Remove attachment shot.png" })).toBeNull();
     expect(paperclip()).toBeNull();
     birth.release();
@@ -288,7 +289,7 @@ describe("NewConversationPane: starting with files", () => {
     birth.release();
   });
 
-  it("files wait their turn: only the one being sent shows as uploading", async () => {
+  it("the files leave the box at Send, while they're still uploading", async () => {
     let finishFirst!: () => void;
     mockUploadBirthAttachment.mockImplementationOnce(
       (_h: number, file: File) =>
@@ -301,7 +302,9 @@ describe("NewConversationPane: starting with files", () => {
     pasteFiles(png("a.png"), png("b.png"));
     await waitFor(() => expect(chips()).toHaveLength(2));
     fireEvent.click(startButton());
-    await waitFor(() => expect(chips()).toEqual(["uploading", "staged"]));
+    await waitFor(() => expect(mockUploadBirthAttachment).toHaveBeenCalledTimes(1));
+    expect(chips()).toHaveLength(0);
+    expect(composeText().value).toBe("");
     finishFirst();
     await waitFor(() => expect(pane.started).toHaveBeenCalledTimes(1));
   });

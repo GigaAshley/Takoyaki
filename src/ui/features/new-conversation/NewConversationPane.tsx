@@ -222,8 +222,9 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
   // The first message, shown as the user's bubble while it's being made.
   const [sentMessage, setSentMessage] = useState("");
   // Files attached in the box, shown and removed as in a conversation's box.
-  // They stay attached through a failed start, so Send can simply be pressed
-  // again; files an earlier try already put on the machine aren't re-sent.
+  // While it's being made they're hidden from the box (they're in the bubble)
+  // but kept, so a failed start brings them back and Send can simply be
+  // pressed again; files an earlier try already put on the machine aren't re-sent.
   const [attachments, setAttachments] = useState<StagedAttachment[]>([]);
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
@@ -1270,9 +1271,10 @@ export function NewConversationPane({ tabId, picks, isVisible, onSelectPane }: N
           tmuxSession={null}
           isTouchDevice={isTouchDevice}
           showPaperclip={canAttach}
-          stagedAttachments={shellOnly ? undefined : attachments}
+          // Once Send is pressed the files leave the box with the words — they
+          // show in the bubble — and come back with them if the start fails.
+          stagedAttachments={shellOnly || birthing ? undefined : attachments}
           onAttachFiles={(files) => stageFiles(files, "paste-or-pick")}
-          // While it's being made the files are on their way: nothing to remove.
           onRemoveAttachment={birthing ? undefined : removeAttachment}
           starter={{
             placeholder: composePlaceholder,
