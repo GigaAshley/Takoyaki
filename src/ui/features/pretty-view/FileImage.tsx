@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { cn } from "@/lib/utils";
-import { DownloadButton, FileChip, useFileChipActions } from "./FileChip";
+import { DownloadButton, FileChip } from "./FileChip";
+import { useFileChipActions } from "./useFileChipActions";
 import { withFileVersion } from "./file-url";
 
 /**
@@ -39,7 +40,7 @@ export function FileImage({ url, filename, alt, title, onOpen, dragOrigin, versi
   if (broken) {
     return (
       <span className="block my-1.5">
-        <FileChip url={url} filename={filename} onOpen={onOpen} dragOrigin={dragOrigin} version={version} />
+        <FileChip url={url} filename={filename} onOpen={onOpen} dragOrigin={dragOrigin} version={version} plain />
       </span>
     );
   }

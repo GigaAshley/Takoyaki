@@ -1,4 +1,4 @@
-import React, { useRef, useState, useMemo } from "react";
+import React, { createContext, useContext, useRef, useState, useMemo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
@@ -28,7 +28,7 @@ import { AskMarker, AnswerBubbleBody } from "./ask/AskBubbleParts";
 import { lastAskBody } from "./ask/ask-format";
 import { parseAnswerMessage, stripTrayNotices, type AskOutcome } from "./ask/answer-format";
 import { buildSkynetFileUrl, encodeFileLinkSpaces, isSkynetFileUrl } from "./file-url";
-import { OutsideAwareLink, OutsideSafeImg, outsideSafeComponents } from "../outside-content/OutsideContent";
+import { OutsideAwareLink, OutsideSafeImg } from "../outside-content/OutsideContent";
 import { RICH_COMPONENTS, RICH_REMARK_PLUGINS, richPre } from "./rich/rich-markdown";
 import { QUOTE_NAME_ATTR, QUOTE_SOURCE_ATTR } from "./quote-selection";
 
@@ -91,6 +91,9 @@ function fileUrlDisplayName(href: string): string {
   }
   return "file";
 }
+
+/** True inside an ordinary markdown link, so a picture there leaves the click to it. */
+const InsideLink = createContext(false);
 
 // Memoized: the bubble list re-renders on every new message / PrettyView state
 // change; an unchanged bubble must skip markdown re-parse entirely. Props from
@@ -332,14 +335,20 @@ export const ChatMessage = React.memo(function ChatMessage({
       // Not a file URL or app link — plain anchor; an outside one asks
       // before opening. Tailnet URLs (legacy) fall here too; per shape they
       // render as plain text-shaped links, not chips.
-      return <OutsideAwareLink {...props} />;
+      return (
+        <InsideLink.Provider value={true}>
+          <OutsideAwareLink {...props} />
+        </InsideLink.Provider>
+      );
     },
     // An embedded picture of one of our own files keeps its inline size but
-    // opens, drags and downloads like the file's chip; anything else goes
+    // opens, drags and downloads like the file's chip; anything else — and
+    // any picture inside an ordinary link, whose click the link owns — goes
     // through the outside-safe renderer.
-    img: (props) => {
+    img: function ChatImg(props) {
+      const insideLink = useContext(InsideLink);
       const src = typeof props.src === "string" ? props.src : "";
-      if (src && isSkynetFileUrl(src) && eventId && onOpenEditor) {
+      if (src && isSkynetFileUrl(src) && eventId && onOpenEditor && !insideLink) {
         const displayName = fileUrlDisplayName(src);
         return (
           <FileImage

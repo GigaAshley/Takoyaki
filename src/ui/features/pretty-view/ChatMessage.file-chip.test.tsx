@@ -171,3 +171,20 @@ describe("ChatMessage — embedded file pictures", () => {
     expect(container.querySelector('img[src^="https://attacker.tld"]')).toBeNull();
   });
 });
+
+describe("ChatMessage — embedded file picture inside a link", () => {
+  it("leaves the click to the outer link", () => {
+    const url = `${window.location.origin}/file/harbor/home/ubuntu/chart.png`;
+    const { container } = render(
+      <ChatMessage
+        role="assistant"
+        eventId="e7"
+        content={`[![chart](${url})](${window.location.origin}/somewhere)`}
+        onOpenEditor={vi.fn()}
+      />,
+    );
+    expect(container.querySelector("[data-file-image]")).toBeNull();
+    expect(container.querySelectorAll("a a")).toHaveLength(0);
+    expect(screen.getByRole("img", { name: "chart" })).toBeTruthy();
+  });
+});
