@@ -280,7 +280,8 @@ async function runTry(slot: ModelSlot, model: string, key: string | null): Promi
       case "stt-elevenlabs":
       case "stt-mistral":
       case "stt-groq":
-        await transcribeWithModel(slot.provider as "elevenlabs" | "mistral" | "groq", model, {
+      case "stt-openai":
+        await transcribeWithModel(slot.provider as "elevenlabs" | "mistral" | "groq" | "openai", model, {
           audio: silentWav(1),
           mimetype: "audio/wav",
           ext: "wav",

@@ -38,6 +38,7 @@ import {
   elevenLabsSttProvider,
   groqSttProvider,
   mistralSttProvider,
+  openAiSttProvider,
 } from "./stt-http-providers.js";
 
 export interface SttInput {
@@ -90,7 +91,7 @@ export interface SttProvider {
   readonly minMsPerAudioMinute?: number;
 }
 
-export const STT_PROVIDER_IDS = ["bedrock", "elevenlabs", "mistral", "groq"] as const;
+export const STT_PROVIDER_IDS = ["bedrock", "elevenlabs", "mistral", "groq", "openai"] as const;
 export type SttProviderId = (typeof STT_PROVIDER_IDS)[number];
 
 /** Display names for the admin System page. */
@@ -99,6 +100,7 @@ export const STT_PROVIDER_LABELS: Record<SttProviderId, string> = {
   elevenlabs: "ElevenLabs",
   mistral: "Mistral",
   groq: "Groq",
+  openai: "OpenAI",
 };
 
 const PROVIDERS: Record<SttProviderId, SttProvider> = {
@@ -106,6 +108,7 @@ const PROVIDERS: Record<SttProviderId, SttProvider> = {
   elevenlabs: elevenLabsSttProvider,
   mistral: mistralSttProvider,
   groq: groqSttProvider,
+  openai: openAiSttProvider,
 };
 
 /**

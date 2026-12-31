@@ -68,6 +68,7 @@ export const STT_PROVIDER_KEYS: Partial<Record<string, string>> = {
   elevenlabs: "ELEVENLABS_API_KEY",
   mistral: "MISTRAL_API_KEY",
   groq: "GROQ_API_KEY",
+  openai: "OPENAI_API_KEY",
 };
 
 const usesProvider = (id: string) => (s: Record<string, string>) =>
@@ -88,6 +89,11 @@ export const STT_SECRETS: Record<string, InstanceKeySpec> = {
     label: "Groq API key",
     description: "console.groq.com → API keys",
     neededWhen: usesProvider("groq"),
+  },
+  OPENAI_API_KEY: {
+    label: "OpenAI API key",
+    description: "platform.openai.com → API keys",
+    neededWhen: usesProvider("openai"),
   },
 };
 

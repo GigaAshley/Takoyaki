@@ -124,6 +124,14 @@ export const MODEL_SLOTS: readonly ModelSlot[] = [
     goneWhat: "Speech can't be turned into text with Groq",
   },
   {
+    id: "stt-openai",
+    group: "speech-to-text",
+    label: "Speech to text with OpenAI",
+    provider: "openai",
+    default: "gpt-transcribe",
+    goneWhat: "Speech can't be turned into text with OpenAI",
+  },
+  {
     id: "stt-bedrock",
     group: "speech-to-text",
     label: "Speech to text with Amazon Nova Sonic",

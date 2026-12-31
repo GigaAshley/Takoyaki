@@ -4,8 +4,9 @@
  *   elevenlabs  POST https://api.elevenlabs.io/v1/speech-to-text      (Scribe v2)
  *   mistral     POST https://api.mistral.ai/v1/audio/transcriptions   (Voxtral)
  *   groq        POST https://api.groq.com/openai/v1/audio/transcriptions (Whisper)
+ *   openai      POST https://api.openai.com/v1/audio/transcriptions   (gpt-transcribe)
  *
- * All three accept the browser's WebM/Opus (and Safari's MP4) as-is, so no
+ * All four accept the browser's WebM/Opus (and Safari's MP4) as-is, so no
  * transcode or silence padding — the whole clip goes up in one request and
  * comes back in roughly a second, versus Nova Sonic's 5x-real-time feed.
  *
@@ -193,7 +194,21 @@ const groqSpec: HttpProviderSpec = {
 };
 export const groqSttProvider = makeHttpProvider(groqSpec);
 
-const HTTP_SPECS = { elevenlabs: elevenLabsSpec, mistral: mistralSpec, groq: groqSpec } as const;
+const openAiSpec: HttpProviderSpec = {
+  id: "openai",
+  url: "https://api.openai.com/v1/audio/transcriptions",
+  apiKeyEnv: "OPENAI_API_KEY",
+  modelSlot: "stt-openai",
+  authHeaders: (apiKey) => ({ Authorization: `Bearer ${apiKey}` }),
+  formFields: (model, language) => ({
+    model,
+    response_format: "json",
+    ...(language ? { language } : {}),
+  }),
+};
+export const openAiSttProvider = makeHttpProvider(openAiSpec);
+
+const HTTP_SPECS = { elevenlabs: elevenLabsSpec, mistral: mistralSpec, groq: groqSpec, openai: openAiSpec } as const;
 
 /** One transcription with a named model, for Admin → Models' Try. */
 export function transcribeWithModel(
