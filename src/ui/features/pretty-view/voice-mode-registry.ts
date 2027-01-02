@@ -108,7 +108,7 @@ export function moveVoiceModeHereOnPlay(pane: { current: VoiceModePaneSlot } | n
   if (!voiceModeFlag.isActive()) return false;
   const slot = pane?.current;
   if (!slot || slot.on) return false;
-  const skip = !slot.start ? "no-voice-mode-here" : manualRecordingFlag.isActive() ? "manual-recording" : null;
+  const skip = !slot.start ? "not-startable-here" : manualRecordingFlag.isActive() ? "manual-recording" : null;
   if (skip) {
     console.info(`[voice-mode] follow-play-skipped reason=${skip}`);
     return false;

@@ -27,6 +27,7 @@ import { appendVoiceLabel } from "./voice-label";
 import { useRef } from "react";
 import { __resetVoiceModeRegistryForTests, VoiceModePaneContext, type VoiceModePaneSlot } from "./voice-mode-registry";
 import { useSpeakPlayback } from "./useSpeakPlayback";
+import { ChatMessage } from "./ChatMessage";
 import { clearCurrentPlayer } from "./speak-singleton";
 import { textAreaSendKind } from "./text-area-sends";
 
@@ -348,5 +349,43 @@ describe("voice mode follows a played bubble", () => {
     expect(getUserMedia).toHaveBeenCalledTimes(1);
     expect(phase("a")).not.toBe("off");
     expect(phase("b")).toBe("off");
+  });
+  it("the conversation's own message bubbles move voice mode (not just a bare speak button)", async () => {
+    render(
+      <>
+        <Pane id="a" compose={{}} bubbles={null} />
+        <Pane id="b" compose={{}} bubbles={<ChatMessage role="assistant" content="Reply in b" />} />
+      </>,
+    );
+    await tap(pane("a").getByRole("button", { name: "Start voice mode" }));
+    await flush();
+    await tap(pane("b").getAllByLabelText(/speak/i)[0]);
+    await flush();
+    expect(phase("a")).toBe("off");
+    expect(phase("b")).not.toBe("off");
+  });
+
+  it("tapping a message while the old conversation is reading a reply aloud stops that reply and moves", async () => {
+    const reply = { type: "message", role: "assistant", content: "reply in a", eventId: "a1", ts: Date.now() };
+    const feed = (messages: typeof reply[]) => ({ voiceModeFeed: { isWorking: false, messages, voices: [] as string[] } });
+    const view = (messages: typeof reply[]) => (
+      <>
+        <Pane id="a" compose={feed(messages)} bubbles={null} />
+        <Pane id="b" compose={{}} bubbles={<SpeakButton text="from b" />} />
+      </>
+    );
+    const { rerender } = render(view([]));
+    await tap(pane("a").getByRole("button", { name: "Start voice mode" }));
+    await flush();
+    // A new reply arrives in A and voice mode reads it.
+    rerender(view([reply]));
+    await flush(100);
+    expect(phase("a")).toBe("speaking");
+
+    await tap(pane("b").getByRole("button", { name: "Speak from b" }));
+    await flush();
+    expect(phase("a")).toBe("off");
+    expect(phase("b")).not.toBe("off");
+    expect(pane("b").getByRole("button", { name: "Speak from b" }).getAttribute("data-state")).toBe("playing");
   });
 });

@@ -39,3 +39,39 @@ Voice mode can already be switched to another conversation by pressing that conv
 ## Handoff notes
 
 Work is done by fable-box-maintainer-5 in its own Takoyaki copy. The switch itself already exists, from the voice mode button. The new part is letting a conversation's speak buttons know whether their conversation has voice mode and how to start it there. Both the old mic's release and the new start have to happen in the tap, before the message starts loading.
+
+---
+
+## Close-Out
+
+**Closed:** 2027-01-02
+**Overall verdict:** closed-hit
+
+### Shape features (conformance)
+
+- **What this is** — present · A play tap on a message in another conversation plays it and moves voice mode there in the same tap, the same way as pressing that conversation's voice mode button.
+- **Shape: When it happens** — present · Needs all three: voice mode on somewhere, the tap starts playback (not a pause or resume), and the tapped conversation has voice mode but doesn't hold it yet.
+- **Shape: The switch** — present · Uses the same start as the voice mode button, which turns off the old conversation's voice mode inside the tap (unsent words dropped, mic let go), then starts the new one with its "on" sound.
+- **Shape: The message plays on** — present · The move happens before the message takes over playback, so the new voice mode treats it as a message you played yourself.
+- **Shape: Any message counts** — present · Agent messages and both kinds of relay message opt in; there is no latest-reply limit.
+- **Shape: Where it doesn't happen** — present · Nothing happens with voice mode off, in a conversation without voice mode (relay rooms), from file read-aloud buttons, or while the dictation mic is in use anywhere.
+- **Philosophy** — present · No new switching rules: it calls the existing voice mode start, whose hand-over keeps one listener at a time.
+- **Prior context** — present · Removes the need for the second tap by hand; it works on panes in the same window.
+- **What would make it wrong: next words sent to the old conversation** — present · Voice mode moves to the played conversation inside the tap.
+- **What would make it wrong: tapped message cut off or read twice** — present · The switch runs before the message takes playback; the new voice mode only reads messages that arrive after it starts.
+- **What would make it wrong: voice mode turns on by itself** — present · The move does nothing unless voice mode is already on somewhere in the window.
+- **What would make it wrong: both listening, or new one never gets the mic** — present · Old voice mode handed off and new mic requested in the same tap, before the message loads.
+- **What would make it wrong: pausing or stopping moves voice mode** — present · Pause and resume taps never reach the move.
+- **Scope edges** — present · In/out/tempting-no all respected.
+
+### Additions (in the result, not in the shape)
+
+None.
+
+### Follow-ups
+
+None.
+
+### Notes
+
+Only non-behavioural extras: log lines for a move and a skipped move, a new test file, and the planning files. The move is also skipped while an aside is showing, a dialog is open or the app is reconnecting — the same moments the voice mode button itself can't be pressed. Relay messages played this way aren't counted in voice mode's heard note, matching how they were already treated when played by hand.
