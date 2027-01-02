@@ -20,7 +20,7 @@ Playing a message in another conversation is read as "I'm answering this one nex
 
 ## Prior context
 
-Voice mode can already be switched to another conversation by pressing that conversation's voice mode button. That stops it in the old conversation, throwing away unsent words, and starts it in the new one. Ashley does that by hand today: tap play on a message in the other conversation, then tap its voice mode button. Without that second tap, things go wrong in a way that's easy to miss. The old conversation's voice mode waits while the other message plays, then plays its "your turn" chime, so it sounds as if the played conversation is listening when your next words would go to the old one. On a phone only one conversation shows at a time, and leaving one ends its voice mode, so this is felt in desktop split view.
+Voice mode can already be switched to another conversation by pressing that conversation's voice mode button. That stops it in the old conversation, throwing away unsent words, and starts it in the new one. the user does that by hand today: tap play on a message in the other conversation, then tap its voice mode button. Without that second tap, things go wrong in a way that's easy to miss. The old conversation's voice mode waits while the other message plays, then plays its "your turn" chime, so it sounds as if the played conversation is listening when your next words would go to the old one. On a phone only one conversation shows at a time, and leaving one ends its voice mode, so this is felt in desktop split view.
 
 ## What would make it wrong
 
@@ -33,7 +33,7 @@ Voice mode can already be switched to another conversation by pressing that conv
 ## Scope edges
 
 - **In:** the move on a play tap in another conversation in the same window, for the agent's messages and relay messages shown in that conversation.
-- **Out:** conversations in separate browser tabs; relay rooms and file reading, which have no voice mode; a what's-new note unless Ashley approves the text.
+- **Out:** conversations in separate browser tabs; relay rooms and file reading, which have no voice mode; a what's-new note unless the user approves the text.
 - **Tempting, no:** keeping or sending the old conversation's unsent words; asking before moving; only moving for the latest reply.
 
 ## Handoff notes

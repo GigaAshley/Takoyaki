@@ -21,7 +21,7 @@ A second sharing guide. It loads with the id skill the same way the first one do
   - Sharing and unsharing across machines is done by an admin, in the app. For now an agent points the person there.
   - In the app: the Shared section at the top of the Skills window and the Shared group in the roles window. Both are view-only for anyone who isn't an admin, unless their machine sends edits back. Admins also get Hosts… ("Gets it" / "Writes back") and Delete from every host.
 - **The existing after-the-fact warning.** On a machine that doesn't send edits back, the warning an agent gets after editing a shared folder no longer says to make the change on a machine that does. It says the change will be undone and that an admin makes it in the app.
-- **The editing rule.** The box-maintainer role's id-skill editing guide gains a line saying that sharing roles and skills across machines goes in this guide, never in the id skill. The exact text needs Ashley's yes.
+- **The editing rule.** The box-maintainer role's id-skill editing guide gains a line saying that sharing roles and skills across machines goes in this guide, never in the id skill. The exact text needs the user's yes.
 
 ## Philosophy
 
@@ -50,7 +50,7 @@ Agents on an admin's machines learn how sharing across machines works. Agents el
 
 ## Handoff notes
 
-- Same identity and repo as shape 1. The guide text and the editing-rule line need Ashley's yes on the exact text before they're written, and the same goes for the warning's new wording, since it's agent-facing.
+- Same identity and repo as shape 1. The guide text and the editing-rule line need the user's yes on the exact text before they're written, and the same goes for the warning's new wording, since it's agent-facing.
 - Fact list with code evidence: the research in this session (sync, limits, conflict copies, refusals, app wording).
 - Ships with the rest of the campaign at campaign close. Not pushed or deployed per shape.
 
@@ -66,7 +66,7 @@ Agents on an admin's machines learn how sharing across machines works. Agents el
 - **What this is** — present · A second fixed-text guide beside the id skill. It loads through the same check as the first guide, comes back after compaction, and loads only where an admin has access.
 - **Shape: the condition (admin marker)** — present · The app works out whether any person with access is an admin, writes the marker beside the people list and removes it when none has access. This happens on both the sweep and the people-list refresh, locally and over SSH. The guide loads wherever the marker exists.
 - **Shape: the guide** — present · A second entry in the guide table and the delivery list, with its own registrations on both events. It has no live part and tells agents to read the shared list the sync keeps.
-- **Shape: content** — present · Every listed point is covered, plus a few extra details Ashley confirmed were in the text she approved.
+- **Shape: content** — present · Every listed point is covered, plus a few extra details the user confirmed were in the text she approved.
 - **Shape: the existing after-the-fact warning** — present · It no longer points to machines that send edits back. It now says the change can't be made from this machine and that an admin makes it in the app.
 - **Shape: the editing rule** — present · The line is added, and the heading and pointers name both guides.
 - **Philosophy** — present · The guide is silent where no admin has access, never offers a way around, and leaves sharing to an admin in the app.
@@ -92,4 +92,4 @@ Agents on an admin's machines learn how sharing across machines works. Agents el
 
 ### Notes
 
-Reviewed commit db1ea39 (not pushed) and the two role files. Ashley confirmed the extra guide details were in the exact text she approved.
+Reviewed commit db1ea39 (not pushed) and the two role files. the user confirmed the extra guide details were in the exact text she approved.

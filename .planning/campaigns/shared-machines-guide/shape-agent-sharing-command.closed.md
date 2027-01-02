@@ -37,7 +37,7 @@ On a machine several people share, an agent can change who a thing is shared wit
   - a short part on changing who sees what: the command, acting for a named person, when to check first, never on its own;
   - the agent-side counterpart on its Shared with and Share… lines;
   - the role-making rule.
-  Each gets Ashley's yes on the exact text. Nothing goes into the id skill.
+  Each gets the user's yes on the exact text. Nothing goes into the id skill.
 
 ## Philosophy
 
@@ -88,7 +88,7 @@ On a machine several people share, an agent can change who a thing is shared wit
 - The app's sharing change lives in the sharing routes and the sharing plan and host modules. Machine requests answered on the same call are the core direct services beside new agent and new role (identity-birth, role-create).
 - Role-making by an agent is in the role worker, which currently uses the machine's owner. The app's New role tags its creator.
 - The capital-letter mismatch is listed in the campaign artifact's Other work.
-- Guide text and the id-skill-editing rules need Ashley's yes on exact text before writing.
+- Guide text and the id-skill-editing rules need the user's yes on exact text before writing.
 
 ---
 
@@ -108,7 +108,7 @@ On a machine several people share, an agent can change who a thing is shared wit
 - **A role an agent makes** — present · shared with the person who asked; else whoever can see the asking agent; else nothing made
 - **Capital letters** — present · the check now ignores capital letters like the people list
 - **The sharing guide additions** — present · new part, agent-side pointers, role-making line; nothing in the id skill
-- **Ashley's yes on the exact guide text** — present · given in conversation before writing (the files can't show it)
+- **the user's yes on the exact guide text** — present · given in conversation before writing (the files can't show it)
 - **Scope: out and tempting-but-no** — present
 - **What would make it wrong: reaching or naming something hidden from the person** — present
 - **What would make it wrong: reaching further without a yes** — present

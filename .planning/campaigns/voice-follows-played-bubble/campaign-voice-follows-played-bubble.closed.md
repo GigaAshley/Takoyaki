@@ -24,4 +24,4 @@ In split view, playing a message aloud in a conversation means you want to answe
 
 ## Open questions
 
-**Closed:** 2027-01-02 — shape closed; pushed to main, not deployed (Ashley: push, no deploy).
+**Closed:** 2027-01-02 — shape closed; pushed to main, not deployed (the user: push, no deploy).

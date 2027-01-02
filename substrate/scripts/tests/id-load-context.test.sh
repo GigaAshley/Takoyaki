@@ -623,7 +623,7 @@ test_guide_loads_on_shared_machine() {
   reset_home
   ship_guide
   identity ledger 'roles: []'
-  people '- ashley · relay ID @ashley:example.org · time zone America/New_York' \
+  people '- ana · relay ID @ana:example.org · time zone America/New_York' \
          '- Sam Lee (login sam) · no relay ID · time zone not set'
   local out first
   out="$(run_guide shared-machines "/id ledger")"
@@ -652,16 +652,16 @@ test_guide_silent_on_one_person_machine() {
   [ -z "$(run_guide shared-machines "/id ledger")" ] || { fail $t "spoke with no people list"; return; }
   people
   [ -z "$(run_guide shared-machines "/id ledger")" ] || { fail $t "spoke with an empty people list"; return; }
-  people '- ashley · relay ID @ashley:example.org · time zone America/New_York'
+  people '- ana · relay ID @ana:example.org · time zone America/New_York'
   [ -z "$(run_guide shared-machines "/id ledger")" ] || { fail $t "spoke with one person"; return; }
   # The same person twice (a plain line and a named one) is still one person.
-  people '- ashley · relay ID @ashley:example.org' \
-         '- Ashley B (login ashley) · relay ID @ashley:example.org · time zone not set'
+  people '- ana · relay ID @ana:example.org' \
+         '- Ana B (login ana) · relay ID @ana:example.org · time zone not set'
   [ -z "$(run_guide shared-machines "/id ledger")" ] || { fail $t "counted one person twice"; return; }
   # A second person arriving turns it on at the next load; leaving turns it off.
-  people '- ashley · relay ID @ashley:example.org' '- sam · no relay ID'
+  people '- ana · relay ID @ana:example.org' '- sam · no relay ID'
   [ -n "$(run_guide shared-machines "/id ledger")" ] || { fail $t "silent once a second person arrived"; return; }
-  people '- ashley · relay ID @ashley:example.org'
+  people '- ana · relay ID @ana:example.org'
   [ -z "$(run_guide shared-machines "/id ledger")" ] || { fail $t "spoke after the second person left"; return; }
   pass
 }
@@ -671,7 +671,7 @@ test_cross_machine_guide_follows_admin_marker() {
   reset_home
   ship_guide
   identity ledger 'roles: []'
-  people '- ashley · relay ID @ashley:example.org'
+  people '- ana · relay ID @ana:example.org'
   [ -z "$(run_guide shared-across-machines "/id ledger")" ] || { fail $t "spoke with no admin marker"; return; }
   admin_access on
   local out first
@@ -701,7 +701,7 @@ test_guide_silent_otherwise() {
   reset_home
   ship_guide
   identity ledger 'roles: []'
-  people '- ashley · no relay ID' '- sam · no relay ID'
+  people '- ana · no relay ID' '- sam · no relay ID'
   [ -z "$(run_guide shared-machines "/id nobody")" ] || { fail $t "spoke for a missing identity"; return; }
   [ -z "$(run_guide shared-machines "/id save")" ] || { fail $t "spoke on a reserved keyword"; return; }
   [ -z "$(run_guide shared-machines "hello")" ] || { fail $t "spoke on a plain prompt"; return; }
@@ -717,7 +717,7 @@ test_guide_missing_or_too_long() {
   local t=test_guide_missing_or_too_long
   reset_home
   identity ledger 'roles: []'
-  people '- ashley · no relay ID' '- sam · no relay ID'
+  people '- ana · no relay ID' '- sam · no relay ID'
   local out
   out="$(run_guide shared-machines "/id ledger")"
   assert_contains $t "$out" "is missing or unreadable. Tell the user." || return
@@ -735,7 +735,7 @@ test_guide_wrapper() {
   reset_home
   ship_guide
   identity ledger 'roles: []'
-  people '- ashley · no relay ID' '- sam · no relay ID'
+  people '- ana · no relay ID' '- sam · no relay ID'
   local bin="$SCRATCH/home/.local/bin" out
   mkdir -p "$bin"
   cp "$REPO_ROOT/substrate/scripts/id-guide-context.sh" "$bin/id-guide-context"
@@ -767,9 +767,9 @@ test_guide_people_count_matches() {
   # The count reads people-list lines the way person-files.py does.
   local t=test_guide_people_count_matches
   reset_home
-  people '- ashley · relay ID @ashley:example.org · time zone America/New_York' \
+  people '- ana · relay ID @ana:example.org · time zone America/New_York' \
          '- Sam Lee (login sam) · no relay ID · time zone not set' \
-         '- Ashley B (login ashley) · relay ID @ashley:example.org' \
+         '- Ana B (login ana) · relay ID @ana:example.org' \
          '- odd · name (login x · y) · no relay ID' \
          '- plain · no relay ID' \
          'not a person line' \

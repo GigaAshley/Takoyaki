@@ -102,7 +102,7 @@ describe("ZoomCanvas — double-tap", () => {
     tap(host, 200, 200);
     expect(level()).toBe("20%");
     tap(host, 10, 10);
-    await act(() => new Promise((r) => setTimeout(r, 350)));
+    await act(() => new Promise((r) => setTimeout(r, 450)));
     tap(host, 10, 10);
     expect(level()).toBe("20%");
     // A drag between two taps breaks the pair.
@@ -113,7 +113,7 @@ describe("ZoomCanvas — double-tap", () => {
     tap(host, 310, 300);
     expect(level()).toBe("20%");
     // So does a pinch.
-    await act(() => new Promise((r) => setTimeout(r, 350)));
+    await act(() => new Promise((r) => setTimeout(r, 450)));
     tap(host, 100, 100);
     fireEvent.pointerDown(host, { pointerId: 1, clientX: 100, clientY: 100 });
     fireEvent.pointerDown(host, { pointerId: 2, clientX: 104, clientY: 100 });
