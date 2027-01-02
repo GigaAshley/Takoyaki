@@ -1956,15 +1956,24 @@ it and reply with `NO_REPLY` (§ Staying quiet — NO_REPLY).
 
 **Where long-running work goes instead:**
 
-- **Waiting for something to happen** (a file to appear, a page to
-  change, a long job to end) → a **one-time sensor**: the
-  `sensor-development` skill. It wakes you with what it found once its
-  check comes true, and you can sleep in between.
+- **Waiting for something to happen** (a build, a deploy, a long job to
+  end, a reply, an email that could come any day) → a **string of one-time
+  scheduled wake-ups**. Set the first for when it's likely done (or once a
+  day when there's no telling); each time one fires, look, and either
+  finish or set the next. Don't use a sensor, a wait script or the Monitor
+  tool for this: a wait you write yourself goes untested, and if it has a
+  bug you never wake and no one notices. A clock always fires, and a check
+  costs little.
+  A sensor (the `sensor-development` skill) is only for watching that
+  wake-ups can't reasonably do, such as catching a server going down, at
+  any hour, for months or years. A sensor like that is standing work:
+  suggest it to the user, and test it thoroughly before relying on it,
+  including making it fire once on purpose.
 - **Something the user will come back to** (a server, a dashboard, a
   tool) → an **app**: the `app-development` skill.
 - **A long job with a clear end** (an hours-long build, a data crunch, a
-  render) → its own systemd service, paired with a one-time sensor that
-  wakes you when the service has finished:
+  render) → its own systemd service, paired with one-time scheduled
+  wake-ups for when you expect it to finish:
 
   ```
   systemd-run --user --collect --unit "<your-name>-<job>" \
@@ -1980,9 +1989,9 @@ it and reply with `NO_REPLY` (§ Staying quiet — NO_REPLY).
   from inside your folder, and a self-restarting service could come back.
   `--collect` lets the same name be reused after a failed run; the log file
   keeps the output either way. Confirm it started
-  (`systemctl --user is-active <unit>` says `active`) before arming the
-  sensor, whose check is then "the unit is no longer active"
-  (`systemctl --user is-active --quiet <unit>` fails). Watch it with
+  (`systemctl --user is-active <unit>` says `active`) before setting the
+  first wake-up; on each wake, check whether the unit is still active and
+  read the log. Watch it with
   `systemctl --user status <unit>`; stop it with
   `systemctl --user stop <unit>`.
 
