@@ -638,7 +638,7 @@ describe("IdentitySessionPane — Phase 41 Plan 02", () => {
       expect(store.forgetPinLocally).not.toHaveBeenCalled();
     });
 
-    it("Remove from project on a stale-pinned member drops the pin too (lands in Conversations)", async () => {
+    it("Remove from project keeps the viewer's own pin, hidden while it was in the project (it lands in Pinned)", async () => {
       const store = await setPinnedIds(["fleet::42::tina"]);
       mockProjectsList = [
         { slug: "local-a", displayName: "Local A", hostId: "42", hostname: "box-1", archived: false },
@@ -646,7 +646,7 @@ describe("IdentitySessionPane — Phase 41 Plan 02", () => {
       mockIdentity = { ...mockIdentity, project: "local-a" };
       render(<IdentitySessionPane {...makeProps()} />);
       getMoveToSubmenu().find((s) => s.label === "Remove from project")!.onClick();
-      expect(store.unpinConversation).toHaveBeenCalledWith("fleet::42::tina");
+      expect(store.unpinConversation).not.toHaveBeenCalled();
       expect(mockSetSessionProject).toHaveBeenCalledWith(42, "tina", null);
     });
 

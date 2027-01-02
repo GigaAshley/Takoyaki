@@ -289,9 +289,9 @@ export const IdentitySessionPane = forwardRef<IdentityPaneHandle, IdentitySessio
           if (pinnedIds.has(tabId)) unpinConversation(tabId);
         };
         const setProject = (slug: string | null) => {
-          // Moving into a project unpins: the machine takes the pin off in the
-          // same change, so only the screen catches up (sending an unpin could
-          // land after a newer pin click). Only once it's done, so a failed
+          // Moving into a project hides the pin: the machine keeps it, so only
+          // the screen drops it (sending an unpin could land after a newer pin
+          // click, and would delete the pin). Only once it's done, so a failed
           // move keeps the pin.
           void setSessionProject(hostIdNum, identityKey, slug)
             .then(() => {
@@ -349,9 +349,8 @@ export const IdentitySessionPane = forwardRef<IdentityPaneHandle, IdentitySessio
           submenu.push({
             label: "Remove from project",
             onClick: () => {
-              // Lands in Conversations: drop any stale pin the project was
-              // outranking, or it would resurface in Pinned.
-              unpinLocal();
+              // The viewer's own pin, hidden while it was in the project,
+              // comes back with the next status update.
               setProject(null);
             },
           });

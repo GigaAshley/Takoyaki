@@ -2489,7 +2489,7 @@ describe("PrettyConversationsPanel: pinned and in-a-project are exclusive (Move-
     );
   }
 
-  it("Remove from project on a stale-pinned project member also unpins it (lands in Conversations, not Pinned)", async () => {
+  it("Remove from project keeps the viewer's own pin on an agent, hidden while it was in the project (it lands in Pinned)", async () => {
     unpinConversationSpy.mockClear();
     setSessionProjectSpy.mockClear();
     const row = makeRow({ id: "id-row-a", host: makeHost("1", "hostA"), targetTmuxSession: "wren-session" });
@@ -2503,7 +2503,7 @@ describe("PrettyConversationsPanel: pinned and in-a-project are exclusive (Move-
     );
     await openMoveTo(container, "id-row-a");
     await userEvent.setup().click(screen.getByRole("menuitem", { name: /^Remove from project$/ }));
-    expect(unpinConversationSpy).toHaveBeenCalledWith("fleet::1::wren-session");
+    expect(unpinConversationSpy).not.toHaveBeenCalled();
     expect(setSessionProjectSpy).toHaveBeenCalledWith(1, expect.any(String), null);
   });
 

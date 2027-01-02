@@ -1939,9 +1939,9 @@ export function PrettyConversationsPanel({
     pinConversation(shadowFleetId ?? row.id);
   };
 
-  // Moving a row into a project unpins it (mutual exclusivity). The backend
-  // project route removes `.pinned` too; this drops the local pin ids so the
-  // row doesn't flash back into Pinned before the next disk hydrate.
+  // Relay rooms only: a room in a project isn't pinned, so filing one drops its
+  // local pin ids. (An agent's pins stay on its machine while it's in a
+  // project; see dropPinAfterAgentMove.)
   const unpinForProjectMove = (p: {
     id: string;
     host?: { id: string } | null;
@@ -1956,8 +1956,9 @@ export function PrettyConversationsPanel({
   };
   const unpinForProjectMoveRef = useRef(unpinForProjectMove);
   unpinForProjectMoveRef.current = unpinForProjectMove;
-  // An agent moved into a project: its machine took the pin off in the same change, so only
-  // the screen catches up. Sending an unpin here could land after a newer pin click.
+  // An agent moved into a project: its machine keeps the pins (hidden while it's there), so
+  // only the screen drops it, sending nothing. The next status update brings the viewer's pin
+  // back if it leaves the project. Sending an unpin here could land after a newer pin click.
   const dropPinAfterAgentMove = (p: { id: string; host?: { id: string } | null; targetTmuxSession?: string | null }) => {
     forgetPinLocally(p.id);
     if (p.host && p.targetTmuxSession) forgetPinLocally(fleetRowId(parseInt(p.host.id, 10), p.targetTmuxSession));
@@ -2543,9 +2544,9 @@ export function PrettyConversationsPanel({
       console.info(
         `[project-menu] slug=${slug ?? "(null)"} kind=identity hostId=${hostIdNum} key=${identityKey}`,
       );
-      // Unpin only once the project write landed — a failed write must not
-      // cost the row its pin (the backend already removed `.pinned`; this
-      // just catches the local pin set up).
+      // Drop the pin on screen only once the project write landed — a failed
+      // write must not cost the row its pin (the machine keeps it, hidden
+      // while the agent is in a project).
       setSessionProject(hostIdNum, identityKey, slug)
         .then(() => {
           if (slug !== null) dropPinAfterAgentMoveRef.current(row);
@@ -2573,11 +2574,9 @@ export function PrettyConversationsPanel({
   // ROW'S HOST — both hide-not-grey per shape; the zero-projects check uses
   // submenuProjectsForRow so an identity on a host with no local projects
   // hides the item even when other hosts have projects. "Remove from project"
-  // (slug null) lands the row in Conversations — any pin it carries is a
-  // stale one the project was outranking, so drop it too or the row would
-  // surface in Pinned instead. (handleSetPinned calls handleRowMoveToProject
-  // directly to clear a project while KEEPING the pin, so this lives here,
-  // not there.)
+  // (slug null) on an agent keeps the viewer's pin: pins stay while it's in a
+  // project, hidden, and come back when it leaves. A relay room's pin is local
+  // here and the room's project and pin are one or the other, so it's dropped.
   //
   // createProject: "Move to → New project…", offered on every non-RDP row
   // that handleRowMoveToProject can route (a relay room, or a row with a
@@ -2593,7 +2592,7 @@ export function PrettyConversationsPanel({
     },
     swipeArchive: handleSwipeArchive,
     moveToProject: (row, slug) => {
-      if (slug === null) unpinForProjectMoveRef.current(row);
+      if (slug === null && isRelayRoomRow(row)) unpinForProjectMoveRef.current(row);
       handleRowMoveToProject(row, slug);
     },
     createProject: (row) => setCreateProjectForRow(row),
