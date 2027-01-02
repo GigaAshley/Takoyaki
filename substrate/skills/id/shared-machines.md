@@ -94,7 +94,7 @@ Only when a person asks. You may suggest a change; never make one unasked.
   project's, app's or scheduled conversation's slug. `asker` is required:
   the person you're acting for. The change is theirs, as in the app: a thing
   hidden from them answers `not_found`, and what it reaches that they can't
-  see is counted (`hidden`), never named.
+  see is counted (`hidden`, `rolesToShareHidden`), never named.
 - **Preview first, every time.** Without `"apply":true` nothing is written.
   Then send the same request with `"apply":true`: straight away when
   `reachesFurther` is false; when it's true, only after the person's yes,
@@ -111,8 +111,8 @@ Only when a person asks. You may suggest a change; never make one unasked.
   `sharedWith` (null when the asker can no longer see it). Failures:
   `not_shared` (one person uses this machine), `unknown_person`,
   `not_found`, `empty` (a list needs at least one person), `instance_wide`
-  (a role kept on every machine), `malformed`, `machine_unreachable`,
-  `try_again`.
+  (a role kept on every machine), `malformed`, `machine_unknown`,
+  `machine_unreachable`, `try_again`.
 
 ## In the app
 
