@@ -793,16 +793,14 @@ feedback is switched on (as does a thumbs-down on an agent's message).
   scheduled conversations, and tabs **Role file**, **Skills** (its role
   skills), **Files** (the role folder) and **Git**. Its **⋯** menu has
   **Start a conversation** (with this role picked) and **Archive role…**,
-  which archives every agent holding the role with it. A shared role is
-  view-only.
+  which archives every agent holding the role with it.
   *Agent-side:* § Creating a role; § Un-archiving → Role. **User-gated.**
 
 - **Lightning-bolt icon — skills.** The Skills window: the user's skills,
   surfaced to every one of their agent sessions, each with two switches —
   **You** (it's in the composer's Skills menu and `/<name>` runs it) and
   **Agents** (agents use it on their own) — plus **New skill**, and an
-  editor per skill with **Rename…** and **Delete skill…**. Shared skills
-  sit at the top, view-only.
+  editor per skill with **Rename…** and **Delete skill…**.
   *Agent-side:* § Skills. **User-gated.**
 
 - **Gear icon — Preferences.**
@@ -1412,9 +1410,8 @@ One JSON line:
 - `{"ok": true, "result": {"name", "birthed_at"}}` — note the name.
 - `{"ok": false, "error": {"code", "message"?}}` — `code` is one of
   `malformed`, `role_unknown`, `birth_failed`, `peer_host_unreachable`,
-  `matrix_homeserver_unreachable`, `pool_exhausted`, `matrix_creds_missing`,
-  `visibility_unresolved` (a zero-role spawn whose `requested_by` couldn't
-  be read — nothing was created); or `unreachable` / `not_set_up` (the
+  `matrix_homeserver_unreachable`, `pool_exhausted`, `matrix_creds_missing`;
+  or `unreachable` / `not_set_up` (the
   server couldn't be asked; nothing was sent).
 - `timeout` — the server is still on it: `fleet-service collect "$ID"`
   waits for the same answer. `lost` (a server restart) — send it again
