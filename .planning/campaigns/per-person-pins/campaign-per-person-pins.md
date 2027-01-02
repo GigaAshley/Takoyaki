@@ -18,7 +18,7 @@ Pins become per person. On a conversation several people can see, your pin is yo
 
 ## Shapes
 
-- **[declared] shape-per-person-pins** — per-person pin storage on the machine, per-person pin/unpin, per-person sidebar — in_progress
+- **[declared] shape-per-person-pins** — per-person pin storage on the machine, per-person pin/unpin, per-person sidebar — closed
 
 ## Other work
 
