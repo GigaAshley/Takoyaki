@@ -688,6 +688,7 @@ test_guide_missing_or_too_long() {
   mkdir -p "$SCRATCH/home/fleet/skills/id"
   python3 -c 'print("# Big\n" + "word " * 3000)' > "$SCRATCH/home/fleet/skills/id/shared-machines.md"
   out="$(run_guide shared-machines "/id ledger")"
+  assert_contains $t "$out" "you have it because this machine has more than one person on its people list, but it's too long" || return
   assert_contains $t "$out" "Read ~/fleet/skills/id/shared-machines.md now and follow it" || return
   assert_not_contains $t "$out" "word word" || return
   pass
@@ -702,24 +703,56 @@ test_guide_wrapper() {
   local bin="$SCRATCH/home/.local/bin" out
   mkdir -p "$bin"
   cp "$REPO_ROOT/substrate/scripts/id-guide-context.sh" "$bin/id-guide-context"
-  run_wrapper() {
+  run_guide_wrapper() {
     printf '%s' '{"prompt":"/id ledger"}' | HOME="$SCRATCH/home" "$bin/id-guide-context" "$@" \
       | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null
   }
-  [ -z "$(run_wrapper shared-machines)" ] || { fail $t "spoke with no load script installed"; return; }
+  [ -z "$(run_guide_wrapper shared-machines)" ] || { fail $t "spoke with no load script installed"; return; }
   printf '#!/bin/sh\necho %s\n' "'{\"hookSpecificOutput\":{\"additionalContext\":\"FULL LOAD\"}}'" > "$bin/id-load-context"
   chmod +x "$bin/id-load-context"
-  [ -z "$(run_wrapper shared-machines)" ] || { fail $t "spoke through an old load script"; return; }
+  [ -z "$(run_guide_wrapper shared-machines)" ] || { fail $t "spoke through an old load script"; return; }
   cp "$HOOK" "$bin/id-load-context"
-  out="$(run_wrapper shared-machines)"
+  out="$(run_guide_wrapper shared-machines)"
   assert_contains $t "$out" "Sharing guide — shipped with the app" || return
-  [ -z "$(run_wrapper)" ] || { fail $t "spoke with no guide named"; return; }
-  [ -z "$(run_wrapper '../x')" ] || { fail $t "spoke for a bad guide name"; return; }
+  [ -z "$(run_guide_wrapper)" ] || { fail $t "spoke with no guide named"; return; }
+  [ -z "$(run_guide_wrapper '../x')" ] || { fail $t "spoke for a bad guide name"; return; }
   out="$(printf '%s' '{"hook_event_name":"PostToolUse","tool_name":"Skill","tool_input":{"skill":"id","args":"ledger"}}' \
     | HOME="$SCRATCH/home" "$bin/id-guide-context" shared-machines | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null)"
   assert_contains $t "$out" "Sharing guide" || return
   [ -z "$(printf '%s' '{"prompt":"hello"}' | HOME="$SCRATCH/home" "$bin/id-guide-context" shared-machines)" ] \
     || { fail $t "spoke on a plain prompt"; return; }
+  pass
+}
+
+test_guide_people_count_matches() {
+  # The count reads people-list lines the way person-files.py does.
+  local t=test_guide_people_count_matches
+  reset_home
+  people '- ashley · relay ID @ashley:example.org · time zone America/New_York' \
+         '- Sam Lee (login sam) · no relay ID · time zone not set' \
+         '- Ashley B (login ashley) · relay ID @ashley:example.org' \
+         '- odd · name (login x · y) · no relay ID' \
+         '- plain · no relay ID' \
+         'not a person line' \
+         '-nospace · no relay ID' \
+         '- (login ) · no relay ID'
+  local got
+  got="$(HOME="$SCRATCH/home" python3 - "$REPO_ROOT/substrate/scripts" <<'PY'
+import importlib.util, importlib.machinery, os, sys
+d = sys.argv[1]
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    spec = importlib.util.spec_from_loader(name, loader)
+    m = importlib.util.module_from_spec(spec)
+    loader.exec_module(m)
+    return m
+ilc = load("ilc", os.path.join(d, "id-load-context.py"))
+pf = load("pf", os.path.join(d, "person-files.py"))
+print("%d %d" % (ilc.machine_people_count(), len(pf.machine_people())))
+PY
+)"
+  [ "${got% *}" = "${got#* }" ] || { fail $t "counts differ (id-load-context, person-files): $got"; return; }
+  [ "${got% *}" -ge 3 ] || { fail $t "counted too few: $got"; return; }
   pass
 }
 
@@ -746,6 +779,7 @@ test_guide_silent_on_one_person_machine
 test_guide_silent_otherwise
 test_guide_missing_or_too_long
 test_guide_wrapper
+test_guide_people_count_matches
 
 printf '\n===============================\nPASS: %d  FAIL: %d\n' "$PASS" "$FAIL"
 if [ "$FAIL" -gt 0 ]; then

@@ -19,13 +19,14 @@ Machines with more than one person get a sharing guide that agents load with the
 
 ## Shapes
 
-- **[declared] shape-shared-machines-guide** — loading check (built to carry more than one guide, each with its own condition), the multi-person guide, distribution, editing-rule change — in_progress
+- **[declared] shape-shared-machines-guide** — loading check (built to carry more than one guide, each with its own condition), the multi-person guide, distribution, editing-rule change — closed
 - **[discovered] shape-cross-host-sharing-guide** — a second guide, same treatment, for sharing roles and skills across an instance's machines: only agents on machines that actually receive shared roles or skills see it; its condition is settled in its own discussion. Starting content: the two view-only lines removed from the id skill in commit ec64114 (a shared role is view-only; shared skills sit at the top of the Skills window, view-only) — not started
 - **[discovered] shape-agent-sharing-command** — agents can do every sharing change a person can do in the app (anything a user can do in the app, agents can do): a machine command that shares or unshares an agent, role, project, sidebar app or scheduled conversation by the app's own rules (a project share reaching its sub-projects and the agents inside, roles that hide an agent, never an empty list, roles kept on every machine left alone), plus anything similar the shape's discussion turns up; the sharing guide gains its "changing who sees what" part and the Shared with / Share… agent-side counterparts here. Candidate: an agent's role-create on a shared machine tags the role with the machine owner, not the person who asked (the app's New role tags its creator) — not started
 
 ## Other work
 
 - The id skill (§ Projects and pinning) and the machine command's help both say moving into a project unpins; pins now stay (hidden while in a project). Needs an id skill edit with Ashley's yes — open
+- The app has two "is this machine shared" checks that can disagree: the people list matches host addresses ignoring case, the check that tags new projects, agents and roles with who they're shared with matches exactly. Two people adding the same box with different capitalisation get the guide and the Shared with controls, but new projects start unshared. Existed before this campaign; the guide follows the people list, like the Shared with controls. Natural home: shape-agent-sharing-command — open
 - The fleet-status sweep's comment says the app-development skill tells agents to add `users` to a new app; it no longer does — open
 
 ## Lingerers (explicitly approved)

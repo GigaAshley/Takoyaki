@@ -458,7 +458,11 @@ MACHINE_PEOPLE_PATH = os.path.expanduser("~/fleet/host/people.md")
 def machine_people_count():
     """How many people are on the machine's people list (the app's
     machine-people.ts writes it): one `- <person> · …` line each, a repeated
-    person counted once. No list → 0."""
+    person counted once. No list → 0.
+
+    Reads a line the way person-files.py's _parse_people_line does; checked
+    against it by tests/id-load-context.test.sh (test_guide_people_count_matches).
+    Change both together."""
     text = _read(MACHINE_PEOPLE_PATH)
     if text is None:
         return 0
@@ -478,8 +482,9 @@ def machine_people_count():
     return len(seen)
 
 
-# slug -> (file the app ships, whether it loads here, what it's called in the lead line).
-# The app's own sharing controls switch on at the same count (host-user-counter.ts).
+# slug -> (file the app ships, whether it loads here, what it's called, why the agent has it).
+# The app's Shared with controls read the same people list and switch on at the same
+# count (database/routes/sharing.ts).
 GUIDES = {
     "shared-machines": (
         os.path.expanduser("~/fleet/skills/id/shared-machines.md"),
@@ -505,7 +510,8 @@ def build_guide(slug, name):
            "anyone. You have it because %s; it comes back after every compaction. Follow it "
            "alongside the id skill.\n\n%s" % (title, _display(path), why, text.strip()))
     if _length(out) > CONTEXT_LIMIT:
-        out = "%s — %s. Read %s now and follow it alongside the id skill." % (title, why[0].upper() + why[1:], _display(path))
+        out = ("%s — you have it because %s, but it's too long to include here. Read %s now "
+               "and follow it alongside the id skill." % (title, why, _display(path)))
     return out
 
 

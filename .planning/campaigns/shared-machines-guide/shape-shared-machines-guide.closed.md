@@ -60,3 +60,42 @@ The guide is a companion file, not a second id skill or a patch applied to the i
 - Work is done by anchor-box-maintainer-4 in its own Takoyaki tree. The campaign artifact sits next to this file.
 - Three things need Ashley's yes on the exact text before they're committed: the guide's wording, the editing-guide rule change, and any role-file pointer. Each is asked separately.
 - The first deploy after this lands must confirm the guide loads on a shared machine and stays silent on a one-person one. t1000 has one person.
+
+---
+
+## Close-Out
+
+**Closed:** 2027-01-02
+**Overall verdict:** closed-hit
+
+### Shape features (conformance)
+
+- **What this is** — present · Agents on a machine with two or more people get the sharing guide when they load and again after every compaction. It sits next to the id skill, as the long-term guide does. Agents on one-person machines get nothing and no pointer.
+- **Shape: The guide** — present · One file next to the id skill, sent to every host with the rest of the id skill. It is marked as the same everywhere and not edited on a host.
+- **Shape: The loading check** — present · On load and on the reload after compaction it counts people on the people list, with a repeated person counted once. With two or more it adds the guide in its own space; with one or none it adds nothing. It follows the same rule the app uses, and each guide can have its own condition. Only the multi-person guide is delivered.
+- **Shape: What the guide says** — present · All seven agreed topics are covered, and there is an interface section for the Shared with controls. Extra content is also included, which Ashley endorsed.
+- **Shape: The rule change** — present · The editing guide now sends multi-user features to the sharing guide, never the id skill. The guide needs the same yes on exact text. The rule covers the id skill only.
+- **Philosophy** — present · It is a companion file, not a second id skill or a per-host patch. One-person machines stay unaware.
+- **Prior context** — present · Built on the long-term guide's pattern. The spawn error removed from the id skill now lives in the guide; the cross-host notes were left for the second shape.
+- **What would make it wrong: An agent on a one-person machine sees anything about sharing** — present · The check is silent with no list, an empty list, one person, or one person listed twice. The id skill has no pointer.
+- **What would make it wrong: An agent on a shared machine loses the guide after a compaction** — present · It is registered on the load prompt and on the skill reload, and a test covers the reload.
+- **What would make it wrong: The guide pushes the agent's own files out of the load** — present · It runs as its own hook with its own space. If it grows too big, a shared machine gets a "read this now" line instead.
+- **What would make it wrong: The guide and the app disagree about whether a machine is shared** — present · Same access rule, same more-than-one-person switch.
+- **What would make it wrong: The guide describes a control or behaviour that isn't how the app works** — cannot-verify · Facts were not re-checked in the conformance review; the implementer checked them against the code and Ashley approved the exact text.
+- **What would make it wrong: Two copies, or sharing lines creep back into the id skill** — present · One copy; no sharing lines were added to the id skill.
+- **What would make it wrong: Unneeded interface detail, or a false security boundary** — present · The interface section is short, and the guide says sharing is organisation, not security.
+- **Scope edges** — present · In-scope items are all present; out, deferred and tempting-but-no items were not built.
+
+### Additions (in the result, not in the shape)
+
+- Guide content beyond the agreed list: who the agent is working for; the everyone-wide preferences file versus each person's own About you; notifying and calling reach one person; per-person services needing to know which person the agent is acting for; passing the person acted for on project changes, with moves never widening who sees a project and archiving telling the affected people; who scheduled conversations are shared with; new conversations and projects starting shared with their creator; the two parts of About you in Preferences — endorsed-as-drift
+
+### Follow-ups
+
+- First deploy must confirm the guide loads on a shared machine and stays silent on a one-person one (t1000 has one person) — deferred
+- Cross-host sharing guide for roles and skills (the campaign's second shape) — new-shape
+- Agents changing who things are shared with, plus the agent-side notes on Shared with and Share… (the sharing-command shape) — new-shape
+
+### Notes
+
+Ashley endorsed the extra guide content: it was found while checking the code, and she approved the exact wording with it in. The box-maintainer role file gained pointers to the sharing guide and its approval rule, the role-file pointer the handoff anticipated. Small extra behaviour, on shared machines only: if the guide file is missing, the agent is told to tell the user, and if it is too big for its space, the agent is told to read it instead.
