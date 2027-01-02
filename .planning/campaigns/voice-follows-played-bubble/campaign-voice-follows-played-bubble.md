@@ -16,7 +16,7 @@ In split view, playing a message aloud in a conversation means you want to answe
 
 ## Shapes
 
-- **[declared] shape-voice-follows-played-bubble** — a play tap in another conversation moves voice mode there — in_progress
+- **[declared] shape-voice-follows-played-bubble** — a play tap in another conversation moves voice mode there — closed
 
 ## Other work
 
