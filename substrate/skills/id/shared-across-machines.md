@@ -12,9 +12,8 @@ holds.
 Read `~/fleet/host/instance-wide.json`, which the app rewrites on every sync.
 Each entry under `items` is a folder shared to this machine: `kind` (`role`
 or `skill`), `name`, `folder` (relative to `~`), `sendsBack` (whether this
-machine sends edits back) and `sendBackHosts` (the machines that do). Missing,
-empty, or no entry for the folder = it isn't shared, and the id skill alone
-applies.
+machine sends edits back). Missing, empty, or no entry for the folder = it
+isn't shared, and the id skill alone applies.
 
 - **`sendsBack: true`** — an edit, new file or deletion here reaches every
   machine the folder goes to, usually within a minute. Editing a role file or
