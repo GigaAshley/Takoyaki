@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { postSpeakStream, speakResponseError } from "@/api/voice-api";
 import { noteAppSound } from "@/audio/app-sound-log";
 import { primeAudioSession } from "@/audio/audio-session";
@@ -16,6 +16,7 @@ import {
   takeOverForButton,
   reportHeard,
 } from "./speak-singleton";
+import { moveVoiceModeHereOnPlay, VoiceModePaneContext } from "./voice-mode-registry";
 
 export type SpeakState = "idle" | "loading" | "playing" | "paused";
 
@@ -40,6 +41,9 @@ export type SpeakState = "idle" | "loading" | "playing" | "paused";
  * `heardSource` names the agent reply this button reads, if it reads one; its
  * start and natural end are reported for voice mode's heard note.
  *
+ * `followsVoiceMode`: a conversation's message bubble. Starting it while voice
+ * mode is on in another pane switches voice mode over to this pane first.
+ *
  * `logFields` adds fields to the speak-start log line (default: pieces=N).
  * `logPrefix` is prepended to the owner in `[tts]` log lines (e.g. "relay:").
  */
@@ -53,6 +57,8 @@ export function useSpeakPlayback(opts: {
   voices: readonly string[] | (() => readonly string[]);
   /** The agent reply this button reads (read at click time); omit for anything else. */
   heardSource?: () => { eventId?: string; text: string } | null;
+  /** Starting playback moves voice mode to this button's pane (see above). */
+  followsVoiceMode?: boolean;
 }): {
   speakState: SpeakState;
   /** No event when started from a menu item. */
@@ -79,6 +85,7 @@ export function useSpeakPlayback(opts: {
   /** The reply being read this time (captured at click), for heard reports. */
   const heardRef = useRef<{ eventId?: string; text: string } | null>(null);
   const tag = `${opts.logPrefix ?? ""}${ownerRef.current.toString()}`;
+  const voiceModePane = useContext(VoiceModePaneContext);
 
   // Ownership moved elsewhere (or was released) → idle.
   useEffect(() => {
@@ -297,6 +304,11 @@ export function useSpeakPlayback(opts: {
       return;
     }
 
+    // Still inside the tap: voice mode on in another pane moves here (its
+    // mic handed over in the tap, for iOS) before this bubble takes playback,
+    // so the new voice mode hears it as a speak button playing.
+    if (optsRef.current.followsVoiceMode) moveVoiceModeHereOnPlay(voiceModePane);
+
     // Still inside the tap: wake iOS's audio session, which can come back
     // dead after the app was in the background.
     void primeAudioSession("speak-click");
@@ -310,7 +322,7 @@ export function useSpeakPlayback(opts: {
     ownedRef.current = true;
     setSpeakState("loading");
     void playPiece(pieces, 0, voices);
-  }, [playPiece, setSpeakState, tag]);
+  }, [playPiece, setSpeakState, tag, voiceModePane]);
 
   // Pause: AudioContext.suspend() freezes the context clock — already-
   // scheduled sources and any that arrive from the read loop during the pause

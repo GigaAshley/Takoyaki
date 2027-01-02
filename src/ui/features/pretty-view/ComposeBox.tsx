@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createLogDedup } from "@/lib/log-dedup";
 import { AudioLines, Paperclip, RefreshCw, ThumbsUp, X } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -22,6 +22,7 @@ import {
   registerManualRecording,
   useManualRecordingAnywhere,
   useVoiceModeActiveAnywhere,
+  VoiceModePaneContext,
 } from "./voice-mode-registry";
 import { MicButton } from "./MicButton";
 import { SkillActionsButton } from "./SkillActionsButton";
@@ -2214,6 +2215,24 @@ export function ComposeBox({
   // transcript round-trip is not "recording": Send shows its spinner then).
   const recordingHere = voice.state === "starting" || voice.state === "recording";
   const voiceModeHere = voiceMode.phase !== "off";
+
+  // Tell this pane's speak buttons whether voice mode can start here (the
+  // same conditions that leave the voice-mode button pressable, below) and
+  // whether it's on here: playing a bubble while voice mode is on in another
+  // pane switches it over here.
+  const voiceModePane = useContext(VoiceModePaneContext);
+  const voiceModeStartable =
+    voiceModeFeed !== undefined && !recordingHere && asideActive !== true && sendHeld !== true;
+  useLayoutEffect(() => {
+    if (!voiceModePane) return;
+    voiceModePane.current = { start: voiceModeStartable ? voiceMode.start : null, on: voiceModeHere };
+  }, [voiceModePane, voiceModeStartable, voiceMode.start, voiceModeHere]);
+  useLayoutEffect(() => {
+    if (!voiceModePane) return;
+    return () => {
+      voiceModePane.current = { start: null, on: false };
+    };
+  }, [voiceModePane]);
 
   // A pill closing takes its focused button with it: if focus fell to the
   // page, hand it back to the button the pill grew out of.

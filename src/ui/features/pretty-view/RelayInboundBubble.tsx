@@ -99,6 +99,7 @@ export function RelayInboundBubble({
     logPrefix: "relay:",
     voices: speakVoices,
     getText: () => fullText,
+    followsVoiceMode: true,
   });
 
   const content = roomFile ? (

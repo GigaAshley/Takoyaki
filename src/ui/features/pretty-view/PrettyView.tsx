@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { VoiceModePaneContext, type VoiceModePaneSlot } from "./voice-mode-registry";
 import { FrozenRoomNotice } from "./FrozenRoomNotice";
 import { takeAgentWindowReopen, type AgentWindowState } from "@/features/archived-view/archived-identity";
 import { ArrowDown } from "lucide-react";
@@ -2540,6 +2541,7 @@ export function PrettyView({
   const wsFramesRef = useRef<number>(0);
   const messagesLenRef = useRef<number>(0);
   const pvRootRef = useRef<HTMLDivElement | null>(null);
+  const voiceModePaneRef = useRef<VoiceModePaneSlot>({ start: null, on: false });
   // The composer dock floats over the end of the message list; the list pads
   // its end by the dock's height (--pv-dock-h on the root) so the last message
   // clears it. data-pv-narrow tells bubbles there's no margin for the speak
@@ -5011,7 +5013,7 @@ export function PrettyView({
   const relayReach = source.kind === "relay" ? chatSurfaceAdapter.reach ?? null : null;
   const relayFrozen = relayReach?.frozen === true;
 
-  return (
+  const view = (
     <div
       ref={pvRootRef}
       data-pv-root
@@ -5880,4 +5882,6 @@ export function PrettyView({
       {false && inactiveReason}
     </div>
   );
+  // This pane's voice mode, for its bubbles' speak buttons (ComposeBox fills it).
+  return <VoiceModePaneContext.Provider value={voiceModePaneRef}>{view}</VoiceModePaneContext.Provider>;
 }

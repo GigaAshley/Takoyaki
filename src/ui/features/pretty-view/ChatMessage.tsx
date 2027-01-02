@@ -230,6 +230,7 @@ export const ChatMessage = React.memo(function ChatMessage({
     logFields: () => speakLensRef.current,
     // An agent reply played here counts toward voice mode's heard note.
     heardSource: () => (role === "assistant" ? { eventId, text: rawContent } : null),
+    followsVoiceMode: true,
   });
 
   // Phase 05 Plan 03: sender-side chip render for injected user turns.

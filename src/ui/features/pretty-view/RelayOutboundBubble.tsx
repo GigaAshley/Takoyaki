@@ -97,6 +97,7 @@ export function RelayOutboundBubble({
     logPrefix: "relay:",
     voices: speakVoiceCandidates(selfIdentity, fallbackVoice),
     getText: () => body ?? "",
+    followsVoiceMode: true,
   });
   const speak =
     body !== null

@@ -16,7 +16,7 @@
  * Panes opened with "Open in new tab" are separate documents and are not
  * covered.
  */
-import { useSyncExternalStore } from "react";
+import { createContext, useSyncExternalStore } from "react";
 
 function createFlag() {
   const active = new Set<symbol>();
@@ -32,6 +32,7 @@ function createFlag() {
   };
   const getSnapshot = () => active.size > 0;
   return {
+    isActive: getSnapshot,
     /** Mark one owner as active. Returns the matching release. */
     register(token: symbol): () => void {
       active.add(token);
@@ -85,6 +86,37 @@ export function handOverVoiceMode(): void {
   }
 }
 export const registerManualRecording = manualRecordingFlag.register;
+
+/**
+ * One conversation pane's voice mode, for its speak buttons: PrettyView
+ * provides the slot, the pane's ComposeBox fills it. `start` is null while
+ * voice mode can't be started there (no voice mode, dictating, aside up,
+ * reconnecting); `on` is true while it is on there.
+ */
+export interface VoiceModePaneSlot {
+  start: (() => void) | null;
+  on: boolean;
+}
+export const VoiceModePaneContext = createContext<{ current: VoiceModePaneSlot } | null>(null);
+
+/**
+ * A speak button in this pane started playing (inside the tap): if voice mode
+ * is on in another pane, switch it over here — the same switch as pressing
+ * this pane's voice-mode button. Returns true when it moved.
+ */
+export function moveVoiceModeHereOnPlay(pane: { current: VoiceModePaneSlot } | null): boolean {
+  if (!voiceModeFlag.isActive()) return false;
+  const slot = pane?.current;
+  if (!slot || slot.on) return false;
+  const skip = !slot.start ? "no-voice-mode-here" : manualRecordingFlag.isActive() ? "manual-recording" : null;
+  if (skip) {
+    console.info(`[voice-mode] follow-play-skipped reason=${skip}`);
+    return false;
+  }
+  console.info(`[voice-mode] follow-play-move`);
+  slot.start!();
+  return true;
+}
 
 /** True while any pane in this window has voice mode on. */
 export function useVoiceModeActiveAnywhere(): boolean {
