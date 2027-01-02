@@ -187,10 +187,10 @@ t_shared_skill_between_steps_reaches_any_agent() {
   teardown
 }
 
-t_readonly_edit_is_told_with_where_to_make_it() {
+t_readonly_edit_is_told_an_admin_changes_it() {
   setup; write_list false
   local out; out=$(step "printf 'changed\n' >> \$HOME/fleet/roles/helper/helper.md && echo x > \$HOME/fleet/roles/helper/new.md")
-  if [[ "$out" == *"doesn't send changes back"* && "$out" == *"helper.md (edited)"* && "$out" == *"new.md (added)"* && "$out" == *"on alpha or beta instead"* ]]; then
+  if [[ "$out" == *"doesn't send changes back"* && "$out" == *"helper.md (edited)"* && "$out" == *"new.md (added)"* && "$out" == *"It can't be changed from this machine: an admin changes it in the app."* && "$out" != *"alpha"* && "$out" != *"instead"* ]]; then
     ok "${FUNCNAME[0]}: told"
   else
     bad "${FUNCNAME[0]}: told" "$out"
@@ -237,7 +237,7 @@ import json, sys
 p = sys.argv[1]; d = json.load(open(p)); d["items"][0]["sendBackHosts"] = []; json.dump(d, open(p, "w"))
 EOF
   local out; out=$(step "echo x > \$HOME/fleet/roles/helper/new.md")
-  [[ "$out" == *"No machine sends changes back for it"* ]] && ok "${FUNCNAME[0]}" || bad "${FUNCNAME[0]}" "$out"
+  [[ "$out" == *"It can't be changed from this machine: an admin changes it in the app."* && "$out" != *"No machine"* ]] && ok "${FUNCNAME[0]}" || bad "${FUNCNAME[0]}" "$out"
   teardown
 }
 

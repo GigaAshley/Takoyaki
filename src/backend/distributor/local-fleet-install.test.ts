@@ -616,6 +616,24 @@ describe("BR-PEOPLE — bootstrap writes ~/fleet/host/people.md", () => {
     expect(await writePeopleFileLocally(FILE + "- zed · no relay ID\n")).toBeNull();
     expect(await fs.readFile(target, "utf-8")).toContain("zed");
   });
+
+  it("the admin marker is written, left alone and removed alongside", async () => {
+    const { writePeopleFileLocally, bootstrapFleetSubstrateLocally } = await importFresh();
+    const marker = path.join(tmpRoot, "fleet/host/admin-access");
+    const result = await bootstrapFleetSubstrateLocally({ ...host, peopleFile: FILE, adminAccess: true });
+    expect(result.peopleFileOk).toBe(true);
+    expect(await fs.readFile(marker, "utf-8")).toBe("An admin has access to this machine.\n");
+    await bootstrapFleetSubstrateLocally({ ...host, peopleFile: FILE, adminAccess: null });
+    expect(await writePeopleFileLocally(FILE)).toBeNull();
+    await expect(fs.access(marker)).resolves.toBeUndefined();
+    expect(await writePeopleFileLocally(FILE, false)).toBeNull();
+    await expect(fs.access(marker)).rejects.toThrow();
+    expect(await writePeopleFileLocally(FILE, false)).toBeNull();
+    expect(await writePeopleFileLocally(FILE, true)).toBeNull();
+    await expect(fs.access(marker)).resolves.toBeUndefined();
+    await bootstrapFleetSubstrateLocally({ ...host, peopleFile: FILE, adminAccess: false });
+    await expect(fs.access(marker)).rejects.toThrow();
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -734,6 +752,7 @@ describe("BR2 — bootstrap patches settings.json + runs gsd-context-monitor cle
     }
     expect(upsCommands).toContain("$HOME/.local/bin/long-term-context");
     expect(upsCommands).toContain("$HOME/.local/bin/id-guide-context shared-machines");
+    expect(upsCommands).toContain("$HOME/.local/bin/id-guide-context shared-across-machines");
     // allow-all-tools PreToolUse hook — universal auto-allow. The entry
     // has NO matcher field (fires for every tool call). Verify the
     // command is present AND the entry group has no matcher key.
@@ -785,10 +804,12 @@ describe("BR2 — bootstrap patches settings.json + runs gsd-context-monitor cle
       (g.hooks ?? []).some((h) => h.command === "$HOME/.local/bin/long-term-context"),
     );
     expect(longTermOnSkill?.matcher).toBe("Skill");
-    const guideOnSkill = (parsed.hooks.PostToolUse as Group[]).filter((g) =>
-      (g.hooks ?? []).some((h) => h.command === "$HOME/.local/bin/id-guide-context shared-machines"),
-    );
-    expect(guideOnSkill.map((g) => g.matcher)).toEqual(["Skill"]);
+    for (const guide of ["shared-machines", "shared-across-machines"]) {
+      const guideOnSkill = (parsed.hooks.PostToolUse as Group[]).filter((g) =>
+        (g.hooks ?? []).some((h) => h.command === `$HOME/.local/bin/id-guide-context ${guide}`),
+      );
+      expect(guideOnSkill.map((g) => g.matcher), guide).toEqual(["Skill"]);
+    }
     const reground = (parsed.hooks.PreCompact as Group[]).find((g) =>
       (g.hooks ?? []).some((h) => h.command === "$HOME/.local/bin/precompact-reground"),
     );

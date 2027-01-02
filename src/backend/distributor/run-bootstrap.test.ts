@@ -77,6 +77,8 @@ import {
   TRANSCRIPT_RETENTION_DAYS,
   SETTINGS_MERGE_JQ,
   SETTINGS_CHECK_JQ,
+  writePeopleFileOverSsh,
+  MACHINE_ADMIN_ACCESS_CONTENT,
 } from "./run-bootstrap.js";
 import { systemLogger } from "../utils/logger.js";
 import { ROLES_KEY_MIGRATION_SENTINEL } from "./roles-key-migration.js";
@@ -335,6 +337,8 @@ describe("runBootstrapForHost", () => {
     // id-guide-context once per guide: each guide gets its own allowance.
     expect(settingsCmd).toContain(`{"hooks":[{"type":"command","command":"$HOME/.local/bin/id-guide-context shared-machines"}]}`);
     expect(settingsCmd).toContain(`{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/id-guide-context shared-machines"}]}`);
+    expect(settingsCmd).toContain(`{"hooks":[{"type":"command","command":"$HOME/.local/bin/id-guide-context shared-across-machines"}]}`);
+    expect(settingsCmd).toContain(`{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/id-guide-context shared-across-machines"}]}`);
     // precompact-reground PreCompact hook — no matcher, so every trigger.
     expect(settingsCmd).toContain(`{"hooks":[{"type":"command","command":"$HOME/.local/bin/precompact-reground"}]}`);
     // allow-all-tools PreToolUse hook — the merge must add an entry
@@ -376,6 +380,8 @@ describe("runBootstrapForHost", () => {
     expect(settingsCmd).toContain(`(.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("long-term-context"))`);
     expect(settingsCmd).toContain(`(.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("id-guide-context shared-machines$"))`);
     expect(settingsCmd).toContain(`(.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("id-guide-context shared-machines$"))`);
+    expect(settingsCmd).toContain(`(.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("id-guide-context shared-across-machines$"))`);
+    expect(settingsCmd).toContain(`(.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("id-guide-context shared-across-machines$"))`);
     expect(settingsCmd).toContain(`(.hooks.PreCompact // []) | any(.[]?.hooks[]?.command // ""; test("precompact-reground"))`);
     // person-files SessionStart hook — the About you files of an agent's people.
     expect(settingsCmd).toContain(`test("person-files")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/person-files"}]}] end)`);
@@ -1304,6 +1310,49 @@ describe("runBootstrapForHost", () => {
       const result = await runBootstrapForHost(channel, { ...HOST, peopleFile: FILE });
       expect(result.peopleFileOk).toBe(false);
       expect(result.hadError).toBe(true);
+    });
+
+    it("the admin marker is written, removed or left alone with the people file", async () => {
+      for (const [adminAccess, expected] of [
+        [true, "write"],
+        [false, "remove"],
+        [null, "leave"],
+        [undefined, "leave"],
+      ] as const) {
+        const { channel, exec } = makeChannel({ ...HAPPY, "host/people.md": "__PEOPLE_FILE_OK__" });
+        await runBootstrapForHost(channel, { ...HOST, peopleFile: FILE, adminAccess });
+        const cmd = captureCommands(exec).find((c) => c.includes("host/people.md")) ?? "";
+        expect(cmd.includes("host/admin-access")).toBe(expected !== "leave");
+        expect(cmd.includes(`rm -f "$HOME/fleet/host/admin-access"`)).toBe(expected === "remove");
+      }
+    });
+
+    it("writePeopleFileOverSsh's command, run in a real shell, keeps the marker in step", async () => {
+      const fsp = await import("node:fs/promises");
+      const nodePath = await import("node:path");
+      const nodeOs = await import("node:os");
+      const home = await fsp.mkdtemp(nodePath.join(nodeOs.tmpdir(), "admin-marker-"));
+      const shell: SshChannel = {
+        exec: async (cmd: string) =>
+          execFileSync("sh", ["-c", cmd], { env: { PATH: process.env.PATH, HOME: home }, encoding: "utf-8" }),
+      } as unknown as SshChannel;
+      const marker = nodePath.join(home, "fleet/host/admin-access");
+      try {
+        expect(await writePeopleFileOverSsh(shell, FILE, true)).toBeNull();
+        expect(await fsp.readFile(marker, "utf-8")).toBe(MACHINE_ADMIN_ACCESS_CONTENT);
+        const before = (await fsp.stat(marker)).mtimeMs;
+        await new Promise((r) => setTimeout(r, 20));
+        expect(await writePeopleFileOverSsh(shell, FILE, true)).toBeNull();
+        expect((await fsp.stat(marker)).mtimeMs).toBe(before);
+        expect(await writePeopleFileOverSsh(shell, FILE)).toBeNull();
+        expect(await fsp.readFile(marker, "utf-8")).toBe(MACHINE_ADMIN_ACCESS_CONTENT);
+        expect(await writePeopleFileOverSsh(shell, FILE, false)).toBeNull();
+        await expect(fsp.access(marker)).rejects.toThrow();
+        expect(await writePeopleFileOverSsh(shell, FILE, false)).toBeNull();
+        expect(await fsp.readFile(nodePath.join(home, "fleet/host/people.md"), "utf-8")).toBe(FILE);
+      } finally {
+        await fsp.rm(home, { recursive: true, force: true });
+      }
     });
   });
 

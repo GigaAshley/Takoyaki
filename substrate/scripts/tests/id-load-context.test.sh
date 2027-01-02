@@ -601,9 +601,15 @@ run_guide() {  # slug, prompt
     | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null
 }
 
-ship_guide() {  # install the shipped sharing guide into the scratch home
+ship_guide() {  # install the shipped sharing guides into the scratch home
   mkdir -p "$SCRATCH/home/fleet/skills/id"
   cp "$REPO_ROOT/substrate/skills/id/shared-machines.md" "$SCRATCH/home/fleet/skills/id/shared-machines.md"
+  cp "$REPO_ROOT/substrate/skills/id/shared-across-machines.md" "$SCRATCH/home/fleet/skills/id/shared-across-machines.md"
+}
+
+admin_access() {  # on|off — the app's admin marker
+  mkdir -p "$F/host"
+  if [ "$1" = on ]; then printf 'An admin has access to this machine.\n' > "$F/host/admin-access"; else rm -f "$F/host/admin-access"; fi
 }
 
 people() {  # people-list lines, as the app writes them
@@ -657,6 +663,36 @@ test_guide_silent_on_one_person_machine() {
   [ -n "$(run_guide shared-machines "/id ledger")" ] || { fail $t "silent once a second person arrived"; return; }
   people '- ashley · relay ID @ashley:example.org'
   [ -z "$(run_guide shared-machines "/id ledger")" ] || { fail $t "spoke after the second person left"; return; }
+  pass
+}
+
+test_cross_machine_guide_follows_admin_marker() {
+  local t=test_cross_machine_guide_follows_admin_marker
+  reset_home
+  ship_guide
+  identity ledger 'roles: []'
+  people '- ashley · relay ID @ashley:example.org'
+  [ -z "$(run_guide shared-across-machines "/id ledger")" ] || { fail $t "spoke with no admin marker"; return; }
+  admin_access on
+  local out first
+  out="$(run_guide shared-across-machines "/id ledger")"
+  assert_contains $t "$out" "Cross-machine sharing guide — shipped with the app (~/fleet/skills/id/shared-across-machines.md)" || return
+  assert_contains $t "$out" "an admin has access to this machine" || return
+  first="$(grep -m1 -v '^\s*$' "$REPO_ROOT/substrate/skills/id/shared-across-machines.md")"
+  assert_contains $t "$out" "$first" || return
+  # It doesn't depend on how many people are on the machine, and the
+  # other guide doesn't depend on the marker.
+  [ -z "$(run_guide shared-machines "/id ledger")" ] || { fail $t "the people guide followed the admin marker"; return; }
+  # The re-load after a compaction gets it again.
+  out="$(printf '%s' "$(jq -n '{hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: {skill: "id", args: "ledger"}}')" \
+    | HOME="$SCRATCH/home" "$HOOK" --guide shared-across-machines | jq -r '.hookSpecificOutput | .hookEventName + "|" + .additionalContext')"
+  assert_contains $t "$out" "PostToolUse|Cross-machine sharing guide" || return
+  # Nothing else carries it.
+  out="$(run_hook "/id ledger")"
+  assert_not_contains $t "$out" "Cross-machine sharing guide" || return
+  # The marker going away turns it off at the next load.
+  admin_access off
+  [ -z "$(run_guide shared-across-machines "/id ledger")" ] || { fail $t "spoke after the marker was removed"; return; }
   pass
 }
 
@@ -714,6 +750,9 @@ test_guide_wrapper() {
   cp "$HOOK" "$bin/id-load-context"
   out="$(run_guide_wrapper shared-machines)"
   assert_contains $t "$out" "Sharing guide — shipped with the app" || return
+  [ -z "$(run_guide_wrapper shared-across-machines)" ] || { fail $t "cross-machine guide spoke with no admin marker"; return; }
+  admin_access on
+  assert_contains $t "$(run_guide_wrapper shared-across-machines)" "Cross-machine sharing guide — shipped with the app" || return
   [ -z "$(run_guide_wrapper)" ] || { fail $t "spoke with no guide named"; return; }
   [ -z "$(run_guide_wrapper '../x')" ] || { fail $t "spoke for a bad guide name"; return; }
   out="$(printf '%s' '{"hook_event_name":"PostToolUse","tool_name":"Skill","tool_input":{"skill":"id","args":"ledger"}}' \
@@ -776,6 +815,7 @@ test_long_term_instructions_missing
 test_long_term_wrapper
 test_guide_loads_on_shared_machine
 test_guide_silent_on_one_person_machine
+test_cross_machine_guide_follows_admin_marker
 test_guide_silent_otherwise
 test_guide_missing_or_too_long
 test_guide_wrapper

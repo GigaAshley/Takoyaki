@@ -1497,7 +1497,7 @@ if (process.env.VITEST !== "true") {
       const { listSubstrateHosts: listSubstrateHostsFn } = await import(
         "./distributor/list-substrate-hosts.js"
       );
-      const { machinePeopleFileFor } = await import(
+      const { machinePeopleFileFor, machineAdminAccessFor } = await import(
         "./distributor/machine-people.js"
       );
       const { setSubstrateOrchestrator } = await import(
@@ -1699,6 +1699,7 @@ if (process.env.VITEST !== "true") {
         persistentFailureThreshold: 3,
         pinReconciler,
         machinePeopleFile: machinePeopleFileFor,
+        machineAdminAccess: machineAdminAccessFor,
         // Agent services install only where they're switched on.
         catalogFor: async (host) =>
           // Grants go by the machine as admin/machines.ts names it (host-trust/ids.ts);

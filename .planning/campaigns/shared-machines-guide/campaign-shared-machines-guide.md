@@ -20,8 +20,8 @@ Machines with more than one person get a sharing guide that agents load with the
 ## Shapes
 
 - **[declared] shape-shared-machines-guide** — loading check (built to carry more than one guide, each with its own condition), the multi-person guide, distribution, editing-rule change — closed
-- **[discovered] shape-cross-host-sharing-guide** — a second guide, same treatment, for sharing roles and skills across an instance's machines: only agents on machines that actually receive shared roles or skills see it; its condition is settled in its own discussion. Starting content: the two view-only lines removed from the id skill in commit ec64114 (a shared role is view-only; shared skills sit at the top of the Skills window, view-only) — not started
-- **[discovered] shape-agent-sharing-command** — agents can do every sharing change a person can do in the app (anything a user can do in the app, agents can do): a machine command that shares or unshares an agent, role, project, sidebar app or scheduled conversation by the app's own rules (a project share reaching its sub-projects and the agents inside, roles that hide an agent, never an empty list, roles kept on every machine left alone), plus anything similar the shape's discussion turns up; the sharing guide gains its "changing who sees what" part and the Shared with / Share… agent-side counterparts here. Candidate: an agent's role-create on a shared machine tags the role with the machine owner, not the person who asked (the app's New role tags its creator) — not started
+- **[discovered] shape-cross-host-sharing-guide** — a second guide, same treatment, for sharing roles and skills across an instance's machines: every agent on a machine an admin has access to sees it, nobody else (settled 2027-01-02). Starting content: the two view-only lines removed from the id skill in commit ec64114 (a shared role is view-only; shared skills sit at the top of the Skills window, view-only) — in_progress
+- **[discovered] shape-agent-sharing-command** — agents can do every sharing change a person can do in the app (anything a user can do in the app, agents can do): a machine command that shares or unshares an agent, role, project, sidebar app or scheduled conversation by the app's own rules (a project share reaching its sub-projects and the agents inside, roles that hide an agent, never an empty list, roles kept on every machine left alone), plus anything similar the shape's discussion turns up; the sharing guide gains its "changing who sees what" part and the Shared with / Share… agent-side counterparts here. Candidate: an agent's role-create on a shared machine tags the role with the machine owner, not the person who asked (the app's New role tags its creator). Candidate: agents sharing and unsharing roles and skills across machines, for an admin only and at their request; the cross-host guide's "an admin does this in the app" wording changes with it — not started
 
 ## Other work
 
@@ -33,4 +33,4 @@ Machines with more than one person get a sharing guide that agents load with the
 
 ## Open questions
 
-- What exactly makes a machine get the cross-host sharing guide (shape-cross-host-sharing-guide decides).
+- What exactly makes a machine get the cross-host sharing guide — answered: an admin has access to the machine (shape-cross-host-sharing-guide).

@@ -44,8 +44,9 @@ Run with `--guide <slug>` (installed as ~/.local/bin/id-guide-context, registere
 once per guide as its own hook on the same two events), it hands the agent one
 of the guides the app ships beside the id skill (GUIDES below), but only when
 that guide's condition holds on this machine — `shared-machines` when the
-machine's people list (~/fleet/host/people.md) has two or more people. Anywhere
-else it is silent, so an agent on a machine the guide doesn't fit never hears of
+machine's people list (~/fleet/host/people.md) has two or more people,
+`shared-across-machines` when the app's admin marker (~/fleet/host/admin-access)
+says an admin has access to the machine. Anywhere else it is silent, so an agent on a machine the guide doesn't fit never hears of
 it. Its own hook, so a guide never takes room from the agent's own identity,
 roles or project.
 
@@ -453,6 +454,9 @@ def build_long_term(name):
 # --- guides shipped beside the id skill -------------------------------------
 
 MACHINE_PEOPLE_PATH = os.path.expanduser("~/fleet/host/people.md")
+# Written by the app beside the people list while an admin has access to the
+# machine, removed when none has (run-bootstrap.ts MACHINE_ADMIN_ACCESS_REL_PATH).
+ADMIN_ACCESS_PATH = os.path.expanduser("~/fleet/host/admin-access")
 
 
 def machine_people_count():
@@ -484,13 +488,21 @@ def machine_people_count():
 
 # slug -> (file the app ships, whether it loads here, what it's called, why the agent has it).
 # The app's Shared with controls read the same people list and switch on at the same
-# count (database/routes/sharing.ts).
+# count (database/routes/sharing.ts). Roles and skills shared across machines are
+# explained only where an admin has access, so an instance with no admin on a
+# machine never hears of them.
 GUIDES = {
     "shared-machines": (
         os.path.expanduser("~/fleet/skills/id/shared-machines.md"),
         lambda: machine_people_count() >= 2,
         "Sharing guide",
         "this machine has more than one person on its people list",
+    ),
+    "shared-across-machines": (
+        os.path.expanduser("~/fleet/skills/id/shared-across-machines.md"),
+        lambda: os.path.isfile(ADMIN_ACCESS_PATH),
+        "Cross-machine sharing guide",
+        "an admin has access to this machine",
     ),
 }
 

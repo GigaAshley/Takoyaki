@@ -43,6 +43,7 @@ export type MachinePerson = {
   mxid: string | null;
   timeZone: string | null;
   displayName?: string | null;
+  isAdmin?: boolean;
 };
 
 const LOGIN_MARK = " (login ";
@@ -107,7 +108,13 @@ export async function listMachinePeople(
 
   if (userIds.size === 0) return [];
   const people = await database
-    .select({ username: users.username, mxid: users.mxid, timeZone: users.timeZone, displayName: users.displayName })
+    .select({
+      username: users.username,
+      mxid: users.mxid,
+      timeZone: users.timeZone,
+      displayName: users.displayName,
+      isAdmin: users.isAdmin,
+    })
     .from(users)
     .where(inArray(users.id, [...userIds]));
   return people.map((p) => ({
@@ -115,6 +122,7 @@ export async function listMachinePeople(
     mxid: p.mxid ?? null,
     timeZone: p.timeZone ?? null,
     displayName: p.displayName ?? null,
+    isAdmin: p.isAdmin === true,
   }));
 }
 
@@ -133,6 +141,31 @@ export async function machinePeopleFileFor(hostId: string): Promise<string | nul
   } catch (err) {
     systemLogger.warn("machine-people: couldn't list the people on a host", {
       operation: "machine_people_list_failed",
+      fleetHostId: hostId,
+      error: err instanceof Error ? err.message : "unknown",
+    });
+    return null;
+  }
+}
+
+/**
+ * Whether an admin is among the people with access to a host — the admin
+ * marker (run-bootstrap.ts MACHINE_ADMIN_ACCESS_REL_PATH) is written beside
+ * the people file when true and removed when false. It gates the
+ * cross-machine sharing guide, so agents on an instance where no admin has
+ * the machine never see it. Null when it can't be worked out (unknown host,
+ * DB error): leave the marker as it is. Never throws.
+ */
+export async function machineAdminAccessFor(hostId: string): Promise<boolean | null> {
+  const id = parseInt(hostId, 10);
+  if (!Number.isFinite(id)) return null;
+  try {
+    const people = await listMachinePeople(id);
+    if (people === null) return null;
+    return people.some((p) => p.isAdmin === true);
+  } catch (err) {
+    systemLogger.warn("machine-people: couldn't tell whether an admin has access to a host", {
+      operation: "machine_admin_access_failed",
       fleetHostId: hostId,
       error: err instanceof Error ? err.message : "unknown",
     });

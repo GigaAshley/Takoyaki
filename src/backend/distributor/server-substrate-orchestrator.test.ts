@@ -1226,6 +1226,24 @@ describe("people file — machinePeopleFile resolver", () => {
     orch.stop();
   });
 
+  it("passes whether an admin has access alongside the people bytes", async () => {
+    const { deps } = makeDeps({ hosts: [{ id: "h1", name: "host-1" }, { id: "h2", name: "host-2" }] });
+    vi.mocked(runSweepForHost).mockResolvedValue({ itemsChecked: 1, itemsChanged: 0, itemsFailed: 0 });
+    const orch = createServerSubstrateOrchestrator({
+      ...deps,
+      machinePeopleFile: vi.fn(async () => "list\n"),
+      machineAdminAccess: vi.fn(async (hostId: string) => {
+        if (hostId === "h2") throw new Error("db down");
+        return true;
+      }),
+    });
+    await orch.start();
+    const calls = vi.mocked(runSweepForHost).mock.calls;
+    expect(calls.find((c) => c[1].id === "h1")?.[1].adminAccess).toBe(true);
+    expect(calls.find((c) => c[1].id === "h2")?.[1].adminAccess).toBeNull();
+    orch.stop();
+  });
+
   it("no resolver → peopleFile not passed at all", async () => {
     const { deps } = makeDeps();
     vi.mocked(runSweepForHost).mockResolvedValue({ itemsChecked: 1, itemsChanged: 0, itemsFailed: 0 });
@@ -1248,13 +1266,23 @@ describe("people file — refresh on the retry tick", () => {
       itemsFailed: opts.itemsFailed ?? 0,
     });
     let bytes: string | null = "list v1\n";
+    let admin: boolean | null = false;
     const machinePeopleFile = vi.fn(async () => bytes);
-    const orch = createServerSubstrateOrchestrator({ ...made.deps, machinePeopleFile });
+    const machineAdminAccess = vi.fn(async () => admin);
+    const orch = createServerSubstrateOrchestrator({ ...made.deps, machinePeopleFile, machineAdminAccess });
     const tick = async () => {
       await made.fireTick();
       await vi.advanceTimersByTimeAsync(0);
     };
-    return { orch, tick, exec, acquireChannel, made, setBytes: (b: string | null) => (bytes = b) };
+    return {
+      orch,
+      tick,
+      exec,
+      acquireChannel,
+      made,
+      setBytes: (b: string | null) => (bytes = b),
+      setAdmin: (a: boolean | null) => (admin = a),
+    };
   }
 
   const writes = (exec: ReturnType<typeof vi.fn>) =>
@@ -1281,6 +1309,27 @@ describe("people file — refresh on the retry tick", () => {
       expect.stringContaining("people list changed"),
       expect.objectContaining({ operation: "fleet_substrate_people_file_refreshed", fleetHostId: "h1" }),
     );
+    orch.stop();
+  });
+
+  it("a change to whether an admin has access rewrites the marker, with the same list", async () => {
+    const { orch, tick, exec, setAdmin } = setup();
+    await orch.start();
+    await tick();
+    expect(writes(exec)).toHaveLength(1);
+    expect(writes(exec)[0]).toContain(`rm -f "$HOME/fleet/host/admin-access"`);
+
+    setAdmin(true);
+    await tick();
+    expect(writes(exec)).toHaveLength(2);
+    expect(writes(exec)[1]).toContain(`AM="$HOME/fleet/host/admin-access"`);
+    await tick();
+    expect(writes(exec)).toHaveLength(2);
+
+    // Unknown (a failed lookup) leaves the marker alone.
+    setAdmin(null);
+    await tick();
+    expect(writes(exec).at(-1)).not.toContain("admin-access");
     orch.stop();
   });
 

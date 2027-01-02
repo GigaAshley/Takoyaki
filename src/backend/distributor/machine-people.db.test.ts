@@ -21,7 +21,7 @@ let database: ReturnType<typeof drizzle<typeof schema>>;
 beforeEach(() => {
   sqlite = new Database(":memory:");
   sqlite.exec(`
-    CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL, mxid TEXT, time_zone TEXT, display_name TEXT);
+    CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL, mxid TEXT, time_zone TEXT, display_name TEXT, is_admin INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE ssh_data (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, ip TEXT NOT NULL, port INTEGER NOT NULL, username TEXT NOT NULL, machine_id INTEGER);
     CREATE TABLE host_access (id INTEGER PRIMARY KEY, host_id INTEGER NOT NULL, user_id TEXT, role_id INTEGER, expires_at TEXT);
     CREATE TABLE user_roles (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, role_id INTEGER NOT NULL);
@@ -38,6 +38,7 @@ beforeEach(() => {
   ] as const) {
     users.run(id, name, mxid);
   }
+  sqlite.prepare("UPDATE users SET is_admin = 1 WHERE id = ?").run("u-gus");
   const host = sqlite.prepare("INSERT INTO ssh_data VALUES (?, ?, ?, ?, ?, ?)");
   host.run(1, "u-amy", "box.example", 22, "agent", 1); // the box, login "agent"
   host.run(2, "u-ben", " BOX.example ", 22, "agent", 1); // same login, typed differently
@@ -72,6 +73,11 @@ describe("listMachinePeople (real SQLite)", () => {
   it("a different login on the same box gets its own list", async () => {
     const people = await listMachinePeople(3, database);
     expect(people?.map((p) => p.username).sort()).toEqual(["gus"]);
+  });
+
+  it("marks who is an admin — only the people with access count", async () => {
+    expect((await listMachinePeople(1, database))?.some((p) => p.isAdmin)).toBe(false);
+    expect((await listMachinePeople(3, database))?.map((p) => [p.username, p.isAdmin])).toEqual([["gus", true]]);
   });
 
   it("unknown host → null", async () => {

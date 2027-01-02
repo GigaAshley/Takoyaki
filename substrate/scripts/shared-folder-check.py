@@ -298,21 +298,13 @@ def over_text(it, lim, files, nbytes, grew, mode):
 
 
 def readonly_text(it, changes, overlap):
-    hosts = [h for h in it.get("sendBackHosts") or [] if isinstance(h, str)]
     shown = changes[:8]
     more = len(changes) - len(shown)
     listing = ", ".join("%s (%s)" % (p, how) for p, how in shown) + (", and %d more" % more if more > 0 else "")
-    if hosts:
-        where = "Make the change on %s instead (%s send changes back), or ask an admin to let this machine send changes back." % (
-            " or ".join(hosts) if len(hosts) <= 2 else ", ".join(hosts[:-1]) + " or " + hosts[-1],
-            "it does" if len(hosts) == 1 else "they do",
-        )
-    else:
-        where = "No machine sends changes back for it; ask an admin to change it in the app, or to let this machine send changes back."
     return (
         "%s changed the %s, but this machine doesn't send changes back for it, so the sync will undo "
-        "the change within a few minutes: %s. %s"
-        % ("Your last step (or another action of yours running alongside it)" if overlap else "Your last step", label(it), listing, where)
+        "the change within a few minutes: %s. It can't be changed from this machine: an admin changes it in the app."
+        % ("Your last step (or another action of yours running alongside it)" if overlap else "Your last step", label(it), listing)
     )
 
 

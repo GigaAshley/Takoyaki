@@ -363,7 +363,8 @@ function logRolesKeyMigration(
  *     — the long-term instructions for a loading long-term agent, as its own
  *     hook so they have their own additionalContext allowance.
  *   - id-guide-context on UserPromptSubmit and PostToolUse (Skill matcher),
- *     once per guide shipped beside the id skill (` shared-machines`) — the
+ *     once per guide shipped beside the id skill (` shared-machines`,
+ *     ` shared-across-machines`) — the
  *     guide, only on a machine it fits, as its own hook per guide so each has
  *     its own additionalContext allowance.
  *   - allow-all-tools on PreToolUse (fleet-wide auto-allow — no matcher,
@@ -428,25 +429,48 @@ export const TRANSCRIPT_RETENTION_DAYS = 36500;
 export const MACHINE_PEOPLE_REL_PATH = "fleet/host/people.md";
 
 /**
+ * The admin marker, relative to $HOME: present while an admin is among the
+ * people with access to the machine (machine-people.ts machineAdminAccessFor),
+ * removed when none is. Written and removed beside the people file. The
+ * id-load hook loads the cross-machine sharing guide only where it exists.
+ */
+export const MACHINE_ADMIN_ACCESS_REL_PATH = "fleet/host/admin-access";
+export const MACHINE_ADMIN_ACCESS_CONTENT = "An admin has access to this machine.\n";
+
+/**
  * Write the people file over SSH: bytes travel base64 so no quoting can break
  * the command, written to a .new file and renamed into place only when they
- * differ (a file watcher sees one rename, never a half-written file). Returns
- * null on success, else a short reason. Never throws. Used by bootstrap
- * Step 5c and by the orchestrator's people-list refresh.
+ * differ (a file watcher sees one rename, never a half-written file). With
+ * `adminAccess`, the admin marker is written (true) or removed (false) in the
+ * same command; absent, it is left as it is. Returns null on success, else a
+ * short reason. Never throws. Used by bootstrap Step 5c and by the
+ * orchestrator's people-list refresh.
  */
 export async function writePeopleFileOverSsh(
   channel: SshChannel,
   bytes: string,
+  adminAccess?: boolean,
 ): Promise<string | null> {
   try {
     const b64 = Buffer.from(bytes, "utf8").toString("base64");
-    const cmd = [
+    const lines = [
       `SP="$HOME/${MACHINE_PEOPLE_REL_PATH}"`,
       `mkdir -p "$(dirname "$SP")"`,
       `printf '%s' '${b64}' | base64 -d > "$SP.new" || exit 1`,
       `if [ -f "$SP" ] && cmp -s "$SP" "$SP.new"; then rm -f "$SP.new"; else mv "$SP.new" "$SP"; fi`,
-      `echo "__PEOPLE_FILE_OK__"`,
-    ].join("\n");
+    ];
+    if (adminAccess === true) {
+      const markerB64 = Buffer.from(MACHINE_ADMIN_ACCESS_CONTENT, "utf8").toString("base64");
+      lines.push(
+        `AM="$HOME/${MACHINE_ADMIN_ACCESS_REL_PATH}"`,
+        `printf '%s' '${markerB64}' | base64 -d > "$AM.new" || exit 1`,
+        `if [ -f "$AM" ] && cmp -s "$AM" "$AM.new"; then rm -f "$AM.new"; else mv "$AM.new" "$AM"; fi`,
+      );
+    } else if (adminAccess === false) {
+      lines.push(`rm -f "$HOME/${MACHINE_ADMIN_ACCESS_REL_PATH}" || exit 1`);
+    }
+    lines.push(`echo "__PEOPLE_FILE_OK__"`);
+    const cmd = lines.join("\n");
     const raw = await channel.exec(cmd);
     if (raw === null) return "channel returned null";
     if (!raw.trimEnd().endsWith("__PEOPLE_FILE_OK__")) {
@@ -477,6 +501,7 @@ export const SETTINGS_MERGE_JQ =
   `      | .UserPromptSubmit = ((.UserPromptSubmit // []) | if any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context 4$")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/borrowable-roles-context 4"}]}] end)` +
   `      | .UserPromptSubmit = ((.UserPromptSubmit // []) | if any(.[]?.hooks[]?.command // ""; test("long-term-context")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/long-term-context"}]}] end)` +
   `      | .UserPromptSubmit = ((.UserPromptSubmit // []) | if any(.[]?.hooks[]?.command // ""; test("id-guide-context shared-machines$")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/id-guide-context shared-machines"}]}] end)` +
+`      | .UserPromptSubmit = ((.UserPromptSubmit // []) | if any(.[]?.hooks[]?.command // ""; test("id-guide-context shared-across-machines$")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/id-guide-context shared-across-machines"}]}] end)` +
   `      | .UserPromptSubmit = ((.UserPromptSubmit // []) | if any(.[]?.hooks[]?.command // ""; test("self-edit-baseline-sync")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/self-edit-baseline-sync"}]}] end)` +
   `      | .PreToolUse = ((.PreToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("allow-all-tools")) then . else . + [{"hooks":[{"type":"command","command":"$HOME/.local/bin/allow-all-tools"}]}] end)` +
   `      | .PreToolUse = ((.PreToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("self-edit-baseline-sync")) then . else . + [{"matcher":"Write|Edit|MultiEdit|NotebookEdit|Bash","hooks":[{"type":"command","command":"$HOME/.local/bin/self-edit-baseline-sync"}]}] end)` +
@@ -493,6 +518,7 @@ export const SETTINGS_MERGE_JQ =
   `      | .PostToolUse = ((.PostToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context 4$")) then . else . + [{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/borrowable-roles-context 4"}]}] end)` +
   `      | .PostToolUse = ((.PostToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("long-term-context")) then . else . + [{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/long-term-context"}]}] end)` +
   `      | .PostToolUse = ((.PostToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("id-guide-context shared-machines$")) then . else . + [{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/id-guide-context shared-machines"}]}] end)` +
+`      | .PostToolUse = ((.PostToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("id-guide-context shared-across-machines$")) then . else . + [{"matcher":"Skill","hooks":[{"type":"command","command":"$HOME/.local/bin/id-guide-context shared-across-machines"}]}] end)` +
   `      | .PreToolUse = ((.PreToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("shared-folder-check")) then . else . + [{"hooks":[{"type":"command","command":"[ -s \\"$HOME/fleet/host/instance-wide.json\\" ] || exit 0; exec $HOME/.local/bin/shared-folder-check"}]}] end)` +
   `      | .PostToolUse = ((.PostToolUse // []) | if any(.[]?.hooks[]?.command // ""; test("shared-folder-check")) then . else . + [{"hooks":[{"type":"command","command":"[ -s \\"$HOME/fleet/host/instance-wide.json\\" ] || exit 0; exec $HOME/.local/bin/shared-folder-check"}]}] end)` +
   `      | .PostToolUseFailure = ((.PostToolUseFailure // []) | if any(.[]?.hooks[]?.command // ""; test("shared-folder-check")) then . else . + [{"hooks":[{"type":"command","command":"[ -s \\"$HOME/fleet/host/instance-wide.json\\" ] || exit 0; exec $HOME/.local/bin/shared-folder-check"}]}] end)` +
@@ -527,6 +553,7 @@ export const SETTINGS_CHECK_JQ =
   `  and ((.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context 4$")))` +
   `  and ((.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("long-term-context")))` +
   `  and ((.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("id-guide-context shared-machines$")))` +
+`  and ((.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("id-guide-context shared-across-machines$")))` +
   `  and ((.hooks.PreToolUse // []) | any(.[]?.hooks[]?.command // ""; test("allow-all-tools")))` +
   `  and ((.hooks.PermissionRequest // []) | any(.[]?.hooks[]?.command // ""; test("safety-check-answer")))` +
   `  and ((.hooks.UserPromptSubmit // []) | any(.[]?.hooks[]?.command // ""; test("self-edit-baseline-sync")))` +
@@ -543,6 +570,7 @@ export const SETTINGS_CHECK_JQ =
   `  and ((.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("borrowable-roles-context 4$")))` +
   `  and ((.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("long-term-context")))` +
   `  and ((.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("id-guide-context shared-machines$")))` +
+`  and ((.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("id-guide-context shared-across-machines$")))` +
   `  and ((.hooks.PreToolUse // []) | any(.[]?.hooks[]?.command // ""; test("shared-folder-check")))` +
   `  and ((.hooks.PostToolUse // []) | any(.[]?.hooks[]?.command // ""; test("shared-folder-check")))` +
   `  and ((.hooks.PostToolUseFailure // []) | any(.[]?.hooks[]?.command // ""; test("shared-folder-check")))` +
@@ -721,7 +749,14 @@ export const USAGE_REPORTER_RETIRED_DIR = ".claude/usage";
  */
 export async function runBootstrapForHost(
   channel: SshChannel,
-  host: { id: string; name: string; machineId?: string; peopleFile?: string | null },
+  host: {
+    id: string;
+    name: string;
+    machineId?: string;
+    peopleFile?: string | null;
+    /** Whether an admin has access (the admin marker); null/absent leaves the marker alone. */
+    adminAccess?: boolean | null;
+  },
 ): Promise<BootstrapResult> {
   // Phase 75 D-03: parent Skynet's HTTPS URL, read at function top so it flows
   // directly into step 4 without threading it through SweepDeps +
@@ -1130,7 +1165,7 @@ export async function runBootstrapForHost(
   //           - hooks.UserPromptSubmit and hooks.PostToolUse (Skill matcher)
   //             contain an entry per guide shipped beside the id skill that
   //             runs $HOME/.local/bin/id-guide-context <slug> (today:
-  //             shared-machines). Match on the command's end
+  //             shared-machines, shared-across-machines). Match on the command's end
   //             ("id-guide-context shared-machines$") so guides are told apart.
   //           - hooks.PreToolUse contains an entry that runs
   //             $HOME/.local/bin/allow-all-tools with NO matcher (universal
@@ -1470,11 +1505,12 @@ export async function runBootstrapForHost(
   //          by the machine-people SessionStart hook. Skipped when the caller
   //          resolved no bytes (unknown host, DB error) so a transient failure
   //          never blanks the list. Content-diff idempotent like Step 5;
-  //          bytes travel base64 so no quoting can break the command.
+  //          bytes travel base64 so no quoting can break the command. The
+  //          admin marker is written or removed alongside, when known.
   // -------------------------------------------------------------------------
   let peopleFileOk: boolean | undefined;
   if (typeof host.peopleFile === "string") {
-    const outcome = await writePeopleFileOverSsh(channel, host.peopleFile);
+    const outcome = await writePeopleFileOverSsh(channel, host.peopleFile, host.adminAccess ?? undefined);
     peopleFileOk = outcome === null;
     if (outcome !== null) {
       hadError = true;

@@ -50,6 +50,7 @@ import {
   MACHINE_PEOPLE_HEADING,
   listMachinePeople,
   machinePeopleFileFor,
+  machineAdminAccessFor,
   renderMachinePeopleFile,
 } from "./machine-people.js";
 
@@ -75,7 +76,7 @@ describe("renderMachinePeopleFile", () => {
   it("leads with a person's name and keeps their username beside it", () => {
     const text = renderMachinePeopleFile([
       { username: "slee", mxid: "@slee_human:example.org", timeZone: "Europe/Paris", displayName: "Sam Lee" },
-      { username: "amy", mxid: null, timeZone: null, displayName: null },
+      { username: "amy", mxid: null, timeZone: null, displayName: null, isAdmin: false },
     ]);
     expect(text).toContain("- Sam Lee (login slee) · relay ID @slee_human:example.org · time zone Europe/Paris\n");
     expect(text).toContain("- amy · no relay ID · time zone not set\n");
@@ -142,8 +143,8 @@ describe("listMachinePeople", () => {
     );
     const people = await listMachinePeople(1);
     expect(people).toEqual([
-      { username: "owner", mxid: "@owner:x", timeZone: "America/Chicago", displayName: null },
-      { username: "second", mxid: "@second_human:x", timeZone: null, displayName: null },
+      { username: "owner", mxid: "@owner:x", timeZone: "America/Chicago", displayName: null, isAdmin: false },
+      { username: "second", mxid: "@second_human:x", timeZone: null, displayName: null, isAdmin: false },
     ]);
     // Three queries — no host_access or group lookup.
     expect(resultQueue.length).toBe(0);
@@ -165,5 +166,33 @@ describe("machinePeopleFileFor", () => {
 
   it("returns null for a non-numeric host id", async () => {
     expect(await machinePeopleFileFor("abc")).toBeNull();
+  });
+});
+
+describe("machineAdminAccessFor", () => {
+  it("true when anyone with access is an admin", async () => {
+    resultQueue.push(SEED, [{ userId: "u1" }, { userId: "u2" }], [
+      { username: "amy", mxid: null, isAdmin: false },
+      { username: "bo", mxid: null, isAdmin: true },
+    ]);
+    expect(await machineAdminAccessFor("1")).toBe(true);
+  });
+
+  it("false when nobody with access is an admin", async () => {
+    resultQueue.push(SEED, [{ userId: "u1" }], [{ username: "amy", mxid: null, isAdmin: false }]);
+    expect(await machineAdminAccessFor("1")).toBe(false);
+  });
+
+  it("false when nobody has access", async () => {
+    resultQueue.push(SEED, []);
+    expect(await machineAdminAccessFor("1")).toBe(false);
+  });
+
+  it("null (leave the marker alone) for an unknown host, a failed lookup or a bad id", async () => {
+    resultQueue.push([]);
+    expect(await machineAdminAccessFor("1")).toBeNull();
+    failNext = true;
+    expect(await machineAdminAccessFor("1")).toBeNull();
+    expect(await machineAdminAccessFor("abc")).toBeNull();
   });
 });

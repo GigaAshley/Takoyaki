@@ -104,6 +104,8 @@ import { computeInstallMode, rowSource } from "./sweep-logic.js";
 import type { CatalogEntry } from "./catalog.js";
 import type { BootstrapResult } from "./run-bootstrap.js";
 import {
+  MACHINE_ADMIN_ACCESS_CONTENT,
+  MACHINE_ADMIN_ACCESS_REL_PATH,
   MACHINE_PEOPLE_REL_PATH,
   SETTINGS_MERGE_JQ,
   SETTINGS_CHECK_JQ,
@@ -1355,15 +1357,36 @@ async function writeContentDiffFile(
 /**
  * Write this machine's people file (machine-people.ts) when it differs —
  * the local counterpart of run-bootstrap.ts writePeopleFileOverSsh, used by
- * the orchestrator's people-list refresh. Returns null on success, else a
- * short reason. Never throws.
+ * the orchestrator's people-list refresh. With `adminAccess`, the admin
+ * marker is written or removed too; absent, it is left as it is. Returns null
+ * on success, else a short reason. Never throws.
  */
-export async function writePeopleFileLocally(bytes: string): Promise<string | null> {
+export async function writePeopleFileLocally(bytes: string, adminAccess?: boolean): Promise<string | null> {
   try {
     const outcome = await writeContentDiffFile(
       path.join(getLocalHomeRoot(), MACHINE_PEOPLE_REL_PATH),
       bytes,
     );
+    if (typeof outcome === "object") return `${outcome.site}: ${outcome.error}`;
+    return adminAccess === undefined ? null : await writeAdminAccessMarkerLocally(adminAccess);
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+/**
+ * Write (true) or remove (false) this machine's admin marker — the local
+ * counterpart of the marker lines in run-bootstrap.ts writePeopleFileOverSsh.
+ * Returns null on success, else a short reason. Never throws.
+ */
+async function writeAdminAccessMarkerLocally(adminAccess: boolean): Promise<string | null> {
+  const target = path.join(getLocalHomeRoot(), MACHINE_ADMIN_ACCESS_REL_PATH);
+  try {
+    if (!adminAccess) {
+      await fs.rm(target, { force: true });
+      return null;
+    }
+    const outcome = await writeContentDiffFile(target, MACHINE_ADMIN_ACCESS_CONTENT);
     return typeof outcome === "object" ? `${outcome.site}: ${outcome.error}` : null;
   } catch (err) {
     return err instanceof Error ? err.message : String(err);
@@ -1420,7 +1443,14 @@ async function removeLegacyFileIfPresent(legacyPath: string): Promise<void> {
  * NEVER REJECTS. Same never-throw contract as installFleetSubstrateLocally.
  */
 export async function bootstrapFleetSubstrateLocally(
-  host: { id: string; name: string; machineId?: string; peopleFile?: string | null },
+  host: {
+    id: string;
+    name: string;
+    machineId?: string;
+    peopleFile?: string | null;
+    /** Whether an admin has access (the admin marker); null/absent leaves the marker alone. */
+    adminAccess?: boolean | null;
+  },
 ): Promise<BootstrapResult> {
   let alreadyEnabled = false;
   let bootstrapRan = false;
@@ -1657,7 +1687,23 @@ export async function bootstrapFleetSubstrateLocally(
           },
         );
       } else {
-        peopleFileOk = true;
+        const markerError =
+          typeof host.adminAccess === "boolean" ? await writeAdminAccessMarkerLocally(host.adminAccess) : null;
+        if (markerError === null) {
+          peopleFileOk = true;
+        } else {
+          hadError = true;
+          systemLogger.warn(
+            `local-fleet-bootstrap: admin-marker write failed for ${host.name}`,
+            {
+              operation: "local_fleet_bootstrap_error",
+              site: "admin_marker",
+              fleetHostId: host.id,
+              hostName: host.name,
+              error: markerError,
+            },
+          );
+        }
       }
     } catch (err) {
       hadError = true;

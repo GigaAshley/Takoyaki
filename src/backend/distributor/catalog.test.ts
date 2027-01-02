@@ -158,7 +158,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // +5 manager skill (SKILL.md, activity-log.md, log-watch, stand-in) + fleet — 100 → 105.
     // +1 wake-room (is there memory to start one more agent) — 105 → 106.
     // +2 shared-machine guide (id-guide-context hook + the id skill's shared-machines.md) — 106 → 108.
-    expect(FLEET_SUBSTRATE_CATALOG.length).toBe(108);
+    // +1 cross-machine sharing guide (the id skill's shared-across-machines.md) — 108 → 109.
+    expect(FLEET_SUBSTRATE_CATALOG.length).toBe(109);
   });
 
   it("Test 2: every bundled row's bundledPath starts with /app/fleet-substrate/skills/, /app/fleet-substrate/scripts/, or /app/fleet-substrate/user-onboarding/", () => {
@@ -323,7 +324,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // +1 for the id skill's long-term.md (long-term agents) — 62 → 63.
     // +4 for the manager skill (SKILL.md, activity-log.md, log-watch, stand-in) — 63 → 67.
     // +1 for the id skill's shared-machines.md (the sharing guide) — 67 → 68.
-    expect(skillRows.length).toBe(68);
+    // +1 for the id skill's shared-across-machines.md (the cross-machine sharing guide) — 68 → 69.
+    expect(skillRows.length).toBe(69);
     // 18 helper scripts: agent-supervisor + wakeup-scheduler +
     // file-watch (4th ambient monitor) + fleet-status-sweep (Phase 92
     // batch sweep) + (usage-reporter / usage-report / claude-usage-collector
@@ -380,11 +382,11 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // + fleet-changes.service (the front door's listener) — 6 → 7.
     expect(userOnboardingRows.length).toBe(7);
 
-    // id has 4 entries (SKILL.md + 3 companions)
+    // id has 5 entries (SKILL.md + 4 companions)
     const idRows = skillRows.filter((e) =>
       e.bundledPath.startsWith("/app/fleet-substrate/skills/id/"),
     );
-    expect(idRows.length).toBe(4); // SKILL.md + its stand-in + long-term.md + shared-machines.md
+    expect(idRows.length).toBe(5); // SKILL.md + its stand-in + long-term.md + the two sharing guides
 
     // agent-relay has 2 entries (SKILL.md + recv.sh)
     const agentRelayRows = skillRows.filter((e) =>
@@ -543,7 +545,8 @@ describe("FLEET_SUBSTRATE_CATALOG", () => {
     // +5 for the manager skill rows and fleet — 99 → 104.
     // +1 for wake-room — 104 → 105.
     // +2 for the shared-machine guide (id-guide-context + shared-machines.md) — 105 → 107.
-    expect(bundled.length).toBe(107);
+    // +1 for the cross-machine sharing guide (shared-across-machines.md) — 107 → 108.
+    expect(bundled.length).toBe(108);
     expect(runtime.length).toBe(1);
 
     // Every bundled row retains bundledPath under /app/fleet-substrate/

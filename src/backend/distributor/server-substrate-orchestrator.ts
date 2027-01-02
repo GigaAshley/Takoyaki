@@ -144,6 +144,12 @@ export interface ServerSubstrateOrchestratorDeps {
    * don't exercise it stay unaffected.
    */
   machinePeopleFile?(hostId: string): Promise<string | null>;
+  /**
+   * Whether an admin has access to the host (machine-people.ts), or null to
+   * leave the admin marker as it is. Read and written alongside the people
+   * file, so it is only used when machinePeopleFile is set.
+   */
+  machineAdminAccess?(hostId: string): Promise<boolean | null>;
 }
 
 /**
@@ -313,6 +319,21 @@ export function createServerSubstrateOrchestrator(
     }
   }
 
+  /** Whether an admin has access to the host, or null (leave the marker). */
+  async function readAdminAccess(hostId: string): Promise<boolean | null> {
+    if (!deps.machineAdminAccess) return null;
+    try {
+      return await deps.machineAdminAccess(hostId);
+    } catch {
+      return null;
+    }
+  }
+
+  /** The people file and admin marker for a sweep's bootstrap. */
+  async function peopleFields(hostId: string): Promise<{ peopleFile: string | null; adminAccess: boolean | null }> {
+    return { peopleFile: await readPeopleFile(hostId), adminAccess: await readAdminAccess(hostId) };
+  }
+
   /**
    * People-list refresh. A sweep writes a host's people list once per uptime,
    * but access to a machine changes any time — shares added or removed, group
@@ -321,7 +342,8 @@ export function createServerSubstrateOrchestrator(
    * rewritten only when it differs from what this process last wrote there:
    * a few database queries per host, no SSH unless something changed. The
    * first tick after startup writes each host once (a no-op on the host when
-   * the sweep already wrote the same bytes).
+   * the sweep already wrote the same bytes). The admin marker rides along:
+   * a change to who is an admin rewrites it the same way.
    */
   const lastPeopleWritten = new Map<string, string>();
   const peopleRefreshInFlight = new Set<string>();
@@ -334,18 +356,21 @@ export function createServerSubstrateOrchestrator(
     peopleRefreshInFlight.add(host.id);
     try {
       const bytes = await readPeopleFile(host.id);
-      if (stopped || bytes === null || lastPeopleWritten.get(host.id) === bytes) return;
+      if (stopped || bytes === null) return;
+      const adminAccess = (await readAdminAccess(host.id)) ?? undefined;
+      const key = `${bytes}\0${adminAccess ?? "unknown"}`;
+      if (stopped || lastPeopleWritten.get(host.id) === key) return;
       const changed = lastPeopleWritten.has(host.id);
       let error: string | null;
       if (isLocalHostId(parseInt(host.id, 10))) {
-        error = await writePeopleFileLocally(bytes);
+        error = await writePeopleFileLocally(bytes, adminAccess);
       } else {
         const channel = await deps.acquireChannel(host);
         if (channel === null) {
           error = "couldn't connect over SSH";
         } else {
           try {
-            error = await writePeopleFileOverSsh(channel, bytes);
+            error = await writePeopleFileOverSsh(channel, bytes, adminAccess);
           } finally {
             try {
               deps.releaseChannel(host, channel);
@@ -357,7 +382,7 @@ export function createServerSubstrateOrchestrator(
       }
       if (stopped) return;
       if (error === null) {
-        lastPeopleWritten.set(host.id, bytes);
+        lastPeopleWritten.set(host.id, key);
         peopleRefreshFailing.delete(host.id);
         if (changed) {
           systemLogger.info("Fleet-substrate: people list changed — rewrote it on the host", {
@@ -511,7 +536,7 @@ export function createServerSubstrateOrchestrator(
           id: host.id,
           name: host.name,
           machineId: host.machineId,
-          ...(deps.machinePeopleFile ? { peopleFile: await readPeopleFile(host.id) } : {}),
+          ...(deps.machinePeopleFile ? await peopleFields(host.id) : {}),
         });
         result = await installFleetSubstrateLocally(
           { id: host.id, name: host.name },
@@ -587,7 +612,7 @@ export function createServerSubstrateOrchestrator(
             name: host.name,
             username,
             machineId: host.machineId,
-            ...(deps.machinePeopleFile ? { peopleFile: await readPeopleFile(host.id) } : {}),
+            ...(deps.machinePeopleFile ? await peopleFields(host.id) : {}),
           },
           deps.catalogFor ? await catalogFor(host) : noServicesCatalog,
           {

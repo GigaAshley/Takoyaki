@@ -113,6 +113,8 @@ export async function runSweepForHost(
     machineId?: string;
     /** People file bytes (machine-people.ts); null/absent leaves the file alone. */
     peopleFile?: string | null;
+    /** Whether an admin has access (the admin marker); null/absent leaves it alone. */
+    adminAccess?: boolean | null;
   },
   catalog: readonly CatalogEntry[],
   deps: SweepDeps,
