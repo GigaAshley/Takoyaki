@@ -3,9 +3,10 @@ name: sensor-development
 description: |
   Builds a sensor: agent-written logic that fires a scheduled wake-up or a scheduled conversation
   when it decides to, instead of on the clock, and hands over what it found.
-  Use when a scheduled wake-up or scheduled conversation should be triggered by something
-  happening (an email arriving, a page changing, a value crossing a line) rather
-  than by a time, or when editing or fixing an existing sensor.
+  Use only for long-running watching that clock checks can't reasonably do (a
+  server going down at any hour, for months or years), or when editing or fixing
+  an existing sensor. Not for waiting on your own work, or on an email or a
+  reply; one-time scheduled wake-ups cover those.
 distributed: true
 ---
 
@@ -165,7 +166,8 @@ should give up, fire with that as the findings (e.g. "gave up after 2 days").
 3. Write the logic in `<trigger>/sensor/`, plus `sensor.json.pending`.
 4. Test by hand from inside `sensor/`: run the command yourself. `sensor-fire`
    works there too (it finds the trigger by walking up), so you can watch a real
-   fire arrive.
+   fire arrive. Before relying on it, make it fire once on purpose and confirm
+   the fire arrives.
 5. For a one-time sensor, add `"once": true` to the schedule now — after
    testing, so a test fire doesn't retire it. Then publish:
    `mv sensor.json.pending sensor.json`. Within ~30s the box creates its
