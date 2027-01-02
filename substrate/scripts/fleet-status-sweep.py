@@ -1586,9 +1586,8 @@ def _build_app_line(slug, folder_path, home, owner=None, listening=None, failed=
         return None
 
     # Phase 130: users list for the per-user visibility gate. Optional key on
-    # app.json; the substrate/skills/app-development README (added Phase 130)
-    # tells agents on multi-user boxes to add
-    # this list when creating an app. Missing / non-list / mixed-type values
+    # app.json, written when an app is moved to the sidebar or shared from
+    # its Share… menu. Missing / non-list / mixed-type values
     # fall back to None (falls open per D-3 — every user with host access
     # sees the app; zero-migration invariant for existing app.json files
     # across the fleet).

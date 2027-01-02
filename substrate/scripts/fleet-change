@@ -97,8 +97,9 @@ Request kinds:
                     "asker" (a username, or null) is who the visibility checks are for: a
                     project hidden from them answers like one that doesn't exist.
   agent-project     {"name", "project": "<slug>"|null, "asker"?, "birth"?: true}  Move to / Remove from
-                    project; moving in unpins. "birth": a new agent's filing — a project gone
-                    by now leaves it in Conversations (result notFiled says why).
+                    project; pins stay (unseen while it's in one). "birth": a new agent's
+                    filing — a project gone by now leaves it in Conversations (result
+                    notFiled says why).
   agent-pin         {"name", "pinned": bool, "asker"?}  for the asker alone (no asker: for
                     everyone who can see it); pinning takes it out of its project
   agent-edit        {"name", "set": {displayName|title|task|colorHue|voice: value, "longTerm": true},
