@@ -44,6 +44,8 @@ import {
   // fanout) + role-folder avatar fallback in GET /:identityKey/avatar.
   readRoleFileByName,
   readAvatarSiblingFileByRole,
+  // Who has an agent pinned (`.pinned` for everyone, `.pinned-by` per person).
+  readPinState,
 } from "../../claude-session/identity-artifact-reader.js";
 import { connectOneShot } from "../../ssh/ssh-one-shot.js";
 import { execCommand } from "../../ssh/tmux-helper.js";
@@ -55,13 +57,6 @@ import { resolveHostById } from "../../ssh/host-resolver.js";
 // boot-time migration wipes any legacy `.wav` values BEFORE Skynet accepts
 // HTTP traffic, so this validator can be strict from first request.
 import { isRecognizedVoiceId } from "../../voice/tts-provider.js";
-// Phase 92 (renumbered from 92 in ROADMAP → Phase 105 post-collision with tina P92)
-// Plan 92-02 Task 1: per-identity `.pinned` sentinel probe. identityFileExists is
-// the read-side of the D-05 wire — a fail-closed stat against
-// `~/fleet/identities/<identityKey>/.pinned` on the identity's host.
-import {
-  identityFileExists,
-} from "../../claude-session/per-identity-file.js";
 import { getHostSemaphore } from "../../ssh/host-semaphore-registry.js";
 
 import { getAvatarVersion, forgetAvatarVersion } from "../../fleet-status/avatar-version-registry.js";
@@ -216,10 +211,9 @@ export function publicIdentity(
     voice?: string;
     avatar?: string;
   } | null = null,
-  /** Phase 92 Plan 92-02 Task 1: pinned:boolean surface for the per-identity
-   *  `.pinned` sentinel (D-03/D-04). Populated by the GET /identities disk
-   *  fanout via identityFileExists in the same Promise.all wave as the
-   *  role-cosmetic read (see disk-fanout below at L280+). Default false is
+  /** The caller's own pin (pinned for everyone, or by them). Populated by
+   *  the GET /identities disk fanout via readPinState in the same
+   *  Promise.all wave as the identity-file read. Default false is
    *  the fail-closed safe-default per D-01 "presence is meaning" — a caller
    *  that omits this argument (e.g. PUT response-echo prior to Plan 92-04's
    *  frontend rewire) reports the identity as unpinned rather than
@@ -289,11 +283,8 @@ export function publicIdentity(
     // values so IdentityModal (Plan 85-05) can render inherit-vs-override
     // affordances. null when no role; {} when role has no cosmetics.
     roleDefaults: resolved.roleDefaults,
-    // Phase 92 Plan 92-02: pinned:boolean derived from on-demand disk read
-    // of `.pinned` sentinel via identityFileExists at request time (D-03).
-    // No DB mirror, no in-memory cache. Frontend Plan 04 rewires
-    // conversation-store's pinnedIds derivation from GET /user-preferences
-    // to this per-identity field.
+    // The caller's own pin, read from disk at request time (D-03): no DB
+    // mirror, no in-memory cache.
     pinned: resolved.pinned,
   };
 }
@@ -403,7 +394,7 @@ router.get("/", authenticateJWT, async (req: Request, res: Response) => {
             // per-host semaphore (default cap 8, sized against sshd's
             // MaxSessions=10). The cap MUST be at the individual-channel
             // level, not per identity: the fanout opens 2 channels per
-            // identity (identity file + `.pinned`), so an 8-slot cap
+            // identity (identity file + pin state), so an 8-slot cap
             // applied per identity would still permit 16 concurrent
             // channels and blow the ceiling exactly as before.
             // (Phase 115 Plan 115-02: the third channel — `.hidden` —
@@ -467,25 +458,22 @@ router.get("/", authenticateJWT, async (req: Request, res: Response) => {
             const identityList = await Promise.all(
               identityKeys.map(async (identityKey) => {
                 try {
-                  // Phase 92 Plan 92-02 Task 1: launch the .pinned probe in
-                  // the SAME Promise.all wave as the readIdentityFile call so
-                  // the pin state is a parallel disk read, not a second
-                  // serial round-trip per identity (PUB-92-04).
+                  // Launch the pin read in the SAME Promise.all wave as the
+                  // readIdentityFile call so the pin state is a parallel disk
+                  // read, not a second serial round-trip per identity
+                  // (PUB-92-04). identityKey is the raw folder name from
+                  // listIdentityKeysOnHost, passed verbatim.
                   //
-                  // H3 lowercase-on-disk invariant: identityKey is the raw
-                  // folder name from listIdentityKeysOnHost. Passed VERBATIM
-                  // to identityFileExists for `.pinned` — no case coercion,
-                  // no reconstruction from cosmetics. The reader regex
-                  // (identity-artifact-reader.ts:174) guarantees this string
-                  // is already lowercase, so it matches the on-disk folder
-                  // segment byte-for-byte.
-                  // Grep-hygiene marker: identityFileExists → .pinned wiring.
+                  // Per-person pins: pinned for this caller when it's pinned
+                  // for everyone or they have it pinned for themselves.
                   const pinnedPromise = withSlot(() =>
-                    identityFileExists(identityKey, ".pinned", {
-                      hostId,
-                      conn,
-                    }),
-                  ).catch(() => false); // fail-closed per D-01 (PUB-92-03)
+                    readPinState(conn, identityKey),
+                  ).then(
+                    (p) =>
+                      p.everyone ||
+                      (callerUsername !== null && p.people.includes(callerUsername)),
+                    () => false, // fail-closed per D-01 (PUB-92-03)
+                  );
 
                   const [{ markdown }, pinned] = await Promise.all([
                     withSlot(() => readIdentityFile(conn, identityKey)),

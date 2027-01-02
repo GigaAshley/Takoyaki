@@ -412,13 +412,16 @@ test_agent_archive_claims_at_once() {
 test_agent_archive_refusals() {
   local s; s=$(setup)
   agent "$s" finch ""; agent "$s" wren ""; : > "$s/fleet/identities/wren/.pinned"
+  agent "$s" robin ""; printf 'zoe\n' > "$s/fleet/identities/robin/.pinned-by"
   archived_agent "$s" finch
   submit "$s" agent-archive '{"name":"finch"}' a1
-  submit "$s" agent-archive '{"name":"wren","dormant":true}' a2
+  submit "$s" agent-archive '{"name":"wren","dormant":true,"idleFor":1}' a2
   submit "$s" agent-archive '{"name":"nobody"}' a3
+  submit "$s" agent-archive '{"name":"robin","dormant":true,"idleFor":1}' a4
   serve_once "$s"
   assert_eq archive_slot_taken "$(field "$(fc "$s" status a1)" code)" "slot taken"
-  assert_eq guarded "$(field "$(fc "$s" status a2)" code)" "sleep sweep respects pins"
+  assert_eq guarded "$(field "$(fc "$s" status a2)" code)" "automatic archiving respects pins"
+  assert_eq guarded "$(field "$(fc "$s" status a4)" code)" "and one person's pin"
   assert_eq not_found "$(field "$(fc "$s" status a3)" code)" "unknown agent"
   assert_absent "$s/fleet/identities/finch/.archiving" "nothing claimed"
   assert_absent "$s/fleet/identities/wren/.archiving" "nothing claimed"
@@ -955,8 +958,8 @@ test_agent_move_to_a_gone_project_is_refused() {
   local p1; p1=$(fc "$s" status p1)
   assert_eq project_archived "$(field "$p1" code)" "gone project refused"
   assert_eq 'the project "Garden" is archived' "$(field "$p1" reason)" "says which"
-  assert_eq True "$(field "$(fc "$s" status p2)" result.unpinned)" "moving in unpins"
-  assert_absent "$s/fleet/identities/finch/.pinned" "pin gone"
+  assert_eq False "$(field "$(fc "$s" status p2)" result.unpinned)" "moving in keeps pins"
+  assert_exists "$s/fleet/identities/finch/.pinned" "pin kept, hidden while it's in the project"
   grep -qx 'project: orchard' "$s/fleet/identities/finch/finch.md" || fail "filed: $(cat "$s/fleet/identities/finch/finch.md")"
   grep -qx 'task: "Doing finch"' "$s/fleet/identities/finch/finch.md" || fail "other lines kept"
   rm -rf "$s"
@@ -969,7 +972,7 @@ test_pin_then_move_lands_as_the_last_click_says() {
   submit "$s" agent-project '{"name":"finch","project":"garden"}' p2
   serve_once "$s"
   assert_eq garden "$(field "$(fc "$s" status p1)" result.previousProject)" "pin took it out"
-  assert_absent "$s/fleet/identities/finch/.pinned" "the later move unpinned"
+  assert_exists "$s/fleet/identities/finch/.pinned" "the later move keeps the pin (hidden)"
   grep -qx 'project: garden' "$s/fleet/identities/finch/finch.md" || fail "in the project"
   submit "$s" agent-pin '{"name":"finch","pinned":true}' p3
   serve_once "$s"
@@ -1057,6 +1060,62 @@ test_agent_compact_is_accepted_at_its_turn() {
   fc "$s" status c6 | grep -q "701 bytes; the most is 700" || fail "refusal says how long it was and the limit"
   assert_eq done "$(field "$(fc "$s" status c7)" state)" "guidance at the limit: accepted"
   assert_exists "$s/fleet/identities/.supervisor-wake" "the supervisor is woken for it"
+  rm -rf "$s"
+}
+
+people() {  # people <s> <username>... — the machine's people list
+  local s=$1; shift; mkdir -p "$s/fleet/host"
+  { printf 'People on this machine — x\n\n'; for u in "$@"; do printf -- '- %s · no relay ID\n' "$u"; done; } > "$s/fleet/host/people.md"
+}
+
+test_a_pin_is_the_askers_own() {
+  local s; s=$(setup)
+  project "$s" garden "Garden"; agent "$s" finch garden
+  submit "$s" agent-pin '{"name":"finch","pinned":true,"asker":"ashley"}' p1
+  serve_once "$s"
+  assert_eq ashley "$(field "$(fc "$s" status p1)" result.for)" "for ashley"
+  assert_eq "ashley" "$(cat "$s/fleet/identities/finch/.pinned-by")" "ashley's pin"
+  assert_absent "$s/fleet/identities/finch/.pinned" "not for everyone"
+  grep -q '^project:' "$s/fleet/identities/finch/finch.md" && fail "pinning takes it out of its project"
+  submit "$s" agent-pin '{"name":"finch","pinned":true,"asker":"zoe"}' p2
+  submit "$s" agent-pin '{"name":"finch","pinned":true,"asker":"zoe"}' p3
+  serve_once "$s"
+  assert_eq "$(printf 'ashley\nzoe')" "$(cat "$s/fleet/identities/finch/.pinned-by")" "zoe's too, once"
+  submit "$s" agent-pin '{"name":"finch","pinned":false,"asker":"ashley"}' p4
+  serve_once "$s"
+  assert_eq "zoe" "$(cat "$s/fleet/identities/finch/.pinned-by")" "ashley unpinning leaves zoe's"
+  submit "$s" agent-pin '{"name":"finch","pinned":false,"asker":"zoe"}' p5
+  serve_once "$s"
+  assert_absent "$s/fleet/identities/finch/.pinned-by" "nobody left"
+  rm -rf "$s"
+}
+
+test_unpinning_a_pin_for_everyone_keeps_it_for_the_others() {
+  local s; s=$(setup)
+  people "$s" ashley zoe sam
+  agent "$s" finch ""; : > "$s/fleet/identities/finch/.pinned"
+  agent "$s" wren ""; : > "$s/fleet/identities/wren/.pinned"
+  printf -- '---\nroles: []\nusers: [ashley, zoe]\n---\n' > "$s/fleet/identities/wren/wren.md"
+  submit "$s" agent-pin '{"name":"finch","pinned":false,"asker":"zoe"}' p1
+  submit "$s" agent-pin '{"name":"wren","pinned":false,"asker":"zoe"}' p2
+  serve_once "$s"
+  assert_absent "$s/fleet/identities/finch/.pinned" "no longer for everyone"
+  assert_eq "$(printf 'ashley\nsam')" "$(cat "$s/fleet/identities/finch/.pinned-by")" "still pinned for everyone else on the machine"
+  assert_eq "ashley" "$(cat "$s/fleet/identities/wren/.pinned-by")" "for everyone else who can see it"
+  rm -rf "$s"
+}
+
+test_an_agent_pinning_itself_pins_it_for_everyone() {
+  local s; s=$(setup)
+  agent "$s" finch ""; printf 'ashley\n' > "$s/fleet/identities/finch/.pinned-by"
+  submit "$s" agent-pin '{"name":"finch","pinned":true}' p1
+  serve_once "$s"
+  assert_exists "$s/fleet/identities/finch/.pinned" "for everyone"
+  assert_eq None "$(field "$(fc "$s" status p1)" result.for)" "nobody in particular"
+  submit "$s" agent-pin '{"name":"finch","pinned":false}' p2
+  serve_once "$s"
+  assert_absent "$s/fleet/identities/finch/.pinned" "unpinned for everyone"
+  assert_absent "$s/fleet/identities/finch/.pinned-by" "every pin gone"
   rm -rf "$s"
 }
 
@@ -1395,6 +1454,9 @@ run_test test_long_term_lock_holds_when_it_cant_be_told
 run_test test_long_term_refusal_wording_depends_on_who_asks
 run_test test_doubled_long_term_lines_all_go_when_turned_off
 run_test test_carry_on_refuses_an_agent_that_turned_long_term
+run_test test_a_pin_is_the_askers_own
+run_test test_unpinning_a_pin_for_everyone_keeps_it_for_the_others
+run_test test_an_agent_pinning_itself_pins_it_for_everyone
 run_test test_agent_changes_refused_while_its_archive_is_claimed
 run_test test_agent_compact_is_accepted_at_its_turn
 run_test test_odd_usernames_and_names_stay_strings

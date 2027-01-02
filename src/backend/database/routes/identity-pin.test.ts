@@ -29,7 +29,7 @@ vi.mock("../../fleet-change/front-door.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../fleet-change/front-door.js")>()),
   submitFrontDoor: vi.fn(),
 }));
-// Who asked, for the machine's activity log.
+// Who asked: whose pin it is, and the machine's activity log.
 vi.mock("../../utils/host-user-counter.js", () => ({
   getUsernameForUserId: vi.fn(async () => "riley"),
   isHostMultiUser: vi.fn(async () => false),
@@ -111,7 +111,17 @@ describe("PUT /identities/:key/pinned", () => {
     answer({ state: "done", result: { name: "alpha", pinned: false, previousProject: null } });
     const r = await call(server, "/identities/alpha/pinned", { hostId: 5, pinned: false });
     expect(r.body).toMatchObject({ pinned: false });
-    expect(submitFrontDoor).toHaveBeenCalledWith(conn, "agent-pin", { name: "alpha", pinned: false }, expect.anything());
+    // An unpin is the asker's own too: others who can see it keep their pins.
+    expect(submitFrontDoor).toHaveBeenCalledWith(conn, "agent-pin", { name: "alpha", pinned: false, asker: "riley" }, expect.anything());
+  });
+
+  it("refuses when who is asking can't be told on a machine several people share", async () => {
+    const { getUsernameForUserId, isHostMultiUser } = await import("../../utils/host-user-counter.js");
+    (getUsernameForUserId as Mock).mockResolvedValueOnce(null);
+    (isHostMultiUser as Mock).mockResolvedValueOnce(true);
+    const r = await call(server, "/identities/alpha/pinned", { hostId: 5, pinned: false });
+    expect(r.status).toBe(503);
+    expect(submitFrontDoor).not.toHaveBeenCalled();
   });
 
   it("passes the machine's refusal on (being archived)", async () => {

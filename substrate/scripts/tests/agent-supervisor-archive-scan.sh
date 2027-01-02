@@ -1008,6 +1008,12 @@ test_scan_walks_all_identity_folders() {
   fixture_identity "$scratch" beta --cursor-age-days 5
   # gamma: dormant but PINNED → skipped (D-03)
   fixture_identity "$scratch" gamma --cursor-age-days 200 --pinned
+  # delta: dormant but pinned by one person → skipped too
+  fixture_identity "$scratch" delta --cursor-age-days 200
+  printf 'zoe\n' > "$scratch/delta/.pinned-by"
+  # epsilon: an empty pin list pins it for nobody → not guarded
+  fixture_identity "$scratch" epsilon --cursor-age-days 200
+  : > "$scratch/epsilon/.pinned-by"
   # archive/ named subdir inside identities: must be skipped (no archive/archive.md → .md guard)
   mkdir -p "$scratch/archive"
 
@@ -1026,6 +1032,11 @@ test_scan_walks_all_identity_folders() {
   if printf '%s' "$out" | grep -q "'gamma' dormant"; then
     fail "MODE-agnostic scan: gamma (pinned) must NOT appear as dormant in log (D-03 pin guard)"
   fi
+  if printf '%s' "$out" | grep -q "'delta' dormant"; then
+    fail "MODE-agnostic scan: delta (pinned by one person) must NOT appear as dormant in log"
+  fi
+  assert_grep "'epsilon' dormant" "$out" \
+    "MODE-agnostic scan: epsilon (empty pin list) is not pinned"
   # archive/ must NOT appear as a retire target (no .md file → .md guard skips it)
   if printf '%s' "$out" | grep -q "'archive' dormant"; then
     fail "MODE-agnostic scan: 'archive' named subdir must be skipped (.md guard)"

@@ -1,6 +1,7 @@
 /**
  * Phase 92 Plan 92-02 Task 1: Tests for the pinned:boolean field on publicIdentity
- * + the disk-fanout `.pinned` probe in GET /identities.
+ * + the disk-fanout pin read in GET /identities (`.pinned` for everyone,
+ * `.pinned-by` per person — the caller sees their own pin).
  *
  * ─── publicIdentity() shape extension (Phase 92) ────────────────────────────
  * Signature grows a SIXTH argument `pinned: boolean` (default false → fail-closed
@@ -143,8 +144,10 @@ const isLocalHostIdMock = vi.fn();
 const listIdentityKeysOnHostMock = vi.fn();
 const readRoleFileByNameMock = vi.fn();
 const readAvatarSiblingFileByRoleMock = vi.fn();
+const readPinStateMock = vi.fn();
 
 vi.mock("../../claude-session/identity-artifact-reader.js", () => ({
+  readPinState: (conn: unknown, key: string) => readPinStateMock(conn, key),
   stringifyColorHueForYaml: (obj: Record<string, unknown>) => (typeof obj.colorHue === "number" ? { ...obj, colorHue: String(obj.colorHue) } : obj),
   readIdentityFile: (conn: unknown, key: string) => readIdentityFileMock(conn, key),
   listIdentityKeysOnHost: (conn: unknown) => listIdentityKeysOnHostMock(conn),
@@ -320,8 +323,9 @@ beforeEach(() => {
   connectOneShotMock.mockResolvedValue(makeFakeConnWithEnd());
   readRoleFileByNameMock.mockResolvedValue({ markdown: "" });
   readAvatarSiblingFileByRoleMock.mockResolvedValue(null);
-  // Default pinned probe → false (fail-closed)
+  // Default pin read → not pinned
   identityFileExistsMock.mockResolvedValue(false);
+  readPinStateMock.mockResolvedValue({ everyone: false, people: [] });
 
   const app = express();
   app.use("/identities", identitiesRouter);
@@ -367,173 +371,81 @@ describe("publicIdentity — Phase 92 pinned:boolean field", () => {
 });
 
 // ===========================================================================
-// GET /identities disk-fanout — .pinned probe wiring
+// GET /identities disk-fanout — per-person pin read
 // ===========================================================================
 
-describe("GET /identities — Phase 92 disk-fanout .pinned probe", () => {
-  it("PUB-92-01: identityFileExists returns false → response has pinned:false", async () => {
+describe("GET /identities — disk-fanout pin read (per-person pins)", () => {
+  async function getTina(pin: unknown): Promise<Record<string, unknown>> {
     isLocalHostIdMock.mockImplementation((n: number) => n === 1);
     listIdentityKeysOnHostMock.mockResolvedValue(["tina"]);
     readIdentityFileMock.mockResolvedValue({
       markdown: "---\nroles: box-maintainer\ndisplayName: Tina\n---\n",
     });
-    identityFileExistsMock.mockResolvedValue(false);
-
+    if (pin instanceof Error) readPinStateMock.mockRejectedValue(pin);
+    else readPinStateMock.mockResolvedValue(pin);
     const hostsJson = encodeURIComponent(JSON.stringify({ tina: 1 }));
     const res = await httpGet(server, `/identities?identityHosts=${hostsJson}`);
-
     expect(res.status).toBe(200);
     const rows = res.body as Array<Record<string, unknown>>;
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toHaveProperty("pinned", false);
+    return rows[0];
+  }
+
+  it("PUB-92-01: nobody has it pinned → pinned:false", async () => {
+    expect(await getTina({ everyone: false, people: [] })).toHaveProperty("pinned", false);
   });
 
-  it("PUB-92-02: identityFileExists returns true → response has pinned:true", async () => {
-    isLocalHostIdMock.mockImplementation((n: number) => n === 1);
-    listIdentityKeysOnHostMock.mockResolvedValue(["tina"]);
-    readIdentityFileMock.mockResolvedValue({
-      markdown: "---\nroles: box-maintainer\ndisplayName: Tina\n---\n",
-    });
-    identityFileExistsMock.mockResolvedValue(true);
-
-    const hostsJson = encodeURIComponent(JSON.stringify({ tina: 1 }));
-    const res = await httpGet(server, `/identities?identityHosts=${hostsJson}`);
-
-    expect(res.status).toBe(200);
-    const rows = res.body as Array<Record<string, unknown>>;
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toHaveProperty("pinned", true);
+  it("PUB-92-02: pinned for everyone → pinned:true", async () => {
+    expect(await getTina({ everyone: true, people: [] })).toHaveProperty("pinned", true);
   });
 
-  it("PUB-92-03: identityFileExists throws → response has pinned:false (fail-closed per D-01)", async () => {
-    isLocalHostIdMock.mockImplementation((n: number) => n === 1);
-    listIdentityKeysOnHostMock.mockResolvedValue(["tina"]);
-    readIdentityFileMock.mockResolvedValue({
-      markdown: "---\nroles: box-maintainer\ndisplayName: Tina\n---\n",
-    });
-    // Simulate a stat failure — the primitive itself is fail-closed on REMOTE,
-    // but on LOCAL an unlucky throw could bubble. The fanout MUST swallow.
-    identityFileExistsMock.mockRejectedValue(new Error("stat failed"));
-
-    const hostsJson = encodeURIComponent(JSON.stringify({ tina: 1 }));
-    const res = await httpGet(server, `/identities?identityHosts=${hostsJson}`);
-
-    // Response must NOT be 5xx — a bad .pinned probe must not fail the fanout.
-    expect(res.status).toBe(200);
-    const rows = res.body as Array<Record<string, unknown>>;
-    expect(rows).toHaveLength(1);
-    // pinned:false — fail-closed. A stat failure must NEVER paint pinned:true.
-    expect(rows[0]).toHaveProperty("pinned", false);
+  it("the caller has it pinned for themselves → pinned:true", async () => {
+    expect(await getTina({ everyone: false, people: ["riley", "test-user"] })).toHaveProperty("pinned", true);
   });
 
-  it("PUB-92-04: pin probe runs in parallel with the per-identity disk read (same Promise.all wave, not a serial second round-trip)", async () => {
+  it("only someone else has it pinned → pinned:false for the caller", async () => {
+    expect(await getTina({ everyone: false, people: ["riley"] })).toHaveProperty("pinned", false);
+  });
+
+  it("PUB-92-03: the pin read throws → pinned:false (fail-closed per D-01), fanout still 200", async () => {
+    expect(await getTina(new Error("read failed"))).toHaveProperty("pinned", false);
+  });
+
+  it("PUB-92-04: pin read runs in parallel with the per-identity disk read (same Promise.all wave)", async () => {
     isLocalHostIdMock.mockImplementation((n: number) => n === 1);
     listIdentityKeysOnHostMock.mockResolvedValue(["tina", "poppy"]);
-
-    // Hold readIdentityFile pending so the fanout STOPS at the per-identity
-    // fan. If the pin probe were serialized AFTER readIdentityFile, it would
-    // never be called until readIdentityFile resolved. It fires here BEFORE
-    // that resolution because it sits in the SAME Promise.all wave.
-    let readIdentityResolvers: Array<() => void> = [];
+    const readIdentityResolvers: Array<() => void> = [];
     readIdentityFileMock.mockImplementation(() => {
       return new Promise((resolve) => {
         readIdentityResolvers.push(() =>
-          resolve({
-            markdown: "---\nroles: box-maintainer\ndisplayName: X\n---\n",
-          }),
+          resolve({ markdown: "---\nroles: box-maintainer\ndisplayName: X\n---\n" }),
         );
       });
     });
-
-    identityFileExistsMock.mockResolvedValue(true);
-
     const hostsJson = encodeURIComponent(JSON.stringify({ tina: 1, poppy: 1 }));
     const inFlight = httpGet(server, `/identities?identityHosts=${hostsJson}`);
-
-    // Let microtasks settle so listIdentityKeysOnHost + per-key fanout dispatch.
     await new Promise((r) => setTimeout(r, 30));
-
-    // With readIdentityFile still pending, the .pinned probe MUST have already
-    // been called for each identity — proving the fanout kicks it off in the
-    // SAME Promise.all wave as readIdentityFile, not after it resolves.
-    // Phase 115 Plan 115-02: 2 identities × 1 probe (.pinned) = 2 (was 4
-    // before the retirement of the `.hidden` sibling probe per D-21).
-    expect(identityFileExistsMock.mock.calls.length).toBe(2);
-    // Sanity check: readIdentityFile has been called too (both are in-flight).
+    // With readIdentityFile still pending, the pin read has already run for each.
+    expect(readPinStateMock.mock.calls.length).toBe(2);
     expect(readIdentityFileMock.mock.calls.length).toBe(2);
-
-    // Resolve everything so the request completes.
     for (const r of readIdentityResolvers) r();
-    const res = await inFlight;
-    expect(res.status).toBe(200);
+    expect((await inFlight).status).toBe(200);
   });
 
-  it("PUB-92-05: no per-identity memo — identityFileExists called ONCE PER IDENTITY (not deduplicated)", async () => {
+  it("PUB-92-05/06: one pin read per identity, identityKey passed verbatim", async () => {
     isLocalHostIdMock.mockImplementation((n: number) => n === 1);
-    listIdentityKeysOnHostMock.mockResolvedValue(["tina", "poppy", "moxie"]);
-    readIdentityFileMock.mockResolvedValue({
-      markdown: "---\nroles: box-maintainer\ndisplayName: X\n---\n",
-    });
-    identityFileExistsMock.mockResolvedValue(false);
-
-    const hostsJson = encodeURIComponent(
-      JSON.stringify({ tina: 1, poppy: 1, moxie: 1 }),
-    );
-    const res = await httpGet(server, `/identities?identityHosts=${hostsJson}`);
-
-    expect(res.status).toBe(200);
-    // Three identities × one probe (.pinned) = 3 total calls.
-    // Phase 115 Plan 115-02 retirement: the sibling .hidden probe was removed
-    // per D-21 (formerly 6 total). Unlike role-cosmetics (per-host memo), the
-    // .pinned probe is per-identity with no deduplication.
-    expect(identityFileExistsMock).toHaveBeenCalledTimes(3);
-  });
-
-  it("PUB-92-06: H3 lock — identityKey passed VERBATIM to identityFileExists byte-for-byte (no case coercion, no reconstruction)", async () => {
-    isLocalHostIdMock.mockImplementation((n: number) => n === 1);
-    // Include an underscore + hyphen-digit key to cover the reader regex range.
-    // No uppercase in this list — the reader regex forbids uppercase folder
-    // names, so any key the fanout sees is guaranteed lowercase; the test
-    // asserts the fanout does NOT re-introduce a capitalized variant.
     const folderNames = ["tina", "user-01", "role_underscore"];
     listIdentityKeysOnHostMock.mockResolvedValue(folderNames);
     readIdentityFileMock.mockResolvedValue({
       markdown: "---\nroles: box-maintainer\ndisplayName: X\n---\n",
     });
-    identityFileExistsMock.mockResolvedValue(false);
-
     const hostsJson = encodeURIComponent(
       JSON.stringify({ tina: 1, "user-01": 1, role_underscore: 1 }),
     );
     const res = await httpGet(server, `/identities?identityHosts=${hostsJson}`);
     expect(res.status).toBe(200);
-
-    // Collect every identityFileExists call's first arg (the identityKey)
-    // for .pinned calls specifically.
-    const pinnedCalls = identityFileExistsMock.mock.calls.filter(
-      (c) => c[1] === ".pinned",
-    );
-    const receivedPinnedKeys = pinnedCalls.map((c) => c[0] as string);
-
-    // Every folder name enumerated by listIdentityKeysOnHost MUST appear in
-    // .pinned identityFileExists calls — verbatim, byte-for-byte.
-    for (const expected of folderNames) {
-      expect(receivedPinnedKeys).toContain(expected);
-    }
-
-    // Positive-shape lock: no uppercase-containing identityKey argument ever
-    // reaches the primitive from this handler (the reader regex forbids
-    // uppercase folder names; the fanout must not re-introduce them via
-    // displayName substitution or any other cosmetic derivation).
-    for (const call of identityFileExistsMock.mock.calls) {
-      expect(call[0] as string).toBe((call[0] as string).toLowerCase());
-    }
-
-    // Phase 115 Plan 115-02: fanout now emits ONLY .pinned calls after the
-    // Phase 107 `.hidden` retirement per D-21 (was both .pinned and .hidden).
-    for (const call of identityFileExistsMock.mock.calls) {
-      expect(call[1]).toBe(".pinned");
-    }
+    expect(readPinStateMock).toHaveBeenCalledTimes(3);
+    expect(readPinStateMock.mock.calls.map((c) => c[1]).sort()).toEqual([...folderNames].sort());
   });
 });
 

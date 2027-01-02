@@ -33,6 +33,7 @@ import {
 // claude-session-server.ts (L3219 dormant + L7074 primary timer branch).
 // See contextpct-store.ts docblock for the D-10 correctness invariant.
 import { getContextPct, getPromptCache } from "./contextpct-store.js";
+import { projectPinForViewer } from "./pin-projection.js";
 
 type SendFrame = (frame: FrontendOutboundFrameType) => void;
 
@@ -641,12 +642,13 @@ export function createSubscriptionRegistry(
       // re-stamp contextPct at snapshot-delivery time so a late-arriving
       // subscriber sees the CURRENT value from contextpct-store.
       if (appFrameFilter === undefined || ctx?.userId === undefined) {
+        // No filter to say whose pins these are: pins for everyone only.
         const snapshot = makeSnapshotFrame(
-          Array.from(state.values()).map((s) => ({
+          Array.from(state.values()).map((s) => projectPinForViewer({
             ...s,
             contextPct: getContextPct(s.hostId, s.tmuxSession ?? "") ?? null,
             promptCache: getPromptCache(s.hostId, s.tmuxSession ?? ""),
-          })),
+          }, null)),
         );
         try {
           sendFrame(snapshot);
@@ -997,7 +999,7 @@ export function createSubscriptionRegistry(
       if (appFrameFilter !== undefined) {
         void fanOutApp(subscribers, frame, appFrameFilter);
       } else {
-        fanOut(subscribers, frame);
+        fanOut(subscribers, makeUpdateFrame(projectPinForViewer(stampedState, null)));
       }
     },
 
@@ -1035,7 +1037,7 @@ export function createSubscriptionRegistry(
       if (appFrameFilter !== undefined) {
         void fanOutApp(subscribers, frame, appFrameFilter);
       } else {
-        fanOut(subscribers, frame);
+        fanOut(subscribers, makeUpdateFrame(projectPinForViewer(stampedState, null)));
       }
     },
 

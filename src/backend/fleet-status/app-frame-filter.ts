@@ -47,7 +47,9 @@ import {
   makeMachineChangesFrame,
   makeProjectListChangedFrame,
   makeSnapshotFrame,
+  makeUpdateFrame,
 } from "./wire-protocol.js";
+import { projectPinForViewer } from "./pin-projection.js";
 // Phase 130: per-project user gate. Pure function; no DB / SSH imports.
 import {
   filterVisibleProjectTree,
@@ -449,7 +451,9 @@ export async function filterAppFrame(
       );
       return null;
     }
-    return frame;
+    // Their own pin only (pin-projection.ts).
+    if (frame.state.identityAppearance?.pinnedBy === undefined) return frame;
+    return makeUpdateFrame(projectPinForViewer(frame.state, await getCallerUsername()));
   }
 
   if (frame.type === "snapshot") {
@@ -484,7 +488,10 @@ export async function filterAppFrame(
           );
           return null;
         }
-        return s;
+        // Their own pin only (pin-projection.ts).
+        return s.identityAppearance?.pinnedBy === undefined
+          ? s
+          : projectPinForViewer(s, await getCallerUsername());
       }),
     );
 
@@ -599,6 +606,8 @@ export async function filterAppFrame(
     for (const raw of frame.changes as GatedMachineChange[]) {
       if (!canSee(raw.audience)) continue;
       const mine = raw.byUser !== undefined && raw.byUser === userId;
+      // A person's pin is theirs alone: nobody else hears about it.
+      if (raw.kind === "agent-pin" && raw.byUser !== undefined && !mine) continue;
       if (raw.state === "refused" || raw.state === "failed" || raw.state === "unfiled") {
         if (!mine || ctx.beingAsked?.(frame.hostId, raw.id) || seen(raw.id)) continue;
       } else if (raw.state === "stuck") {

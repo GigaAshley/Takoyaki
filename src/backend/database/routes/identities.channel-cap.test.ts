@@ -125,6 +125,7 @@ async function channel<T>(value: T): Promise<T> {
 const IDENTITY_MD = "---\nroles: box-maintainer\n---\n# body\n";
 
 vi.mock("../../claude-session/identity-artifact-reader.js", () => ({
+  readPinState: () => channel({ everyone: false, people: [] }),
   stringifyColorHueForYaml: (obj: Record<string, unknown>) => (typeof obj.colorHue === "number" ? { ...obj, colorHue: String(obj.colorHue) } : obj),
   readIdentityFile: () => channel({ markdown: IDENTITY_MD }),
   listIdentityKeysOnHost: () => channel(currentKeys),

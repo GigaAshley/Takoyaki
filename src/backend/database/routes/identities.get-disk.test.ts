@@ -189,6 +189,7 @@ const readRoleFileByNameMock = vi.fn();
 const readAvatarSiblingFileByRoleMock = vi.fn();
 
 vi.mock("../../claude-session/identity-artifact-reader.js", () => ({
+  readPinState: async () => ({ everyone: false, people: [] }),
   stringifyColorHueForYaml: (obj: Record<string, unknown>) => (typeof obj.colorHue === "number" ? { ...obj, colorHue: String(obj.colorHue) } : obj),
   readIdentityFile: (conn: unknown, key: string) => readIdentityFileMock(conn, key),
   listIdentityKeysOnHost: (conn: unknown) => listIdentityKeysOnHostMock(conn),

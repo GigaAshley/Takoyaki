@@ -369,7 +369,11 @@ export const IdentityAppearanceSchema = z.object({
   // Three-valued semantics: null → no role; {} → role with no cosmetics; {...} → role values.
   roleDefaults: z.record(z.string(), z.unknown()).nullable(),
   avatarUrl: z.string(),
+  // The viewer's own pin: a pin for everyone, or theirs (see pin-projection.ts).
   pinned: z.boolean(),
+  // Gate-only: the people who have it pinned for themselves. The server turns
+  // it into each viewer's `pinned` and strips it before anything is sent.
+  pinnedBy: z.array(z.string()).optional(),
   // Phase 117 M6 fix (2026-09-18): `project` field from the identity file's
   // frontmatter (D-05 identity carrier). resolveIdentityAppearance already
   // returns this on the resolved appearance, and the source-B publisher hands

@@ -1824,7 +1824,7 @@ _retire_identity_move() {
 # directories under $IDENTITIES_DIR/*/. For each identity, applies four guards in order:
 #
 #   (1) require .md file exists         — an empty stub is not a retire candidate
-#   (2) skip if .pinned present         — D-03 guard (Phase 92 sentinel)
+#   (2) skip if pinned by anyone        — D-03 guard (.pinned, or a non-empty .pinned-by)
 #   (3) skip if .no-dormancy present    — D-04 guard (existing always-on affordance)
 #   (4) skip if is_coordinator returns 0 — D-05 guard (strict frontmatter check, Pitfall 6)
 #   (5) compute age; skip if < ARCHIVE_THRESHOLD_SECONDS — D-06/D-07/D-08 freshness
@@ -1850,6 +1850,7 @@ run_archive_scan() {
 
     # Guard D-03 (pinned): skip silently — D-15 silent discipline for routine skip path.
     [ -f "$d/.pinned" ] && continue
+    grep -q '[^[:space:]]' "$d/.pinned-by" 2>/dev/null && continue
     # Guard D-04 (no-dormancy): skip silently.
     [ -f "$d/.no-dormancy" ] && continue
     # Guard D-05 (coordinator): is_coordinator returns 0 if the identity has `coordinator: true`

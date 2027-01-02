@@ -1196,6 +1196,28 @@ def _is_long_term(path):
     return False
 
 
+_PINNED_BY_MAX = 200
+
+
+def _read_pinned_by(identity_dir):
+    """The people who have an agent pinned for themselves: one username per line of its
+    `.pinned-by`, first occurrence wins. Missing or unreadable → nobody (never pinned by
+    mistake)."""
+    try:
+        with open(os.path.join(identity_dir, ".pinned-by"), encoding="utf-8", errors="replace") as fh:
+            text = fh.read(65536)
+    except OSError:
+        return []
+    out = []
+    for line in text.split("\n"):
+        line = line.strip()
+        if line and line not in out:
+            out.append(line)
+            if len(out) >= _PINNED_BY_MAX:
+                break
+    return out
+
+
 def _desktop_running(name, home):
     """True while the identity's agent-desktop X server is alive.
 
@@ -1320,6 +1342,7 @@ def _build_identity_line(name, home, sentinels, jsonl_path, role_cosmetics_memo)
         "role_cosmetics": role_cosmetics,
         "roles": roles,
         "pinned": sentinels["pinned"],
+        "pinned_by": sentinels.get("pinned_by", []),
         "avatar_version": avatar_version,
         # The pane's desktop button: shown while the agent's desktop runs.
         "desktop_running": _desktop_running(name, home),
@@ -1480,13 +1503,17 @@ def _enumerate_identities(home):
                 compacting = os.path.exists(
                     os.path.join(entry.path, ".compacting"),
                 )
+                # `.pinned` is a pin for everyone who can see it; `.pinned-by` names the
+                # people who have it pinned for themselves (the server shows each their own).
                 pinned = os.path.exists(os.path.join(entry.path, ".pinned"))
+                pinned_by = _read_pinned_by(entry.path)
                 out.append({
                     "name": name,
                     "dormant": dormant,
                     "compact_requested": compact_requested,
                     "compacting": compacting,
                     "pinned": pinned,
+                    "pinned_by": pinned_by,
                     "archived": False,
                 })
     except FileNotFoundError:
@@ -2345,6 +2372,7 @@ def main():
                 "compact_requested": rec["compact_requested"],
                 "compacting": rec["compacting"],
                 "pinned": rec["pinned"],
+                "pinned_by": rec.get("pinned_by", []),
                 "archived": rec["archived"],
             },
             identity_jsonl_paths.get(rec["name"]),

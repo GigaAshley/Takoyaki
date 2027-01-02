@@ -1262,6 +1262,65 @@ export async function readIdentityFile(
 }
 
 // ---------------------------------------------------------------------------
+// 1b. readPinState — who has an agent pinned
+// ---------------------------------------------------------------------------
+
+/** A line no username can be (usernames never hold `[` or `]`). */
+const PINNED_FOR_EVERYONE_LINE = "[everyone]";
+
+export interface PinState {
+  /** `.pinned`: a pin for everyone who can see the agent. */
+  everyone: boolean;
+  /** `.pinned-by`: the people who have it pinned for themselves. */
+  people: string[];
+}
+
+/** Parse the remote read's output (exported for tests). */
+export function parsePinStateOutput(stdout: string): PinState {
+  let everyone = false;
+  const people: string[] = [];
+  for (const raw of stdout.split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line === PINNED_FOR_EVERYONE_LINE) everyone = true;
+    else if (!people.includes(line)) people.push(line);
+  }
+  return { everyone, people };
+}
+
+/**
+ * Who has an agent pinned: `.pinned` (everyone) and `.pinned-by` (one person
+ * per line), read in one go — one SSH channel per agent, as the single
+ * `.pinned` probe was. Missing files → not pinned. Errors propagate; callers
+ * fail closed (not pinned).
+ */
+export async function readPinState(
+  conn: SSHClientType | null,
+  identityKey: string,
+): Promise<PinState> {
+  if (!IDENTITY_KEY_RE.test(identityKey)) throw new Error("invalid identity key");
+  if (conn === null) {
+    const dir = path.join(getLocalIdentitiesRoot(), identityKey);
+    const everyone = await fs
+      .stat(path.join(dir, ".pinned"))
+      .then(() => true, () => false);
+    let text = "";
+    try {
+      text = await fs.readFile(path.join(dir, ".pinned-by"), "utf-8");
+    } catch (err: unknown) {
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
+    }
+    return { ...parsePinStateOutput(text), everyone };
+  }
+  // identityKey is validated above ([a-z0-9_-]), safe inside double quotes.
+  const d = `$HOME/fleet/identities/${identityKey}`;
+  const cmd =
+    `{ [ -e "${d}/.pinned" ] && echo '${PINNED_FOR_EVERYONE_LINE}'; ` +
+    `cat "${d}/.pinned-by" 2>/dev/null; } ; true`;
+  return parsePinStateOutput(await execWithTimeout(conn, cmd));
+}
+
+// ---------------------------------------------------------------------------
 // 1a. listIdentityKeysOnHost — Phase 68 fanout enumeration primitive
 // ---------------------------------------------------------------------------
 

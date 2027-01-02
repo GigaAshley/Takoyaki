@@ -99,7 +99,8 @@ Request kinds:
   agent-project     {"name", "project": "<slug>"|null, "asker"?, "birth"?: true}  Move to / Remove from
                     project; moving in unpins. "birth": a new agent's filing — a project gone
                     by now leaves it in Conversations (result notFiled says why).
-  agent-pin         {"name", "pinned": bool}  pinning takes it out of its project
+  agent-pin         {"name", "pinned": bool, "asker"?}  for the asker alone (no asker: for
+                    everyone who can see it); pinning takes it out of its project
   agent-edit        {"name", "set": {displayName|title|task|colorHue|voice: value, "longTerm": true},
                      "unset": [title|task|colorHue|voice|avatar|longTerm],
                      "avatar"?: {"upload": "<file in uploads/>", "ext"}}
@@ -186,6 +187,10 @@ ROLES = os.path.join(FLEET, "roles")
 ROLES_ARCHIVE = os.path.join(FLEET, "roles-archive")
 # The roles shared instance-wide to this machine, one per line, kept current by the app's sync.
 SHARED_ROLES = os.path.join(FLEET, "host", "instance-wide-roles")
+# Everyone with access to this machine, kept current by the app.
+MACHINE_PEOPLE = os.path.join(FLEET, "host", "people.md")
+# Who has an agent pinned for themselves (the agent's folder; `.pinned` is a pin for everyone).
+PINNED_BY = ".pinned-by"
 APPS = os.path.join(FLEET, "apps")
 APPS_ARCHIVE = os.path.join(FLEET, "apps-archive")
 BACKGROUND = os.path.join(ROOT, "background")
@@ -1175,7 +1180,7 @@ def do_agent_archive(args, entry, save_plan):
         # including how long it has been idle (it may have woken while this waited its turn).
         by = "dormant"
         fm = frontmatter(os.path.join(d, name + ".md")) or {}
-        if os.path.exists(os.path.join(d, ".pinned")) or os.path.exists(os.path.join(d, ".no-dormancy")) \
+        if is_pinned_by_anyone(d) or os.path.exists(os.path.join(d, ".no-dormancy")) \
                 or str(fm.get("coordinator", "")).lower() == "true":
             raise Refused("guarded", "it's pinned, always-on or a coordinator")
         idle_for = args.get("idleFor")
@@ -1890,21 +1895,85 @@ def do_agent_project(args, entry, save_plan):
     edit_agent(path, {"project": ["project: %s" % project] if project is not None else None})
     if previous != project:
         activity("moved", name, {"project": project, "was": previous, "by": activity_who(_asked_by, args)})
-    unpinned = False
-    if project is not None and os.path.exists(os.path.join(IDENTITIES, name, ".pinned")):
-        os.unlink(os.path.join(IDENTITIES, name, ".pinned"))
-        unpinned = True
+    # Pins stay: while it's in a project nobody sees it pinned, and each person's pin is back
+    # for them if it leaves the project.
     log("agent '%s' %s" % (name, "moved into '%s'" % project if project else "taken out of its project"))
-    return {"name": name, "project": project, "unpinned": unpinned}
+    return {"name": name, "project": project, "unpinned": False}
+
+
+def machine_people():
+    """Usernames on the machine's people list (written by the app), in file order."""
+    try:
+        with open(MACHINE_PEOPLE, encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError):
+        return []
+    out = []
+    for line in text.split("\n"):
+        if not line.startswith("- "):
+            continue
+        rest = line[2:]
+        head, sep, last = rest.rpartition(" · ")
+        if sep and last.startswith("time zone "):
+            rest = head
+        lead = rest.rsplit(" · ", 1)[0].strip()
+        if lead.endswith(")") and " (login " in lead:
+            lead = lead.partition(" (login ")[2][:-1].strip()
+        if lead and USERNAME_RE.match(lead) and lead not in out:
+            out.append(lead)
+    return out
+
+
+def pinned_by(name):
+    """The people who have an agent pinned for themselves, one per line in its folder."""
+    try:
+        with open(os.path.join(IDENTITIES, name, PINNED_BY), encoding="utf-8") as f:
+            lines = f.read().split("\n")
+    except FileNotFoundError:
+        return []
+    except (OSError, UnicodeDecodeError):
+        raise Failed("unreadable", "who has it pinned couldn't be read")
+    out = []
+    for line in lines:
+        line = line.strip()
+        if line and USERNAME_RE.match(line) and line not in out:
+            out.append(line)
+    return out
+
+
+def write_pinned_by(name, people):
+    path = os.path.join(IDENTITIES, name, PINNED_BY)
+    if people:
+        write_text_atomic(path, "\n".join(people) + "\n")
+        return
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+
+
+def is_pinned_by_anyone(d):
+    if os.path.exists(os.path.join(d, ".pinned")):
+        return True
+    try:
+        with open(os.path.join(d, PINNED_BY), encoding="utf-8", errors="replace") as f:
+            return any(line.strip() for line in f)
+    except OSError:
+        return False
 
 
 def do_agent_pin(args, entry, save_plan):
+    """A pin is a person's own: with an asker it pins or unpins for them alone. `.pinned` is a
+    pin for everyone who can see it (from before pins were per person, or an agent pinning
+    itself); one person unpinning that leaves it pinned for everyone else who can see it."""
     name = check_name(args)
     pinned = args.get("pinned")
     if not isinstance(pinned, bool):
         raise Refused("bad_request", "pinned must be true or false")
+    asker = args.get("asker")
+    person = asker if isinstance(asker, str) and USERNAME_RE.match(asker) else None
     path = agent_file(name)
-    marker = os.path.join(IDENTITIES, name, ".pinned")
+    everyone = os.path.join(IDENTITIES, name, ".pinned")
     previous = None
     if pinned:
         # Pinned and in a project are one or the other: pinning takes it out of its project.
@@ -1912,15 +1981,36 @@ def do_agent_pin(args, entry, save_plan):
         if previous is not None:
             edit_agent(path, {"project": None})
             activity("moved", name, {"project": None, "was": previous, "by": activity_who(_asked_by, args)})
-        with open(marker, "a"):
-            pass
-    else:
+        if person is None:
+            with open(everyone, "a"):
+                pass
+        elif not os.path.exists(everyone):
+            people = pinned_by(name)
+            if person not in people:
+                write_pinned_by(name, people + [person])
+    elif person is None:
         try:
-            os.unlink(marker)
+            os.unlink(everyone)
         except FileNotFoundError:
             pass
-    log("agent '%s' %s" % (name, "pinned" if pinned else "unpinned"))
-    return {"name": name, "pinned": pinned, "previousProject": previous}
+        write_pinned_by(name, [])
+    else:
+        people = pinned_by(name)
+        if os.path.exists(everyone):
+            audience = agent_people(path)
+            for p in (audience if audience is not None else machine_people()):
+                if p not in people:
+                    people.append(p)
+        # The list is written before the everyone pin goes, so a stop between the two
+        # leaves it pinned rather than unpinned for the others.
+        write_pinned_by(name, [p for p in people if p != person])
+        try:
+            os.unlink(everyone)
+        except FileNotFoundError:
+            pass
+    log("agent '%s' %s%s" % (name, "pinned" if pinned else "unpinned",
+                              " for %s" % person if person else " for everyone"))
+    return {"name": name, "pinned": pinned, "previousProject": previous, "for": person}
 
 
 def do_agent_compact(args, entry, save_plan):
@@ -2111,7 +2201,7 @@ def file_version(data, keep_members=False):
 MACHINE_MARKERS = (".move-requested", ".move-failed", ".archive-requested", ".archiving",
                    ".unarchive-requested", ".unarchive-refused", ".unarchive-reactivate",
                    ".unarchive-finishing", ".unarchive-banner", ".change-lock", ".create-lock",
-                   ".compact-queued", ".compacting", ".not-carried-out", ".pinned")
+                   ".compact-queued", ".compacting", ".not-carried-out", ".pinned", ".pinned-by")
 
 
 def home_path(rel):

@@ -59,6 +59,7 @@ import {
   type GatedMachineChange,
   type SessionState,
 } from "./wire-protocol.js";
+import { projectPinForViewer } from "./pin-projection.js";
 import { isIdentityVisibleToUser } from "./identity-visibility-gate.js";
 import { isAppVisibleToUser } from "./app-visibility-gate.js";
 import type { HostRecord } from "./host-id-resolver.js";
@@ -1245,6 +1246,8 @@ function appearanceFingerprintSegment(a: IdentityAppearance | null): string {
     a.coordinator === true ? "1" : a.coordinator === false ? "0" : "",
     a.role ?? "",
     a.pinned === true ? "1" : a.pinned === false ? "0" : "",
+    // Who has it pinned for themselves: one person's pin must publish too.
+    (a.pinnedBy ?? []).join("\u0000"),
     roleDefaultsSeg,
     a.avatarUrl ?? "",
     // `project:` frontmatter — without it an on-disk project change alone
@@ -1336,6 +1339,9 @@ function appearanceFromIdentityLine(
     // onto this path — a stat error must NEVER paint an identity as pinned
     // by mistake.
     pinned: identityLine.pinned === true,
+    pinnedBy: Array.isArray(identityLine.pinned_by)
+      ? identityLine.pinned_by.filter((u): u is string => typeof u === "string" && u.length > 0)
+      : [],
     avatarVersion: identityLine.avatar_version ?? null,
     // Fail-closed like pinned: only a literal true shows the desktop button.
     desktopRunning: identityLine.desktop_running === true,
@@ -2505,7 +2511,7 @@ export function createSshPollOrchestrator(
         // sweeps hosts the viewer has access to, and `visible` is the filter's
         // own identity gate on the same cosmetics. A new gate added to the
         // filter's `update` branch must be mirrored here.
-        if (row) deps.registry.publishToUser(viewer.userId, makeUpdateFrame(row));
+        if (row) deps.registry.publishToUser(viewer.userId, makeUpdateFrame(projectPinForViewer(row, username)));
         // No row to send yet — keep it unseen so the next sweep tries again.
         else nextIdentities.set(name, false);
       } else {

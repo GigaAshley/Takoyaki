@@ -113,6 +113,10 @@ export type ResolvedIdentityAppearance = {
   roleDefaults: RawCosmetics | null;
   avatarUrl: string;
   pinned: boolean;
+  /** Gate-only: the people who have it pinned for themselves. Present only on
+   *  the fleet-status pulse; turned into each viewer's `pinned` and stripped
+   *  before sending (pin-projection.ts). */
+  pinnedBy?: string[];
   /** True while the identity's desktop is running. Present only on the
    *  fleet-status pulse (the sweep measures it); absent on REST responses. */
   desktopRunning?: boolean;
@@ -190,6 +194,8 @@ export function resolveIdentityAppearance(args: {
   /** Every listed role. Omitted → `[role]` (or `[]`), the single-role shape. */
   roles?: string[];
   pinned: boolean;
+  /** Sweep-read `.pinned-by` list; omitted → field left off the result. */
+  pinnedBy?: string[];
   /** Sweep-measured desktop-running flag; omitted → field left off the result. */
   desktopRunning?: boolean;
   /** Sweep-computed avatar digest. Present → baked into avatarUrl as `&v=`,
@@ -308,6 +314,7 @@ export function resolveIdentityAppearance(args: {
     roleDefaults,
     avatarUrl,
     pinned,
+    ...(Array.isArray(args.pinnedBy) ? { pinnedBy: args.pinnedBy } : {}),
     ...(typeof args.desktopRunning === "boolean"
       ? { desktopRunning: args.desktopRunning }
       : {}),

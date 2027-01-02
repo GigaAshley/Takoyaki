@@ -131,7 +131,10 @@ export interface SweepRawCosmetics {
  *                          comment in SWEEP_FIELD_PARITY)
  *   • role_cosmetics    ↔ B7 (Plan 111-01: raw role frontmatter cosmetics,
  *                          resolved via per-tick memo; null when no role)
- *   • pinned            ↔ B8 (Plan 111-01: `.pinned` sentinel present)
+ *   • pinned            ↔ B8 (Plan 111-01: `.pinned` sentinel present — a pin for
+ *                          everyone who can see the agent)
+ *   • pinned_by         ↔ B12 (the people who have it pinned for themselves,
+ *                          one per line of `.pinned-by`)
  *   • archived          ↔ B9 (Phase 115 Plan 115-05 disk-root axis. Retired
  *                          in the Phase 122 shape follow-up alongside the
  *                          sidebar Archived section + wire pump; the Python
@@ -171,6 +174,10 @@ export interface SweepIdentityLine {
   roles?: string[];
   roles_cosmetics?: Array<SweepRawCosmetics | null>;
   pinned?: boolean;
+  // The people who have it pinned for themselves (`.pinned-by`). A gate-only
+  // list: the server turns it into each person's own `pinned` and never sends
+  // it on. Absent on older sweeps (nobody).
+  pinned_by?: string[];
   // Digest of the identity's avatar sibling files + role avatar files (mtime +
   // size). Baked into avatarUrl as `&v=` so browsers can cache avatar bytes as
   // immutable. null when the appearance read failed; absent on older sweeps.
@@ -715,6 +722,7 @@ export const SWEEP_FIELD_PARITY: Record<
   | "B9"
   | "B10"
   | "B11"
+  | "B12"
   | "C0"
   | "C1"
   | "C2"
@@ -794,6 +802,7 @@ export const SWEEP_FIELD_PARITY: Record<
   B9: { field: "archived" },
   B10: { field: "avatar_version" },
   B11: { field: "desktop_running" },
+  B12: { field: "pinned_by" },
 
   // --- Per-host source-C enumeration driver (Phase 118 Plan 118-02, D-20) ---
   C0: {

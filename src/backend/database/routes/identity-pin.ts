@@ -2,9 +2,10 @@
  * PUT /identities/:key/pinned  body: { hostId: number, pinned: boolean, requestId?: string }
  *   → 200 { ok: true, pinned, requestId, result: { name, pinned, previousProject } }
  *
- * Pin or unpin one agent, through the machine's front door (fleet-change agent-pin), in turn
- * with the machine's other changes. A per-agent change, never the whole set of pins: a stale
- * tab can't unpin what another just pinned.
+ * Pin or unpin one agent for the caller alone, through the machine's front door (fleet-change
+ * agent-pin), in turn with the machine's other changes. A per-agent change, never the whole
+ * set of pins: a stale tab can't unpin what another just pinned. Other people who can see the
+ * agent keep their own pins.
  *
  * Pinned and in a project are one or the other: pinning takes the agent out of its project in
  * the same change (open sidebars are told with session-project-changed). The inverse lives in
@@ -13,6 +14,7 @@
  *   → 202 still waiting its turn; 503 { code: "updating" }
  *   → 409 { error, code }: being_archived, not_found, archived
  *   → 400 bad hostId / key / pinned; 404 not the caller's host; 504 unreachable
+ *   → 503 who is asking couldn't be looked up on a machine several people share
  *
  * Mounted in database.ts BEFORE the generic /identities router (same discipline as
  * no-dormancy / archive).
@@ -26,7 +28,8 @@ import { databaseLogger } from "../../utils/logger.js";
 import { IDENTITY_KEY_RE } from "../../claude-session/identity-artifact-reader.js";
 import { getSubscriptionRegistry } from "../../fleet-status/subscription-registry.js";
 import { frontDoorHttp, requestIdFrom } from "../../fleet-change/front-door.js";
-import { answerFromFrontDoor, askerNameOrNull, parseHostId } from "../../fleet-change/front-door-route.js";
+import { HttpError } from "../../sharing/host-conn.js";
+import { answerFromFrontDoor, askerFor, parseHostId } from "../../fleet-change/front-door-route.js";
 
 const router = express.Router();
 const authManager = AuthManager.getInstance();
@@ -56,12 +59,22 @@ router.put(
       return res.status(400).json({ error: "identity key must match [a-z0-9_-]{1,64}" });
     }
 
+    let asker: string | null;
+    try {
+      asker = await askerFor(userId, hostId);
+    } catch (err) {
+      if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
+      throw err;
+    }
+
     return answerFromFrontDoor(res, {
       hostId,
       userId,
       kind: "agent-pin",
-      // asker: pinning takes it out of its project; who did it goes in the activity log.
-      args: { name: key, pinned, ...(pinned ? { asker: await askerNameOrNull(userId) } : {}) },
+      // asker: a pin is the asker's own (no asker = for everyone who can see it, so a
+      // person whose name can't be looked up on a shared machine is refused). Pinning
+      // also takes it out of its project; who did it goes in the activity log.
+      args: { name: key, pinned, asker },
       requestId: requestIdFrom(body.requestId),
       operation: "identity_pin_set",
       answer: (outcome) => {
