@@ -1,0 +1,35 @@
+# Campaign: Sharing guidance only for agents on machines several people share
+
+**Opened:** 2027-01-02
+**Status:** in_progress
+**Workspace:** .planning/campaigns/shared-machines-guide/
+
+## Concept
+
+Machines with more than one person get a sharing guide that agents load with the id skill, alongside it. Machines with one person never see it. From now on, anything about several people on one machine goes in that guide, never in the id skill, and the rule in the box-maintainer role's id-skill editing guide changes to say so. The sharing details already in the manager and app-development skills stay where they are; the new rule covers the id skill only.
+
+## Success criteria
+
+- An agent on a machine with two or more people gets the guide when it loads, and again after every compaction.
+- An agent on a one-person machine gets nothing: no mention or pointer anywhere.
+- When a second person is added to a machine, its agents start getting the guide on their next load; when the machine drops back to one person, they stop.
+- The guide is sent to every host like the rest of the id skill, and there is only one copy of it.
+- The editing rule sends all future sharing guidance to the guide.
+- The guide's first content covers: who an agent is shared with (set on the agent and on each of its roles), projects and conversations limited to certain people, each person's own About-you file, who can see an app (including "Shared with" on a moved app), and that none of this is a security boundary.
+
+## Shapes
+
+- **[declared] shape-shared-machines-guide** — loading check (built to carry more than one guide, each with its own condition), the multi-person guide, distribution, editing-rule change — in_progress
+- **[discovered] shape-cross-host-sharing-guide** — a second guide, same treatment, for sharing roles and skills across an instance's machines: only agents on machines that actually receive shared roles or skills see it; its condition is settled in its own discussion. Starting content: the two view-only lines removed from the id skill in commit ec64114 (a shared role is view-only; shared skills sit at the top of the Skills window, view-only) — not started
+- **[discovered] shape-agent-sharing-command** — agents can do every sharing change a person can do in the app (anything a user can do in the app, agents can do): a machine command that shares or unshares an agent, role, project, sidebar app or scheduled conversation by the app's own rules (a project share reaching its sub-projects and the agents inside, roles that hide an agent, never an empty list, roles kept on every machine left alone), plus anything similar the shape's discussion turns up; the sharing guide gains its "changing who sees what" part and the Shared with / Share… agent-side counterparts here. Candidate: an agent's role-create on a shared machine tags the role with the machine owner, not the person who asked (the app's New role tags its creator) — not started
+
+## Other work
+
+- The id skill (§ Projects and pinning) and the machine command's help both say moving into a project unpins; pins now stay (hidden while in a project). Needs an id skill edit with Ashley's yes — open
+- The fleet-status sweep's comment says the app-development skill tells agents to add `users` to a new app; it no longer does — open
+
+## Lingerers (explicitly approved)
+
+## Open questions
+
+- What exactly makes a machine get the cross-host sharing guide (shape-cross-host-sharing-guide decides).

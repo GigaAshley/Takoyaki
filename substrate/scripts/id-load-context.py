@@ -40,6 +40,15 @@ long-term instructions the app ships (~/fleet/skills/id/long-term.md). Any
 other agent gets nothing. Its own hook, so the instructions never take room
 from the agent's own identity, roles or project.
 
+Run with `--guide <slug>` (installed as ~/.local/bin/id-guide-context, registered
+once per guide as its own hook on the same two events), it hands the agent one
+of the guides the app ships beside the id skill (GUIDES below), but only when
+that guide's condition holds on this machine — `shared-machines` when the
+machine's people list (~/fleet/host/people.md) has two or more people. Anywhere
+else it is silent, so an agent on a machine the guide doesn't fit never hears of
+it. Its own hook, so a guide never takes room from the agent's own identity,
+roles or project.
+
 The reserved keywords (`/id save`, `/id reset`, `/id archive`) and names with
 no identity file stay silent. Never fails the parent turn.
 
@@ -441,6 +450,65 @@ def build_long_term(name):
     return text
 
 
+# --- guides shipped beside the id skill -------------------------------------
+
+MACHINE_PEOPLE_PATH = os.path.expanduser("~/fleet/host/people.md")
+
+
+def machine_people_count():
+    """How many people are on the machine's people list (the app's
+    machine-people.ts writes it): one `- <person> · …` line each, a repeated
+    person counted once. No list → 0."""
+    text = _read(MACHINE_PEOPLE_PATH)
+    if text is None:
+        return 0
+    seen = set()
+    for line in text.split("\n"):
+        if not line.startswith("- "):
+            continue
+        rest = line[2:]
+        head, sep, last = rest.rpartition(" · ")
+        if sep and last.startswith("time zone "):
+            rest = head
+        lead = rest.rsplit(" · ", 1)[0].strip()
+        if lead.endswith(")") and " (login " in lead:
+            lead = lead.partition(" (login ")[2][:-1].strip()
+        if lead:
+            seen.add(lead)
+    return len(seen)
+
+
+# slug -> (file the app ships, whether it loads here, what it's called in the lead line).
+# The app's own sharing controls switch on at the same count (host-user-counter.ts).
+GUIDES = {
+    "shared-machines": (
+        os.path.expanduser("~/fleet/skills/id/shared-machines.md"),
+        lambda: machine_people_count() >= 2,
+        "Sharing guide",
+        "this machine has more than one person on its people list",
+    ),
+}
+
+
+def build_guide(slug, name):
+    guide = GUIDES.get(slug)
+    if guide is None or _read(os.path.join(FLEET, "identities", name, name + ".md")) is None:
+        return None
+    path, applies, title, why = guide
+    if not applies():
+        return None
+    text = _read(path)
+    if text is None or not text.strip():
+        return ("%s — you should have it because %s, but the copy the app ships at %s is "
+                "missing or unreadable. Tell the user." % (title, why, _display(path)))
+    out = ("%s — shipped with the app (%s), the same on every machine and not edited by "
+           "anyone. You have it because %s; it comes back after every compaction. Follow it "
+           "alongside the id skill.\n\n%s" % (title, _display(path), why, text.strip()))
+    if _length(out) > CONTEXT_LIMIT:
+        out = "%s — %s. Read %s now and follow it alongside the id skill." % (title, why[0].upper() + why[1:], _display(path))
+    return out
+
+
 # --- roles on this machine -------------------------------------------------
 
 ROLES_SLOTS = 4  # roles-list hooks registered per machine; each has its own context allowance
@@ -702,6 +770,9 @@ def main():
         context = build_roles(name, slot) if 1 <= slot <= ROLES_SLOTS else None
     elif "--long-term" in flags:
         context = build_long_term(name)
+    elif "--guide" in flags:
+        i = flags.index("--guide") + 1
+        context = build_guide(flags[i], name) if i < len(flags) else None
     else:
         context = build(name)
     if context is None:

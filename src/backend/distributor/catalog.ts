@@ -259,7 +259,7 @@ export type CatalogEntry = BundledCatalogEntry | RuntimeCatalogEntry;
  * a single block after the single-file skills to keep the diff clean.
  */
 export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
-  // --- id skill (2 rows: SKILL.md + long-term.md — earlier companions
+  // --- id skill (3 rows: SKILL.md + long-term.md + shared-machines.md — earlier companions
   //     retired 2026-09-20 with the coord-as-mode retirement; coordinator
   //     became its own role) ---
   {
@@ -278,6 +278,17 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/skills/id/long-term.md",
     installPath: "~/fleet/skills/id/long-term.md",
+    restartHook: null,
+  },
+  // shared-machines.md: the app's sharing guide for machines with more than
+  // one person on their people list, loaded by `id-guide-context
+  // shared-machines` only there. Same text on every machine; nobody edits it.
+  // No restart hook — read fresh on every use.
+  {
+    slug: "shared-machines-guide",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/skills/id/shared-machines.md",
+    installPath: "~/fleet/skills/id/shared-machines.md",
     restartHook: null,
   },
   {
@@ -723,6 +734,23 @@ export const FLEET_SUBSTRATE_CATALOG: readonly CatalogEntry[] = [
     sourceKind: "bundled",
     bundledPath: "/app/fleet-substrate/scripts/long-term-context.sh",
     installPath: "~/.local/bin/long-term-context",
+    restartHook: null,
+  },
+
+  // id-guide-context: UserPromptSubmit + PostToolUse(Skill) hook on the same
+  // identity loads id-load-context answers, registered once per guide
+  // (`id-guide-context <slug>`). Runs id-load-context in its --guide mode:
+  // hands the agent a guide shipped beside the id skill only on a machine it
+  // fits (shared-machines: two or more people on the people list), on first
+  // load and on the re-load after every compaction. Its own hook per guide so
+  // each gets its own 10K additionalContext allowance. Wired via the
+  // run-bootstrap.ts settings.json patch. No restart hook — new bytes picked
+  // up on next fire.
+  {
+    slug: "id-guide-context",
+    sourceKind: "bundled",
+    bundledPath: "/app/fleet-substrate/scripts/id-guide-context.sh",
+    installPath: "~/.local/bin/id-guide-context",
     restartHook: null,
   },
 

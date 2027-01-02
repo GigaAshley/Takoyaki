@@ -593,6 +593,136 @@ test_long_term_wrapper() {
   pass
 }
 
+# ---- guide mode (--guide <slug>) ----
+
+run_guide() {  # slug, prompt
+  printf '%s' "$(jq -n --arg p "$2" '{prompt: $p}')" \
+    | HOME="$SCRATCH/home" "$HOOK" --guide "$1" \
+    | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null
+}
+
+ship_guide() {  # install the shipped sharing guide into the scratch home
+  mkdir -p "$SCRATCH/home/fleet/skills/id"
+  cp "$REPO_ROOT/substrate/skills/id/shared-machines.md" "$SCRATCH/home/fleet/skills/id/shared-machines.md"
+}
+
+people() {  # people-list lines, as the app writes them
+  mkdir -p "$F/host"
+  { printf 'People on this machine — this list of everyone with access to this machine is updated automatically.\n\n'
+    printf '%s\n' "$@"; } > "$F/host/people.md"
+}
+
+test_guide_loads_on_shared_machine() {
+  local t=test_guide_loads_on_shared_machine
+  reset_home
+  ship_guide
+  identity ledger 'roles: []'
+  people '- ashley · relay ID @ashley:example.org · time zone America/New_York' \
+         '- Sam Lee (login sam) · no relay ID · time zone not set'
+  local out first
+  out="$(run_guide shared-machines "/id ledger")"
+  assert_contains $t "$out" "Sharing guide — shipped with the app (~/fleet/skills/id/shared-machines.md)" || return
+  assert_contains $t "$out" "more than one person on its people list" || return
+  first="$(grep -m1 -v '^\s*$' "$REPO_ROOT/substrate/skills/id/shared-machines.md")"
+  assert_contains $t "$out" "$first" || return
+  assert_not_contains $t "$out" "Gathered by the id-load hook" || return
+  # The re-load after a compaction gets it again.
+  out="$(printf '%s' "$(jq -n '{hook_event_name: "PostToolUse", tool_name: "Skill", tool_input: {skill: "id", args: "ledger"}}')" \
+    | HOME="$SCRATCH/home" "$HOOK" --guide shared-machines | jq -r '.hookSpecificOutput | .hookEventName + "|" + .additionalContext')"
+  assert_contains $t "$out" "PostToolUse|Sharing guide" || return
+  # The main load context and the long-term hook never carry it.
+  out="$(run_hook "/id ledger")"
+  assert_not_contains $t "$out" "Sharing guide" || return
+  out="$(run_long_term "/id ledger")"
+  assert_not_contains $t "$out" "Sharing guide" || return
+  pass
+}
+
+test_guide_silent_on_one_person_machine() {
+  local t=test_guide_silent_on_one_person_machine
+  reset_home
+  ship_guide
+  identity ledger 'roles: []'
+  [ -z "$(run_guide shared-machines "/id ledger")" ] || { fail $t "spoke with no people list"; return; }
+  people
+  [ -z "$(run_guide shared-machines "/id ledger")" ] || { fail $t "spoke with an empty people list"; return; }
+  people '- ashley · relay ID @ashley:example.org · time zone America/New_York'
+  [ -z "$(run_guide shared-machines "/id ledger")" ] || { fail $t "spoke with one person"; return; }
+  # The same person twice (a plain line and a named one) is still one person.
+  people '- ashley · relay ID @ashley:example.org' \
+         '- Ashley B (login ashley) · relay ID @ashley:example.org · time zone not set'
+  [ -z "$(run_guide shared-machines "/id ledger")" ] || { fail $t "counted one person twice"; return; }
+  # A second person arriving turns it on at the next load; leaving turns it off.
+  people '- ashley · relay ID @ashley:example.org' '- sam · no relay ID'
+  [ -n "$(run_guide shared-machines "/id ledger")" ] || { fail $t "silent once a second person arrived"; return; }
+  people '- ashley · relay ID @ashley:example.org'
+  [ -z "$(run_guide shared-machines "/id ledger")" ] || { fail $t "spoke after the second person left"; return; }
+  pass
+}
+
+test_guide_silent_otherwise() {
+  local t=test_guide_silent_otherwise
+  reset_home
+  ship_guide
+  identity ledger 'roles: []'
+  people '- ashley · no relay ID' '- sam · no relay ID'
+  [ -z "$(run_guide shared-machines "/id nobody")" ] || { fail $t "spoke for a missing identity"; return; }
+  [ -z "$(run_guide shared-machines "/id save")" ] || { fail $t "spoke on a reserved keyword"; return; }
+  [ -z "$(run_guide shared-machines "hello")" ] || { fail $t "spoke on a plain prompt"; return; }
+  [ -z "$(run_guide no-such-guide "/id ledger")" ] || { fail $t "spoke for an unknown guide"; return; }
+  local out
+  out="$(printf '%s' '{"prompt":"/id ledger"}' | HOME="$SCRATCH/home" "$HOOK" --guide \
+    | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null)"
+  [ -z "$out" ] || { fail $t "spoke with no guide named"; return; }
+  pass
+}
+
+test_guide_missing_or_too_long() {
+  local t=test_guide_missing_or_too_long
+  reset_home
+  identity ledger 'roles: []'
+  people '- ashley · no relay ID' '- sam · no relay ID'
+  local out
+  out="$(run_guide shared-machines "/id ledger")"
+  assert_contains $t "$out" "is missing or unreadable. Tell the user." || return
+  mkdir -p "$SCRATCH/home/fleet/skills/id"
+  python3 -c 'print("# Big\n" + "word " * 3000)' > "$SCRATCH/home/fleet/skills/id/shared-machines.md"
+  out="$(run_guide shared-machines "/id ledger")"
+  assert_contains $t "$out" "Read ~/fleet/skills/id/shared-machines.md now and follow it" || return
+  assert_not_contains $t "$out" "word word" || return
+  pass
+}
+
+test_guide_wrapper() {
+  local t=test_guide_wrapper
+  reset_home
+  ship_guide
+  identity ledger 'roles: []'
+  people '- ashley · no relay ID' '- sam · no relay ID'
+  local bin="$SCRATCH/home/.local/bin" out
+  mkdir -p "$bin"
+  cp "$REPO_ROOT/substrate/scripts/id-guide-context.sh" "$bin/id-guide-context"
+  run_wrapper() {
+    printf '%s' '{"prompt":"/id ledger"}' | HOME="$SCRATCH/home" "$bin/id-guide-context" "$@" \
+      | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null
+  }
+  [ -z "$(run_wrapper shared-machines)" ] || { fail $t "spoke with no load script installed"; return; }
+  printf '#!/bin/sh\necho %s\n' "'{\"hookSpecificOutput\":{\"additionalContext\":\"FULL LOAD\"}}'" > "$bin/id-load-context"
+  chmod +x "$bin/id-load-context"
+  [ -z "$(run_wrapper shared-machines)" ] || { fail $t "spoke through an old load script"; return; }
+  cp "$HOOK" "$bin/id-load-context"
+  out="$(run_wrapper shared-machines)"
+  assert_contains $t "$out" "Sharing guide — shipped with the app" || return
+  [ -z "$(run_wrapper)" ] || { fail $t "spoke with no guide named"; return; }
+  [ -z "$(run_wrapper '../x')" ] || { fail $t "spoke for a bad guide name"; return; }
+  out="$(printf '%s' '{"hook_event_name":"PostToolUse","tool_name":"Skill","tool_input":{"skill":"id","args":"ledger"}}' \
+    | HOME="$SCRATCH/home" "$bin/id-guide-context" shared-machines | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null)"
+  assert_contains $t "$out" "Sharing guide" || return
+  [ -z "$(printf '%s' '{"prompt":"hello"}' | HOME="$SCRATCH/home" "$bin/id-guide-context" shared-machines)" ] \
+    || { fail $t "spoke on a plain prompt"; return; }
+  pass
+}
+
 test_silent_on_other_prompts
 test_agent_invoked_id_skill
 test_fences_enabled_and_listing_cap
@@ -611,6 +741,11 @@ test_long_term_silent_for_short_term
 test_long_term_odd_byte_in_body
 test_long_term_instructions_missing
 test_long_term_wrapper
+test_guide_loads_on_shared_machine
+test_guide_silent_on_one_person_machine
+test_guide_silent_otherwise
+test_guide_missing_or_too_long
+test_guide_wrapper
 
 printf '\n===============================\nPASS: %d  FAIL: %d\n' "$PASS" "$FAIL"
 if [ "$FAIL" -gt 0 ]; then
