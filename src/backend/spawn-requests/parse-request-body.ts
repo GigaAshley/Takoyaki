@@ -210,7 +210,7 @@ export function parseRequestBody(
   };
 }
 
-const ROLE_REQUEST_FIELDS = new Set(["kind", "name", "description", "requested_at", "requested_by"]);
+const ROLE_REQUEST_FIELDS = new Set(["kind", "name", "description", "requested_at", "requested_by", "asker"]);
 
 /**
  * True when the raw body is a JSON object carrying `kind: "role"`. Unparseable
@@ -295,6 +295,11 @@ export function parseRoleRequestBody(
     }
   }
 
+  const asker = obj["asker"];
+  if (asker !== undefined && (typeof asker !== "string" || asker.length === 0 || asker.length > REQUESTED_BY_MAX_LENGTH)) {
+    return { ok: false, reason: "malformed", message: "asker must be a username if present" };
+  }
+
   return {
     ok: true,
     body: {
@@ -303,6 +308,7 @@ export function parseRoleRequestBody(
       description: descriptionCheck.description,
       requested_at,
       requested_by: requested_by as string | undefined,
+      ...(asker !== undefined ? { asker: asker as string } : {}),
     },
   };
 }

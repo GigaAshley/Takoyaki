@@ -1,7 +1,7 @@
 /**
  * Tests for role requests: the `kind: "role"` parser, the scan-batch
  * dispatch, and processRoleRequest (avatar-first ordering, response files,
- * owner auto-tag on multi-user hosts).
+ * who a new role is shared with on a machine several people share).
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -56,6 +56,13 @@ describe("parseRoleRequestBody", () => {
         requested_by: "anchor",
       },
     });
+  });
+
+  it("carries the person who asked", () => {
+    const r = parseRoleRequestBody(roleBody({ asker: "bo" }));
+    expect(r.ok && r.body.asker).toBe("bo");
+    expect(parseRoleRequestBody(roleBody({ asker: "" })).ok).toBe(false);
+    expect(parseRoleRequestBody(roleBody({ asker: 7 })).ok).toBe(false);
   });
 
   it("rejects unknown fields, naming them", () => {
@@ -136,8 +143,8 @@ function makeDeps(overrides: Partial<RoleWorkerDeps> = {}): RoleWorkerDeps & {
       cosmetics: {},
     })),
     getHostOwnerUserId: vi.fn(async () => "owner-id"),
-    isHostMultiUser: vi.fn(async () => false),
-    getUsernameForUserId: vi.fn(async () => "Alice"),
+    machinePeople: vi.fn(async () => ["ana"]),
+    requesterAudience: vi.fn(async () => ["ana", "bo"]),
     isLocalHostId: vi.fn(() => true),
     randomHue: () => 123,
     now: () => new Date("2026-10-11T01:02:03Z"),
@@ -223,11 +230,65 @@ describe("processRoleRequest", () => {
     expect(JSON.parse(deps.writes[0].body).reason).toBe("role_create_failed");
   });
 
-  it("tags the host owner on multi-user hosts", async () => {
-    const deps = makeDeps({ isHostMultiUser: vi.fn(async () => true) });
-    await processRoleRequest(makeItem(), deps);
-    expect(deps.getUsernameForUserId).toHaveBeenCalledWith("owner-id");
-    expect(vi.mocked(deps.createRoleOnHost).mock.calls[0][1].users).toEqual(["Alice"]);
+  describe("on a machine several people share", () => {
+    const shared = (o: Partial<RoleWorkerDeps> = {}) =>
+      makeDeps({ machinePeople: vi.fn(async () => ["ana", "bo", "cy"]), ...o });
+    const failure = (deps: ReturnType<typeof makeDeps>) => JSON.parse(deps.writes[0].body);
+
+    it("shares the role with just the person who asked", async () => {
+      const deps = shared();
+      await processRoleRequest(makeItem({ asker: "bo", requested_by: "scout" }), deps);
+      expect(vi.mocked(deps.createRoleOnHost).mock.calls[0][1].users).toEqual(["bo"]);
+      expect(deps.requesterAudience).not.toHaveBeenCalled();
+    });
+
+    it("refuses an asker who isn't on the machine, before any avatar", async () => {
+      const deps = shared();
+      await processRoleRequest(makeItem({ asker: "zed" }), deps);
+      expect(deps.generateAvatarImages).not.toHaveBeenCalled();
+      expect(deps.createRoleOnHost).not.toHaveBeenCalled();
+      expect(failure(deps).reason).toBe("unknown_person");
+    });
+
+    it("with no asker, shares it with whoever can see the asking agent", async () => {
+      const deps = shared();
+      await processRoleRequest(makeItem({ requested_by: "scout" }), deps);
+      expect(deps.requesterAudience).toHaveBeenCalledWith(expect.objectContaining({ uuid: UUID }), "scout");
+      expect(vi.mocked(deps.createRoleOnHost).mock.calls[0][1].users).toEqual(["ana", "bo"]);
+    });
+
+    it("leaves it open when everyone can see the asking agent", async () => {
+      const deps = shared({ requesterAudience: vi.fn(async () => undefined) });
+      await processRoleRequest(makeItem({ requested_by: "scout" }), deps);
+      expect(vi.mocked(deps.createRoleOnHost).mock.calls[0][1].users).toBeUndefined();
+    });
+
+    it("makes nothing when who can see the asking agent can't be read", async () => {
+      const deps = shared({ requesterAudience: vi.fn(async () => { throw new Error("gone"); }) });
+      await processRoleRequest(makeItem({ requested_by: "scout" }), deps);
+      expect(deps.generateAvatarImages).not.toHaveBeenCalled();
+      expect(failure(deps).reason).toBe("visibility_unresolved");
+    });
+
+    it("makes nothing when no one is named", async () => {
+      const deps = shared();
+      await processRoleRequest(makeItem(), deps);
+      expect(deps.createRoleOnHost).not.toHaveBeenCalled();
+      expect(failure(deps).reason).toBe("visibility_unresolved");
+    });
+
+    it("makes nothing when who uses the machine can't be read", async () => {
+      const deps = makeDeps({ machinePeople: vi.fn(async () => null) });
+      await processRoleRequest(makeItem({ asker: "ana" }), deps);
+      expect(deps.createRoleOnHost).not.toHaveBeenCalled();
+      expect(failure(deps).reason).toBe("visibility_unresolved");
+    });
+
+    it("never tags the role on a one-person machine", async () => {
+      const deps = makeDeps();
+      await processRoleRequest(makeItem({ asker: "ana", requested_by: "scout" }), deps);
+      expect(vi.mocked(deps.createRoleOnHost).mock.calls[0][1].users).toBeUndefined();
+    });
   });
 
   it("returns the auto-suffixed slug when the base name was taken", async () => {

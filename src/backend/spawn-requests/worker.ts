@@ -499,7 +499,7 @@ const freeTypedSlug = (base: string, existing: ReadonlySet<string>): string => {
  * when nobody can see the requester (an empty `users:` list would fall open) —
  * the caller refuses the spawn rather than leave the newborn open.
  */
-const readRequesterVisibility = async (
+export const readRequesterVisibility = async (
   conn: Awaited<ReturnType<typeof connectOneShot>> | null,
   requestedBy: string,
   readIdentity: typeof readIdentityFile,

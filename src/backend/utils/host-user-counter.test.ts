@@ -76,6 +76,7 @@ vi.mock("drizzle-orm", () => ({
   eq: vi.fn((col: unknown, val: unknown) => ({ __op: "eq", col, val })),
   and: vi.fn((...clauses: unknown[]) => ({ __op: "and", clauses })),
   ne: vi.fn((col: unknown, val: unknown) => ({ __op: "ne", col, val })),
+  sql: vi.fn((strings: TemplateStringsArray, ...vals: unknown[]) => ({ __op: "sql", strings, vals })),
 }));
 
 const debugLog = vi.fn();

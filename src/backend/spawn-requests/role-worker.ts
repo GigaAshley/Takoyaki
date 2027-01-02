@@ -9,8 +9,12 @@
  *      first is taken as-is). Runs BEFORE anything is written, so a failed
  *      generation leaves no half-made role behind.
  *   3. Provision the role folder via createRoleOnHost — same code path as
- *      POST /roles, including the creator auto-tag on multi-user hosts (the
- *      host owner stands in for the creator, as with identity spawns).
+ *      POST /roles. On a machine several people share, the role is shared
+ *      with the person who asked (`asker`), as POST /roles shares it with its
+ *      creator; with no asker, with whoever can see the asking agent
+ *      (`requested_by`), the rule a roleless spawn follows. When neither can
+ *      be worked out nothing is made (`visibility_unresolved`). Worked out
+ *      before the avatar, so a refusal costs nothing.
  *   4. Answer {name, created_at} or the failure (writeResponseFile hands it to
  *      the request's caller).
  *
@@ -34,9 +38,10 @@ import {
 import { SSH_CONNECT_TIMEOUT_MS } from "../database/routes/identity-birth-orchestrator.js";
 import { generateAvatarImages } from "../database/routes/identity-avatar-batch.js";
 import { createRoleOnHost } from "../database/routes/roles-create-core.js";
-import { isHostMultiUser, getUsernameForUserId } from "../utils/host-user-counter.js";
 import { validateRoleDisplayName } from "../utils/role-input-validation.js";
-import { getHostOwnerUserId, writeResponseFile, writeFailureFile } from "./worker.js";
+import { listMachinePeople } from "../distributor/machine-people.js";
+import { readIdentityFile, readRoleFileByName, IDENTITY_KEY_RE } from "../claude-session/identity-artifact-reader.js";
+import { getHostOwnerUserId, readRequesterVisibility, writeResponseFile, writeFailureFile } from "./worker.js";
 import type { PendingBirth, RoleSuccessResponse } from "./types.js";
 
 /**
@@ -57,8 +62,10 @@ export interface RoleWorkerDeps {
   generateAvatarImages: typeof generateAvatarImages;
   createRoleOnHost: typeof createRoleOnHost;
   getHostOwnerUserId: (hostIdNum: number) => Promise<string | null>;
-  isHostMultiUser: (hostId: number) => Promise<boolean>;
-  getUsernameForUserId: (userId: string) => Promise<string | null>;
+  /** Usernames of everyone with access to the machine; null when they can't be read. */
+  machinePeople: (hostIdNum: number) => Promise<string[] | null>;
+  /** Who can see agent `requestedBy` (undefined = everyone); throws when that can't be read. */
+  requesterAudience: (item: PendingBirth, requestedBy: string) => Promise<string[] | undefined>;
   isLocalHostId: (hostId: number) => boolean;
   randomHue: () => number;
   now: () => Date;
@@ -72,12 +79,79 @@ export function buildProductionRoleWorkerDeps(): RoleWorkerDeps {
     generateAvatarImages,
     createRoleOnHost,
     getHostOwnerUserId,
-    isHostMultiUser,
-    getUsernameForUserId,
+    machinePeople: async (hostIdNum) => {
+      const people = await listMachinePeople(hostIdNum);
+      return people === null ? null : people.map((p) => p.username);
+    },
+    requesterAudience: readRequesterAudience,
     isLocalHostId,
     randomHue: () => Math.floor(Math.random() * 360),
     now: () => new Date(),
     timeoutMs: ROLE_REQUEST_TIMEOUT_MS,
+  };
+}
+
+/** Who can see the asking agent, read over its machine's connection. */
+async function readRequesterAudience(item: PendingBirth, requestedBy: string): Promise<string[] | undefined> {
+  const read = (conn: Awaited<ReturnType<typeof connectOneShot>> | null) =>
+    readRequesterVisibility(conn, requestedBy, readIdentityFile, readRoleFileByName);
+  if (isLocalHostId(item.hostIdNum)) return read(null);
+  const details = item.hostConnDetails;
+  if (!details) throw new Error("no connection details for the machine");
+  return getHostSemaphore(item.hostIdNum).run(async () => {
+    const conn = await connectOneShot(details as Parameters<typeof connectOneShot>[0], SSH_CONNECT_TIMEOUT_MS);
+    try {
+      return await read(conn);
+    } finally {
+      try {
+        conn.end();
+      } catch {
+        /* best-effort cleanup */
+      }
+    }
+  });
+}
+
+type Audience =
+  | { ok: true; users: string[] | undefined }
+  | { ok: false; reason: "visibility_unresolved" | "unknown_person"; message: string };
+
+/** Who a new role starts shared with; see the header, step 3. */
+async function roleAudience(item: PendingBirth, deps: RoleWorkerDeps): Promise<Audience> {
+  const request = item.roleRequest!;
+  const people = await deps.machinePeople(item.hostIdNum).catch(() => null);
+  if (people === null) {
+    return { ok: false, reason: "visibility_unresolved", message: "couldn't read who uses this machine — nothing was created" };
+  }
+  if (people.length < 2) return { ok: true, users: undefined };
+  if (request.asker !== undefined) {
+    if (!people.includes(request.asker)) {
+      return { ok: false, reason: "unknown_person", message: `${request.asker} isn't someone on this machine` };
+    }
+    return { ok: true, users: [request.asker] };
+  }
+  const by = request.requested_by;
+  if (by !== undefined && IDENTITY_KEY_RE.test(by)) {
+    try {
+      return { ok: true, users: await deps.requesterAudience(item, by) };
+    } catch (err) {
+      systemLogger.warn("role-request worker: couldn't read who can see the requester", {
+        operation: "role_request_requester_unreadable",
+        uuid: item.uuid,
+        hostId: item.hostIdNum,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return {
+        ok: false,
+        reason: "visibility_unresolved",
+        message: `couldn't work out who can see ${by} — nothing was created`,
+      };
+    }
+  }
+  return {
+    ok: false,
+    reason: "visibility_unresolved",
+    message: "several people use this machine: name the person who asked (asker) — nothing was created",
   };
 }
 
@@ -161,7 +235,6 @@ const doRoleRequest = async (
     return;
   }
 
-  // Host owner stands in for the creator (auto-tag on multi-user hosts).
   // Null means the host vanished between scan and drain.
   const ownerUserId = await deps.getHostOwnerUserId(item.hostIdNum);
   if (!ownerUserId) {
@@ -171,6 +244,14 @@ const doRoleRequest = async (
     }), "failure");
     return;
   }
+
+  const audience = await roleAudience(item, deps);
+  if (audience.ok === false) {
+    const { reason, message } = audience;
+    await respond(() => writeFailureFile(item, deps, { reason, message }), "failure");
+    return;
+  }
+  const users = audience.users;
 
   const colorHue = deps.randomHue();
 
@@ -211,20 +292,6 @@ const doRoleRequest = async (
     });
     await respond(() => writeFailureFile(item, deps, { reason: "avatar_failed", message }), "failure");
     return;
-  }
-
-  let users: string[] | undefined;
-  if (await deps.isHostMultiUser(item.hostIdNum)) {
-    const ownerUsername = await deps.getUsernameForUserId(ownerUserId);
-    if (ownerUsername) {
-      users = [ownerUsername];
-    } else {
-      systemLogger.warn("role-request worker: owner username lookup failed — auto-tag skipped", {
-        operation: "role_request_username_lookup_failed",
-        uuid: item.uuid,
-        hostId: item.hostIdNum,
-      });
-    }
   }
 
   const input = {

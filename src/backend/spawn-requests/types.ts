@@ -59,7 +59,8 @@ export interface RoleRequestBody {
   name: string;          // typed pretty name; the backend derives the slug
   description: string;   // seeds the role file's `## Role` section and (one line) its frontmatter `description:`
   requested_at: string;  // ISO-Z timestamp for debug tracing
-  requested_by?: string; // log-only tag naming who dropped the request
+  requested_by?: string; // the asking agent; on a shared machine, the role goes to whoever can see it when `asker` is absent
+  asker?: string;        // username of the person who asked; on a shared machine, the role is shared with just them
 }
 
 /**
@@ -215,7 +216,8 @@ export type FailureReason =
   | "visibility_unresolved"
   // Role requests:
   | "avatar_failed"        // avatar generation failed; nothing was created
-  | "role_create_failed";  // provisioning the role folder failed
+  | "role_create_failed"   // provisioning the role folder failed
+  | "unknown_person";      // the asker isn't someone on the machine; nothing was created
 
 /**
  * Failure response file body (D-10).

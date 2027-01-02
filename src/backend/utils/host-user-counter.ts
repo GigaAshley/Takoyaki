@@ -26,7 +26,7 @@
 
 import { db } from "../database/db/index.js";
 import { hosts, users } from "../database/db/schema.js";
-import { eq, and, ne } from "drizzle-orm";
+import { eq, and, ne, sql } from "drizzle-orm";
 import { systemLogger } from "./logger.js";
 
 /**
@@ -71,14 +71,15 @@ export async function isHostMultiUser(hostId: number): Promise<boolean> {
   // Query 2: SSH-connection collision. Two users with ssh_data rows pointing
   // at the same (ip, port, username) tuple resolve to the same OS user on the
   // same physical box, i.e. the same `~/fleet/` filesystem — the visibility
-  // gate's unit of concern.
+  // gate's unit of concern. The address is compared as the machine's people
+  // list compares it (machine-people.ts), so the two always agree.
   const { ip, port, username } = ownerRows[0];
   const sameConnRows = await db
     .select({ userId: hosts.userId })
     .from(hosts)
     .where(
       and(
-        eq(hosts.ip, ip),
+        sql`LOWER(TRIM(${hosts.ip})) = ${ip.trim().toLowerCase()}`,
         eq(hosts.port, port),
         eq(hosts.username, username),
         ne(hosts.id, hostId),

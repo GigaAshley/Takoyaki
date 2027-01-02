@@ -8,9 +8,10 @@
  * The key store is the one the instance chose in its server settings
  * (admin/choose-store.ts), picked on first use. The engine reads keys,
  * settings and machine switches from the stores in admin/, and records each
- * answer there. Identity reactivate, and new agents and roles
- * (spawn-requests/direct-route.ts), are the app's own machinery riding the
- * same requests: core handlers, answered for every machine.
+ * answer there. Identity reactivate, new agents and roles
+ * (spawn-requests/direct-route.ts) and sharing changes
+ * (sharing/share-service.ts) are the app's own machinery riding the same
+ * requests: core handlers, answered for every machine.
  */
 
 import { systemLogger } from "../utils/logger.js";
@@ -35,6 +36,9 @@ import { resolveActingUser } from "./user-secrets/acting-user.js";
 import { getUserSecret } from "./user-secrets/store.js";
 import identityReactivate from "../matrix/identity-reactivate.js";
 import { createDirectBirthServices } from "../spawn-requests/direct-route.js";
+import { getHostOwnerUserId } from "../spawn-requests/worker.js";
+import { createShareService } from "../sharing/share-service.js";
+import { applyShare, peopleOn, previewShare } from "../sharing/sharing-change.js";
 import { enqueue as enqueueBirth } from "../spawn-requests/queue.js";
 import { getKeyStore } from "./admin/key-store.js";
 import { effectiveSettings } from "./admin/settings-store.js";
@@ -74,7 +78,13 @@ export async function startAgentServices(): Promise<void> {
     },
   };
   const directBirth = createDirectBirthServices(directRouteDeps);
-  const coreHandlers = [identityReactivate, outsideSendWithdraw, ...directBirth];
+  const share = createShareService({
+    peopleOn,
+    ownerOf: getHostOwnerUserId,
+    preview: previewShare,
+    apply: applyShare,
+  });
+  const coreHandlers = [identityReactivate, outsideSendWithdraw, ...directBirth, share];
   const engine = createAgentServiceEngine({
     services: AGENT_SERVICES,
     coreHandlers,
