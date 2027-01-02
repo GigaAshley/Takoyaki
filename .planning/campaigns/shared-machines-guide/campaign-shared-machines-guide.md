@@ -25,9 +25,9 @@ Machines with more than one person get a sharing guide that agents load with the
 
 ## Other work
 
-- The id skill (§ Projects and pinning) and the machine command's help both say moving into a project unpins; pins now stay (hidden while in a project). Needs an id skill edit with Ashley's yes — open
+- The id skill (§ Projects and pinning) and the machine command's help both say moving into a project unpins; pins now stay (hidden while in a project). Needs an id skill edit with Ashley's yes; the machine command's help fixed in be19a09. Ashley declined the id skill edit (2027-01-02) — dropped
 - The app has two "is this machine shared" checks that can disagree: the people list matches host addresses ignoring case, the check that tags new projects, agents and roles with who they're shared with matches exactly. Two people adding the same box with different capitalisation get the guide and the Shared with controls, but new projects start unshared. Existed before this campaign; the guide follows the people list, like the Shared with controls. Fixed in shape-agent-sharing-command — done
-- The fleet-status sweep's comment says the app-development skill tells agents to add `users` to a new app; it no longer does — open
+- The fleet-status sweep's comment says the app-development skill tells agents to add `users` to a new app; it no longer does. Fixed in be19a09 — done
 
 - The admin marker's lookup repeats the people-list query once per host per tick (code review, low); cheap, left as is — noted-only
 - Nothing on the machines reads the shared list's send-back machines any more (the warning and the cross-machine guide stopped naming them); the app still writes them — noted-only
