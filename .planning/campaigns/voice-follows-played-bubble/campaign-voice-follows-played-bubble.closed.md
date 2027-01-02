@@ -1,7 +1,7 @@
 # Campaign: If I'm in voice mode with one conversation and I play a bubble in another one, voice mode moves over there
 
 **Opened:** 2027-01-02
-**Status:** in_progress
+**Status:** closed
 **Workspace:** .planning/campaigns/voice-follows-played-bubble/
 
 ## Concept
@@ -23,3 +23,5 @@ In split view, playing a message aloud in a conversation means you want to answe
 ## Lingerers (explicitly approved)
 
 ## Open questions
+
+**Closed:** 2027-01-02 — shape closed; pushed to main, not deployed (Ashley: push, no deploy).
