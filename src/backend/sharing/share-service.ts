@@ -34,8 +34,8 @@ import {
 type Summary = ReturnType<typeof planSummary>;
 
 export interface ShareServiceDeps {
-  /** Everyone with access to the machine behind host row `hostId`. */
-  peopleOn(hostId: number): Promise<{ people: string[] }>;
+  /** Usernames of everyone with access to the machine behind host row `hostId`; null when they can't be read. */
+  peopleOn(hostId: number): Promise<string[] | null>;
   /** Owner of host row `hostId`, or null when it's gone. */
   ownerOf(hostId: number): Promise<string | null>;
   preview(t: Target, change: Change, actor: Actor, people: string[]): Promise<{ plan: SharePlan; loaded: Loaded; summary: Summary }>;
@@ -93,7 +93,8 @@ export function createShareService(deps: ShareServiceDeps) {
       if (typeof change === "string") return fail("malformed", change);
       const t: Target = { hostId: ctx.host.idNum, ...thing };
 
-      const { people } = await deps.peopleOn(t.hostId);
+      const people = await deps.peopleOn(t.hostId);
+      if (people === null) return fail("try_again", "couldn't read who uses this machine; try again in a moment");
       if (people.length < 2) return fail("not_shared", "only one person uses this machine; there is nothing to share");
       if (!people.includes(input.asker)) return fail("unknown_person", `${input.asker} isn't someone on this machine`);
       const userId = await deps.ownerOf(t.hostId);
@@ -133,6 +134,9 @@ export function createShareService(deps: ShareServiceDeps) {
       } catch (err) {
         if (err instanceof ShareError) return fail(err.code, err.message);
         if (err instanceof HttpError) {
+          if (err.status === 404 && err.message === "Host not found") {
+            return fail("machine_unknown", "the server has no record of this machine");
+          }
           if (err.status === 404) return fail("not_found", `no ${t.kind} ${t.slug} that ${input.asker} can see`);
           if (err.status === 504) return fail("machine_unreachable", "the server couldn't reach this machine");
           if (err.status === 503) return fail("try_again", "try again in a moment");

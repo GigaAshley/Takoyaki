@@ -38,7 +38,8 @@ import identityReactivate from "../matrix/identity-reactivate.js";
 import { createDirectBirthServices } from "../spawn-requests/direct-route.js";
 import { getHostOwnerUserId } from "../spawn-requests/worker.js";
 import { createShareService } from "../sharing/share-service.js";
-import { applyShare, peopleOn, previewShare } from "../sharing/sharing-change.js";
+import { applyShare, previewShare } from "../sharing/sharing-change.js";
+import { listMachinePeople } from "../distributor/machine-people.js";
 import { enqueue as enqueueBirth } from "../spawn-requests/queue.js";
 import { getKeyStore } from "./admin/key-store.js";
 import { effectiveSettings } from "./admin/settings-store.js";
@@ -79,7 +80,7 @@ export async function startAgentServices(): Promise<void> {
   };
   const directBirth = createDirectBirthServices(directRouteDeps);
   const share = createShareService({
-    peopleOn,
+    peopleOn: async (hostId) => (await listMachinePeople(hostId))?.map((p) => p.username) ?? null,
     ownerOf: getHostOwnerUserId,
     preview: previewShare,
     apply: applyShare,

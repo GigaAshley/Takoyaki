@@ -34,13 +34,15 @@ import {
   isLocalHostId,
   writeMarkdownFileAtomic,
   MIME_TO_AVATAR_EXT,
+  readIdentityFile,
+  readRoleFileByName,
+  IDENTITY_KEY_RE,
 } from "../claude-session/identity-artifact-reader.js";
 import { SSH_CONNECT_TIMEOUT_MS } from "../database/routes/identity-birth-orchestrator.js";
 import { generateAvatarImages } from "../database/routes/identity-avatar-batch.js";
 import { createRoleOnHost } from "../database/routes/roles-create-core.js";
 import { validateRoleDisplayName } from "../utils/role-input-validation.js";
 import { listMachinePeople } from "../distributor/machine-people.js";
-import { readIdentityFile, readRoleFileByName, IDENTITY_KEY_RE } from "../claude-session/identity-artifact-reader.js";
 import { getHostOwnerUserId, readRequesterVisibility, writeResponseFile, writeFailureFile } from "./worker.js";
 import type { PendingBirth, RoleSuccessResponse } from "./types.js";
 

@@ -21,6 +21,7 @@ const m = vi.hoisted(() => ({
   publish: vi.fn(),
   iwBroken: false,
   taskLocked: 0,
+  peopleUnknown: false,
 }));
 
 vi.mock("./host-conn.js", () => {
@@ -96,10 +97,10 @@ vi.mock("./sharing-host.js", () => ({
 
 
 import { createShareService } from "./share-service.js";
-import { applyShare, peopleOn, previewShare } from "./sharing-change.js";
+import { applyShare, previewShare } from "./sharing-change.js";
 
 const share = createShareService({
-  peopleOn,
+  peopleOn: async () => (m.peopleUnknown ? null : m.people),
   ownerOf: async (hostId) => (hostId === 3 ? "u-owner" : null),
   preview: previewShare,
   apply: applyShare,
@@ -129,6 +130,7 @@ beforeEach(() => {
   m.publish.mockClear();
   m.iwBroken = false;
   m.taskLocked = 0;
+  m.peopleUnknown = false;
   m.state = {
     people: ["ana", "bo"],
     agents: [{ name: "scout", label: "Scout", roles: ["painter"], project: "garden", users: ["ana"] }],
@@ -145,6 +147,12 @@ describe("share — who may ask", () => {
     const r = await call({ kind: "app", name: "tracker", asker: "ana", add: ["bo"], apply: true });
     expect(r).toMatchObject({ ok: false, code: "not_shared" });
     expect(m.writes).toEqual([]);
+  });
+
+  it("asks to try again, not 'one person', when who uses the machine can't be read", async () => {
+    m.peopleUnknown = true;
+    const r = await call({ kind: "app", name: "tracker", asker: "ana", add: ["bo"], apply: true });
+    expect(r).toMatchObject({ ok: false, code: "try_again" });
   });
 
   it("refuses an asker who isn't on the machine", async () => {
@@ -227,6 +235,27 @@ describe("share — apply", () => {
     const r = await call({ kind: "app", name: "tracker", asker: "ana", remove: ["ana"], apply: true });
     expect(r).toMatchObject({ ok: true, result: { applied: true, askerLosesIt: true, sharedWith: null } });
     expect(m.state!.apps[0].users).toEqual(["bo"]);
+  });
+});
+
+describe("share — hidden roles and read-backs", () => {
+  it("counts, never names, a scheduled conversation's role hidden from the asker", async () => {
+    m.people = ["ana", "bo", "cy"];
+    m.state!.people = ["ana", "bo", "cy"];
+    m.state!.tasks[0].users = ["ana", "bo"];
+    m.state!.roles[0].users = ["bo"];
+    const r = await call({ kind: "task", name: "morning", asker: "ana", add: ["cy"] });
+    expect(r).toMatchObject({ ok: true, result: { rolesToShare: [], rolesToShareHidden: 1, reachesFurther: true } });
+  });
+
+  it("answers from what was written when reading it back fails", async () => {
+    const { readShareHostState } = await import("./sharing-host.js");
+    const real = vi.mocked(readShareHostState).getMockImplementation()!;
+    vi.mocked(readShareHostState)
+      .mockImplementationOnce(real)
+      .mockImplementationOnce(async () => { throw new Error("ssh dropped"); });
+    const r = await call({ kind: "app", name: "tracker", asker: "ana", add: ["bo"], apply: true });
+    expect(r).toMatchObject({ ok: true, result: { applied: true, sharedWith: ["ana", "bo"] } });
   });
 });
 

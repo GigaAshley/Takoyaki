@@ -89,3 +89,43 @@ On a machine several people share, an agent can change who a thing is shared wit
 - Role-making by an agent is in the role worker, which currently uses the machine's owner. The app's New role tags its creator.
 - The capital-letter mismatch is listed in the campaign artifact's Other work.
 - Guide text and the id-skill-editing rules need Ashley's yes on exact text before writing.
+
+---
+
+## Close-Out
+
+**Closed:** 2027-01-02
+**Overall verdict:** closed-hit
+
+### Shape features (conformance)
+
+- **The sharing command: preview and apply** — present · a new machine request answered on the server beside new agent and new role; without apply it only previews
+- **The command follows the app's own rules** — present · the app's routes and the command share one body of code; sub-projects and agents inside, never empty, only people on the machine, roles kept on every machine refused, Share role, re-read before writing, one change at a time per machine
+- **Acting for a named person** — present · required; hidden things answer not found, unseen things counted, asker must be on the machine
+- **One-person machines** — present · answers that only one person uses the machine, changes nothing
+- **When the agent checks first** — present · preview every time; a yes before anything that reaches further, including the asker losing sight of it
+- **Never on its own** — present · guide says only when a person asks; starting lists for new things unchanged
+- **A role an agent makes** — present · shared with the person who asked; else whoever can see the asking agent; else nothing made
+- **Capital letters** — present · the check now ignores capital letters like the people list
+- **The sharing guide additions** — present · new part, agent-side pointers, role-making line; nothing in the id skill
+- **Ashley's yes on the exact guide text** — present · given in conversation before writing (the files can't show it)
+- **Scope: out and tempting-but-no** — present
+- **What would make it wrong: reaching or naming something hidden from the person** — present
+- **What would make it wrong: reaching further without a yes** — present
+- **What would make it wrong: changes nobody asked for** — present
+- **What would make it wrong: an empty list or a role kept on every machine changed** — present
+- **What would make it wrong: one-person machines hearing of sharing** — present
+- **What would make it wrong: the command and the app working a change out differently** — present
+- **What would make it wrong: read as privacy** — present
+
+### Additions (in the result, not in the shape)
+
+- Two more cases need a yes before applying: a role kept on every machine would still hide an agent from someone added; someone would keep seeing an agent inside an unshared project because they're the only one on its list — endorsed-as-drift
+
+### Follow-ups
+
+- The campaign file still lists the capital-letters mismatch as open — issue (marked done in the campaign artifact)
+
+### Notes
+
+None.

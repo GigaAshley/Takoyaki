@@ -242,7 +242,7 @@ export async function load(conn: SSHClientType | null, t: Target, userId: string
  * read, every role looked like one — so a plan that would leave agents hidden
  * behind a role is refused rather than blame an ordinary role for it.
  */
-export function planFor(loaded: Loaded, t: Target, change: Parameters<typeof planShareChange>[3] & Parameters<typeof planShareChange>[4]): SharePlan {
+export function planFor(loaded: Loaded, t: Target, change: Change): SharePlan {
   const plan = planShareChange(loaded.state, t.kind, t.slug, change, change);
   if (loaded.rolesUnknown && plan.stillHidden.length > 0) throw new HttpError(503, "Try again in a moment");
   return plan;
@@ -281,7 +281,9 @@ export function planSummary(plan: SharePlan, state: ShareHostState, you: string)
   return {
     added: plan.added,
     removed: plan.removed,
-    rolesToShare: plan.rolesToShare,
+    // A scheduled task is seen by its own list alone, so its roles may be hidden from `you`.
+    rolesToShare: plan.rolesToShare.filter(seesRole),
+    rolesToShareHidden: plan.rolesToShare.length - plan.rolesToShare.filter(seesRole).length,
     alsoShared: { projects: sp.labels, agents: sa.labels, roles: sr.labels, hidden: sp.hidden + sa.hidden + sr.hidden },
     alsoUnshared: { projects: up.labels, agents: ua.labels, hidden: up.hidden + ua.hidden },
     keptShared: kept.map((k) => ({ agent: k.agent.label, people: k.people })),
@@ -402,9 +404,17 @@ export async function applyShare(t: Target, change: Change, actor: Actor, people
           });
         }
       }
+      // The change has landed: if reading it back fails, answer from what
+      // was written rather than report a failure.
       const after = await load(conn, t, userId, you, people).catch((err: unknown) => {
         if (err instanceof HttpError && err.status === 404) return "gone" as const;
-        throw err;
+        databaseLogger.warn("sharing: re-read after the change failed — answering from what was written", {
+          operation: "sharing_reread_failed",
+          ...t,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        const state = withWrites(loaded.state, plan.writes);
+        return visibleTo(state, t, you) ? { state, you } : ("gone" as const);
       });
       const control = after === "gone" ? ({ gone: true } as const) : describe(after.state, t, after.you);
       return { control, plan, summary };
