@@ -26,7 +26,7 @@ On a machine several people share, a conversation's pin belongs to the person wh
 
 ## Prior context
 
-- Today a conversation's pin is one on/off mark kept with the agent on its machine, so everyone who sees the conversation shares it — Ashley and Zoe on thenasty unpin each other's pins.
+- Today a conversation's pin is one on/off mark kept with the agent on its machine, so everyone who sees the conversation shares it — two people sharing a machine unpin each other's pins.
 - Pinned and in-a-project are one-or-the-other today: pinning takes a conversation out of its project, and moving it into a project drops its pin. When a conversation is somehow both, the sidebar already shows it in the project.
 - Pins used to be kept per user in the app's own database and were deliberately moved onto the machine, next to the agent; they stay on the machine.
 - A pinned agent is exempt from the machine's automatic archiving of agents idle for 180 days; a pin by anyone still exempts it.
@@ -34,7 +34,7 @@ On a machine several people share, a conversation's pin belongs to the person wh
 
 ## What would make it wrong
 
-- Zoe pins or unpins and Ashley's sidebar changes (other than through a project move).
+- one person pins or unpins and another person's sidebar changes (other than through a project move).
 - After the upgrade, something that was pinned for someone no longer is.
 - A conversation in a project shows in someone's Pinned section.
 - One person's pin shows up in someone else's Pinned section, even for a moment, on any tab.
@@ -54,7 +54,7 @@ On a machine several people share, a conversation's pin belongs to the person wh
 - Machine side: `substrate/scripts/fleet-change` (agent-pin, agent-project, the 180-day idle-archive guard, the machine-markers list), `substrate/scripts/agent-supervisor.sh` (the idle-archive scan skips pinned agents), `substrate/scripts/fleet-status-sweep.py` (the pinned field on agent lines, the change feed's pin target), the people on the machine are in `~/fleet/host/people.md`, who can see an agent is `agent_people`.
 - App server: `src/backend/database/routes/identity-pin.ts` (always send the asker), `src/backend/database/routes/identities.ts` (disk probe of the pin), `src/backend/fleet-status/` (sweep schema, per-subscriber translation to a plain pinned yes/no, the change-feed filter).
 - Sidebar: `src/ui/state/conversation-store.ts`, `src/ui/features/pretty-conversations/PrettyConversationsPanel.tsx` — project-outranks-pin already holds; verify nothing relies on pin and project being exclusive on disk.
-- The id skill's pinning line (§ Projects and pinning) describes an agent pinning itself; update only with Ashley's yes on exact text.
+- The id skill's pinning line (§ Projects and pinning) describes an agent pinning itself; update only with the user's yes on exact text.
 - Tests: fleet-change and sweep shell tests, plus scoped vitest.
 
 ---
@@ -79,7 +79,7 @@ On a machine several people share, a conversation's pin belongs to the person wh
 - **Philosophy: Nobody's sidebar changes on upgrade** — present · Old pins read as pins for everyone.
 - **Prior context: pins stay on the machine** — present · Kept in the agent's folder, not the app's database.
 - **Prior context: a pin by anyone exempts from 180-day automatic archiving** — present · Both the archive scan and the archive request skip any pinned agent.
-- **What would make it wrong: Zoe pins or unpins and Ashley's sidebar changes** — present · Only Zoe is added or removed; Ashley's view comes from her own name.
+- **What would make it wrong: one person pins or unpins and another person's sidebar changes** — present · Only the asker is added or removed; each viewer's view comes from their own name.
 - **What would make it wrong: After the upgrade, something pinned for someone no longer is** — present · Old pins stay and show for everyone.
 - **What would make it wrong: A conversation in a project shows in someone's Pinned section** — present · Project-over-pin rule still applies.
 - **What would make it wrong: One person's pin shows in someone else's Pinned section** — present · The who-pinned list is stripped on every path to a browser; others' pin changes are dropped from the change feed; the browser's pin cache is per person.
@@ -89,12 +89,12 @@ On a machine several people share, a conversation's pin belongs to the person wh
 
 ### Additions (in the result, not in the shape)
 
-- On a machine several people share, when the app can't tell who is asking, pinning or unpinning is refused with "try again in a moment" (a one-person machine pins for everyone) — endorsed-as-drift (Ashley: "Refuse, try again")
+- On a machine several people share, when the app can't tell who is asking, pinning or unpinning is refused with "try again in a moment" (a one-person machine pins for everyone) — endorsed-as-drift (the user: "Refuse, try again")
 
 ### Follow-ups
 
 - The older whole-set pin route (replaces a person's whole set of pins) still writes the shared pin directly and ignores per-person pins. Unused by the app; recommended retiring it — issue
-- The id skill's line on an agent pinning itself wasn't changed (needs Ashley's yes on exact text); the behaviour it describes matches — deferred
+- The id skill's line on an agent pinning itself wasn't changed (needs the user's yes on exact text); the behaviour it describes matches — deferred
 
 ### Notes
 

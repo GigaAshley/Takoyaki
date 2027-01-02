@@ -366,7 +366,7 @@ test_case_06_sentinels() {
 
   # Per-person pins: `.pinned-by` names who has it pinned for themselves.
   make_identity "personal" "---\n---\n"
-  printf 'ashley\n\n zoe \nashley\n' > "$FIXTURE/fleet/identities/personal/.pinned-by"
+  printf 'amy\n\n zoe \namy\n' > "$FIXTURE/fleet/identities/personal/.pinned-by"
 
   local out
   out=$(run_sweep)
@@ -374,7 +374,7 @@ test_case_06_sentinels() {
   assert_identity_field "$out" "noflags" "pinned" 'false'
   assert_identity_field "$out" "noflags" "pinned_by" '[]'
   assert_identity_field "$out" "personal" "pinned" 'false'
-  assert_identity_field "$out" "personal" "pinned_by" '["ashley", "zoe"]'
+  assert_identity_field "$out" "personal" "pinned_by" '["amy", "zoe"]'
 }
 
 # Case 6b: desktop_running — true only while the display recorded in the

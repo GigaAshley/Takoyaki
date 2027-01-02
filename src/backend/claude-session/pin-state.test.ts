@@ -4,9 +4,9 @@ import { parsePinStateOutput } from "./identity-artifact-reader.js";
 
 describe("parsePinStateOutput", () => {
   it("reads the everyone marker and each person once, any one-line username", () => {
-    expect(parsePinStateOutput("\u0001everyone\nzoe b\n[everyone]\n\n ashley \nzoe b\n")).toEqual({
+    expect(parsePinStateOutput("\u0001everyone\nzoe b\n[everyone]\n\n amy \nzoe b\n")).toEqual({
       everyone: true,
-      people: ["zoe b", "[everyone]", "ashley"],
+      people: ["zoe b", "[everyone]", "amy"],
     });
   });
 

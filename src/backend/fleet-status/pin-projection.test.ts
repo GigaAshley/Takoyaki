@@ -64,8 +64,8 @@ const allow = vi.fn(async () => true);
 
 describe("projectPinForViewer", () => {
   it("someone's own pin shows for them and not for anyone else", () => {
-    const r = row(false, ["ashley"]);
-    expect(projectPinForViewer(r, "ashley").identityAppearance?.pinned).toBe(true);
+    const r = row(false, ["amy"]);
+    expect(projectPinForViewer(r, "amy").identityAppearance?.pinned).toBe(true);
     expect(projectPinForViewer(r, "zoe").identityAppearance?.pinned).toBe(false);
   });
 
@@ -75,15 +75,15 @@ describe("projectPinForViewer", () => {
 
   it("an unknown viewer is never shown someone's pin, and isn't told 'unpinned' either", () => {
     // Only people hold pins: no pin value at all, so the sidebar keeps what it had.
-    const a = projectPinForViewer(row(false, ["ashley"]), null).identityAppearance;
+    const a = projectPinForViewer(row(false, ["amy"]), null).identityAppearance;
     expect(a).not.toHaveProperty("pinned");
     expect(a).not.toHaveProperty("pinnedBy");
-    expect(projectPinForViewer(row(true, ["ashley"]), null).identityAppearance?.pinned).toBe(true);
+    expect(projectPinForViewer(row(true, ["amy"]), null).identityAppearance?.pinned).toBe(true);
     expect(projectPinForViewer(row(false, []), null).identityAppearance?.pinned).toBe(false);
   });
 
   it("never sends the list of who has it pinned", () => {
-    expect(projectPinForViewer(row(false, ["ashley"]), "ashley").identityAppearance).not.toHaveProperty("pinnedBy");
+    expect(projectPinForViewer(row(false, ["amy"]), "amy").identityAppearance).not.toHaveProperty("pinnedBy");
   });
 
   it("leaves a row with no list (older sweep, no appearance) as it is", () => {
@@ -96,19 +96,19 @@ describe("projectPinForViewer", () => {
 
 describe("the frame filter sends each person their own pin", () => {
   it("update frames", async () => {
-    const frame = makeUpdateFrame(row(false, ["ashley"]));
-    const forAshley = await filterAppFrame(frame, ctxFor("A", "ashley"), undefined, allow);
+    const frame = makeUpdateFrame(row(false, ["amy"]));
+    const forAmy = await filterAppFrame(frame, ctxFor("A", "amy"), undefined, allow);
     const forZoe = await filterAppFrame(frame, ctxFor("Z", "zoe"), undefined, allow);
-    expect(forAshley?.type === "update" && forAshley.state.identityAppearance?.pinned).toBe(true);
+    expect(forAmy?.type === "update" && forAmy.state.identityAppearance?.pinned).toBe(true);
     expect(forZoe?.type === "update" && forZoe.state.identityAppearance?.pinned).toBe(false);
     expect(forZoe?.type === "update" && forZoe.state.identityAppearance).not.toHaveProperty("pinnedBy");
   });
 
   it("snapshot frames", async () => {
     const frame = makeSnapshotFrame([row(false, ["zoe"])]);
-    const forAshley = await filterAppFrame(frame, ctxFor("A", "ashley"), undefined, allow);
+    const forAmy = await filterAppFrame(frame, ctxFor("A", "amy"), undefined, allow);
     const forZoe = await filterAppFrame(frame, ctxFor("Z", "zoe"), undefined, allow);
-    expect(forAshley?.type === "snapshot" && forAshley.states[0].identityAppearance?.pinned).toBe(false);
+    expect(forAmy?.type === "snapshot" && forAmy.states[0].identityAppearance?.pinned).toBe(false);
     expect(forZoe?.type === "snapshot" && forZoe.states[0].identityAppearance?.pinned).toBe(true);
   });
 
@@ -125,9 +125,9 @@ describe("the frame filter sends each person their own pin", () => {
       ...(byUser ? { byUser } : {}),
     });
     const people = makeMachineChangesFrame("h1", [change("A")]);
-    const forAshley = await filterAppFrame(people, ctxFor("A", "ashley"), undefined, allow);
+    const forAmy = await filterAppFrame(people, ctxFor("A", "amy"), undefined, allow);
     const forZoe = await filterAppFrame(people, ctxFor("Z", "zoe"), undefined, allow);
-    expect(forAshley?.type === "machine-changes" && forAshley.changes).toHaveLength(1);
+    expect(forAmy?.type === "machine-changes" && forAmy.changes).toHaveLength(1);
     expect(forZoe?.type === "machine-changes" && forZoe.changes).toHaveLength(0);
 
     const agents = makeMachineChangesFrame("h1", [change()]);

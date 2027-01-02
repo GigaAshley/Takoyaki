@@ -1071,19 +1071,19 @@ people() {  # people <s> <username>... — the machine's people list
 test_a_pin_is_the_askers_own() {
   local s; s=$(setup)
   project "$s" garden "Garden"; agent "$s" finch garden
-  submit "$s" agent-pin '{"name":"finch","pinned":true,"asker":"ashley"}' p1
+  submit "$s" agent-pin '{"name":"finch","pinned":true,"asker":"amy"}' p1
   serve_once "$s"
-  assert_eq ashley "$(field "$(fc "$s" status p1)" result.for)" "for ashley"
-  assert_eq "ashley" "$(cat "$s/fleet/identities/finch/.pinned-by")" "ashley's pin"
+  assert_eq amy "$(field "$(fc "$s" status p1)" result.for)" "for amy"
+  assert_eq "amy" "$(cat "$s/fleet/identities/finch/.pinned-by")" "amy's pin"
   assert_absent "$s/fleet/identities/finch/.pinned" "not for everyone"
   grep -q '^project:' "$s/fleet/identities/finch/finch.md" && fail "pinning takes it out of its project"
   submit "$s" agent-pin '{"name":"finch","pinned":true,"asker":"zoe"}' p2
   submit "$s" agent-pin '{"name":"finch","pinned":true,"asker":"zoe"}' p3
   serve_once "$s"
-  assert_eq "$(printf 'ashley\nzoe')" "$(cat "$s/fleet/identities/finch/.pinned-by")" "zoe's too, once"
-  submit "$s" agent-pin '{"name":"finch","pinned":false,"asker":"ashley"}' p4
+  assert_eq "$(printf 'amy\nzoe')" "$(cat "$s/fleet/identities/finch/.pinned-by")" "zoe's too, once"
+  submit "$s" agent-pin '{"name":"finch","pinned":false,"asker":"amy"}' p4
   serve_once "$s"
-  assert_eq "zoe" "$(cat "$s/fleet/identities/finch/.pinned-by")" "ashley unpinning leaves zoe's"
+  assert_eq "zoe" "$(cat "$s/fleet/identities/finch/.pinned-by")" "amy unpinning leaves zoe's"
   submit "$s" agent-pin '{"name":"finch","pinned":false,"asker":"zoe"}' p5
   serve_once "$s"
   assert_absent "$s/fleet/identities/finch/.pinned-by" "nobody left"
@@ -1092,24 +1092,24 @@ test_a_pin_is_the_askers_own() {
 
 test_unpinning_a_pin_for_everyone_keeps_it_for_the_others() {
   local s; s=$(setup)
-  people "$s" ashley zoe sam
+  people "$s" amy zoe sam
   agent "$s" finch ""; : > "$s/fleet/identities/finch/.pinned"
   agent "$s" wren ""; : > "$s/fleet/identities/wren/.pinned"
-  printf -- '---\nroles: []\nusers: [ashley, zoe]\n---\n' > "$s/fleet/identities/wren/wren.md"
+  printf -- '---\nroles: []\nusers: [amy, zoe]\n---\n' > "$s/fleet/identities/wren/wren.md"
   submit "$s" agent-pin '{"name":"finch","pinned":false,"asker":"zoe"}' p1
   submit "$s" agent-pin '{"name":"wren","pinned":false,"asker":"zoe"}' p2
   serve_once "$s"
   assert_absent "$s/fleet/identities/finch/.pinned" "no longer for everyone"
-  assert_eq "$(printf 'ashley\nsam')" "$(cat "$s/fleet/identities/finch/.pinned-by")" "still pinned for everyone else on the machine"
-  assert_eq "ashley" "$(cat "$s/fleet/identities/wren/.pinned-by")" "for everyone else who can see it"
+  assert_eq "$(printf 'amy\nsam')" "$(cat "$s/fleet/identities/finch/.pinned-by")" "still pinned for everyone else on the machine"
+  assert_eq "amy" "$(cat "$s/fleet/identities/wren/.pinned-by")" "for everyone else who can see it"
   rm -rf "$s"
 }
 
 test_pins_take_any_one_line_username_and_refuse_the_rest() {
   local s; s=$(setup)
-  people "$s" "zoe b" ashley
+  people "$s" "zoe b" amy
   agent "$s" finch ""; : > "$s/fleet/identities/finch/.pinned"
-  submit "$s" agent-pin '{"name":"finch","pinned":false,"asker":"ashley"}' p1
+  submit "$s" agent-pin '{"name":"finch","pinned":false,"asker":"amy"}' p1
   serve_once "$s"
   assert_eq "zoe b" "$(cat "$s/fleet/identities/finch/.pinned-by")" "a username with a space keeps its pin"
   submit "$s" agent-pin '{"name":"finch","pinned":true,"asker":"sam, jo"}' p2
@@ -1148,7 +1148,7 @@ test_an_unreadable_pin_list_still_guards_automatic_archiving() {
 
 test_an_agent_pinning_itself_pins_it_for_everyone() {
   local s; s=$(setup)
-  agent "$s" finch ""; printf 'ashley\n' > "$s/fleet/identities/finch/.pinned-by"
+  agent "$s" finch ""; printf 'amy\n' > "$s/fleet/identities/finch/.pinned-by"
   submit "$s" agent-pin '{"name":"finch","pinned":true}' p1
   serve_once "$s"
   assert_exists "$s/fleet/identities/finch/.pinned" "for everyone"
