@@ -436,6 +436,7 @@ export const MACHINE_PEOPLE_REL_PATH = "fleet/host/people.md";
  */
 export const MACHINE_ADMIN_ACCESS_REL_PATH = "fleet/host/admin-access";
 export const MACHINE_ADMIN_ACCESS_CONTENT = "An admin has access to this machine.\n";
+const ADMIN_MARKER_FAILED = "people file written; admin marker write failed";
 
 /**
  * Write the people file over SSH: bytes travel base64 so no quoting can break
@@ -459,15 +460,17 @@ export async function writePeopleFileOverSsh(
       `printf '%s' '${b64}' | base64 -d > "$SP.new" || exit 1`,
       `if [ -f "$SP" ] && cmp -s "$SP" "$SP.new"; then rm -f "$SP.new"; else mv "$SP.new" "$SP"; fi`,
     ];
+    // A marker failure says so, so it isn't mistaken for the people file failing.
+    const markerFailed = `{ echo "${ADMIN_MARKER_FAILED}"; exit 1; }`;
     if (adminAccess === true) {
       const markerB64 = Buffer.from(MACHINE_ADMIN_ACCESS_CONTENT, "utf8").toString("base64");
       lines.push(
         `AM="$HOME/${MACHINE_ADMIN_ACCESS_REL_PATH}"`,
-        `printf '%s' '${markerB64}' | base64 -d > "$AM.new" || exit 1`,
-        `if [ -f "$AM" ] && cmp -s "$AM" "$AM.new"; then rm -f "$AM.new"; else mv "$AM.new" "$AM"; fi`,
+        `printf '%s' '${markerB64}' | base64 -d > "$AM.new" || ${markerFailed}`,
+        `if [ -f "$AM" ] && cmp -s "$AM" "$AM.new"; then rm -f "$AM.new"; else mv "$AM.new" "$AM" || ${markerFailed}; fi`,
       );
     } else if (adminAccess === false) {
-      lines.push(`rm -f "$HOME/${MACHINE_ADMIN_ACCESS_REL_PATH}" || exit 1`);
+      lines.push(`rm -f "$HOME/${MACHINE_ADMIN_ACCESS_REL_PATH}" || ${markerFailed}`);
     }
     lines.push(`echo "__PEOPLE_FILE_OK__"`);
     const cmd = lines.join("\n");

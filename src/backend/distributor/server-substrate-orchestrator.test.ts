@@ -1313,7 +1313,7 @@ describe("people file — refresh on the retry tick", () => {
   });
 
   it("a change to whether an admin has access rewrites the marker, with the same list", async () => {
-    const { orch, tick, exec, setAdmin } = setup();
+    const { orch, tick, exec, setAdmin, setBytes } = setup();
     await orch.start();
     await tick();
     expect(writes(exec)).toHaveLength(1);
@@ -1326,10 +1326,19 @@ describe("people file — refresh on the retry tick", () => {
     await tick();
     expect(writes(exec)).toHaveLength(2);
 
-    // Unknown (a failed lookup) leaves the marker alone.
+    // Unknown (a failed lookup) isn't a change on its own, and when the list
+    // changes meanwhile the marker is left alone.
     setAdmin(null);
     await tick();
-    expect(writes(exec).at(-1)).not.toContain("admin-access");
+    expect(writes(exec)).toHaveLength(2);
+    setBytes("list v2\n");
+    await tick();
+    expect(writes(exec)).toHaveLength(3);
+    expect(writes(exec)[2]).not.toContain("admin-access");
+    // Known again and unchanged — nothing to do.
+    setAdmin(true);
+    await tick();
+    expect(writes(exec)).toHaveLength(3);
     orch.stop();
   });
 

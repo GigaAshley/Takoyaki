@@ -1350,6 +1350,10 @@ describe("runBootstrapForHost", () => {
         await expect(fsp.access(marker)).rejects.toThrow();
         expect(await writePeopleFileOverSsh(shell, FILE, false)).toBeNull();
         expect(await fsp.readFile(nodePath.join(home, "fleet/host/people.md"), "utf-8")).toBe(FILE);
+        // A marker that can't be written says so, rather than blaming the people file.
+        await fsp.mkdir(marker);
+        await fsp.writeFile(nodePath.join(marker, "x"), "");
+        expect(await writePeopleFileOverSsh(shell, FILE, false)).toContain("admin marker write failed");
       } finally {
         await fsp.rm(home, { recursive: true, force: true });
       }

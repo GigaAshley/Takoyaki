@@ -46,8 +46,8 @@ of the guides the app ships beside the id skill (GUIDES below), but only when
 that guide's condition holds on this machine — `shared-machines` when the
 machine's people list (~/fleet/host/people.md) has two or more people,
 `shared-across-machines` when the app's admin marker (~/fleet/host/admin-access)
-says an admin has access to the machine. Anywhere else it is silent, so an agent on a machine the guide doesn't fit never hears of
-it. Its own hook, so a guide never takes room from the agent's own identity,
+says an admin has access to the machine. Anywhere else it is silent, so an
+agent on a machine the guide doesn't fit never hears of it. Its own hook, so a guide never takes room from the agent's own identity,
 roles or project.
 
 The reserved keywords (`/id save`, `/id reset`, `/id archive`) and names with

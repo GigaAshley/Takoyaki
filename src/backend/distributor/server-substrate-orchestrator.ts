@@ -358,7 +358,10 @@ export function createServerSubstrateOrchestrator(
       const bytes = await readPeopleFile(host.id);
       if (stopped || bytes === null) return;
       const adminAccess = (await readAdminAccess(host.id)) ?? undefined;
-      const key = `${bytes}\0${adminAccess ?? "unknown"}`;
+      // An admin lookup that failed leaves the marker alone and doesn't count
+      // as a change: compare against what was last written.
+      const written = lastPeopleWritten.get(host.id);
+      const key = `${bytes}\0${adminAccess ?? written?.slice(written.lastIndexOf("\0") + 1) ?? "unknown"}`;
       if (stopped || lastPeopleWritten.get(host.id) === key) return;
       const changed = lastPeopleWritten.has(host.id);
       let error: string | null;

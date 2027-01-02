@@ -53,3 +53,43 @@ Agents on an admin's machines learn how sharing across machines works. Agents el
 - Same identity and repo as shape 1. The guide text and the editing-rule line need Ashley's yes on the exact text before they're written, and the same goes for the warning's new wording, since it's agent-facing.
 - Fact list with code evidence: the research in this session (sync, limits, conflict copies, refusals, app wording).
 - Ships with the rest of the campaign at campaign close. Not pushed or deployed per shape.
+
+---
+
+## Close-Out
+
+**Closed:** 2027-01-02
+**Overall verdict:** closed-hit
+
+### Shape features (conformance)
+
+- **What this is** — present · A second fixed-text guide beside the id skill. It loads through the same check as the first guide, comes back after compaction, and loads only where an admin has access.
+- **Shape: the condition (admin marker)** — present · The app works out whether any person with access is an admin, writes the marker beside the people list and removes it when none has access. This happens on both the sweep and the people-list refresh, locally and over SSH. The guide loads wherever the marker exists.
+- **Shape: the guide** — present · A second entry in the guide table and the delivery list, with its own registrations on both events. It has no live part and tells agents to read the shared list the sync keeps.
+- **Shape: content** — present · Every listed point is covered, plus a few extra details Ashley confirmed were in the text she approved.
+- **Shape: the existing after-the-fact warning** — present · It no longer points to machines that send edits back. It now says the change can't be made from this machine and that an admin makes it in the app.
+- **Shape: the editing rule** — present · The line is added, and the heading and pointers name both guides.
+- **Philosophy** — present · The guide is silent where no admin has access, never offers a way around, and leaves sharing to an admin in the app.
+- **Prior context** — present · Builds on the guide table and includes the two view-only lines removed in ec64114.
+- **What would make it wrong: a machine with no admin sees it** — present · The check stays silent without the marker, and the marker is removed when no admin has access.
+- **What would make it wrong: an admin's machine doesn't get it or loses it after compaction** — present · It is registered on both events and delivered to every machine.
+- **What would make it wrong: a way around a machine that doesn't send edits back** — present · The guide says "offer no other way", and the alternatives are gone from the warning.
+- **What would make it wrong: conflict copies handled without asking** — present · The agent tells the user, offers to merge and delete, and does neither without their yes.
+- **What would make it wrong: flicker on a transient failure** — present · If the lookup fails, the marker is left as it is.
+- **Scope edges: In** — present
+- **Scope edges: Out** — present · There is no live list and no agent sharing command. The command is a candidate in the agent-sharing-command shape.
+- **Scope edges: Not touched** — present
+
+### Additions (in the result, not in the shape)
+
+- The guide names the menu item an admin uses to share across machines in the first place, and says deleting a shared skill removes it from every machine — endorsed-as-drift
+- The guide says housekeeping folders don't count toward the size limits — endorsed-as-drift
+- The guide says deleted files come back on a machine that doesn't send edits back, and that it is this machine's version that is set aside as a conflict copy — endorsed-as-drift
+
+### Follow-ups
+
+- Update the guide's "an admin does this in the app" wording once the agent-sharing-command shape lands (already a candidate in the campaign) — deferred
+
+### Notes
+
+Reviewed commit db1ea39 (not pushed) and the two role files. Ashley confirmed the extra guide details were in the exact text she approved.
