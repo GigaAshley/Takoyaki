@@ -1850,7 +1850,11 @@ run_archive_scan() {
 
     # Guard D-03 (pinned): skip silently — D-15 silent discipline for routine skip path.
     [ -f "$d/.pinned" ] && continue
-    grep -q '[^[:space:]]' "$d/.pinned-by" 2>/dev/null && continue
+    # A pin list there but unreadable counts as pinned.
+    if [ -e "$d/.pinned-by" ]; then
+      [ -r "$d/.pinned-by" ] || continue
+      grep -q '[^[:space:]]' "$d/.pinned-by" 2>/dev/null && continue
+    fi
     # Guard D-04 (no-dormancy): skip silently.
     [ -f "$d/.no-dormancy" ] && continue
     # Guard D-05 (coordinator): is_coordinator returns 0 if the identity has `coordinator: true`

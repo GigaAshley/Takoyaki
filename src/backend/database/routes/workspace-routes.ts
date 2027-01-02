@@ -239,6 +239,7 @@ const MACHINE_MARKERS = new Set([
   ".compacting",
   ".not-carried-out",
   ".pinned",
+  ".pinned-by",
 ]);
 /** An archived app's stashed service units. */
 const UNIT_STASH_RE = /^app-[^/]+\.archived$/;

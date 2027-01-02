@@ -1957,8 +1957,9 @@ export function PrettyConversationsPanel({
   const unpinForProjectMoveRef = useRef(unpinForProjectMove);
   unpinForProjectMoveRef.current = unpinForProjectMove;
   // An agent moved into a project: its machine keeps the pins (hidden while it's there), so
-  // only the screen drops it, sending nothing. The next status update brings the viewer's pin
-  // back if it leaves the project. Sending an unpin here could land after a newer pin click.
+  // only the screen drops it, sending nothing. The next status update puts the viewer's pin
+  // back in the set, where the project outranks it until the agent leaves the project.
+  // Sending an unpin here could land after a newer pin click.
   const dropPinAfterAgentMove = (p: { id: string; host?: { id: string } | null; targetTmuxSession?: string | null }) => {
     forgetPinLocally(p.id);
     if (p.host && p.targetTmuxSession) forgetPinLocally(fleetRowId(parseInt(p.host.id, 10), p.targetTmuxSession));
@@ -2937,6 +2938,9 @@ export function PrettyConversationsPanel({
       if (!inProject && !isPinned) return; // no-op — nothing to change
       e.preventDefault();
       e.stopPropagation();
+      // Dropped on Conversations: it lands there, so the viewer's own pin goes too (kept,
+      // hidden, while it was in a project, it would otherwise bring it back into Pinned).
+      // Only their pin — nobody else's.
       if (isPinned) {
         console.info(`[pin-drop] unpin from Other id=${p.id} openTab=${openTabPinned} shadow=${shadowPinned}`);
         if (openTabPinned) unpinConversation(p.id);

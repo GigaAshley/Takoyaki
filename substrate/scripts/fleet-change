@@ -1901,6 +1901,15 @@ def do_agent_project(args, entry, save_plan):
     return {"name": name, "project": project, "unpinned": False}
 
 
+# Whose pin it is: any app username that fits on one line of `.pinned-by` (app usernames can
+# hold spaces and commas, which frontmatter lists can't).
+PIN_PERSON_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,128}$")
+
+
+def pin_person(v):
+    return isinstance(v, str) and v == v.strip() and PIN_PERSON_RE.match(v) is not None
+
+
 def machine_people():
     """Usernames on the machine's people list (written by the app), in file order."""
     try:
@@ -1919,7 +1928,7 @@ def machine_people():
         lead = rest.rsplit(" · ", 1)[0].strip()
         if lead.endswith(")") and " (login " in lead:
             lead = lead.partition(" (login ")[2][:-1].strip()
-        if lead and USERNAME_RE.match(lead) and lead not in out:
+        if lead and pin_person(lead) and lead not in out:
             out.append(lead)
     return out
 
@@ -1936,7 +1945,7 @@ def pinned_by(name):
     out = []
     for line in lines:
         line = line.strip()
-        if line and USERNAME_RE.match(line) and line not in out:
+        if line and pin_person(line) and line not in out:
             out.append(line)
     return out
 
@@ -1953,13 +1962,16 @@ def write_pinned_by(name, people):
 
 
 def is_pinned_by_anyone(d):
+    """Any pin at all. A pin list that is there but can't be read counts as a pin."""
     if os.path.exists(os.path.join(d, ".pinned")):
         return True
     try:
         with open(os.path.join(d, PINNED_BY), encoding="utf-8", errors="replace") as f:
             return any(line.strip() for line in f)
-    except OSError:
+    except FileNotFoundError:
         return False
+    except OSError:
+        return True
 
 
 def do_agent_pin(args, entry, save_plan):
@@ -1970,8 +1982,10 @@ def do_agent_pin(args, entry, save_plan):
     pinned = args.get("pinned")
     if not isinstance(pinned, bool):
         raise Refused("bad_request", "pinned must be true or false")
-    asker = args.get("asker")
-    person = asker if isinstance(asker, str) and USERNAME_RE.match(asker) else None
+    # Only an absent asker means "for everyone"; one that can't be a person is refused.
+    person = args.get("asker")
+    if person is not None and not pin_person(person):
+        raise Refused("bad_request", "asker must be a username or null")
     path = agent_file(name)
     everyone = os.path.join(IDENTITIES, name, ".pinned")
     previous = None
@@ -1998,7 +2012,13 @@ def do_agent_pin(args, entry, save_plan):
         people = pinned_by(name)
         if os.path.exists(everyone):
             audience = agent_people(path)
-            for p in (audience if audience is not None else machine_people()):
+            if audience is None:
+                audience = machine_people()
+                if not audience:
+                    # Without the machine's people list, splitting the pin would unpin it
+                    # for everyone else.
+                    raise Failed("unreadable", "who else can see it couldn't be read; try again in a moment")
+            for p in audience:
                 if p not in people:
                     people.append(p)
         # The list is written before the everyone pin goes, so a stop between the two

@@ -1265,8 +1265,8 @@ export async function readIdentityFile(
 // 1b. readPinState — who has an agent pinned
 // ---------------------------------------------------------------------------
 
-/** A line no username can be (usernames never hold `[` or `]`). */
-const PINNED_FOR_EVERYONE_LINE = "[everyone]";
+/** A line no username can be: usernames on a pin list never hold control characters. */
+const PINNED_FOR_EVERYONE_LINE = "\u0001everyone";
 
 export interface PinState {
   /** `.pinned`: a pin for everyone who can see the agent. */
@@ -1283,6 +1283,7 @@ export function parsePinStateOutput(stdout: string): PinState {
     const line = raw.trim();
     if (!line) continue;
     if (line === PINNED_FOR_EVERYONE_LINE) everyone = true;
+    else if (/[\u0000-\u001f\u007f]/.test(line)) continue;
     else if (!people.includes(line)) people.push(line);
   }
   return { everyone, people };
@@ -1315,7 +1316,7 @@ export async function readPinState(
   // identityKey is validated above ([a-z0-9_-]), safe inside double quotes.
   const d = `$HOME/fleet/identities/${identityKey}`;
   const cmd =
-    `{ [ -e "${d}/.pinned" ] && echo '${PINNED_FOR_EVERYONE_LINE}'; ` +
+    `{ [ -e "${d}/.pinned" ] && printf '\\001everyone\\n'; ` +
     `cat "${d}/.pinned-by" 2>/dev/null; } ; true`;
   return parsePinStateOutput(await execWithTimeout(conn, cmd));
 }

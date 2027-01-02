@@ -73,9 +73,13 @@ describe("projectPinForViewer", () => {
     expect(projectPinForViewer(row(true, []), "zoe").identityAppearance?.pinned).toBe(true);
   });
 
-  it("an unknown viewer sees only pins for everyone", () => {
-    expect(projectPinForViewer(row(false, ["ashley"]), null).identityAppearance?.pinned).toBe(false);
+  it("an unknown viewer is never shown someone's pin, and isn't told 'unpinned' either", () => {
+    // Only people hold pins: no pin value at all, so the sidebar keeps what it had.
+    const a = projectPinForViewer(row(false, ["ashley"]), null).identityAppearance;
+    expect(a).not.toHaveProperty("pinned");
+    expect(a).not.toHaveProperty("pinnedBy");
     expect(projectPinForViewer(row(true, ["ashley"]), null).identityAppearance?.pinned).toBe(true);
+    expect(projectPinForViewer(row(false, []), null).identityAppearance?.pinned).toBe(false);
   });
 
   it("never sends the list of who has it pinned", () => {

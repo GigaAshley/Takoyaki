@@ -3090,7 +3090,8 @@ export function unpinConversation(id: string): void {
 /**
  * An agent moved into a project: its machine keeps the pin (hidden while it's there), so drop
  * it on screen only, sending nothing — unless a newer pin click on this row is still under
- * way, which then stands. The next status update brings it back if it leaves the project.
+ * way, which then stands. The next status update puts the pin back in the set; the project
+ * outranks it, so it stays out of Pinned until the agent leaves the project.
  */
 export function forgetPinLocally(id: string): void {
   if (pendingPinIntents.has(id)) return;

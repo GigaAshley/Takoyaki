@@ -1105,6 +1105,47 @@ test_unpinning_a_pin_for_everyone_keeps_it_for_the_others() {
   rm -rf "$s"
 }
 
+test_pins_take_any_one_line_username_and_refuse_the_rest() {
+  local s; s=$(setup)
+  people "$s" "zoe b" ashley
+  agent "$s" finch ""; : > "$s/fleet/identities/finch/.pinned"
+  submit "$s" agent-pin '{"name":"finch","pinned":false,"asker":"ashley"}' p1
+  serve_once "$s"
+  assert_eq "zoe b" "$(cat "$s/fleet/identities/finch/.pinned-by")" "a username with a space keeps its pin"
+  submit "$s" agent-pin '{"name":"finch","pinned":true,"asker":"sam, jo"}' p2
+  submit "$s" agent-pin '{"name":"finch","pinned":false,"asker":"bad\nname"}' p3
+  submit "$s" agent-pin '{"name":"finch","pinned":false,"asker":" pad"}' p4
+  serve_once "$s"
+  assert_eq "$(printf 'zoe b\nsam, jo')" "$(cat "$s/fleet/identities/finch/.pinned-by")" "a comma is fine too"
+  assert_eq bad_request "$(field "$(fc "$s" status p3)" code)" "a name over two lines is refused"
+  assert_eq bad_request "$(field "$(fc "$s" status p4)" code)" "never read as 'for everyone'"
+  assert_eq "$(printf 'zoe b\nsam, jo')" "$(cat "$s/fleet/identities/finch/.pinned-by")" "pins untouched"
+  rm -rf "$s"
+}
+
+test_splitting_a_pin_for_everyone_needs_the_people_list() {
+  local s; s=$(setup)
+  agent "$s" finch ""; : > "$s/fleet/identities/finch/.pinned"
+  submit "$s" agent-pin '{"name":"finch","pinned":false,"asker":"zoe"}' p1
+  serve_once "$s"
+  assert_eq unreadable "$(field "$(fc "$s" status p1)" code)" "refused without the people list"
+  assert_exists "$s/fleet/identities/finch/.pinned" "still pinned for everyone"
+  assert_absent "$s/fleet/identities/finch/.pinned-by" "nothing split"
+  rm -rf "$s"
+}
+
+test_an_unreadable_pin_list_still_guards_automatic_archiving() {
+  local s; s=$(setup)
+  agent "$s" finch ""; printf 'zoe\n' > "$s/fleet/identities/finch/.pinned-by"; chmod 000 "$s/fleet/identities/finch/.pinned-by"
+  submit "$s" agent-archive '{"name":"finch","dormant":true,"idleFor":1}' a1
+  serve_once "$s"
+  chmod 600 "$s/fleet/identities/finch/.pinned-by"
+  if [ "$(id -u)" != 0 ]; then
+    assert_eq guarded "$(field "$(fc "$s" status a1)" code)" "unreadable pins count as pinned"
+  fi
+  rm -rf "$s"
+}
+
 test_an_agent_pinning_itself_pins_it_for_everyone() {
   local s; s=$(setup)
   agent "$s" finch ""; printf 'ashley\n' > "$s/fleet/identities/finch/.pinned-by"
@@ -1457,6 +1498,9 @@ run_test test_carry_on_refuses_an_agent_that_turned_long_term
 run_test test_a_pin_is_the_askers_own
 run_test test_unpinning_a_pin_for_everyone_keeps_it_for_the_others
 run_test test_an_agent_pinning_itself_pins_it_for_everyone
+run_test test_pins_take_any_one_line_username_and_refuse_the_rest
+run_test test_splitting_a_pin_for_everyone_needs_the_people_list
+run_test test_an_unreadable_pin_list_still_guards_automatic_archiving
 run_test test_agent_changes_refused_while_its_archive_is_claimed
 run_test test_agent_compact_is_accepted_at_its_turn
 run_test test_odd_usernames_and_names_stay_strings
